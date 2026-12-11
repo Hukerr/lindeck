@@ -7,6 +7,10 @@ import type {
   ConfigExport,
   DbStats,
   DualIpReport,
+  FileEntry,
+  FileFinderBootstrap,
+  FileSearchRequest,
+  FileSearchResponse,
   InhibitStatus,
   NetworkSnapshot,
   OverviewSnapshot,
@@ -353,7 +357,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.1.0",
+    app_version: "0.2.0",
   };
 }
 
@@ -775,4 +779,248 @@ export async function importConfigJson(jsonStr: string): Promise<ConfigExport> {
     settings: mockSettings,
     bento_shortcuts: mockShortcuts,
   };
+}
+
+let mockFilesCatalog: FileEntry[] = [
+  {
+    name: "LinDeck-0.2.0-x86_64.AppImage",
+    path: "/home/deck/Downloads/LinDeck-0.2.0-x86_64.AppImage",
+    parent_dir: "/home/deck/Downloads",
+    is_dir: false,
+    size_bytes: 82_400_000,
+    modified_at: new Date(Date.now() - 300_000).toISOString(),
+    modified_ts: Math.floor((Date.now() - 300_000) / 1000),
+    category: "appimage",
+    extension: "appimage",
+    location_badge: "下载",
+    is_executable: false,
+    needs_chmod_x: true,
+  },
+  {
+    name: "ER0000.sl2",
+    path: "/home/deck/.local/share/Steam/steamapps/compatdata/1245620/pfx/drive_c/users/steamuser/AppData/Roaming/EldenRing/ER0000.sl2",
+    parent_dir: "/home/deck/.local/share/Steam/steamapps/compatdata/1245620/pfx/drive_c/users/steamuser/AppData/Roaming/EldenRing",
+    is_dir: false,
+    size_bytes: 28_672_000,
+    modified_at: new Date(Date.now() - 1_800_000).toISOString(),
+    modified_ts: Math.floor((Date.now() - 1_800_000) / 1000),
+    category: "save",
+    extension: "sl2",
+    location_badge: "Steam / 应用数据",
+    is_executable: false,
+    needs_chmod_x: false,
+  },
+  {
+    name: "Wukong_Performance_Mod_v2.zip",
+    path: "/home/deck/Downloads/Wukong_Performance_Mod_v2.zip",
+    parent_dir: "/home/deck/Downloads",
+    is_dir: false,
+    size_bytes: 164_500_000,
+    modified_at: new Date(Date.now() - 4_200_000).toISOString(),
+    modified_ts: Math.floor((Date.now() - 4_200_000) / 1000),
+    category: "archive",
+    extension: "zip",
+    location_badge: "下载",
+    is_executable: false,
+    needs_chmod_x: false,
+  },
+  {
+    name: "SteamDeck_HDR_Capture_01.png",
+    path: "/home/deck/Pictures/SteamDeck_HDR_Capture_01.png",
+    parent_dir: "/home/deck/Pictures",
+    is_dir: false,
+    size_bytes: 4_850_000,
+    modified_at: new Date(Date.now() - 7_200_000).toISOString(),
+    modified_ts: Math.floor((Date.now() - 7_200_000) / 1000),
+    category: "image",
+    extension: "png",
+    location_badge: "图片",
+    is_executable: false,
+    needs_chmod_x: false,
+  },
+  {
+    name: "RetroDeck_ROM_Archive.7z",
+    path: "/run/media/mmcblk0p1/Emulation/RetroDeck_ROM_Archive.7z",
+    parent_dir: "/run/media/mmcblk0p1/Emulation",
+    is_dir: false,
+    size_bytes: 1_920_000_000,
+    modified_at: new Date(Date.now() - 86_400_000).toISOString(),
+    modified_ts: Math.floor((Date.now() - 86_400_000) / 1000),
+    category: "archive",
+    extension: "7z",
+    location_badge: "microSD / 外置盘",
+    is_executable: false,
+    needs_chmod_x: false,
+  },
+];
+
+export async function getFileFinderBootstrap(): Promise<FileFinderBootstrap> {
+  if (isTauriRuntime()) return invoke("get_file_finder_bootstrap");
+  return {
+    quick_places: [
+      {
+        id: "downloads",
+        title: "下载目录",
+        windows_hint: "相当于 Windows 的「下载」",
+        path: "/home/deck/Downloads",
+        icon: "downloads",
+        exists: true,
+        is_removable: false,
+        subtitle: "浏览器下载的压缩包、Mod 与 AppImage",
+      },
+      {
+        id: "desktop",
+        title: "桌面",
+        windows_hint: "相当于 Windows 的「桌面」",
+        path: "/home/deck/Desktop",
+        icon: "desktop",
+        exists: true,
+        is_removable: false,
+        subtitle: "KDE 桌面上的图标与文件",
+      },
+      {
+        id: "home",
+        title: "用户主目录",
+        windows_hint: "相当于 Windows 的「C:\\Users\\你」",
+        path: "/home/deck",
+        icon: "home",
+        exists: true,
+        is_removable: false,
+        subtitle: "所有个人文件与配置的总根目录",
+      },
+      {
+        id: "removable:0",
+        title: "外置存储 · mmcblk0p1",
+        windows_hint: "相当于 Windows 的「D 盘 / E 盘」",
+        path: "/run/media/mmcblk0p1",
+        icon: "microsd",
+        exists: true,
+        is_removable: true,
+        subtitle: "microSD 卡或外接 U 盘 / 移动硬盘",
+      },
+      {
+        id: "steam_common:0",
+        title: "Steam 游戏目录 (内置盘)",
+        windows_hint: "相当于 Steam\\steamapps\\common",
+        path: "/home/deck/.local/share/Steam/steamapps/common",
+        icon: "steam_common",
+        exists: true,
+        is_removable: false,
+        subtitle: "已安装游戏本体文件夹，打 Mod / 替换补丁入口",
+      },
+      {
+        id: "steam_screenshots",
+        title: "Steam 游戏截图",
+        windows_hint: "Steam 截图原始目录",
+        path: "/home/deck/.local/share/Steam/userdata/100001/760/remote",
+        icon: "screenshots",
+        exists: true,
+        is_removable: false,
+        subtitle: "免翻 6 层隐藏目录，直达所有游戏截图",
+      },
+      {
+        id: "flatpak_apps",
+        title: "发现商店应用数据",
+        windows_hint: "相当于 Windows 的「AppData」",
+        path: "/home/deck/.var/app",
+        icon: "flatpak",
+        exists: true,
+        is_removable: false,
+        subtitle: "Discover 商店安装的软件配置与存档位置",
+      },
+      {
+        id: "documents",
+        title: "文档",
+        windows_hint: "相当于 Windows 的「文档」",
+        path: "/home/deck/Documents",
+        icon: "documents",
+        exists: true,
+        is_removable: false,
+        subtitle: "个人文档与部分原生游戏配置",
+      },
+    ],
+    game_folders: [
+      {
+        appid: 2358720,
+        game_name: "Black Myth: Wukong",
+        library_path: "/home/deck/.local/share/Steam",
+        is_removable_lib: false,
+        install_path: "/home/deck/.local/share/Steam/steamapps/common/BlackMythWukong",
+        proton_drive_c_path:
+          "/home/deck/.local/share/Steam/steamapps/compatdata/2358720/pfx/drive_c",
+        proton_saves_path:
+          "/home/deck/.local/share/Steam/steamapps/compatdata/2358720/pfx/drive_c/users/steamuser",
+        size_on_disk: 128_500_000_000,
+      },
+      {
+        appid: 1245620,
+        game_name: "ELDEN RING",
+        library_path: "/run/media/mmcblk0p1",
+        is_removable_lib: true,
+        install_path: "/run/media/mmcblk0p1/steamapps/common/ELDEN RING",
+        proton_drive_c_path:
+          "/run/media/mmcblk0p1/steamapps/compatdata/1245620/pfx/drive_c",
+        proton_saves_path:
+          "/run/media/mmcblk0p1/steamapps/compatdata/1245620/pfx/drive_c/users/steamuser",
+        size_on_disk: 68_543_210_000,
+      },
+    ],
+    recent_files: [...mockFilesCatalog],
+  };
+}
+
+export async function searchFiles(request: FileSearchRequest): Promise<FileSearchResponse> {
+  if (isTauriRuntime()) return invoke("search_files", { request });
+  const q = request.query.trim().toLowerCase();
+  const minBytes =
+    request.category === "large"
+      ? Math.max(100, request.min_size_mb) * 1024 * 1024
+      : request.min_size_mb * 1024 * 1024;
+  const items = mockFilesCatalog.filter((f) => {
+    if (request.scope === "downloads" && !f.path.includes("/Downloads/")) return false;
+    if (request.scope === "microsd" && !f.path.startsWith("/run/media/")) return false;
+    if (request.scope === "steam" && !f.path.includes("/steamapps/")) return false;
+    if (minBytes > 0 && f.size_bytes < minBytes) return false;
+    if (
+      request.category !== "all" &&
+      request.category !== "large" &&
+      f.category !== request.category
+    ) {
+      return false;
+    }
+    if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
+  return {
+    items,
+    scanned_entries: 4218,
+    truncated: false,
+    elapsed_ms: 14,
+  };
+}
+
+export async function revealInFileManager(path: string): Promise<string> {
+  if (isTauriRuntime()) return invoke("reveal_in_file_manager", { path });
+  return `预览模式：已在 Dolphin 中定位并选中 ${path}`;
+}
+
+export async function openFileDefault(path: string): Promise<string> {
+  if (isTauriRuntime()) return invoke("open_file_default", { path });
+  return `预览模式：已调用默认程序打开 ${path}`;
+}
+
+export async function chmodAppimageExecutable(path: string, launch: boolean): Promise<string> {
+  if (isTauriRuntime()) return invoke("chmod_appimage_executable", { path, launch });
+  mockFilesCatalog = mockFilesCatalog.map((f) =>
+    f.path === path ? { ...f, is_executable: true, needs_chmod_x: false } : f,
+  );
+  pushMockAudit(
+    "files",
+    launch ? "appimage_chmod_launch" : "appimage_chmod_x",
+    path,
+    launch ? "Granted u+x and launched AppImage" : "Granted u+x permission",
+  );
+  return launch ? `预览模式：已赋予执行权限并启动 ${path}` : `预览模式：已赋予执行权限 (u+x)`;
 }

@@ -1,5 +1,10 @@
 use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
 use crate::core::env::{collect_environment_info, EnvironmentInfo};
+use crate::core::files::{
+    load_file_finder_bootstrap, make_appimage_executable, open_path_default,
+    reveal_path_in_file_manager, run_file_search, FileFinderBootstrap, FileSearchRequest,
+    FileSearchResponse,
+};
 use crate::core::network::{
     collect_network_snapshot, probe_dual_channel_ip, run_https_speedtest, run_ping_once,
     run_ttl_traceroute, DualIpReport, NetworkSnapshot, PingSample, SpeedtestResult, TraceHop,
@@ -459,4 +464,73 @@ pub async fn import_config_json(
     tauri::async_runtime::spawn_blocking(move || db.import_config(&json_str).map_err(map_err))
         .await
         .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_file_finder_bootstrap() -> Result<FileFinderBootstrap, String> {
+    tauri::async_runtime::spawn_blocking(load_file_finder_bootstrap)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn search_files(request: FileSearchRequest) -> Result<FileSearchResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || run_file_search(&request))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn reveal_in_file_manager(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || reveal_path_in_file_manager(&path).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_file_default(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || open_path_default(&path).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn chmod_appimage_executable(
+    state: State<'_, AppState>,
+    path: String,
+    launch: bool,
+) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = make_appimage_executable(&path, launch);
+        match &res {
+            Ok(msg) => {
+                let _ = db.record_audit(
+                    "files",
+                    if launch {
+                        "appimage_chmod_launch"
+                    } else {
+                        "appimage_chmod_x"
+                    },
+                    &path,
+                    msg,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "appimage_chmod_x",
+                    &path,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
 }

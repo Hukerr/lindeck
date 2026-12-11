@@ -151,6 +151,11 @@ pub fn run() {
             commands::get_db_stats,
             commands::export_config_json,
             commands::import_config_json,
+            commands::get_file_finder_bootstrap,
+            commands::search_files,
+            commands::reveal_in_file_manager,
+            commands::open_file_default,
+            commands::chmod_appimage_executable,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");

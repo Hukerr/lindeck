@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod db;
 pub mod env;
 pub mod error;
+pub mod files;
 pub mod network;
 pub mod proc_sys;
 pub mod steam;

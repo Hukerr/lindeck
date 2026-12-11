@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import {
     FileClock,
+    FolderSearch,
     Globe,
     HardDrive,
     LayoutDashboard,
@@ -15,13 +16,14 @@
   import { toast } from "./lib/toast.svelte";
   import type { AppSettings, EnvironmentInfo, NavTab } from "./lib/types";
   import AuditView from "./lib/views/AuditView.svelte";
+  import FilesView from "./lib/views/FilesView.svelte";
   import NetworkView from "./lib/views/NetworkView.svelte";
   import OverviewView from "./lib/views/OverviewView.svelte";
   import SettingsView from "./lib/views/SettingsView.svelte";
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.1.0");
+  let appVersion = $state("0.2.0");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -51,6 +53,7 @@
 
   const NAV_ITEMS: { id: NavTab; label: string; desc: string }[] = [
     { id: "overview", label: "系统总览", desc: "遥测与快捷控制" },
+    { id: "files", label: "文件速找", desc: "Windows 习惯找文件" },
     { id: "storage", label: "存储与 Steam", desc: "孤立前缀与缓存" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },
@@ -139,6 +142,8 @@
             >
               {#if item.id === "overview"}
                 <LayoutDashboard class="h-4 w-4" />
+              {:else if item.id === "files"}
+                <FolderSearch class="h-4 w-4" />
               {:else if item.id === "storage"}
                 <HardDrive class="h-4 w-4" />
               {:else if item.id === "network"}
@@ -193,6 +198,8 @@
   <main class="ld-main-glass flex-1 min-w-0 rounded-2xl overflow-y-auto p-4 sm:p-5 select-text">
     {#if activeTab === "overview"}
       <OverviewView refreshMs={settings.overview_refresh_ms} />
+    {:else if activeTab === "files"}
+      <FilesView />
     {:else if activeTab === "storage"}
       <StorageView />
     {:else if activeTab === "network"}

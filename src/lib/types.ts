@@ -1,7 +1,7 @@
 export type SessionMode = "desktop" | "gamescope" | "unknown";
 export type ThemeMode = "dark" | "light" | "system";
 export type DarkTint = "dusk" | "titanium" | "warm";
-export type NavTab = "overview" | "storage" | "network" | "audit" | "settings";
+export type NavTab = "overview" | "files" | "storage" | "network" | "audit" | "settings";
 
 export interface EnvironmentInfo {
   os_name: string;
@@ -309,4 +309,63 @@ export interface ConfigExport {
   exported_at: string;
   settings: AppSettings;
   bento_shortcuts: BentoShortcut[];
+}
+
+export interface QuickPlace {
+  id: string;
+  title: string;
+  windows_hint: string;
+  path: string;
+  icon: string;
+  exists: boolean;
+  is_removable: boolean;
+  subtitle: string;
+}
+
+export interface SteamGameFolders {
+  appid: number;
+  game_name: string;
+  library_path: string;
+  is_removable_lib: boolean;
+  install_path: string | null;
+  proton_drive_c_path: string | null;
+  proton_saves_path: string | null;
+  size_on_disk: number;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  parent_dir: string;
+  is_dir: boolean;
+  size_bytes: number;
+  modified_at: string;
+  modified_ts: number;
+  category: string;
+  extension: string;
+  location_badge: string;
+  is_executable: boolean;
+  needs_chmod_x: boolean;
+}
+
+export interface FileFinderBootstrap {
+  quick_places: QuickPlace[];
+  game_folders: SteamGameFolders[];
+  recent_files: FileEntry[];
+}
+
+export interface FileSearchRequest {
+  query: string;
+  scope: "all" | "home" | "downloads" | "microsd" | "steam";
+  category: "all" | "appimage" | "save" | "archive" | "image" | "video" | "doc" | "large";
+  include_hidden: boolean;
+  min_size_mb: number;
+  max_results: number;
+}
+
+export interface FileSearchResponse {
+  items: FileEntry[];
+  scanned_entries: number;
+  truncated: boolean;
+  elapsed_ms: number;
 }
