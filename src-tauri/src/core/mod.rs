@@ -1,0 +1,12 @@
+//! Pure Rust core modules for LinDeck.
+//!
+//! Architecture invariant: NO module under `core/` may depend on the Tauri runtime crate.
+
+pub mod daemon;
+pub mod db;
+pub mod env;
+pub mod error;
+pub mod network;
+pub mod proc_sys;
+pub mod steam;
+pub mod system_ops;

@@ -1,0 +1,21 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+.svelte-kit/
+src-tauri/target/
+src-tauri/gen/
+
+# Local artifacts & scratch
+*.AppImage
+SHA256SUMS.txt
+*.log
+.DS_Store
+Thumbs.db
+
+# Local database / test outputs
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example

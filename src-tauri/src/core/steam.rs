@@ -1,0 +1,986 @@
+use crate::core::env::resolve_home_dir;
+use crate::core::error::{CoreError, CoreResult};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Known Steam runtime / Proton AppIDs that must NEVER be flagged as orphaned or deleted.
+const PROTECTED_STEAM_APPIDS: &[u64] = &[
+    0,
+    228980,  // Steamworks Common Redistributables
+    858280,  // Proton 3.7
+    961940,  // Proton 3.16
+    1054830, // Proton 4.2
+    1070560, // Steam Linux Runtime 1.0 (scout)
+    1113280, // Proton 4.11
+    1161040, // Proton BattlEye Runtime
+    1245040, // Proton 5.0
+    1391110, // Steam Linux Runtime 2.0 (soldier)
+    1420170, // Proton 5.13
+    1493710, // Proton Experimental
+    1580130, // Proton 6.3
+    1628350, // Steam Linux Runtime 3.0 (sniper)
+    1826330, // Proton EasyAntiCheat Runtime
+    1887720, // Proton 7.0
+    2180100, // Proton Hotfix
+    2348590, // Proton 8.0
+    2805730, // Proton 9.0
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SteamAppManifest {
+    pub appid: u64,
+    pub name: String,
+    pub install_dir: String,
+    pub size_on_disk: u64,
+    pub library_path: String,
+}
+
+impl Default for SteamAppManifest {
+    fn default() -> Self {
+        Self {
+            appid: 0,
+            name: String::new(),
+            install_dir: String::new(),
+            size_on_disk: 0,
+            library_path: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SteamLibraryInfo {
+    pub path: String,
+    pub is_removable: bool,
+    pub installed_games: usize,
+    pub shadercache_bytes: u64,
+    pub compatdata_bytes: u64,
+}
+
+impl Default for SteamLibraryInfo {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            is_removable: false,
+            installed_games: 0,
+            shadercache_bytes: 0,
+            compatdata_bytes: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SteamCleanupEntry {
+    pub appid: u64,
+    pub game_name: String,
+    pub library_path: String,
+    pub is_removable_lib: bool,
+    pub installed: bool,
+    pub protected_runtime: bool,
+    pub is_orphaned_compatdata: bool,
+    pub shadercache_bytes: u64,
+    pub shadercache_path: Option<String>,
+    pub compatdata_bytes: u64,
+    pub compatdata_path: Option<String>,
+    pub total_bytes: u64,
+}
+
+impl Default for SteamCleanupEntry {
+    fn default() -> Self {
+        Self {
+            appid: 0,
+            game_name: String::new(),
+            library_path: String::new(),
+            is_removable_lib: false,
+            installed: false,
+            protected_runtime: false,
+            is_orphaned_compatdata: false,
+            shadercache_bytes: 0,
+            shadercache_path: None,
+            compatdata_bytes: 0,
+            compatdata_path: None,
+            total_bytes: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemCacheItem {
+    pub id: String,
+    pub label: String,
+    pub category: String, // "user_cache" | "flatpak_cache"
+    pub path: String,
+    pub size_bytes: u64,
+    pub description: String,
+}
+
+impl Default for SystemCacheItem {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            category: "user_cache".into(),
+            path: String::new(),
+            size_bytes: 0,
+            description: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StorageSteamScan {
+    pub libraries: Vec<SteamLibraryInfo>,
+    pub entries: Vec<SteamCleanupEntry>,
+    pub cache_items: Vec<SystemCacheItem>,
+    pub total_shadercache_bytes: u64,
+    pub total_compatdata_bytes: u64,
+    pub orphaned_compatdata_bytes: u64,
+    pub orphaned_compatdata_count: usize,
+    pub total_user_cache_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CleanupResult {
+    pub target_path: String,
+    pub freed_bytes: u64,
+    pub kind: String,
+    pub label: String,
+}
+
+pub fn is_protected_steam_appid(appid: u64, name: Option<&str>) -> bool {
+    if PROTECTED_STEAM_APPIDS.contains(&appid) {
+        return true;
+    }
+    if let Some(n) = name {
+        let lower = n.to_lowercase();
+        if lower.starts_with("proton ")
+            || lower == "proton"
+            || lower.starts_with("steam linux runtime")
+            || lower.contains("steamworks common redistributables")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Tokenize Valve KeyValues (VDF/ACF) into quoted strings and `{` / `}` braces.
+fn tokenize_vdf(content: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut chars = content.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        // Skip // line comments
+        if ch == '/' && chars.peek() == Some(&'/') {
+            for c in chars.by_ref() {
+                if c == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '{' || ch == '}' {
+            tokens.push(ch.to_string());
+            continue;
+        }
+        if ch == '"' {
+            let mut s = String::new();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    if let Some(esc) = chars.next() {
+                        match esc {
+                            'n' => s.push('\n'),
+                            't' => s.push('\t'),
+                            '\\' => s.push('\\'),
+                            '"' => s.push('"'),
+                            other => s.push(other),
+                        }
+                    }
+                } else if c == '"' {
+                    break;
+                } else {
+                    s.push(c);
+                }
+            }
+            tokens.push(s);
+            continue;
+        }
+        // Unquoted bareword token
+        let mut s = String::from(ch);
+        while let Some(&c) = chars.peek() {
+            if c.is_whitespace() || c == '{' || c == '}' || c == '"' {
+                break;
+            }
+            s.push(c);
+            chars.next();
+        }
+        tokens.push(s);
+    }
+
+    tokens
+}
+
+/// Parse Steam `libraryfolders.vdf` (both modern nested `"path"` and legacy `"1" "/path"` formats).
+pub fn parse_libraryfolders_vdf(content: &str) -> Vec<String> {
+    let tokens = tokenize_vdf(content);
+    let mut paths = Vec::new();
+    let mut seen = HashSet::new();
+
+    let mut i = 0;
+    let mut depth = 0usize;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok == "{" {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if tok == "}" {
+            depth = depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+
+        // Modern format: inside library entry block (depth >= 2): "path" "/run/media/mmcblk0p1"
+        if tok.eq_ignore_ascii_case("path") && i + 1 < tokens.len() {
+            let next = &tokens[i + 1];
+            if next != "{" && next != "}" && !next.trim().is_empty() {
+                let normalized = next.replace("\\\\", "/");
+                if seen.insert(normalized.clone()) {
+                    paths.push(normalized);
+                }
+                i += 2;
+                continue;
+            }
+        }
+
+        // Legacy format: inside top-level libraryfolders block (depth == 1): "1" "/run/media/..."
+        if depth == 1
+            && tok.chars().all(|c| c.is_ascii_digit())
+            && !tok.is_empty()
+            && i + 1 < tokens.len()
+        {
+            let next = &tokens[i + 1];
+            if next != "{" && next != "}" && (next.starts_with('/') || next.contains(":\\")) {
+                let normalized = next.replace("\\\\", "/");
+                if seen.insert(normalized.clone()) {
+                    paths.push(normalized);
+                }
+                i += 2;
+                continue;
+            }
+        }
+
+        i += 1;
+    }
+
+    paths
+}
+
+/// Parse a Steam `appmanifest_<appid>.acf` file.
+pub fn parse_appmanifest_acf(content: &str, library_path: &str) -> Option<SteamAppManifest> {
+    let tokens = tokenize_vdf(content);
+    let mut appid: Option<u64> = None;
+    let mut name = String::new();
+    let mut install_dir = String::new();
+    let mut size_on_disk: u64 = 0;
+
+    let mut i = 0;
+    let mut depth = 0usize;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok == "{" {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if tok == "}" {
+            depth = depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+
+        // Top-level AppState keys live at depth == 1
+        if depth == 1 && i + 1 < tokens.len() && tokens[i + 1] != "{" && tokens[i + 1] != "}" {
+            let val = &tokens[i + 1];
+            match tok.to_lowercase().as_str() {
+                "appid" => appid = val.parse::<u64>().ok(),
+                "name" => name = val.clone(),
+                "installdir" => install_dir = val.clone(),
+                "sizeondisk" => size_on_disk = val.parse::<u64>().unwrap_or(0),
+                _ => {}
+            }
+            i += 2;
+            continue;
+        }
+
+        i += 1;
+    }
+
+    let id = appid?;
+    if name.trim().is_empty() {
+        name = if !install_dir.is_empty() {
+            install_dir.clone()
+        } else {
+            format!("AppID {}", id)
+        };
+    }
+
+    Some(SteamAppManifest {
+        appid: id,
+        name,
+        install_dir,
+        size_on_disk,
+        library_path: library_path.to_string(),
+    })
+}
+
+/// Recursively compute directory size while NEVER following symlinks (prevents cycles & cross-mount escapes).
+pub fn dir_size_no_symlinks(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if m.file_type().is_symlink() {
+                continue;
+            }
+            if m.is_file() {
+                total = total.saturating_add(m.len());
+            } else if m.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    total
+}
+
+/// Discover Steam library roots from default user locations and `libraryfolders.vdf`, deduplicated by canonical path.
+pub fn discover_steam_libraries(home_dir: &Path) -> Vec<PathBuf> {
+    let candidates = [
+        home_dir.join(".local/share/Steam"),
+        home_dir.join(".steam/steam"),
+        home_dir.join(".steam/root"),
+        home_dir.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+
+    let mut discovered = Vec::new();
+    let mut seen_canon = HashSet::new();
+
+    let mut add_if_valid = |p: PathBuf| {
+        if p.join("steamapps").is_dir() {
+            if let Ok(canon) = std::fs::canonicalize(&p) {
+                if seen_canon.insert(canon.clone()) {
+                    discovered.push(canon);
+                }
+            }
+        }
+    };
+
+    for cand in &candidates {
+        add_if_valid(cand.clone());
+        let vdf_path = cand.join("steamapps/libraryfolders.vdf");
+        if let Ok(content) = std::fs::read_to_string(&vdf_path) {
+            for lib_str in parse_libraryfolders_vdf(&content) {
+                add_if_valid(PathBuf::from(lib_str));
+            }
+        }
+    }
+
+    discovered
+}
+
+/// Scan Steam libraries for installed games, `shadercache`, and `compatdata` (including orphaned Proton prefixes).
+pub fn scan_steam_libraries_from_roots(libraries: &[PathBuf]) -> StorageSteamScan {
+    let mut installed_map: HashMap<u64, SteamAppManifest> = HashMap::new();
+    let mut lib_infos = Vec::new();
+
+    // First pass: collect all installed app manifests across ALL libraries (including microSD).
+    for lib in libraries {
+        let steamapps = lib.join("steamapps");
+        let mut count_in_lib = 0usize;
+        if let Ok(entries) = std::fs::read_dir(&steamapps) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().into_owned();
+                if fname.starts_with("appmanifest_") && fname.ends_with(".acf") {
+                    if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                        if let Some(manifest) =
+                            parse_appmanifest_acf(&content, &lib.to_string_lossy())
+                        {
+                            installed_map.insert(manifest.appid, manifest);
+                            count_in_lib += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        let lib_str = lib.to_string_lossy().into_owned();
+        let is_removable = lib_str.starts_with("/run/media/") || lib_str.starts_with("/media/");
+        lib_infos.push(SteamLibraryInfo {
+            path: lib_str,
+            is_removable,
+            installed_games: count_in_lib,
+            shadercache_bytes: 0,
+            compatdata_bytes: 0,
+        });
+    }
+
+    // Second pass: scan shadercache & compatdata per library and key by (library_idx, appid).
+    let mut per_lib_app: BTreeMap<(usize, u64), SteamCleanupEntry> = BTreeMap::new();
+
+    for (idx, lib) in libraries.iter().enumerate() {
+        let lib_str = lib.to_string_lossy().into_owned();
+        let is_removable_lib =
+            lib_str.starts_with("/run/media/") || lib_str.starts_with("/media/");
+
+        for (sub_kind, dir_name) in [("shader", "shadercache"), ("compat", "compatdata")] {
+            let parent = lib.join("steamapps").join(dir_name);
+            let Ok(entries) = std::fs::read_dir(&parent) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().into_owned();
+                let Ok(appid) = fname.parse::<u64>() else {
+                    continue;
+                };
+                let bytes = dir_size_no_symlinks(&p);
+                let manifest = installed_map.get(&appid);
+                let installed = manifest.is_some();
+                let game_name = manifest
+                    .map(|m| m.name.clone())
+                    .unwrap_or_else(|| format!("已卸载游戏 (AppID {})", appid));
+                let protected_runtime =
+                    is_protected_steam_appid(appid, manifest.map(|m| m.name.as_str()));
+
+                let item = per_lib_app.entry((idx, appid)).or_insert_with(|| SteamCleanupEntry {
+                    appid,
+                    game_name: if protected_runtime && !installed {
+                        format!("Steam 运行时组件 (AppID {})", appid)
+                    } else {
+                        game_name
+                    },
+                    library_path: lib_str.clone(),
+                    is_removable_lib,
+                    installed,
+                    protected_runtime,
+                    is_orphaned_compatdata: false,
+                    shadercache_bytes: 0,
+                    shadercache_path: None,
+                    compatdata_bytes: 0,
+                    compatdata_path: None,
+                    total_bytes: 0,
+                });
+
+                if sub_kind == "shader" {
+                    item.shadercache_bytes = bytes;
+                    item.shadercache_path = Some(p.to_string_lossy().into_owned());
+                    lib_infos[idx].shadercache_bytes =
+                        lib_infos[idx].shadercache_bytes.saturating_add(bytes);
+                } else {
+                    item.compatdata_bytes = bytes;
+                    item.compatdata_path = Some(p.to_string_lossy().into_owned());
+                    lib_infos[idx].compatdata_bytes =
+                        lib_infos[idx].compatdata_bytes.saturating_add(bytes);
+                }
+            }
+        }
+    }
+
+    let mut entries: Vec<SteamCleanupEntry> = per_lib_app
+        .into_values()
+        .map(|mut e| {
+            e.total_bytes = e.shadercache_bytes.saturating_add(e.compatdata_bytes);
+            e.is_orphaned_compatdata =
+                !e.installed && !e.protected_runtime && e.compatdata_path.is_some();
+            e
+        })
+        .collect();
+
+    // Sort orphaned prefixes first (by size desc), then remaining entries by total size desc.
+    entries.sort_by(|a, b| {
+        b.is_orphaned_compatdata
+            .cmp(&a.is_orphaned_compatdata)
+            .then_with(|| b.total_bytes.cmp(&a.total_bytes))
+    });
+
+    let total_shadercache_bytes = entries.iter().map(|e| e.shadercache_bytes).sum();
+    let total_compatdata_bytes = entries.iter().map(|e| e.compatdata_bytes).sum();
+    let orphaned_compatdata_bytes = entries
+        .iter()
+        .filter(|e| e.is_orphaned_compatdata)
+        .map(|e| e.compatdata_bytes)
+        .sum();
+    let orphaned_compatdata_count = entries.iter().filter(|e| e.is_orphaned_compatdata).count();
+
+    StorageSteamScan {
+        libraries: lib_infos,
+        entries,
+        cache_items: Vec::new(),
+        total_shadercache_bytes,
+        total_compatdata_bytes,
+        orphaned_compatdata_bytes,
+        orphaned_compatdata_count,
+        total_user_cache_bytes: 0,
+    }
+}
+
+/// Allowlisted user cache subdirectories under `~/.cache`.
+const USER_CACHE_ALLOWLIST: &[(&str, &str, &str)] = &[
+    (
+        "mesa_shader_cache",
+        "Mesa 着色器缓存",
+        "AMD/Intel Mesa 图形驱动着色器缓存，清理后游戏会按需重新编译",
+    ),
+    (
+        "mesa_shader_cache_db",
+        "Mesa 着色器数据库",
+        "Mesa 单文件着色器缓存库（SteamOS 3.5+ 默认启用）",
+    ),
+    (
+        "radv_builtin_shaders",
+        "RADV 内置着色器",
+        "AMD RADV Vulkan 驱动内置管线缓存",
+    ),
+    (
+        "thumbnails",
+        "KDE 缩略图缓存",
+        "Dolphin 文件管理器生成的图片与视频缩略图",
+    ),
+    (
+        "flatpak",
+        "Flatpak 临时缓存",
+        "Flatpak 应用下载与索引临时缓存，不影响已安装应用",
+    ),
+    (
+        "fontconfig",
+        "字体索引缓存",
+        "Fontconfig 字体缓存，删除后系统会自动重建",
+    ),
+    ("pip", "Python pip 缓存", "本地 pip 安装包下载缓存"),
+];
+
+pub fn scan_user_caches(home_dir: &Path) -> Vec<SystemCacheItem> {
+    let cache_root = std::env::var("XDG_CACHE_HOME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir.join(".cache"));
+
+    let mut items = Vec::new();
+
+    for (subdir, label, desc) in USER_CACHE_ALLOWLIST {
+        let p = cache_root.join(subdir);
+        if let Ok(meta) = std::fs::symlink_metadata(&p) {
+            if !meta.file_type().is_symlink() && meta.is_dir() {
+                let sz = dir_size_no_symlinks(&p);
+                if sz > 0 {
+                    items.push(SystemCacheItem {
+                        id: format!("user_cache:{}", subdir),
+                        label: (*label).into(),
+                        category: "user_cache".into(),
+                        path: p.to_string_lossy().into_owned(),
+                        size_bytes: sz,
+                        description: (*desc).into(),
+                    });
+                }
+            }
+        }
+    }
+
+    // Flatpak per-app caches: ~/.var/app/<app_id>/cache
+    let flatpak_root = home_dir.join(".var/app");
+    if let Ok(entries) = std::fs::read_dir(&flatpak_root) {
+        for entry in entries.flatten() {
+            let app_id = entry.file_name().to_string_lossy().into_owned();
+            let cache_dir = entry.path().join("cache");
+            if let Ok(meta) = std::fs::symlink_metadata(&cache_dir) {
+                if !meta.file_type().is_symlink() && meta.is_dir() {
+                    let sz = dir_size_no_symlinks(&cache_dir);
+                    if sz >= 1024 * 1024 {
+                        items.push(SystemCacheItem {
+                            id: format!("flatpak_cache:{}", app_id),
+                            label: format!("Flatpak · {}", app_id),
+                            category: "flatpak_cache".into(),
+                            path: cache_dir.to_string_lossy().into_owned(),
+                            size_bytes: sz,
+                            description: "Flatpak 应用运行缓存，不影响用户配置与存档".into(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    items
+}
+
+pub fn scan_storage_and_steam() -> StorageSteamScan {
+    let home = resolve_home_dir();
+    let libs = discover_steam_libraries(&home);
+    let mut scan = scan_steam_libraries_from_roots(&libs);
+    let caches = scan_user_caches(&home);
+    scan.total_user_cache_bytes = caches.iter().map(|c| c.size_bytes).sum();
+    scan.cache_items = caches;
+    scan
+}
+
+/// Strictly validate a Steam cleanup path against discovered library roots.
+/// Enforces:
+/// 1. Target is NOT a symlink
+/// 2. Target canonical path is a direct child of `<lib>/steamapps/{shadercache|compatdata}`
+/// 3. Directory name is a numeric AppID and NOT a protected Steam runtime AppID
+pub fn validate_steam_cleanup_path(
+    target: &Path,
+    allowed_libraries: &[PathBuf],
+    expected_kind: &str,
+) -> CoreResult<(PathBuf, u64)> {
+    let folder_name = match expected_kind {
+        "shadercache" => "shadercache",
+        "compatdata" => "compatdata",
+        _ => {
+            return Err(CoreError::SecurityViolation(format!(
+                "Invalid Steam cleanup kind: {}",
+                expected_kind
+            )))
+        }
+    };
+
+    let meta = std::fs::symlink_metadata(target)
+        .map_err(|_| CoreError::NotFound(format!("Path does not exist: {}", target.display())))?;
+    if meta.file_type().is_symlink() {
+        return Err(CoreError::SecurityViolation(
+            "Refusing to delete symlink target".into(),
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(CoreError::SecurityViolation(
+            "Cleanup target must be a directory".into(),
+        ));
+    }
+
+    let canon_target = std::fs::canonicalize(target)?;
+    let leaf = canon_target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| CoreError::SecurityViolation("Invalid target leaf name".into()))?;
+    let appid = leaf.parse::<u64>().map_err(|_| {
+        CoreError::SecurityViolation(format!(
+            "Target directory '{}' is not a numeric Steam AppID",
+            leaf
+        ))
+    })?;
+
+    if is_protected_steam_appid(appid, None) {
+        return Err(CoreError::SecurityViolation(format!(
+            "Refusing to delete protected Steam runtime AppID {}",
+            appid
+        )));
+    }
+
+    let parent = canon_target
+        .parent()
+        .ok_or_else(|| CoreError::SecurityViolation("Target has no parent directory".into()))?;
+
+    for lib in allowed_libraries {
+        let allowed_parent = lib.join("steamapps").join(folder_name);
+        if let Ok(canon_parent) = std::fs::canonicalize(&allowed_parent) {
+            if parent == canon_parent {
+                return Ok((canon_target, appid));
+            }
+        }
+    }
+
+    Err(CoreError::SecurityViolation(format!(
+        "Path '{}' is outside allowlisted Steam {} directories",
+        canon_target.display(),
+        folder_name
+    )))
+}
+
+/// Strictly validate a user/Flatpak cache cleanup path against `$HOME/.cache` allowlist and `~/.var/app/*/cache`.
+pub fn validate_cache_cleanup_path(
+    target: &Path,
+    home_dir: &Path,
+    cache_root: &Path,
+) -> CoreResult<PathBuf> {
+    let meta = std::fs::symlink_metadata(target)
+        .map_err(|_| CoreError::NotFound(format!("Cache path not found: {}", target.display())))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(CoreError::SecurityViolation(
+            "Cache cleanup target must be a real non-symlink directory".into(),
+        ));
+    }
+    let canon_target = std::fs::canonicalize(target)?;
+
+    if let Ok(canon_cache_root) = std::fs::canonicalize(cache_root) {
+        for (subdir, _, _) in USER_CACHE_ALLOWLIST {
+            let allowed = canon_cache_root.join(subdir);
+            if canon_target == allowed {
+                return Ok(canon_target);
+            }
+        }
+    }
+
+    let flatpak_root = home_dir.join(".var/app");
+    if let Ok(canon_fp) = std::fs::canonicalize(&flatpak_root) {
+        if canon_target.file_name().and_then(|s| s.to_str()) == Some("cache") {
+            if let Some(app_dir) = canon_target.parent() {
+                if app_dir.parent() == Some(canon_fp.as_path()) {
+                    return Ok(canon_target);
+                }
+            }
+        }
+    }
+
+    Err(CoreError::SecurityViolation(format!(
+        "Path '{}' is not an allowlisted cache directory",
+        canon_target.display()
+    )))
+}
+
+pub fn clean_steam_target(target_path: &str, kind: &str) -> CoreResult<CleanupResult> {
+    let home = resolve_home_dir();
+    let libs = discover_steam_libraries(&home);
+    clean_steam_target_with_roots(Path::new(target_path), &libs, kind)
+}
+
+pub fn clean_steam_target_with_roots(
+    target: &Path,
+    allowed_libraries: &[PathBuf],
+    kind: &str,
+) -> CoreResult<CleanupResult> {
+    let (canon_target, appid) = validate_steam_cleanup_path(target, allowed_libraries, kind)?;
+    let freed_bytes = dir_size_no_symlinks(&canon_target);
+    std::fs::remove_dir_all(&canon_target)?;
+    Ok(CleanupResult {
+        target_path: canon_target.to_string_lossy().into_owned(),
+        freed_bytes,
+        kind: kind.to_string(),
+        label: format!("Steam {} · AppID {}", kind, appid),
+    })
+}
+
+pub fn clean_cache_target(target_path: &str) -> CoreResult<CleanupResult> {
+    let home = resolve_home_dir();
+    let cache_root = std::env::var("XDG_CACHE_HOME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache"));
+    clean_cache_target_with_roots(Path::new(target_path), &home, &cache_root)
+}
+
+pub fn clean_cache_target_with_roots(
+    target: &Path,
+    home_dir: &Path,
+    cache_root: &Path,
+) -> CoreResult<CleanupResult> {
+    let canon_target = validate_cache_cleanup_path(target, home_dir, cache_root)?;
+    let freed_bytes = dir_size_no_symlinks(&canon_target);
+
+    // Clear directory contents while preserving the top-level cache directory itself.
+    for entry in std::fs::read_dir(&canon_target)?.flatten() {
+        let p = entry.path();
+        if let Ok(m) = std::fs::symlink_metadata(&p) {
+            if m.file_type().is_symlink() || m.is_file() {
+                let _ = std::fs::remove_file(&p);
+            } else if m.is_dir() {
+                let _ = std::fs::remove_dir_all(&p);
+            }
+        }
+    }
+
+    let label = canon_target
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "cache".into());
+
+    Ok(CleanupResult {
+        target_path: canon_target.to_string_lossy().into_owned(),
+        freed_bytes,
+        kind: "cache".into(),
+        label,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn parses_modern_and_legacy_libraryfolders_vdf() {
+        let modern = r#"
+"libraryfolders"
+{
+    "0"
+    {
+        "path"      "/home/deck/.local/share/Steam"
+        "label"     ""
+        "totalsize" "512110190592"
+        "apps"
+        {
+            "1091500"   "71234567890"
+        }
+    }
+    "1"
+    {
+        "path"      "/run/media/mmcblk0p1"
+        "label"     "SD512"
+    }
+}
+"#;
+        let libs = parse_libraryfolders_vdf(modern);
+        assert_eq!(
+            libs,
+            vec!["/home/deck/.local/share/Steam", "/run/media/mmcblk0p1"]
+        );
+
+        let legacy = r#"
+"LibraryFolders"
+{
+    "TimeNextStatsReport" "1700000000"
+    "1" "/run/media/deck/SDCard"
+}
+"#;
+        let libs_legacy = parse_libraryfolders_vdf(legacy);
+        assert_eq!(libs_legacy, vec!["/run/media/deck/SDCard"]);
+    }
+
+    #[test]
+    fn parses_appmanifest_acf() {
+        let acf = r#"
+"AppState"
+{
+    "appid"         "1245620"
+    "Universe"      "1"
+    "name"          "ELDEN RING"
+    "StateFlags"    "4"
+    "installdir"    "ELDEN RING"
+    "SizeOnDisk"    "68543210000"
+}
+"#;
+        let m = parse_appmanifest_acf(acf, "/run/media/mmcblk0p1").expect("parse acf");
+        assert_eq!(m.appid, 1245620);
+        assert_eq!(m.name, "ELDEN RING");
+        assert_eq!(m.size_on_disk, 68_543_210_000);
+    }
+
+    #[test]
+    fn scans_orphaned_proton_prefixes_and_enforces_cleanup_whitelist() {
+        let root = std::env::temp_dir().join(format!("lindeck_steam_test_{}", Uuid::new_v4()));
+        let lib = root.join("steam_lib");
+        let steamapps = lib.join("steamapps");
+        std::fs::create_dir_all(steamapps.join("shadercache/1245620")).unwrap();
+        std::fs::create_dir_all(steamapps.join("compatdata/1245620")).unwrap();
+        std::fs::create_dir_all(steamapps.join("compatdata/999999")).unwrap();
+        std::fs::create_dir_all(steamapps.join("compatdata/1493710")).unwrap(); // Proton Experimental
+
+        std::fs::write(
+            steamapps.join("appmanifest_1245620.acf"),
+            "\"AppState\" { \"appid\" \"1245620\" \"name\" \"ELDEN RING\" \"SizeOnDisk\" \"100\" }",
+        )
+        .unwrap();
+        std::fs::write(steamapps.join("shadercache/1245620/cache.bin"), vec![1u8; 4096]).unwrap();
+        std::fs::write(steamapps.join("compatdata/1245620/pfx.bin"), vec![2u8; 2048]).unwrap();
+        std::fs::write(steamapps.join("compatdata/999999/orphan.bin"), vec![3u8; 8192]).unwrap();
+        std::fs::write(steamapps.join("compatdata/1493710/proton.bin"), vec![4u8; 1024]).unwrap();
+
+        let scan = scan_steam_libraries_from_roots(&[lib.clone()]);
+        assert_eq!(scan.orphaned_compatdata_count, 1);
+        assert_eq!(scan.orphaned_compatdata_bytes, 8192);
+        // Orphaned prefix should be sorted first
+        assert_eq!(scan.entries[0].appid, 999999);
+        assert!(scan.entries[0].is_orphaned_compatdata);
+
+        // Protected Proton runtime MUST NOT be flagged orphaned or allowed to delete
+        let proton = scan.entries.iter().find(|e| e.appid == 1493710).unwrap();
+        assert!(proton.protected_runtime);
+        assert!(!proton.is_orphaned_compatdata);
+        assert!(
+            clean_steam_target_with_roots(
+                &steamapps.join("compatdata/1493710"),
+                &[lib.clone()],
+                "compatdata"
+            )
+            .is_err()
+        );
+
+        // Arbitrary outside path MUST be rejected
+        assert!(
+            clean_steam_target_with_roots(&root, &[lib.clone()], "compatdata").is_err()
+        );
+
+        // Orphaned compatdata cleanup succeeds and frees exact bytes
+        let res = clean_steam_target_with_roots(
+            &steamapps.join("compatdata/999999"),
+            &[lib.clone()],
+            "compatdata",
+        )
+        .expect("clean orphan");
+        assert_eq!(res.freed_bytes, 8192);
+        assert!(!steamapps.join("compatdata/999999").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enforces_user_cache_allowlist() {
+        let root = std::env::temp_dir().join(format!("lindeck_cache_test_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let cache = home.join(".cache");
+        let mesa = cache.join("mesa_shader_cache");
+        let secret = cache.join("not_allowlisted");
+        std::fs::create_dir_all(&mesa).unwrap();
+        std::fs::create_dir_all(&secret).unwrap();
+        std::fs::write(mesa.join("shader.bin"), vec![7u8; 3000]).unwrap();
+        std::fs::write(secret.join("keep.txt"), b"keep").unwrap();
+
+        assert!(clean_cache_target_with_roots(&secret, &home, &cache).is_err());
+        let cleaned = clean_cache_target_with_roots(&mesa, &home, &cache).expect("clean mesa");
+        assert_eq!(cleaned.freed_bytes, 3000);
+        assert!(mesa.exists()); // Directory kept, contents emptied
+        assert_eq!(dir_size_no_symlinks(&mesa), 0);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

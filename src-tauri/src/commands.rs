@@ -1,0 +1,462 @@
+use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
+use crate::core::env::{collect_environment_info, EnvironmentInfo};
+use crate::core::network::{
+    collect_network_snapshot, probe_dual_channel_ip, run_https_speedtest, run_ping_once,
+    run_ttl_traceroute, DualIpReport, NetworkSnapshot, PingSample, SpeedtestResult, TraceHop,
+};
+use crate::core::proc_sys::{BlockDeviceInfo, MountUsage, OverviewSnapshot, TelemetryCollector};
+use crate::core::steam::{
+    clean_cache_target, clean_steam_target, scan_storage_and_steam, CleanupResult, StorageSteamScan,
+};
+use crate::core::system_ops::{
+    launch_bento_shortcut, query_ssh_status, set_ssh_enabled, validate_bento_target,
+    InhibitManager, InhibitStatus, SshStatus,
+};
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::State;
+
+pub struct AppState {
+    pub db: Arc<Database>,
+    pub telemetry: Arc<TelemetryCollector>,
+    pub inhibit: Arc<InhibitManager>,
+    pub tray_available: Arc<AtomicBool>,
+    pub is_gamescope: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeBootstrap {
+    pub env: EnvironmentInfo,
+    pub settings: AppSettings,
+    pub tray_available: bool,
+    pub app_version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StorageOverviewPayload {
+    pub mounts: Vec<MountUsage>,
+    pub block_devices: Vec<BlockDeviceInfo>,
+    pub steam_scan: StorageSteamScan,
+}
+
+fn map_err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+pub async fn get_bootstrap(state: State<'_, AppState>) -> Result<RuntimeBootstrap, String> {
+    let db = Arc::clone(&state.db);
+    let tray_available = state.tray_available.load(Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
+        let env = collect_environment_info();
+        let settings = db.get_settings().map_err(map_err)?;
+        Ok(RuntimeBootstrap {
+            env,
+            settings,
+            tray_available,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+        })
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_overview_snapshot(
+    state: State<'_, AppState>,
+) -> Result<OverviewSnapshot, String> {
+    let telemetry = Arc::clone(&state.telemetry);
+    tauri::async_runtime::spawn_blocking(move || Ok(telemetry.collect_overview()))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_ssh_status() -> Result<SshStatus, String> {
+    tauri::async_runtime::spawn_blocking(query_ssh_status)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn toggle_ssh(state: State<'_, AppState>, enable: bool) -> Result<SshStatus, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = set_ssh_enabled(enable);
+        match &res {
+            Ok(st) => {
+                let _ = db.record_audit(
+                    "system",
+                    if enable { "sshd_enable" } else { "sshd_disable" },
+                    &st.unit_name,
+                    &format!("SSH service active={}, enabled={}", st.active, st.enabled),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "system",
+                    if enable { "sshd_enable" } else { "sshd_disable" },
+                    "sshd.service",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_inhibit_status(state: State<'_, AppState>) -> Result<InhibitStatus, String> {
+    let inhibit = Arc::clone(&state.inhibit);
+    tauri::async_runtime::spawn_blocking(move || Ok(inhibit.status()))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn toggle_inhibit(
+    state: State<'_, AppState>,
+    enable: bool,
+    reason: Option<String>,
+) -> Result<InhibitStatus, String> {
+    let inhibit = Arc::clone(&state.inhibit);
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = inhibit.set_enabled(enable, reason.as_deref());
+        match &res {
+            Ok(st) => {
+                let _ = db.record_audit(
+                    "system",
+                    if enable {
+                        "inhibit_start"
+                    } else {
+                        "inhibit_stop"
+                    },
+                    "systemd-inhibit",
+                    if st.active {
+                        "Temporary keep-awake active (released automatically on app exit)"
+                    } else {
+                        "Temporary keep-awake released"
+                    },
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "system",
+                    "inhibit_toggle",
+                    "systemd-inhibit",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn list_bento_shortcuts(
+    state: State<'_, AppState>,
+) -> Result<Vec<BentoShortcut>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.list_shortcuts().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn save_bento_shortcut(
+    state: State<'_, AppState>,
+    shortcut: BentoShortcut,
+) -> Result<BentoShortcut, String> {
+    validate_bento_target(&shortcut.kind, &shortcut.target).map_err(map_err)?;
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = db.upsert_shortcut(shortcut).map_err(map_err)?;
+        let _ = db.record_audit(
+            "bento",
+            "shortcut_save",
+            &saved.title,
+            &format!("[{}] {}", saved.kind, saved.target),
+            0,
+            "ok",
+        );
+        Ok(saved)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn delete_bento_shortcut(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let ok = db.delete_shortcut(&id).map_err(map_err)?;
+        if ok {
+            let _ = db.record_audit("bento", "shortcut_delete", &id, "Removed Bento shortcut", 0, "ok");
+        }
+        Ok(ok)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_shortcut(
+    state: State<'_, AppState>,
+    kind: String,
+    target: String,
+    title: String,
+) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = launch_bento_shortcut(&kind, &target);
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(msg) => msg.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("bento", "shortcut_launch", &title, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn scan_storage_overview(
+    state: State<'_, AppState>,
+) -> Result<StorageOverviewPayload, String> {
+    let telemetry = Arc::clone(&state.telemetry);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mounts = telemetry.collect_mounts();
+        let block_devices = telemetry.collect_block_devices();
+        let steam_scan = scan_storage_and_steam();
+        Ok(StorageOverviewPayload {
+            mounts,
+            block_devices,
+            steam_scan,
+        })
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn clean_steam_entry(
+    state: State<'_, AppState>,
+    target_path: String,
+    kind: String,
+    game_name: String,
+) -> Result<CleanupResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = clean_steam_target(&target_path, &kind);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "steam",
+                    &format!("clean_{}", kind),
+                    &game_name,
+                    &done.target_path,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "steam",
+                    &format!("clean_{}", kind),
+                    &game_name,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn clean_user_cache_entry(
+    state: State<'_, AppState>,
+    target_path: String,
+    label: String,
+) -> Result<CleanupResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = clean_cache_target(&target_path);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "cache",
+                    "clean_user_cache",
+                    &label,
+                    &done.target_path,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "cache",
+                    "clean_user_cache",
+                    &label,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn probe_dual_ip() -> Result<DualIpReport, String> {
+    tauri::async_runtime::spawn_blocking(probe_dual_channel_ip)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn get_network_snapshot() -> Result<NetworkSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(collect_network_snapshot)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn ping_once(host: String, seq: u32) -> Result<PingSample, String> {
+    tauri::async_runtime::spawn_blocking(move || run_ping_once(&host, seq).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn ttl_traceroute(host: String, max_hops: u8) -> Result<Vec<TraceHop>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_ttl_traceroute(&host, max_hops).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn speedtest_https(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<SpeedtestResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = run_https_speedtest(&node_id);
+        if let Ok(ref ok) = res {
+            let _ = db.record_audit(
+                "network",
+                "speedtest_https",
+                &ok.node_label,
+                &format!(
+                    "{:.1} Mbps ({:.1} MB/s, {} streams, zero-disk)",
+                    ok.mbps, ok.mb_per_sec, ok.streams
+                ),
+                0,
+                "ok",
+            );
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn list_audit_logs(
+    state: State<'_, AppState>,
+    category: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<AuditEntry>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        db.list_audit(category.as_deref(), limit.unwrap_or(200))
+            .map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.get_settings().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = db.save_settings(&settings).map_err(map_err)?;
+        let _ = db.record_audit(
+            "settings",
+            "settings_update",
+            "app_settings",
+            &format!(
+                "theme={}, tint={}, minimize_to_tray={}",
+                saved.theme, saved.dark_tint, saved.minimize_to_tray_on_close
+            ),
+            0,
+            "ok",
+        );
+        Ok(saved)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_db_stats(state: State<'_, AppState>) -> Result<DbStats, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.get_stats().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn export_config_json(state: State<'_, AppState>) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.export_config().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn import_config_json(
+    state: State<'_, AppState>,
+    json_str: String,
+) -> Result<ConfigExport, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.import_config(&json_str).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
