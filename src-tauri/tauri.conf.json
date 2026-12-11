@@ -37,7 +37,7 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
-    "category": "System",
+    "category": "Utility",
     "shortDescription": "Lightweight native system control center for SteamOS & Linux",
     "longDescription": "Lightweight, local-auditable native system control center for SteamOS (Steam Deck) and desktop Linux (x86_64).",
     "linux": {
