@@ -17,6 +17,10 @@ use crate::core::files::{
 #[cfg(target_os = "linux")]
 use crate::core::host_cmd::host_command;
 use crate::core::steam::discover_steam_libraries;
+#[cfg(target_os = "linux")]
+use crate::core::updater::{
+    concise_curl_stderr, parse_http_redirect_header, split_curl_body_and_http_code,
+};
 use crate::core::steam_vdf::{
     compute_shortcut_rungameid, detect_sniper_runtime, discover_proton_tools,
     discover_steam_accounts, find_primary_steam_root, is_dwproton_tool_id,
@@ -4650,23 +4654,64 @@ pub fn reassemble_verified_chunks(
     Ok(total_written)
 }
 
+/// Resolve a `Location` redirect value (either absolute `https://...` or origin-relative `/...`)
+/// against `current_url`, rejecting non-HTTPS redirect targets.
+pub fn resolve_redirect_target_url(current_url: &str, location: &str) -> CoreResult<String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return Err(CoreError::CommandFailed(
+            "HTTP 重定向响应缺少 Location 目标地址".into(),
+        ));
+    }
+    if loc.starts_with("https://") {
+        return Ok(loc.to_string());
+    }
+    if loc.starts_with('/') && !loc.starts_with("//") {
+        let rest = current_url.trim().strip_prefix("https://").ok_or_else(|| {
+            CoreError::SecurityViolation(format!("源镜像链接必须使用 HTTPS：{}", current_url))
+        })?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.is_empty() {
+            return Err(CoreError::SecurityViolation(
+                "无法解析镜像源主机名以拼接相对重定向路径".into(),
+            ));
+        }
+        return Ok(format!("https://{}{}", authority, loc));
+    }
+    Err(CoreError::SecurityViolation(format!(
+        "拒绝非 HTTPS 或非法重定向目标：{}",
+        loc
+    )))
+}
+
 #[cfg(target_os = "linux")]
 fn resolve_mirror_redirect_chain(initial_url: &str, source: &str) -> CoreResult<String> {
     let mut current = initial_url.trim().to_string();
-    for _ in 0..5 {
+    for _ in 0..=5 {
         validate_proton_mirror_url(&current, source)?;
         let mut cmd = host_command("curl");
         if source == "gitcode" {
             cmd.args(["--noproxy", "*"]);
         }
+        // NOTE: Must use `GET` with 1-byte range (`-r 0-0`) instead of `HEAD` (`-I`):
+        // GitCode's ELB answers `HEAD` with a synthetic `200 OK` (no `Location`), whereas
+        // `GET` returns the real `302 Found` -> `https://file-cdn.gitcode.com/...?auth_key=...`
+        // (0 bytes transferred), and the final CDN hop honors `-r 0-0` with `206` (1 byte).
         let out = cmd
             .args([
                 "-sS",
-                "-I",
+                "-r",
+                "0-0",
+                "-D",
+                "-",
+                "-o",
+                "/dev/null",
                 "--max-redirs",
                 "0",
                 "--proto",
                 "=https",
+                "--tlsv1.2",
+                "--http1.1",
                 "--connect-timeout",
                 "15",
                 "--max-time",
@@ -4677,16 +4722,43 @@ fn resolve_mirror_redirect_chain(initial_url: &str, source: &str) -> CoreResult<
             ])
             .output()
             .map_err(|e| CoreError::CommandFailed(format!("解析镜像跳转失败：{}", e)))?;
+
+        let stderr_str = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+        if !out.status.success() {
+            return Err(CoreError::CommandFailed(if stderr_str.is_empty() {
+                format!("探测 {} 镜像跳转失败（{}）", source, out.status)
+            } else {
+                format!("探测 {} 镜像跳转失败：{}", source, stderr_str)
+            }));
+        }
+
         let headers = String::from_utf8_lossy(&out.stdout);
-        if let Some(next_loc) = parse_http_redirect_location(&headers) {
-            validate_proton_mirror_url(&next_loc, source)?;
-            current = next_loc;
+        let (status, location) = parse_http_redirect_header(&headers);
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let Some(raw_loc) = location else {
+                return Err(CoreError::CommandFailed(format!(
+                    "{} 返回 HTTP {} 但缺少 Location 跳转头",
+                    source, status
+                )));
+            };
+            let next_url = resolve_redirect_target_url(&current, &raw_loc)?;
+            validate_proton_mirror_url(&next_url, source)?;
+            current = next_url;
             continue;
         }
-        return Ok(current);
+        if matches!(status, 200 | 206) {
+            return Ok(current);
+        }
+        return Err(CoreError::CommandFailed(if stderr_str.is_empty() {
+            format!("{} 镜像返回异常 HTTP 状态码 {}", source, status)
+        } else {
+            format!("{} 镜像返回异常 HTTP {}（{}）", source, status, stderr_str)
+        }));
     }
-    validate_proton_mirror_url(&current, source)?;
-    Ok(current)
+    Err(CoreError::SecurityViolation(format!(
+        "{} 镜像 HTTPS 重定向跳数超过上限（5 跳）",
+        source
+    )))
 }
 
 #[cfg(target_os = "linux")]
@@ -4723,17 +4795,20 @@ fn fetch_proton_runtime_manifest() -> CoreResult<(ProtonRuntimeManifest, String)
         }
         let out = cmd
             .args([
-                "--fail",
                 "--silent",
                 "--show-error",
                 "--max-redirs",
                 "0",
                 "--proto",
                 "=https",
+                "--tlsv1.2",
+                "--http1.1",
                 "--connect-timeout",
                 "15",
                 "--max-time",
                 "30",
+                "-w",
+                "\n%{http_code}",
                 "-A",
                 "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
                 &final_url,
@@ -4741,8 +4816,19 @@ fn fetch_proton_runtime_manifest() -> CoreResult<(ProtonRuntimeManifest, String)
             .output();
         match out {
             Ok(o) if o.status.success() => {
-                let text = String::from_utf8_lossy(&o.stdout);
-                match serde_json::from_str::<ProtonRuntimeManifest>(&text) {
+                let raw_stdout = String::from_utf8_lossy(&o.stdout);
+                let (body, http_code) = split_curl_body_and_http_code(&raw_stdout);
+                if http_code != Some(200) {
+                    errors.push(format!(
+                        "{}: 预期 HTTP 200，实际返回 HTTP {}",
+                        source,
+                        http_code
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "未知".into())
+                    ));
+                    continue;
+                }
+                match serde_json::from_str::<ProtonRuntimeManifest>(body) {
                     Ok(manifest) if !manifest.runtimes.is_empty() => {
                         return Ok((manifest, (*source).to_string()));
                     }
@@ -4753,7 +4839,7 @@ fn fetch_proton_runtime_manifest() -> CoreResult<(ProtonRuntimeManifest, String)
             Ok(o) => errors.push(format!(
                 "{}: HTTP/curl 失败 ({})",
                 source,
-                String::from_utf8_lossy(&o.stderr).trim()
+                concise_curl_stderr(&String::from_utf8_lossy(&o.stderr))
             )),
             Err(e) => errors.push(format!("{}: 调用 curl 失败 ({})", source, e)),
         }
@@ -4903,9 +4989,9 @@ pub fn install_community_proton_runtime(
                 continue;
             }
 
-            // Discard oversized stale part before resuming
+            // Discard full-size/oversized corrupt stale part before resuming (avoids HTTP 416)
             if let Ok(m) = std::fs::metadata(&part_path) {
-                if m.len() > part.size_bytes {
+                if m.len() >= part.size_bytes {
                     let _ = std::fs::remove_file(&part_path);
                 }
             }
@@ -4967,6 +5053,8 @@ pub fn install_community_proton_runtime(
                         "0",
                         "--proto",
                         "=https",
+                        "--tlsv1.2",
+                        "--http1.1",
                         "--continue-at",
                         "-",
                         "--connect-timeout",
@@ -5083,9 +5171,12 @@ pub fn install_community_proton_runtime(
         reassemble_verified_chunks(&verified_chunks, &full_archive_path, &runtime.sha256)
             .map_err(&finish_err)?;
 
-        // Inspect tar listing against traversal attacks before extracting
-        let list_out = host_command("tar")
-            .args(["-tJf"])
+        // Inspect tar listing against traversal attacks before extracting.
+        // Force `LC_ALL=C.UTF-8` and `--quoting-style=literal` so GNU tar does not emit
+        // octal `\NNN` escapes that would falsely look like backslashes.
+        let mut list_out = host_command("tar")
+            .env("LC_ALL", "C.UTF-8")
+            .args(["--quoting-style=literal", "-tJf"])
             .arg(&full_archive_path)
             .output()
             .map_err(|e| {
@@ -5094,6 +5185,22 @@ pub fn install_community_proton_runtime(
                     e
                 )))
             })?;
+        if !list_out.status.success() {
+            let stderr_s = String::from_utf8_lossy(&list_out.stderr);
+            if stderr_s.contains("quoting-style") || stderr_s.contains("unrecognized option") {
+                list_out = host_command("tar")
+                    .env("LC_ALL", "C.UTF-8")
+                    .args(["-tJf"])
+                    .arg(&full_archive_path)
+                    .output()
+                    .map_err(|e| {
+                        finish_err(CoreError::CommandFailed(format!(
+                            "调用 tar 校验兼容层归档结构失败：{}",
+                            e
+                        )))
+                    })?;
+            }
+        }
         if !list_out.status.success() {
             return Err(finish_err(CoreError::CommandFailed(format!(
                 "兼容层 tar.xz 归档校验失败：{}",
@@ -5119,7 +5226,8 @@ pub fn install_community_proton_runtime(
         std::fs::create_dir_all(&stage_dir).map_err(|e| finish_err(e.into()))?;
 
         let extract_out = host_command("tar")
-            .args(["-xJf"])
+            .env("LC_ALL", "C.UTF-8")
+            .args(["--no-same-owner", "-xJf"])
             .arg(&full_archive_path)
             .arg("-C")
             .arg(&stage_dir)
@@ -5724,10 +5832,39 @@ mod tests {
         )
         .is_err());
         assert!(validate_proton_mirror_url(
+            "https://file-cdn.gitcode.com/11597715/releases/untagger_abc/proton-runtimes.json?auth_key=123",
+            "gitcode"
+        )
+        .is_ok());
+        assert!(validate_proton_mirror_url(
             "https://evil.example.com/a.part00",
             "gitcode"
         )
         .is_err());
+
+        // 1b. Redirect target URL resolution (absolute HTTPS & relative path)
+        assert_eq!(
+            resolve_redirect_target_url(
+                "https://gitcode.com/alltogether/lindeck/releases/download/proton-runtimes/proton-runtimes.json",
+                "https://file-cdn.gitcode.com/11597715/releases/proton-runtimes.json?auth_key=1"
+            )
+            .unwrap(),
+            "https://file-cdn.gitcode.com/11597715/releases/proton-runtimes.json?auth_key=1"
+        );
+        assert_eq!(
+            resolve_redirect_target_url(
+                "https://gitcode.com/alltogether/lindeck/releases/download/proton-runtimes/proton-runtimes.json",
+                "/cdn/proton-runtimes.json"
+            )
+            .unwrap(),
+            "https://gitcode.com/cdn/proton-runtimes.json"
+        );
+        assert!(resolve_redirect_target_url(
+            "https://gitcode.com/a",
+            "http://file-cdn.gitcode.com/a"
+        )
+        .is_err());
+        assert!(resolve_redirect_target_url("https://gitcode.com/a", "//evil.example.com/a").is_err());
 
         // 2. Tar listing path-traversal defense
         let good_listing = "dwproton-11.0-18/\ndwproton-11.0-18/compatibilitytool.vdf\ndwproton-11.0-18/proton\ndwproton-11.0-18/files/bin/wine64\n";

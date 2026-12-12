@@ -1256,13 +1256,13 @@
 
           {#if dwProtonProgress && (busyInstallingDwProton || dwProtonProgress.stage === "done" || dwProtonProgress.stage === "error")}
             <div class="rounded-lg border border-border bg-panel-alt p-2.5 space-y-1.5 text-[11px]">
-              <div class="flex items-center justify-between gap-2 min-w-0">
+              <div class="flex items-start justify-between gap-2 min-w-0">
                 <span
-                  class="font-medium truncate {dwProtonProgress.stage === 'error'
-                    ? 'text-danger'
+                  class="font-medium {dwProtonProgress.stage === 'error'
+                    ? 'text-danger break-words leading-relaxed'
                     : dwProtonProgress.stage === 'done'
-                      ? 'text-ok'
-                      : 'text-ink'}"
+                      ? 'text-ok truncate'
+                      : 'text-ink truncate'}"
                 >
                   {dwProtonProgress.message}
                 </span>

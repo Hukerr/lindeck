@@ -4,6 +4,19 @@
 
 ---
 
+## [v0.8.5] - 2026-12-12
+
+### 紧急热修（修复 GitCode 国内直连镜像安装开源 `DW-Proton` 时 JSON 解析为空报错）
+- **根治 GitCode Release 资产 `HEAD` vs `GET` 响应分歧导致的 `EOF while parsing a value at line 1 column 0` 报错**：
+  - **实机根因**：GitCode 边缘网关对 Release 下载地址的 `HEAD`（`curl -I`）请求会直接返回合成的 `HTTP 200 OK`（不带 `Location` 跳转头），但实际 `GET` 请求会返回 `HTTP 302 Found`（0 字节空响应体 + 签名 `Location: https://file-cdn.gitcode.com/...`）。`v0.8.4` 逐跳探测阶段使用 `HEAD` 导致未跟踪 `302`，随后 `GET --max-redirs 0` 拿到空响应体并触发 JSON 解析失败，进而回落 GitHub 源在国内直连环境下超时。
+  - **彻底修复**：`resolve_mirror_redirect_chain` 改为 **`GET` + 1 字节范围探测（`-r 0-0`）+ `--http1.1 --tlsv1.2`**，严格校验每跳 HTTP 状态码（`301/302/303/307/308` 逐跳验证 HTTPS-443 域名白名单并支持绝对与相对跳转路径，`200/206` 确认落到真实签名 CDN 节点，零冗余流量），同时 `fetch_proton_runtime_manifest` 强制校验最终 `HTTP 200` 后再解析清单，实测 GitCode 国内直连与签名 URL 断点续传 100% 通过。
+- **加固分片断点续传、归档校验与错误提示可读性**：
+  - 分片下载前若本地残片体积 `>= part.size_bytes` 且未通过 SHA-256 校验，自动清理后再重新拉取，避免触发 `HTTP 416 Range Not Satisfiable`；下载链路显式启用 `--http1.1 --tlsv1.2` 提升国内宽带稳定性。
+  - 解压校验阶段为 `tar` 附加 `LC_ALL=C.UTF-8`、`--quoting-style=literal`（不兼容时自动回退）与 `--no-same-owner`，避免 GNU `tar` 对非 ASCII 文件名输出八进制 `\NNN` 转义触发路径反斜杠误判。
+  - 优化「游戏专区」DW-Proton 进度条错误态排版（折行展示完整诊断信息，不再被单行截断）。
+
+---
+
 ## [v0.8.4] - 2026-12-12
 
 ### 重点根治与升级（《原神》国服 1 分钟 `mhypbase` 闪退终极修复、全局弹窗修复与显示优化）
