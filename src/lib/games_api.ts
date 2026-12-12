@@ -27,6 +27,7 @@ export interface ProtonToolOption {
   installed: boolean;
   recommended: boolean;
   install_path: string | null;
+  steam_appid: number | null;
   notes: string;
 }
 
@@ -109,6 +110,11 @@ export interface ManagedGameShortcut {
   desktop_shortcut_exists: boolean;
   compatdata_exists: boolean;
   compatdata_path: string | null;
+  exe_exists: boolean;
+  proton_is_installed: boolean;
+  has_dead_microsd_mount: boolean;
+  needs_auto_repair: boolean;
+  launch_issues: string[];
   tags: string[];
 }
 
@@ -126,6 +132,10 @@ export interface GameHubOverview {
   active_account_id: string | null;
   proton_tools: ProtonToolOption[];
   recommended_proton_tool: string;
+  has_any_installed_proton: boolean;
+  sniper_runtime_installed: boolean;
+  sniper_entry_point: string | null;
+  has_removable_storage: boolean;
   storage_volumes: StorageVolumeCheck[];
   any_volume_meets_genshin_req: boolean;
   recommended_install_volume: string | null;
@@ -224,6 +234,52 @@ export interface DownloadOfficialInstallerResult {
   size_bytes: number;
   resolved_url: string;
   reused_existing: boolean;
+  message: string;
+}
+
+export interface RepairGameShortcutResult {
+  appid_u32: number;
+  app_name: string;
+  proton_tool: string;
+  launch_options: string;
+  fixed_items: string[];
+  prefix_reset: boolean;
+  steam_restarted: boolean;
+  needs_steam_restart: boolean;
+  message: string;
+}
+
+export interface ProtonLaunchAttempt {
+  tool_id: string;
+  display_name: string;
+  used_sniper: boolean;
+  status: "running" | "exited_ok" | "failed" | string;
+  exit_code: number | null;
+  diagnosis: string;
+}
+
+export interface SmartProtonLaunchResult {
+  appid_u32: number;
+  app_name: string;
+  exe_path: string;
+  launched: boolean;
+  selected_proton_tool: string | null;
+  selected_proton_name: string | null;
+  used_sniper_runtime: boolean;
+  pid: number | null;
+  tried_tools: ProtonLaunchAttempt[];
+  diagnosis_summary: string;
+  log_excerpt: string;
+  log_path: string | null;
+  needs_proton_install: boolean;
+  needs_sniper_install: boolean;
+  recommended_steam_install_appid: number | null;
+  message: string;
+}
+
+export interface InstallSteamRuntimeResult {
+  appid: number;
+  steam_uri: string;
   message: string;
 }
 
@@ -451,6 +507,11 @@ let mockManagedShortcuts: ManagedGameShortcut[] = [
     desktop_shortcut_exists: true,
     compatdata_exists: true,
     compatdata_path: "/home/deck/.local/share/Steam/steamapps/compatdata/2847912345",
+    exe_exists: true,
+    proton_is_installed: true,
+    has_dead_microsd_mount: false,
+    needs_auto_repair: false,
+    launch_issues: [],
     tags: ["LinDeck", "原神"],
   },
 ];
@@ -479,6 +540,7 @@ function buildMockOverview(): GameHubOverview {
         installed: true,
         recommended: true,
         install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton - Experimental",
+        steam_appid: 1493710,
         notes: "Valve 官方滚动测试分支，对米哈游启动器 WebView2 与新版补丁适配最快",
       },
       {
@@ -488,6 +550,7 @@ function buildMockOverview(): GameHubOverview {
         installed: true,
         recommended: false,
         install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton 10.0",
+        steam_appid: 3658110,
         notes: "Valve 官方 Proton 10 稳定分支，适合作为 Experimental 回归时的首选回退",
       },
       {
@@ -497,6 +560,7 @@ function buildMockOverview(): GameHubOverview {
         installed: true,
         recommended: false,
         install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton 11.0",
+        steam_appid: 4628710,
         notes: "Valve 官方 Proton 11 新一代分支",
       },
       {
@@ -506,6 +570,7 @@ function buildMockOverview(): GameHubOverview {
         installed: true,
         recommended: false,
         install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton 9.0",
+        steam_appid: 2805730,
         notes: "Valve 官方经典长期稳定分支",
       },
       {
@@ -515,10 +580,16 @@ function buildMockOverview(): GameHubOverview {
         installed: true,
         recommended: false,
         install_path: "/home/deck/.local/share/Steam/compatibilitytools.d/GE-Proton9-27",
-        notes: "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，适合作为官方 Proton 的高兼容备选",
+        steam_appid: null,
+        notes: "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，对米哈游启动器兼容性极佳",
       },
     ],
     recommended_proton_tool: "proton_experimental",
+    has_any_installed_proton: true,
+    sniper_runtime_installed: true,
+    sniper_entry_point:
+      "/home/deck/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point",
+    has_removable_storage: true,
     storage_volumes: [
       {
         letter: "C:",
@@ -692,6 +763,11 @@ export async function registerNonSteamGame(
     desktop_shortcut_exists: req.create_desktop_shortcut,
     compatdata_exists: false,
     compatdata_path: null,
+    exe_exists: true,
+    proton_is_installed: true,
+    has_dead_microsd_mount: false,
+    needs_auto_repair: false,
+    launch_issues: [],
     tags: req.recipe_id === "genshin-impact" ? ["LinDeck", "原神"] : ["LinDeck"],
   };
 
@@ -821,6 +897,111 @@ export async function launchManagedGame(appidU32: number): Promise<LaunchGameRes
   };
 }
 
+export async function repairManagedGameShortcut(params: {
+  appidU32: number;
+  preferredProton: string | null;
+  resetPrefix: boolean;
+  accountId: string | null;
+  restartSteam: boolean;
+}): Promise<RepairGameShortcutResult> {
+  if (isTauriRuntime()) {
+    return invoke<RepairGameShortcutResult>("repair_managed_game_shortcut", {
+      appidU32: params.appidU32,
+      preferredProton: params.preferredProton,
+      resetPrefix: params.resetPrefix,
+      accountId: params.accountId,
+      restartSteam: params.restartSteam,
+    });
+  }
+  await delay(260);
+  const existing = mockManagedShortcuts.find((s) => s.appid_u32 === params.appidU32);
+  const targetProton = params.preferredProton || "proton_experimental";
+  mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+    s.appid_u32 === params.appidU32
+      ? {
+          ...s,
+          proton_tool: targetProton,
+          proton_is_installed: true,
+          has_dead_microsd_mount: false,
+          needs_auto_repair: false,
+          launch_issues: [],
+        }
+      : s,
+  );
+  return {
+    appid_u32: params.appidU32,
+    app_name: existing?.app_name ?? "原神 (国服官服)",
+    proton_tool: targetProton,
+    launch_options: "",
+    fixed_items: [
+      "已清理失效的 STEAM_COMPAT_MOUNTS 启动项",
+      `已校验并绑定已安装的 ${targetProton}`,
+    ],
+    prefix_reset: params.resetPrefix,
+    steam_restarted: params.restartSteam,
+    needs_steam_restart: !params.restartSteam,
+    message: `已完成「${existing?.app_name ?? "原神"}」一键自动修复（预览模式）`,
+  };
+}
+
+export async function launchGameSmartProton(params: {
+  appidU32: number;
+  preferredProton: string | null;
+  accountId: string | null;
+  autoFallback: boolean;
+}): Promise<SmartProtonLaunchResult> {
+  if (isTauriRuntime()) {
+    return invoke<SmartProtonLaunchResult>("launch_game_smart_proton", {
+      appidU32: params.appidU32,
+      preferredProton: params.preferredProton,
+      accountId: params.accountId,
+      autoFallback: params.autoFallback,
+    });
+  }
+  await delay(420);
+  const existing = mockManagedShortcuts.find((s) => s.appid_u32 === params.appidU32);
+  const tool = params.preferredProton || existing?.proton_tool || "proton_experimental";
+  return {
+    appid_u32: params.appidU32,
+    app_name: existing?.app_name ?? "原神 (国服官服)",
+    exe_path: existing?.exe_path ?? "/home/deck/Downloads/yuanshen_setup_20261027.exe",
+    launched: true,
+    selected_proton_tool: tool,
+    selected_proton_name: "Proton Experimental",
+    used_sniper_runtime: true,
+    pid: 18422,
+    tried_tools: [
+      {
+        tool_id: tool,
+        display_name: "Proton Experimental",
+        used_sniper: true,
+        status: "running",
+        exit_code: null,
+        diagnosis: "已通过 Proton Experimental 成功拉起运行（PID 18422）",
+      },
+    ],
+    diagnosis_summary: "已使用 Proton Experimental 成功启动，窗口正在初始化（预览模式）。",
+    log_excerpt: "",
+    log_path: "/home/deck/.local/share/lindeck/proton-logs/lindeck-launch-2847912345.log",
+    needs_proton_install: false,
+    needs_sniper_install: false,
+    recommended_steam_install_appid: null,
+    message: "已通过 Proton Experimental 成功拉起运行（预览模式）",
+  };
+}
+
+export async function installSteamRuntimeTool(appid: number): Promise<InstallSteamRuntimeResult> {
+  if (isTauriRuntime()) {
+    return invoke<InstallSteamRuntimeResult>("install_steam_runtime_tool", { appid });
+  }
+  await delay(180);
+  return {
+    appid,
+    steam_uri: `steam://install/${appid}`,
+    message: `已拉起 Steam 安装运行时 ${appid}（预览模式）`,
+  };
+}
+
 export async function registerCloudWebShortcut(params: {
   recipeId: string;
   displayName: string;
@@ -860,6 +1041,11 @@ export async function registerCloudWebShortcut(params: {
     desktop_shortcut_exists: params.createDesktopShortcut,
     compatdata_exists: false,
     compatdata_path: null,
+    exe_exists: true,
+    proton_is_installed: true,
+    has_dead_microsd_mount: false,
+    needs_auto_repair: false,
+    launch_issues: [],
     tags: ["LinDeck", "CloudGame"],
   };
   mockManagedShortcuts = [

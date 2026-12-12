@@ -85,7 +85,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.8.1/LinDeck-0.8.1-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.8.2/LinDeck-0.8.2-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -94,13 +94,13 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/latest/download/LinDeck-0.8.1-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/latest/download/LinDeck-0.8.2-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
 
 ### 方式二：图形化直接下载（零命令行）
-1. 在 Steam Deck 桌面模式打开 [GitCode 最新版](https://gitcode.com/alltogether/lindeck/releases/latest) 或 [GitHub Releases](https://github.com/Hukerr/lindeck/releases/latest)，下载 `LinDeck-0.8.1-x86_64.AppImage`。
+1. 在 Steam Deck 桌面模式打开 [GitCode 最新版](https://gitcode.com/alltogether/lindeck/releases/latest) 或 [GitHub Releases](https://github.com/Hukerr/lindeck/releases/latest)，下载 `LinDeck-0.8.2-x86_64.AppImage`。
 2. 在 Dolphin 文件管理器右键文件 → **属性 (Properties)** → **权限 (Permissions)** → 勾选 **可执行 (Is executable)**，双击启动。
 
 > **首次启动后无需再次手动下载**：在 **偏好设置** 点击 **「创建桌面与开始菜单图标」** 即可像原生应用一样从桌面双击打开；后续版本只需点击左下角 **「检查更新」**，LinDeck 将自动并行测速择优（GitCode / GitHub）、校验常量时间 SHA-256 与 ELF64 魔数后原子替换并平滑重启。

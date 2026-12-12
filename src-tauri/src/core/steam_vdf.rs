@@ -26,9 +26,12 @@ const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
 /// Maximum nesting depth accepted when decoding binary VDF maps.
 const MAX_BINARY_VDF_DEPTH: usize = 32;
 
+/// Steam Linux Runtime 3.0 (sniper) AppID required by modern Valve Proton & GE-Proton containers.
+pub const STEAM_LINUX_RUNTIME_SNIPER_APPID: u64 = 1_628_350;
+
 /// Built-in Valve Proton AppIDs mapped to their Steam `CompatToolMapping` tool IDs and preference rank.
 /// Preference order matches 2025–2026 Genshin Impact / HoYoPlay reliability on SteamOS:
-/// `proton_experimental` -> `proton_10` -> `proton_11` -> `proton_9` -> latest `GE-Proton` -> `proton_hotfix` -> `proton_8`.
+/// `proton_experimental` -> `GE-Proton` -> `proton_10` -> `proton_11` -> `proton_9` -> `proton_hotfix` -> `proton_8` -> `proton_7`.
 pub const BUILTIN_PROTON_TOOLS: &[(u64, &str, &str, u32, &str)] = &[
     (
         1493710,
@@ -72,6 +75,25 @@ pub const BUILTIN_PROTON_TOOLS: &[(u64, &str, &str, u32, &str)] = &[
         70,
         "较旧版本 Valve Proton 分支",
     ),
+    (
+        1887720,
+        "proton_7",
+        "Proton 7.0",
+        80,
+        "经典稳定旧版 Proton，常用于极个别新版启动器闪退兜底",
+    ),
+];
+
+/// Allowlisted official Valve Steam runtime & Proton AppIDs permitted for `steam://install/<appid>`.
+pub const ALLOWLISTED_STEAM_RUNTIME_APPIDS: &[u64] = &[
+    1493710, // Proton Experimental
+    3658110, // Proton 10.0
+    4628710, // Proton 11.0
+    2805730, // Proton 9.0
+    2180100, // Proton Hotfix
+    2348590, // Proton 8.0
+    1887720, // Proton 7.0
+    1628350, // Steam Linux Runtime 3.0 (sniper)
 ];
 
 // ==================== Public Data Models (All Carry #[serde(default)]) ====================
@@ -97,6 +119,7 @@ pub struct ProtonToolOption {
     pub installed: bool,
     pub recommended: bool,
     pub install_path: Option<String>,
+    pub steam_appid: Option<u64>,
     pub notes: String,
 }
 
@@ -157,7 +180,7 @@ pub fn crc32_ieee(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// Ensure a path stored in `shortcuts.vdf` `Exe` or `StartDir` is wrapped in ASCII double quotes.
+/// Ensure a path stored in `shortcuts.vdf` `Exe` is wrapped in ASCII double quotes.
 pub fn ensure_quoted_vdf_path(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
@@ -165,6 +188,21 @@ pub fn ensure_quoted_vdf_path(raw: &str) -> String {
     } else {
         format!("\"{}\"", trimmed.trim_matches('"'))
     }
+}
+
+/// Ensure a directory stored in `shortcuts.vdf` `StartDir` is wrapped in ASCII double quotes
+/// AND ends with a trailing `/` (matching Valve's native Linux Steam client format).
+pub fn ensure_quoted_vdf_dir(raw: &str) -> String {
+    let clean = unquote_vdf_path(raw);
+    if clean.is_empty() {
+        return "\"\"".to_string();
+    }
+    let with_slash = if clean.ends_with('/') {
+        clean
+    } else {
+        format!("{}/", clean)
+    };
+    format!("\"{}\"", with_slash)
 }
 
 /// Strip a single pair of enclosing ASCII double quotes from a `shortcuts.vdf` path field.
@@ -606,7 +644,7 @@ pub fn upsert_shortcut_in_doc(
 
     let start_dir_clean = unquote_vdf_path(&params.start_dir);
     let quoted_exe = ensure_quoted_vdf_path(&exe_clean);
-    let quoted_start_dir = ensure_quoted_vdf_path(&start_dir_clean);
+    let quoted_start_dir = ensure_quoted_vdf_dir(&start_dir_clean);
 
     let shortcuts = ensure_shortcuts_root_map(doc);
 
@@ -1562,17 +1600,19 @@ fn parse_compatibilitytool_vdf(content: &str, tool_dir: &Path) -> Vec<ProtonTool
         if !valid_from || !valid_to {
             continue;
         }
+        let has_proton_bin = tool_dir.join("proton").is_file();
         let is_ge = tool_id.to_ascii_lowercase().contains("ge-proton")
             || display_name.to_ascii_lowercase().contains("ge-proton");
         out.push(ProtonToolOption {
             tool_id,
             display_name,
             source: "custom_compat_tool".into(),
-            installed: true,
+            installed: has_proton_bin,
             recommended: false,
             install_path: Some(tool_dir.to_string_lossy().into_owned()),
+            steam_appid: None,
             notes: if is_ge {
-                "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，适合作为官方 Proton 的高兼容备选".into()
+                "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，对米哈游启动器兼容性极佳".into()
             } else {
                 "用户自定义 Steam 兼容层工具 (compatibilitytools.d)".into()
             },
@@ -1581,14 +1621,48 @@ fn parse_compatibilitytool_vdf(content: &str, tool_dir: &Path) -> Vec<ProtonTool
     out
 }
 
+/// Parse `StateFlags` integer from an `appmanifest_*.acf` file (`4` = fully installed;
+/// bit `4` set e.g. `4`/`6`/`68` means the installed files are usable on disk).
+fn parse_acf_state_flags(content: &str) -> Option<u32> {
+    let tokens = tokenize_text_vdf_spanned(content);
+    let (_, open_idx, close_idx) = find_nested_block(&tokens, &["AppState"])?;
+    for (k, v) in read_direct_string_pairs(&tokens, open_idx, close_idx) {
+        if k.eq_ignore_ascii_case("StateFlags") {
+            if let Ok(flags) = v.trim().parse::<u32>() {
+                return Some(flags);
+            }
+        }
+    }
+    None
+}
+
+/// Detect whether `Steam Linux Runtime 3.0 (sniper)` (AppID `1628350`) is actually installed on disk
+/// and return the path to its `_v2-entry-point` (or `run`) executable when present.
+pub fn detect_sniper_runtime(steam_libraries: &[PathBuf]) -> Option<PathBuf> {
+    for lib in steam_libraries {
+        let common = lib.join("steamapps/common/SteamLinuxRuntime_sniper");
+        let v2 = common.join("_v2-entry-point");
+        if v2.is_file() {
+            return Some(v2);
+        }
+        let run = common.join("run");
+        if run.is_file() {
+            return Some(run);
+        }
+    }
+    None
+}
+
 /// Discover installed Valve Proton builds (across all Steam libraries) and custom `compatibilitytools.d`
-/// builds (such as GE-Proton), ordered by recommended priority.
+/// builds (such as GE-Proton), verifying actual on-disk `proton` binary existence and manifest `StateFlags`,
+/// ordered by recommended priority.
 pub fn discover_proton_tools(
     home_dir: &Path,
     steam_root: Option<&Path>,
     steam_libraries: &[PathBuf],
 ) -> Vec<ProtonToolOption> {
-    let mut installed_appids: HashMap<u64, PathBuf> = HashMap::new();
+    // Map AppID -> (install_dir_path, actually_ready_on_disk)
+    let mut installed_appids: HashMap<u64, (PathBuf, bool)> = HashMap::new();
     for lib in steam_libraries {
         let steamapps = lib.join("steamapps");
         let Ok(entries) = std::fs::read_dir(&steamapps) else {
@@ -1600,7 +1674,19 @@ pub fn discover_proton_tools(
                 if let Ok(content) = std::fs::read_to_string(entry.path()) {
                     if let Some(m) = parse_appmanifest_acf(&content, &lib.to_string_lossy()) {
                         let install_p = steamapps.join("common").join(&m.install_dir);
-                        installed_appids.insert(m.appid, install_p);
+                        let flags_ok = parse_acf_state_flags(&content)
+                            .map(|f| (f & 4) != 0)
+                            .unwrap_or(true);
+                        let proton_bin_ok = install_p.join("proton").is_file();
+                        let ready = flags_ok && proton_bin_ok;
+                        // Prefer a ready entry if the same AppID somehow appears in two libraries
+                        let replace = installed_appids
+                            .get(&m.appid)
+                            .map(|(_, prev_ready)| ready && !*prev_ready)
+                            .unwrap_or(true);
+                        if replace {
+                            installed_appids.insert(m.appid, (install_p, ready));
+                        }
                     }
                 }
             }
@@ -1610,20 +1696,26 @@ pub fn discover_proton_tools(
     let mut ranked: Vec<(u32, Vec<u32>, ProtonToolOption)> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
 
-    // 1. Built-in Valve Proton tools found via Steam manifests
+    // 1. Built-in Valve Proton tools found via Steam manifests (verified on disk)
     for &(appid, tool_id, display_name, rank, notes) in BUILTIN_PROTON_TOOLS {
-        if let Some(install_path) = installed_appids.get(&appid) {
+        if let Some((install_path, ready)) = installed_appids.get(&appid) {
             if seen_ids.insert(tool_id.to_string()) {
+                let effective_rank = if *ready { rank } else { rank + 200 };
                 ranked.push((
-                    rank,
+                    effective_rank,
                     Vec::new(),
                     ProtonToolOption {
                         tool_id: tool_id.to_string(),
-                        display_name: display_name.to_string(),
+                        display_name: if *ready {
+                            display_name.to_string()
+                        } else {
+                            format!("{} [下载未完成]", display_name)
+                        },
                         source: "valve_builtin".into(),
-                        installed: true,
+                        installed: *ready,
                         recommended: false,
                         install_path: Some(install_path.to_string_lossy().into_owned()),
+                        steam_appid: Some(appid),
                         notes: notes.to_string(),
                     },
                 ));
@@ -1660,9 +1752,13 @@ pub fn discover_proton_tools(
             let vdf_path = tool_dir.join("compatibilitytool.vdf");
             if let Ok(content) = std::fs::read_to_string(&vdf_path) {
                 for opt in parse_compatibilitytool_vdf(&content, &tool_dir) {
+                    if !opt.installed {
+                        continue;
+                    }
                     if seen_ids.insert(opt.tool_id.clone()) {
                         let is_ge = opt.tool_id.to_ascii_lowercase().contains("ge-proton");
-                        let rank = if is_ge { 50 } else { 80 };
+                        // Installed GE-Proton ranks right alongside Proton Experimental (15)
+                        let rank = if is_ge { 15 } else { 85 };
                         let ver = extract_version_numbers(&opt.tool_id);
                         ranked.push((rank, ver, opt));
                     }
@@ -1684,16 +1780,17 @@ pub fn discover_proton_tools(
     if !seen_ids.contains("proton_experimental") {
         result.push(ProtonToolOption {
             tool_id: "proton_experimental".into(),
-            display_name: "Proton Experimental (首次启动自动拉取)".into(),
+            display_name: "Proton Experimental (未安装 · 需先拉取)".into(),
             source: "valve_builtin".into(),
             installed: false,
             recommended: false,
             install_path: None,
-            notes: "Valve 官方默认推荐分支；若本机尚未缓存，首次从 Steam 启动时会自动下载".into(),
+            steam_appid: Some(1493710),
+            notes: "Valve 官方默认推荐分支；请点上方「一键安装 Proton Experimental」由 Steam 国内源拉取".into(),
         });
     }
 
-    // Mark the top installed option (or first fallback) as recommended
+    // Mark the top ACTUALLY INSTALLED option (or first fallback) as recommended
     if let Some(first_installed) = result.iter_mut().find(|o| o.installed) {
         first_installed.recommended = true;
     } else if let Some(first) = result.first_mut() {
@@ -1701,6 +1798,36 @@ pub fn discover_proton_tools(
     }
 
     result
+}
+
+/// Trigger Steam to install an allowlisted official Valve Proton / Steam Linux Runtime tool via `steam://install/<appid>`.
+pub fn trigger_steam_install_tool(appid: u64) -> CoreResult<String> {
+    if !ALLOWLISTED_STEAM_RUNTIME_APPIDS.contains(&appid) {
+        return Err(CoreError::SecurityViolation(format!(
+            "AppID {} 不在官方 Proton / Steam Linux Runtime 白名单内，已拒绝安装请求",
+            appid
+        )));
+    }
+    let uri = format!("steam://install/{}", appid);
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        host_command("steam")
+            .arg(&uri)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| CoreError::CommandFailed(format!("拉起 Steam 安装运行时失败：{}", e)))?;
+        Ok(uri)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = uri;
+        Err(CoreError::UnsupportedPlatform(
+            "安装 Steam Proton 运行时仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
 }
 
 // ==================== Steam Running Detection & Graceful Lifecycle ====================
@@ -1723,7 +1850,7 @@ pub fn is_steam_running(home_dir: &Path) -> bool {
         }
     }
 
-    // Fast path 2: scan /proc/*/comm for exact "steam" process
+    // Fast path 2: scan /proc/*/comm for exact "steam" or "steamwebhelper" process
     if let Ok(entries) = std::fs::read_dir("/proc") {
         for entry in entries.flatten() {
             let fname = entry.file_name();
@@ -1735,7 +1862,8 @@ pub fn is_steam_running(home_dir: &Path) -> bool {
             }
             let comm_path = entry.path().join("comm");
             if let Ok(comm) = std::fs::read_to_string(&comm_path) {
-                if comm.trim() == "steam" {
+                let c = comm.trim();
+                if c == "steam" || c == "steamwebhelper" {
                     return true;
                 }
             }
@@ -1779,14 +1907,14 @@ pub fn shutdown_steam_gracefully(home_dir: &Path, timeout_ms: u64) -> CoreResult
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(250));
         if !is_steam_running(home_dir) {
-            // Brief settle pause so Steam finishes flushing files before we read/write.
-            std::thread::sleep(Duration::from_millis(300));
+            // Settle pause so Steam finishes flushing config.vdf & shortcuts.vdf before we write.
+            std::thread::sleep(Duration::from_millis(600));
             return Ok(true);
         }
     }
 
     Err(CoreError::CommandFailed(
-        "Steam 未能在 8 秒内完成退出，为防止配置被内存覆盖已中止写入；请手动退出 Steam 后重试".into(),
+        "Steam 未能在 10 秒内完成退出，为防止配置被内存覆盖已中止写入；请手动退出 Steam 后重试".into(),
     ))
 }
 
@@ -2148,8 +2276,37 @@ mod tests {
         std::fs::create_dir_all(steam.join("userdata/222222/config")).unwrap();
         std::fs::create_dir_all(steam.join("steamapps/common/Proton - Experimental")).unwrap();
         std::fs::create_dir_all(steam.join("steamapps/common/Proton 10.0")).unwrap();
+        std::fs::create_dir_all(steam.join("steamapps/common/Proton 9.0")).unwrap();
+        std::fs::create_dir_all(steam.join("steamapps/common/SteamLinuxRuntime_sniper")).unwrap();
         std::fs::create_dir_all(steam.join("compatibilitytools.d/GE-Proton9-27")).unwrap();
         std::fs::create_dir_all(steam.join("compatibilitytools.d/GE-Proton10-4")).unwrap();
+
+        // Create real stub `proton` executables (and omit for Proton 9.0 to verify incomplete detection!)
+        std::fs::write(
+            steam.join("steamapps/common/Proton - Experimental/proton"),
+            "#!/usr/bin/env python3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/Proton 10.0/proton"),
+            "#!/usr/bin/env python3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point"),
+            "#!/bin/sh\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("compatibilitytools.d/GE-Proton9-27/proton"),
+            "#!/usr/bin/env python3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("compatibilitytools.d/GE-Proton10-4/proton"),
+            "#!/usr/bin/env python3\n",
+        )
+        .unwrap();
 
         let id1 = STEAM_ID64_BASE + 111111;
         let id2 = STEAM_ID64_BASE + 222222;
@@ -2164,12 +2321,17 @@ mod tests {
 
         std::fs::write(
             steam.join("steamapps/appmanifest_1493710.acf"),
-            "\"AppState\" { \"appid\" \"1493710\" \"name\" \"Proton Experimental\" \"installdir\" \"Proton - Experimental\" }",
+            "\"AppState\" { \"appid\" \"1493710\" \"StateFlags\" \"4\" \"name\" \"Proton Experimental\" \"installdir\" \"Proton - Experimental\" }",
         )
         .unwrap();
         std::fs::write(
             steam.join("steamapps/appmanifest_3658110.acf"),
-            "\"AppState\" { \"appid\" \"3658110\" \"name\" \"Proton 10.0\" \"installdir\" \"Proton 10.0\" }",
+            "\"AppState\" { \"appid\" \"3658110\" \"StateFlags\" \"4\" \"name\" \"Proton 10.0\" \"installdir\" \"Proton 10.0\" }",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("steamapps/appmanifest_2805730.acf"),
+            "\"AppState\" { \"appid\" \"2805730\" \"StateFlags\" \"1026\" \"name\" \"Proton 9.0\" \"installdir\" \"Proton 9.0\" }",
         )
         .unwrap();
         std::fs::write(
@@ -2189,18 +2351,25 @@ mod tests {
         assert_eq!(accounts[0].persona_name, "DeckActive");
         assert!(accounts[0].most_recent);
 
+        assert!(detect_sniper_runtime(&[steam.clone()]).is_some());
+        assert_eq!(ensure_quoted_vdf_dir("/home/deck/Downloads"), "\"/home/deck/Downloads/\"");
+        assert_eq!(ensure_quoted_vdf_dir("\"/home/deck/Downloads/\""), "\"/home/deck/Downloads/\"");
+
         let tools = discover_proton_tools(&root, Some(&steam), &[steam.clone()]);
         let ids: Vec<&str> = tools.iter().map(|t| t.tool_id.as_str()).collect();
         assert_eq!(
             ids,
             vec![
                 "proton_experimental",
-                "proton_10",
                 "GE-Proton10-4",
-                "GE-Proton9-27"
+                "GE-Proton9-27",
+                "proton_10",
+                "proton_9"
             ]
         );
         assert!(tools[0].recommended);
+        assert!(tools[0].installed);
+        assert!(!tools[4].installed);
         assert!(!tools[1].recommended);
 
         let _ = std::fs::remove_dir_all(&root);

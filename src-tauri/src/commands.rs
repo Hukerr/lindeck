@@ -50,16 +50,21 @@ use crate::core::games::{
     create_game_desktop_shortcut as core_create_game_desktop_shortcut,
     download_game_official_installer as core_download_game_official_installer,
     get_game_installer_download_progress as core_get_game_installer_download_progress,
-    inspect_game_hub as core_inspect_game_hub, launch_managed_game as core_launch_managed_game,
+    inspect_game_hub as core_inspect_game_hub,
+    install_steam_runtime_tool as core_install_steam_runtime_tool,
+    launch_game_smart_proton as core_launch_game_smart_proton,
+    launch_managed_game as core_launch_managed_game,
     open_game_official_url as core_open_game_official_url,
     pick_game_exe_path as core_pick_game_exe_path,
     register_cloud_web_shortcut as core_register_cloud_web_shortcut,
     register_non_steam_game as core_register_non_steam_game,
+    repair_managed_game_shortcut as core_repair_managed_game_shortcut,
     retarget_non_steam_shortcut as core_retarget_non_steam_shortcut,
     update_game_proton_tool as core_update_game_proton_tool, CloudShortcutResult,
     DownloadOfficialInstallerResult, GameHubOverview, GameInstallerDownloadProgress,
-    LaunchGameResult, OpenOfficialUrlResult, RegisterNonSteamGameRequest,
-    RegisterNonSteamGameResult, UpdateProtonToolResult,
+    InstallSteamRuntimeResult, LaunchGameResult, OpenOfficialUrlResult,
+    RegisterNonSteamGameRequest, RegisterNonSteamGameResult, RepairGameShortcutResult,
+    SmartProtonLaunchResult, UpdateProtonToolResult,
 };
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
@@ -2532,6 +2537,145 @@ pub async fn create_game_desktop_shortcut(
                     "create_game_desktop_shortcut",
                     &display_name,
                     &format!("appid={} err={}", appid_u32, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn repair_managed_game_shortcut(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    preferred_proton: Option<String>,
+    reset_prefix: bool,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<RepairGameShortcutResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_repair_managed_game_shortcut(
+            appid_u32,
+            preferred_proton.as_deref(),
+            reset_prefix,
+            account_id.as_deref(),
+            restart_steam,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "repair_managed_game_shortcut",
+                    &done.app_name,
+                    &format!(
+                        "appid={} proton={} prefix_reset={} fixed={}",
+                        done.appid_u32,
+                        done.proton_tool,
+                        done.prefix_reset,
+                        done.fixed_items.join(" | ")
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "repair_managed_game_shortcut",
+                    &appid_u32.to_string(),
+                    &format!("reset_prefix={} err={}", reset_prefix, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_game_smart_proton(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    preferred_proton: Option<String>,
+    account_id: Option<String>,
+    auto_fallback: bool,
+) -> Result<SmartProtonLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_game_smart_proton(
+            appid_u32,
+            preferred_proton.as_deref(),
+            account_id.as_deref(),
+            auto_fallback,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "launch_game_smart_proton",
+                    &done.app_name,
+                    &format!(
+                        "appid={} launched={} tool={} sniper={} attempts={}",
+                        done.appid_u32,
+                        done.launched,
+                        done.selected_proton_tool.as_deref().unwrap_or("none"),
+                        done.used_sniper_runtime,
+                        done.tried_tools.len()
+                    ),
+                    0,
+                    if done.launched { "ok" } else { "warn" },
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "launch_game_smart_proton",
+                    &appid_u32.to_string(),
+                    &format!("err={}", e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn install_steam_runtime_tool(
+    state: State<'_, AppState>,
+    appid: u64,
+) -> Result<InstallSteamRuntimeResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_install_steam_runtime_tool(appid);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "install_steam_runtime_tool",
+                    &done.steam_uri,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "install_steam_runtime_tool",
+                    &appid.to_string(),
+                    &e.to_string(),
                     0,
                     "error",
                 );

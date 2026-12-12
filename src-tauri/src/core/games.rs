@@ -18,12 +18,12 @@ use crate::core::files::{
 use crate::core::host_cmd::host_command;
 use crate::core::steam::discover_steam_libraries;
 use crate::core::steam_vdf::{
-    compute_shortcut_rungameid, discover_proton_tools, discover_steam_accounts,
-    find_primary_steam_root, is_steam_running, launch_steam_rungameid,
+    compute_shortcut_rungameid, detect_sniper_runtime, discover_proton_tools,
+    discover_steam_accounts, find_primary_steam_root, is_steam_running, launch_steam_rungameid,
     read_compat_tool_mapping_file, read_shortcuts_file, relaunch_steam_silent,
-    retarget_shortcut_file, shutdown_steam_gracefully, upsert_compat_tool_mapping_file,
-    upsert_shortcut_file, ProtonToolOption, SteamAccountInfo, SteamShortcutEntry,
-    UpsertShortcutParams,
+    retarget_shortcut_file, shutdown_steam_gracefully, trigger_steam_install_tool,
+    upsert_compat_tool_mapping_file, upsert_shortcut_file, ProtonToolOption, SteamAccountInfo,
+    SteamShortcutEntry, UpsertShortcutParams, STEAM_LINUX_RUNTIME_SNIPER_APPID,
 };
 use chrono::Utc;
 use parking_lot::Mutex;
@@ -204,6 +204,11 @@ pub struct ManagedGameShortcut {
     pub desktop_shortcut_exists: bool,
     pub compatdata_exists: bool,
     pub compatdata_path: Option<String>,
+    pub exe_exists: bool,
+    pub proton_is_installed: bool,
+    pub has_dead_microsd_mount: bool,
+    pub needs_auto_repair: bool,
+    pub launch_issues: Vec<String>,
     pub tags: Vec<String>,
 }
 
@@ -225,6 +230,10 @@ pub struct GameHubOverview {
     pub active_account_id: Option<String>,
     pub proton_tools: Vec<ProtonToolOption>,
     pub recommended_proton_tool: String,
+    pub has_any_installed_proton: bool,
+    pub sniper_runtime_installed: bool,
+    pub sniper_entry_point: Option<String>,
+    pub has_removable_storage: bool,
     pub storage_volumes: Vec<StorageVolumeCheck>,
     pub any_volume_meets_genshin_req: bool,
     pub recommended_install_volume: Option<String>,
@@ -358,6 +367,61 @@ pub struct DownloadOfficialInstallerResult {
     pub size_bytes: u64,
     pub resolved_url: String,
     pub reused_existing: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RepairGameShortcutResult {
+    pub appid_u32: u32,
+    pub app_name: String,
+    pub proton_tool: String,
+    pub launch_options: String,
+    pub fixed_items: Vec<String>,
+    pub prefix_reset: bool,
+    pub steam_restarted: bool,
+    pub needs_steam_restart: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProtonLaunchAttempt {
+    pub tool_id: String,
+    pub display_name: String,
+    pub used_sniper: bool,
+    /// "running" | "exited_ok" | "failed"
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub diagnosis: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SmartProtonLaunchResult {
+    pub appid_u32: u32,
+    pub app_name: String,
+    pub exe_path: String,
+    pub launched: bool,
+    pub selected_proton_tool: Option<String>,
+    pub selected_proton_name: Option<String>,
+    pub used_sniper_runtime: bool,
+    pub pid: Option<u32>,
+    pub tried_tools: Vec<ProtonLaunchAttempt>,
+    pub diagnosis_summary: String,
+    pub log_excerpt: String,
+    pub log_path: Option<String>,
+    pub needs_proton_install: bool,
+    pub needs_sniper_install: bool,
+    pub recommended_steam_install_appid: Option<u64>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct InstallSteamRuntimeResult {
+    pub appid: u64,
+    pub steam_uri: String,
     pub message: String,
 }
 
@@ -684,10 +748,13 @@ pub fn validate_windows_exe_path(raw_path: &str, home_dir: &Path) -> CoreResult<
     Ok(resolved)
 }
 
-/// Build safe Proton `LaunchOptions`, guaranteeing `STEAM_COMPAT_MOUNTS=/run/media/ %command%` when enabled.
-pub fn build_proton_launch_options(
+/// Build safe Proton `LaunchOptions`, injecting `STEAM_COMPAT_MOUNTS=...` ONLY when microSD
+/// mounting is enabled AND real removable mount paths exist (prevents SteamOS pressure-vessel / bwrap
+/// instant crash when no microSD card is inserted!).
+pub fn build_proton_launch_options_with_mounts(
     extra_launch_options: Option<&str>,
     enable_microsd_mount: bool,
+    removable_mounts: &[PathBuf],
 ) -> CoreResult<String> {
     let extra = extra_launch_options.unwrap_or("").trim();
     if extra.contains('\0') || extra.contains('\n') || extra.contains('\r') {
@@ -700,8 +767,21 @@ pub fn build_proton_launch_options(
         return Ok(extra.to_string());
     }
 
+    let valid_mounts: Vec<String> = removable_mounts
+        .iter()
+        .map(|p| p.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty() && !s.contains(char::is_whitespace) && !s.contains(':'))
+        .collect();
+
+    if valid_mounts.is_empty() {
+        // No mounted TF card / removable storage: NEVER inject a dead `/run/media/` mount!
+        return Ok(extra.to_string());
+    }
+
+    let mount_prefix = format!("STEAM_COMPAT_MOUNTS={}", valid_mounts.join(":"));
+
     if extra.is_empty() {
-        return Ok(format!("{} %command%", PROTON_MICROSD_MOUNT_PREFIX));
+        return Ok(format!("{} %command%", mount_prefix));
     }
     if extra.contains("STEAM_COMPAT_MOUNTS=") {
         if extra.contains("%command%") {
@@ -710,13 +790,267 @@ pub fn build_proton_launch_options(
         return Ok(format!("{} %command%", extra));
     }
     if extra.contains("%command%") {
-        Ok(format!("{} {}", PROTON_MICROSD_MOUNT_PREFIX, extra))
+        Ok(format!("{} {}", mount_prefix, extra))
     } else {
-        Ok(format!(
-            "{} %command% {}",
-            PROTON_MICROSD_MOUNT_PREFIX, extra
-        ))
+        Ok(format!("{} %command% {}", mount_prefix, extra))
     }
+}
+
+/// Legacy compatibility helper using the generic `/run/media/` prefix when caller explicitly passes no mount list.
+pub fn build_proton_launch_options(
+    extra_launch_options: Option<&str>,
+    enable_microsd_mount: bool,
+) -> CoreResult<String> {
+    if enable_microsd_mount {
+        build_proton_launch_options_with_mounts(
+            extra_launch_options,
+            true,
+            &[PathBuf::from("/run/media/")],
+        )
+    } else {
+        build_proton_launch_options_with_mounts(extra_launch_options, false, &[])
+    }
+}
+
+/// Detect & cleanly strip dead `STEAM_COMPAT_MOUNTS=...` entries (e.g. `/run/media/` when no TF card is inserted).
+/// Returns `(cleaned_launch_options, was_dead_mount_stripped)`.
+pub fn strip_dead_microsd_mount_options(
+    launch_options: &str,
+    existing_removable_mounts: &[PathBuf],
+) -> (String, bool) {
+    let trimmed = launch_options.trim();
+    if trimmed.is_empty() || !trimmed.contains("STEAM_COMPAT_MOUNTS=") {
+        return (trimmed.to_string(), false);
+    }
+
+    let mut stripped = false;
+    let mut kept_tokens: Vec<String> = Vec::new();
+
+    for token in trimmed.split_whitespace() {
+        if let Some(val) = token.strip_prefix("STEAM_COMPAT_MOUNTS=") {
+            let parts: Vec<&str> = val.split(':').filter(|s| !s.is_empty()).collect();
+            let all_dead = parts.is_empty()
+                || parts.iter().all(|part| {
+                    let norm = part.trim_end_matches('/');
+                    let is_media = norm == "/run/media" || norm.starts_with("/run/media/");
+                    if is_media {
+                        if existing_removable_mounts.is_empty() {
+                            return true;
+                        }
+                        // If a specific card path was saved, check whether it still matches an active mount
+                        if norm != "/run/media" {
+                            return !existing_removable_mounts.iter().any(|m| {
+                                let ms = m.to_string_lossy();
+                                let mn = ms.trim_end_matches('/');
+                                mn == norm || norm.starts_with(&format!("{}/", mn))
+                            });
+                        }
+                        false
+                    } else {
+                        !Path::new(part).is_dir()
+                    }
+                });
+
+            if all_dead {
+                stripped = true;
+                continue;
+            }
+
+            // If user has active TF cards but LaunchOptions used broad `/run/media/`, tighten to exact existing mounts
+            if parts.len() == 1
+                && parts[0].trim_end_matches('/') == "/run/media"
+                && !existing_removable_mounts.is_empty()
+            {
+                let exact: Vec<String> = existing_removable_mounts
+                    .iter()
+                    .map(|p| p.to_string_lossy().trim().to_string())
+                    .filter(|s| !s.is_empty() && !s.contains(char::is_whitespace))
+                    .collect();
+                if !exact.is_empty() {
+                    kept_tokens.push(format!("STEAM_COMPAT_MOUNTS={}", exact.join(":")));
+                    stripped = true;
+                    continue;
+                }
+            }
+        }
+        kept_tokens.push(token.to_string());
+    }
+
+    if !stripped {
+        return (trimmed.to_string(), false);
+    }
+
+    // If stripping `STEAM_COMPAT_MOUNTS=...` left only `%command%` (or `%command% <args>` with no env prefix), clean it
+    if kept_tokens.len() == 1 && kept_tokens[0] == "%command%" {
+        return (String::new(), true);
+    }
+    if kept_tokens.first().map(String::as_str) == Some("%command%") {
+        let rest = kept_tokens[1..].join(" ");
+        return (rest, true);
+    }
+    (kept_tokens.join(" "), true)
+}
+
+/// Classify a Proton / Sniper / Wine crash log into an actionable plain-Chinese root cause.
+/// Returns `(diagnosis_text, needs_sniper_install, suggest_prefix_reset)`.
+pub fn classify_proton_log_failure(
+    log_text: &str,
+    exit_code: Option<i32>,
+    used_sniper: bool,
+) -> (String, bool, bool) {
+    let lower = log_text.to_ascii_lowercase();
+
+    if lower.contains("can't find source path")
+        || lower.contains("bwrap:")
+        || (lower.contains("steam_compat_mounts") && lower.contains("no such file"))
+    {
+        return (
+            "检测到容器挂载路径不存在（通常是没插 TF 卡但启动项残留了 STEAM_COMPAT_MOUNTS=/run/media/），请点「一键修复配置」自动清理。".into(),
+            false,
+            false,
+        );
+    }
+
+    if lower.contains("steamlinuxruntime_sniper")
+        || lower.contains("pressure-vessel")
+        || lower.contains("libstdc++.so")
+        || lower.contains("glibcxx_")
+        || (!used_sniper && lower.contains("cannot open shared object file"))
+    {
+        return (
+            "本机缺少或未完成 Steam Linux Runtime 3.0 (sniper) 容器运行时，点击下方「一键安装 Sniper 运行时」通过 Steam 国内源补齐即可。".into(),
+            true,
+            false,
+        );
+    }
+
+    if lower.contains("c0000355") || lower.contains("mhypbase") || lower.contains("mhyprot") {
+        return (
+            "当前 Proton 版本与米哈游反作弊/初始化模块存在兼容回归（c0000355），建议切换 Proton Experimental / Proton 10 / GE-Proton。".into(),
+            false,
+            false,
+        );
+    }
+
+    if lower.contains("webview2")
+        || lower.contains("edgewebview")
+        || lower.contains("msedgewebview2")
+        || lower.contains("dxvk")
+        || lower.contains("vk_error")
+    {
+        return (
+            "米哈游启动器 WebView2 或 Vulkan 渲染初始化异常，切换 Proton Experimental / Proton 9 / GE-Proton 或重置损坏前缀通常可立刻恢复。".into(),
+            false,
+            true,
+        );
+    }
+
+    if lower.contains("no compat data path")
+        || lower.contains("wineboot")
+        || lower.contains("system.reg")
+        || lower.contains("corrupt")
+    {
+        return (
+            "Proton 虚拟 C 盘前缀（compatdata）尚未初始化完成或已损坏，建议勾选「重置损坏前缀」后重新一键修复。".into(),
+            false,
+            true,
+        );
+    }
+
+    if lower.contains("permission denied") || lower.contains("eacces") {
+        return (
+            "可执行文件或兼容层目录缺少访问权限，请确认安装包位于 ~/Downloads 或 ~/Games 普通用户目录下。".into(),
+            false,
+            false,
+        );
+    }
+
+    let code_str = exit_code
+        .map(|c| format!("（退出码 {}）", c))
+        .unwrap_or_default();
+    if !used_sniper {
+        (
+            format!(
+                "兼容层启动后提前退出{}，且未检测到 Steam Linux Runtime 3.0 (sniper)；建议先一键安装 Sniper 运行时或切换其他 Proton 版本。",
+                code_str
+            ),
+            true,
+            false,
+        )
+    } else {
+        (
+            format!(
+                "兼容层启动后提前退出{}，请查看下方实时日志或尝试重置损坏前缀 / 安装 Proton Experimental。",
+                code_str
+            ),
+            false,
+            true,
+        )
+    }
+}
+
+/// Evaluate live launch health of a managed Non-Steam shortcut so LinDeck proactively flags
+/// broken LaunchOptions, uninstalled Proton, missing trailing slash, or missing Exe.
+fn evaluate_shortcut_launch_health(
+    s: &SteamShortcutEntry,
+    is_cloud_shortcut: bool,
+    proton_tool: Option<&str>,
+    proton_tools: &[ProtonToolOption],
+    removable_dirs: &[PathBuf],
+    sniper_installed: bool,
+) -> (bool, bool, bool, Vec<String>) {
+    let exe_exists = !s.exe_unquoted.trim().is_empty() && Path::new(&s.exe_unquoted).is_file();
+    if is_cloud_shortcut {
+        let mut issues = Vec::new();
+        if !exe_exists {
+            issues.push("浏览器运行入口不存在，请重新注册云游戏快捷方式".into());
+        }
+        return (exe_exists, true, false, issues);
+    }
+
+    let mut issues = Vec::new();
+    if !exe_exists {
+        issues.push(format!("目标 .exe 文件不存在：{}", s.exe_unquoted));
+    }
+
+    let (_, has_dead_mount) = strip_dead_microsd_mount_options(&s.launch_options, removable_dirs);
+    if has_dead_mount {
+        if removable_dirs.is_empty() {
+            issues.push("当前未插 TF 卡，但启动选项包含 STEAM_COMPAT_MOUNTS=/run/media/，会导致 Proton 容器启动失败！".into());
+        } else {
+            issues.push("启动选项中的 TF 卡挂载路径已失效，建议更新为当前实际挂载点".into());
+        }
+    }
+
+    if !s.start_dir_unquoted.is_empty() && !s.start_dir_unquoted.ends_with('/') {
+        issues.push("起始目录（StartDir）缺少末尾斜杠 /，部分新版 Steam 快捷方式可能无法定位目录".into());
+    }
+
+    let proton_is_installed = match proton_tool {
+        Some(tid) if !tid.trim().is_empty() => proton_tools
+            .iter()
+            .any(|t| t.tool_id.eq_ignore_ascii_case(tid) && t.installed),
+        _ => false,
+    };
+
+    match proton_tool {
+        None | Some("") => {
+            issues.push("未绑定 Proton 兼容层，Steam 会尝试以原生 Linux 运行 .exe 导致直接打不开！".into());
+        }
+        Some(tid) if !proton_is_installed => {
+            issues.push(format!(
+                "已绑定的兼容层 {} 在本机尚未下载完成（缺少 proton 主程序），请一键切换为已装 Proton 或先安装运行时！",
+                tid
+            ));
+        }
+        _ => {}
+    }
+
+    if !sniper_installed {
+        issues.push("未检测到 Steam Linux Runtime 3.0 (sniper) 运行时，Proton 游戏需要该组件才能正常拉起".into());
+    }
+
+    (exe_exists, proton_is_installed, has_dead_mount, issues)
 }
 
 fn linux_path_to_wine_z_path(path: &Path) -> String {
@@ -1145,12 +1479,18 @@ pub fn inspect_game_hub_with_roots(
     let active_account_id = active_account.as_ref().map(|a| a.account_id.clone());
 
     let proton_tools = discover_proton_tools(home_dir, steam_root.as_deref(), steam_libraries);
+    let has_any_installed_proton = proton_tools.iter().any(|t| t.installed);
     let recommended_proton_tool = proton_tools
         .iter()
         .find(|t| t.recommended)
         .or_else(|| proton_tools.first())
         .map(|t| t.tool_id.clone())
         .unwrap_or_else(|| "proton_experimental".into());
+
+    let sniper_entry_path = detect_sniper_runtime(steam_libraries);
+    let sniper_runtime_installed = sniper_entry_path.is_some();
+    let sniper_entry_point = sniper_entry_path.map(|p| p.to_string_lossy().into_owned());
+    let has_removable_storage = !removable_dirs.is_empty();
 
     // Build SSD + microSD/USB storage volume checks with Genshin 140 GB threshold
     let virtual_drives = build_virtual_drives(home_dir, removable_dirs);
@@ -1213,6 +1553,20 @@ pub fn inspect_game_hub_with_roots(
             let compatdata_path = find_compatdata_dir(steam_libraries, s.appid_u32);
             let desktop_shortcut_exists =
                 check_desktop_shortcut_exists(home_dir, xdg_data_home, s.appid_u32, &s.app_name);
+            let (exe_exists, proton_is_installed, has_dead_microsd_mount, launch_issues) =
+                evaluate_shortcut_launch_health(
+                    &s,
+                    is_cloud_shortcut,
+                    proton_tool.as_deref(),
+                    &proton_tools,
+                    removable_dirs,
+                    sniper_runtime_installed,
+                );
+            let needs_auto_repair = !is_cloud_shortcut
+                && (has_dead_microsd_mount
+                    || !proton_is_installed
+                    || proton_tool.is_none()
+                    || (!s.start_dir_unquoted.is_empty() && !s.start_dir_unquoted.ends_with('/')));
 
             ManagedGameShortcut {
                 appid_u32: s.appid_u32,
@@ -1233,6 +1587,11 @@ pub fn inspect_game_hub_with_roots(
                 desktop_shortcut_exists,
                 compatdata_exists: compatdata_path.is_some(),
                 compatdata_path,
+                exe_exists,
+                proton_is_installed,
+                has_dead_microsd_mount,
+                needs_auto_repair,
+                launch_issues,
                 tags: s.tags,
             }
         })
@@ -1266,6 +1625,10 @@ pub fn inspect_game_hub_with_roots(
         active_account_id,
         proton_tools,
         recommended_proton_tool,
+        has_any_installed_proton,
+        sniper_runtime_installed,
+        sniper_entry_point,
+        has_removable_storage,
         storage_volumes,
         any_volume_meets_genshin_req,
         recommended_install_volume,
@@ -1315,7 +1678,7 @@ fn ensure_steam_safe_for_vdf_write(
             "检测到 Steam 正在运行，直接写入 shortcuts.vdf / config.vdf 会在 Steam 退出时被内存覆盖。请勾选「自动重启 Steam 应用配置」或先完全退出 Steam 后再操作。".into(),
         ));
     }
-    shutdown_steam_gracefully(home_dir, 8000)
+    shutdown_steam_gracefully(home_dir, 10_000)
 }
 
 fn finalize_steam_restart(steam_was_running: bool, restart_steam: bool, manage_live_steam: bool) -> (bool, bool) {
@@ -1332,10 +1695,11 @@ fn finalize_steam_restart(steam_was_running: bool, restart_steam: bool, manage_l
     }
 }
 
-/// Core testable implementation of `register_non_steam_game`.
-pub fn register_non_steam_game_with_roots(
+/// Core testable implementation of `register_non_steam_game` with explicit removable mount roots.
+pub fn register_non_steam_game_with_roots_and_mounts(
     home_dir: &Path,
     xdg_data_home: Option<&Path>,
+    removable_mounts: &[PathBuf],
     req: RegisterNonSteamGameRequest,
     manage_live_steam: bool,
 ) -> CoreResult<RegisterNonSteamGameResult> {
@@ -1348,17 +1712,35 @@ pub fn register_non_steam_game_with_roots(
     if app_name.is_empty() {
         return Err(CoreError::InvalidInput("请输入游戏显示名称".into()));
     }
-    let proton_tool = req.proton_tool.trim();
-    if proton_tool.is_empty() {
+    let requested_proton = req.proton_tool.trim();
+    if requested_proton.is_empty() {
         return Err(CoreError::InvalidInput("请选择要绑定的 Proton 兼容层".into()));
     }
 
-    let launch_options =
-        build_proton_launch_options(req.extra_launch_options.as_deref(), req.enable_microsd_mount)?;
+    let launch_options = build_proton_launch_options_with_mounts(
+        req.extra_launch_options.as_deref(),
+        req.enable_microsd_mount,
+        removable_mounts,
+    )?;
 
     let steam_root = find_primary_steam_root(home_dir).ok_or_else(|| {
         CoreError::NotFound("未检测到本机 Steam 安装目录（~/.local/share/Steam）".into())
     })?;
+    let steam_libs = discover_steam_libraries(home_dir);
+    let proton_tools = discover_proton_tools(home_dir, Some(&steam_root), &steam_libs);
+    // If requested Proton is NOT actually installed on disk while another real Proton IS installed,
+    // automatically pick the best actually-installed Proton so Steam never fails silently!
+    let requested_is_installed = proton_tools
+        .iter()
+        .any(|t| t.tool_id.eq_ignore_ascii_case(requested_proton) && t.installed);
+    let effective_proton = if requested_is_installed {
+        requested_proton.to_string()
+    } else if let Some(best_installed) = proton_tools.iter().find(|t| t.installed) {
+        best_installed.tool_id.clone()
+    } else {
+        requested_proton.to_string()
+    };
+
     let account = select_account_for_mutation(&steam_root, req.account_id.as_deref())?;
     let shortcuts_vdf = PathBuf::from(&account.shortcuts_vdf_path);
     let config_vdf = steam_root.join("config/config.vdf");
@@ -1389,7 +1771,25 @@ pub fn register_non_steam_game_with_roots(
         },
     )?;
 
-    upsert_compat_tool_mapping_file(&config_vdf, entry.appid_u32, proton_tool)?;
+    upsert_compat_tool_mapping_file(&config_vdf, entry.appid_u32, &effective_proton)?;
+
+    // Readback verification: guarantee both files contain our exact AppID & Proton mapping before restarting Steam
+    let verified_shortcuts = read_shortcuts_file(&shortcuts_vdf)?;
+    if !verified_shortcuts.iter().any(|s| s.appid_u32 == entry.appid_u32) {
+        return Err(CoreError::CommandFailed(
+            "写入 shortcuts.vdf 后回读校验未找到目标快捷方式，已中止操作".into(),
+        ));
+    }
+    let verified_compat = read_compat_tool_mapping_file(&config_vdf);
+    if verified_compat
+        .get(&entry.appid_u32)
+        .map(|c| c.name.as_str())
+        != Some(effective_proton.as_str())
+    {
+        return Err(CoreError::CommandFailed(
+            "写入 config.vdf 兼容层映射后回读校验不匹配，请关闭 Steam 后重试".into(),
+        ));
+    }
 
     let desktop_shortcut_path = if req.create_desktop_shortcut {
         let created = create_game_desktop_shortcut_with_roots(
@@ -1407,15 +1807,29 @@ pub fn register_non_steam_game_with_roots(
     let (steam_restarted, needs_steam_restart) =
         finalize_steam_restart(steam_was_running, req.restart_steam, manage_live_steam);
 
+    let mount_note = if req.enable_microsd_mount && removable_mounts.is_empty() {
+        "（未检测到 TF 卡，已自动跳过 STEAM_COMPAT_MOUNTS 以防启动报错）"
+    } else {
+        ""
+    };
+    let proton_note = if effective_proton != requested_proton {
+        format!(
+            "（原选 {} 未安装，已自动切换为本机已装 {}）",
+            requested_proton, effective_proton
+        )
+    } else {
+        String::new()
+    };
+
     let message = if steam_restarted {
         format!(
-            "已将「{}」写入 Steam 并绑定 {}（已备份原配置并自动重启 Steam 生效）",
-            entry.app_name, proton_tool
+            "已将「{}」写入 Steam 并绑定 {}{}{}（已自动重启 Steam 生效）",
+            entry.app_name, effective_proton, proton_note, mount_note
         )
     } else {
         format!(
-            "已将「{}」写入 Steam 并绑定 {}（已自动备份 .lindeck.bak）",
-            entry.app_name, proton_tool
+            "已将「{}」写入 Steam 并绑定 {}{}{}（已自动备份 .lindeck.bak）",
+            entry.app_name, effective_proton, proton_note, mount_note
         )
     };
 
@@ -1424,7 +1838,7 @@ pub fn register_non_steam_game_with_roots(
         rungameid: entry.rungameid,
         app_name: entry.app_name,
         exe_path: exe_str,
-        proton_tool: proton_tool.to_string(),
+        proton_tool: effective_proton,
         launch_options,
         account_id: account.account_id,
         shortcuts_vdf_path: shortcuts_vdf.to_string_lossy().into_owned(),
@@ -1433,6 +1847,237 @@ pub fn register_non_steam_game_with_roots(
         steam_restarted,
         needs_steam_restart,
         desktop_shortcut_path,
+        message,
+    })
+}
+
+/// Core testable implementation of `register_non_steam_game`.
+pub fn register_non_steam_game_with_roots(
+    home_dir: &Path,
+    xdg_data_home: Option<&Path>,
+    req: RegisterNonSteamGameRequest,
+    manage_live_steam: bool,
+) -> CoreResult<RegisterNonSteamGameResult> {
+    register_non_steam_game_with_roots_and_mounts(home_dir, xdg_data_home, &[], req, manage_live_steam)
+}
+
+/// Inspect whether a `compatdata/<appid>` directory contains a large installed game binary (`YuanShen.exe` /
+/// `GenshinImpact.exe`) so prefix reset can NEVER accidentally wipe a 120 GB game install!
+fn compatdata_contains_protected_game_binaries(compat_dir: &Path) -> bool {
+    let drive_c = compat_dir.join("pfx/drive_c");
+    if !drive_c.is_dir() {
+        return false;
+    }
+    let mut stack = vec![(drive_c, 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_file() {
+                let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if matches!(lower.as_str(), "yuanshen.exe" | "genshinimpact.exe") {
+                    return true;
+                }
+            } else if meta.is_dir() && depth < 5 {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if !matches!(name.as_str(), "windows" | "users" | "programdata") {
+                    stack.push((p, depth + 1));
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Core testable implementation of 1-click auto-repair for an existing broken Steam Non-Steam shortcut.
+pub fn repair_managed_game_shortcut_with_roots(
+    home_dir: &Path,
+    removable_mounts: &[PathBuf],
+    steam_libraries: &[PathBuf],
+    appid_u32: u32,
+    preferred_proton: Option<&str>,
+    reset_prefix: bool,
+    account_id: Option<&str>,
+    restart_steam: bool,
+    manage_live_steam: bool,
+) -> CoreResult<RepairGameShortcutResult> {
+    if appid_u32 == 0 {
+        return Err(CoreError::InvalidInput("无效的非 Steam 游戏 AppID".into()));
+    }
+
+    let steam_root = find_primary_steam_root(home_dir).ok_or_else(|| {
+        CoreError::NotFound("未检测到本机 Steam 安装目录（~/.local/share/Steam）".into())
+    })?;
+    let account = select_account_for_mutation(&steam_root, account_id)?;
+    let shortcuts_vdf = PathBuf::from(&account.shortcuts_vdf_path);
+    let config_vdf = steam_root.join("config/config.vdf");
+
+    let shortcuts = read_shortcuts_file(&shortcuts_vdf)?;
+    let existing = shortcuts
+        .into_iter()
+        .find(|s| s.appid_u32 == appid_u32)
+        .ok_or_else(|| {
+            CoreError::NotFound(format!("未在 Steam 快捷方式中找到 AppID {}", appid_u32))
+        })?;
+
+    if !Path::new(&existing.exe_unquoted).is_file() {
+        return Err(CoreError::NotFound(format!(
+            "目标 .exe 文件不存在，请先重新下载或切换目标：{}",
+            existing.exe_unquoted
+        )));
+    }
+
+    let proton_tools = discover_proton_tools(home_dir, Some(&steam_root), steam_libraries);
+    let compat_map = read_compat_tool_mapping_file(&config_vdf);
+    let current_proton = compat_map
+        .get(&appid_u32)
+        .map(|c| c.name.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    // Pick the best ACTUALLY-INSTALLED Proton on disk (preferring explicit installed preference -> current if installed -> recommended installed)
+    let chosen_proton = preferred_proton
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter(|tid| {
+            proton_tools
+                .iter()
+                .any(|t| t.tool_id.eq_ignore_ascii_case(tid) && t.installed)
+        })
+        .map(String::from)
+        .or_else(|| {
+            current_proton
+                .as_deref()
+                .filter(|tid| {
+                    proton_tools
+                        .iter()
+                        .any(|t| t.tool_id.eq_ignore_ascii_case(tid) && t.installed)
+                })
+                .map(String::from)
+        })
+        .or_else(|| {
+            proton_tools
+                .iter()
+                .find(|t| t.installed)
+                .map(|t| t.tool_id.clone())
+        })
+        .unwrap_or_else(|| {
+            preferred_proton
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .or_else(|| current_proton.clone())
+                .unwrap_or_else(|| "proton_experimental".into())
+        });
+
+    let mut fixed_items: Vec<String> = Vec::new();
+
+    // 1. Clean dead STEAM_COMPAT_MOUNTS=/run/media/ when no TF card exists
+    let (cleaned_launch_options, mount_fixed) =
+        strip_dead_microsd_mount_options(&existing.launch_options, removable_mounts);
+    if mount_fixed {
+        if removable_mounts.is_empty() {
+            fixed_items.push("已移除失效的 STEAM_COMPAT_MOUNTS=/run/media/（未插 TF 卡会导致容器启动失败）".into());
+        } else {
+            fixed_items.push("已将 STEAM_COMPAT_MOUNTS 修正为当前实际 TF 卡挂载路径".into());
+        }
+    }
+
+    // 2. Normalize StartDir to exact parent directory (ensure_quoted_vdf_dir guarantees trailing `/`)
+    let parent_dir = Path::new(&existing.exe_unquoted)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| existing.start_dir_unquoted.clone());
+    if !existing.start_dir_unquoted.ends_with('/') {
+        fixed_items.push("已补齐起始目录（StartDir）末尾斜杠与标准引号格式".into());
+    }
+
+    // 3. Check Proton change
+    if current_proton.as_deref() != Some(chosen_proton.as_str()) {
+        fixed_items.push(format!(
+            "已将兼容层从 {} 修正为本机已安装的 {}",
+            current_proton.as_deref().unwrap_or("未绑定"),
+            chosen_proton
+        ));
+    } else {
+        fixed_items.push(format!("已重新校验并写入兼容层映射（{}）", chosen_proton));
+    }
+
+    if existing.allow_desktop_config {
+        fixed_items.push("已关闭桌面键鼠覆盖（AllowDesktopConfig=0）确保手柄生效".into());
+    }
+
+    let steam_was_running =
+        ensure_steam_safe_for_vdf_write(home_dir, restart_steam, manage_live_steam)?;
+
+    // 4. Optional safe Proton prefix reset (STRICT guard: non-Steam AppID only + refuses if YuanShen.exe inside!)
+    let mut prefix_reset = false;
+    if reset_prefix {
+        if appid_u32 < 0x8000_0000 {
+            return Err(CoreError::SecurityViolation(
+                "出于安全保护，拒绝重置官方 Steam 游戏前缀".into(),
+            ));
+        }
+        if let Some(compat_str) = find_compatdata_dir(steam_libraries, appid_u32) {
+            let compat_p = PathBuf::from(&compat_str);
+            if compatdata_contains_protected_game_binaries(&compat_p) {
+                return Err(CoreError::SecurityViolation(
+                    "检测到该 Proton 前缀内部存放有《原神》游戏本体文件，已自动拦截重置以防丢失 120 GB 数据！".into(),
+                ));
+            }
+            if let Ok(meta) = std::fs::symlink_metadata(&compat_p) {
+                if !meta.file_type().is_symlink() && meta.is_dir() {
+                    std::fs::remove_dir_all(&compat_p)?;
+                    prefix_reset = true;
+                    fixed_items.push("已安全清除损坏的 Proton 虚拟 C 盘前缀，下次启动将自动重建".into());
+                }
+            }
+        }
+    }
+
+    let updated = upsert_shortcut_file(
+        &shortcuts_vdf,
+        &UpsertShortcutParams {
+            existing_appid_u32: Some(appid_u32),
+            app_name: existing.app_name.clone(),
+            exe: existing.exe_unquoted.clone(),
+            start_dir: parent_dir,
+            icon: None,
+            launch_options: Some(cleaned_launch_options.clone()),
+            allow_desktop_config: false,
+            allow_overlay: true,
+            tags: vec!["LinDeck".into()],
+        },
+    )?;
+
+    upsert_compat_tool_mapping_file(&config_vdf, updated.appid_u32, &chosen_proton)?;
+
+    let (steam_restarted, needs_steam_restart) =
+        finalize_steam_restart(steam_was_running, restart_steam, manage_live_steam);
+
+    let message = format!(
+        "已完成「{}」一键自动修复（共修正 {} 项：{}）",
+        updated.app_name,
+        fixed_items.len(),
+        fixed_items.join("；")
+    );
+
+    Ok(RepairGameShortcutResult {
+        appid_u32: updated.appid_u32,
+        app_name: updated.app_name,
+        proton_tool: chosen_proton,
+        launch_options: cleaned_launch_options,
+        fixed_items,
+        prefix_reset,
+        steam_restarted,
+        needs_steam_restart,
         message,
     })
 }
@@ -2509,7 +3154,7 @@ pub fn pick_game_exe_path(start_in_downloads: bool) -> CoreResult<Option<String>
     }
 }
 
-/// Register a Windows `.exe` (installer or installed game) as a Steam Non-Steam Game with Proton + microSD mount.
+/// Register a Windows `.exe` (installer or installed game) as a Steam Non-Steam Game with Proton + real microSD mount.
 pub fn register_non_steam_game(
     req: RegisterNonSteamGameRequest,
 ) -> CoreResult<RegisterNonSteamGameResult> {
@@ -2517,13 +3162,463 @@ pub fn register_non_steam_game(
     {
         let home = resolve_home_dir();
         let xdg = read_xdg_data_home_env();
-        register_non_steam_game_with_roots(&home, xdg.as_deref(), req, true)
+        let removable = discover_removable_media_dirs();
+        register_non_steam_game_with_roots_and_mounts(&home, xdg.as_deref(), &removable, req, true)
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = req;
         Err(CoreError::UnsupportedPlatform(
             "写入 Steam 非 Steam 游戏快捷方式仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
+}
+
+/// 1-click auto-repair for an existing Non-Steam game shortcut: strips dead `STEAM_COMPAT_MOUNTS`,
+/// normalizes `StartDir/`, re-binds an actually-installed Proton, and optionally resets a damaged prefix
+/// (strictly refusing if `YuanShen.exe` / `GenshinImpact.exe` resides inside `compatdata`).
+pub fn repair_managed_game_shortcut(
+    appid_u32: u32,
+    preferred_proton: Option<&str>,
+    reset_prefix: bool,
+    account_id: Option<&str>,
+    restart_steam: bool,
+) -> CoreResult<RepairGameShortcutResult> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = resolve_home_dir();
+        let removable = discover_removable_media_dirs();
+        let libs = discover_steam_libraries(&home);
+        repair_managed_game_shortcut_with_roots(
+            &home,
+            &removable,
+            &libs,
+            appid_u32,
+            preferred_proton,
+            reset_prefix,
+            account_id,
+            restart_steam,
+            true,
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (appid_u32, preferred_proton, reset_prefix, account_id, restart_steam);
+        Err(CoreError::UnsupportedPlatform(
+            "一键修复 Steam 非 Steam 快捷方式仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
+}
+
+/// Trigger Steam to install an allowlisted official Valve Proton or Steam Linux Runtime 3.0 (sniper) tool.
+pub fn install_steam_runtime_tool(appid: u64) -> CoreResult<InstallSteamRuntimeResult> {
+    let uri = trigger_steam_install_tool(appid)?;
+    let label = match appid {
+        1493710 => "Proton Experimental",
+        3658110 => "Proton 10.0",
+        4628710 => "Proton 11.0",
+        2805730 => "Proton 9.0",
+        2180100 => "Proton Hotfix",
+        2348590 => "Proton 8.0",
+        1887720 => "Proton 7.0",
+        STEAM_LINUX_RUNTIME_SNIPER_APPID => "Steam Linux Runtime 3.0 (sniper)",
+        _ => "Steam 兼容运行时",
+    };
+    Ok(InstallSteamRuntimeResult {
+        appid,
+        steam_uri: uri,
+        message: format!(
+            "已拉起 Steam 安装 {}（国内走 Steam CDN 满速下载），装完点「刷新扫描」即可立即使用！",
+            label
+        ),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn read_bounded_log_tail(path: &Path, max_bytes: usize) -> String {
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if len == 0 {
+        return String::new();
+    }
+    let start = len.saturating_sub(max_bytes as u64);
+    let _ = f.seek(SeekFrom::Start(start));
+    let mut buf = Vec::new();
+    let _ = f.take(max_bytes as u64).read_to_end(&mut buf);
+    let raw = String::from_utf8_lossy(&buf).into_owned();
+    // Keep up to the last 24 non-empty lines for clean UI display
+    let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = if lines.len() > 24 {
+        &lines[lines.len() - 24..]
+    } else {
+        &lines[..]
+    };
+    tail.join("\n")
+}
+
+/// Launch a managed Non-Steam `.exe` directly through Steam's own Proton + Steam Linux Runtime (sniper)
+/// sharing the exact same `compatdata/<appid>` prefix, with live crash detection, bounded `PROTON_LOG`
+/// capture, and automatic fallback across installed Proton builds (so the user NEVER has to test
+/// Proton versions one by one!).
+pub fn launch_game_smart_proton(
+    appid_u32: u32,
+    preferred_proton: Option<&str>,
+    account_id: Option<&str>,
+    auto_fallback: bool,
+) -> CoreResult<SmartProtonLaunchResult> {
+    if appid_u32 == 0 {
+        return Err(CoreError::InvalidInput("无效的非 Steam 游戏 AppID".into()));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        let home = resolve_home_dir();
+        let steam_root = find_primary_steam_root(&home).ok_or_else(|| {
+            CoreError::NotFound("未检测到本机 Steam 安装目录（~/.local/share/Steam）".into())
+        })?;
+        let account = select_account_for_mutation(&steam_root, account_id)?;
+        let shortcuts_vdf = PathBuf::from(&account.shortcuts_vdf_path);
+        let shortcuts = read_shortcuts_file(&shortcuts_vdf)?;
+        let shortcut = shortcuts
+            .into_iter()
+            .find(|s| s.appid_u32 == appid_u32)
+            .ok_or_else(|| {
+                CoreError::NotFound(format!("未在 Steam 快捷方式中找到 AppID {}", appid_u32))
+            })?;
+
+        let resolved_exe = validate_windows_exe_path(&shortcut.exe_unquoted, &home)?;
+        let exe_dir = resolved_exe
+            .parent()
+            .ok_or_else(|| CoreError::InvalidInput("无法定位 .exe 所在父目录".into()))?;
+        let exe_str = resolved_exe.to_string_lossy().into_owned();
+
+        let steam_libs = discover_steam_libraries(&home);
+        let all_protons = discover_proton_tools(&home, Some(&steam_root), &steam_libs);
+        let sniper_entry = detect_sniper_runtime(&steam_libs);
+        let compat_map = read_compat_tool_mapping_file(&steam_root.join("config/config.vdf"));
+        let bound_tool = compat_map
+            .get(&appid_u32)
+            .map(|c| c.name.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        // Build ordered candidate list of ACTUALLY INSTALLED Protons with verified `<dir>/proton` files
+        let mut installed_candidates: Vec<ProtonToolOption> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+
+        let push_if_ready = |cand: &ProtonToolOption,
+                             out: &mut Vec<ProtonToolOption>,
+                             seen: &mut HashSet<String>| {
+            if !cand.installed {
+                return;
+            }
+            let Some(ref dir_s) = cand.install_path else {
+                return;
+            };
+            let proton_bin = Path::new(dir_s).join("proton");
+            if let Ok(meta) = std::fs::symlink_metadata(&proton_bin) {
+                if !meta.file_type().is_symlink() && meta.is_file() {
+                    if seen.insert(cand.tool_id.clone()) {
+                        out.push(cand.clone());
+                    }
+                }
+            }
+        };
+
+        if let Some(pref) = preferred_proton.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(t) = all_protons
+                .iter()
+                .find(|t| t.tool_id.eq_ignore_ascii_case(pref))
+            {
+                push_if_ready(t, &mut installed_candidates, &mut seen_ids);
+            }
+        }
+        if let Some(ref bt) = bound_tool {
+            if let Some(t) = all_protons
+                .iter()
+                .find(|t| t.tool_id.eq_ignore_ascii_case(bt))
+            {
+                push_if_ready(t, &mut installed_candidates, &mut seen_ids);
+            }
+        }
+        for t in &all_protons {
+            push_if_ready(t, &mut installed_candidates, &mut seen_ids);
+        }
+
+        if installed_candidates.is_empty() {
+            return Ok(SmartProtonLaunchResult {
+                appid_u32,
+                app_name: shortcut.app_name,
+                exe_path: exe_str,
+                launched: false,
+                selected_proton_tool: None,
+                selected_proton_name: None,
+                used_sniper_runtime: sniper_entry.is_some(),
+                pid: None,
+                tried_tools: Vec::new(),
+                diagnosis_summary: "本机尚未安装任何完整的 Proton 兼容层（Steam 里的 Proton Experimental 还没下载下来）。请点击下方「一键安装 Proton Experimental」，由 Steam 国内源满速装完后就能直接运行！".into(),
+                log_excerpt: String::new(),
+                log_path: None,
+                needs_proton_install: true,
+                needs_sniper_install: sniper_entry.is_none(),
+                recommended_steam_install_appid: Some(1493710),
+                message: "未检测到本机已安装的 Proton 兼容层，请先一键安装 Proton Experimental".into(),
+            });
+        }
+
+        // Prepare exact same Steam compatdata prefix directory & LinDeck Proton diagnostic log directory
+        let compat_dir = find_compatdata_dir(&steam_libs, appid_u32)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                steam_root
+                    .join("steamapps/compatdata")
+                    .join(appid_u32.to_string())
+            });
+        std::fs::create_dir_all(&compat_dir)?;
+
+        let data_base = read_xdg_data_home_env().unwrap_or_else(|| home.join(".local/share"));
+        let log_dir = data_base.join("lindeck/proton-logs");
+        let _ = std::fs::create_dir_all(&log_dir);
+        let stderr_log_path = log_dir.join(format!("lindeck-launch-{}.log", appid_u32));
+        let proton_log_path = log_dir.join(format!("steam-{}.log", appid_u32));
+
+        let max_attempts = if auto_fallback {
+            installed_candidates.len().min(3)
+        } else {
+            1
+        };
+
+        let mut tried_tools: Vec<ProtonLaunchAttempt> = Vec::new();
+        let mut last_log_excerpt = String::new();
+        let mut last_diagnosis = String::new();
+        let mut last_needs_sniper = sniper_entry.is_none();
+        let rungameid = compute_shortcut_rungameid(appid_u32);
+
+        for cand in installed_candidates.iter().take(max_attempts) {
+            let proton_dir = Path::new(cand.install_path.as_deref().unwrap_or_default());
+            let proton_bin = proton_dir.join("proton");
+            let used_sniper = sniper_entry.is_some();
+
+            // Fresh log file for this attempt
+            let log_file_out = std::fs::File::create(&stderr_log_path)?;
+            let log_file_err = log_file_out.try_clone()?;
+
+            let mut cmd = if let Some(ref sniper) = sniper_entry {
+                let mut c = host_command(sniper);
+                c.arg("--verb=waitforexitandrun")
+                    .arg("--")
+                    .arg(&proton_bin)
+                    .arg("waitforexitandrun")
+                    .arg(&resolved_exe);
+                c
+            } else {
+                let mut c = host_command(&proton_bin);
+                c.arg("waitforexitandrun").arg(&resolved_exe);
+                c
+            };
+
+            cmd.current_dir(exe_dir)
+                .env("STEAM_COMPAT_DATA_PATH", &compat_dir)
+                .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", &steam_root)
+                .env("STEAM_COMPAT_APP_ID", appid_u32.to_string())
+                .env("SteamAppId", appid_u32.to_string())
+                .env("SteamGameId", rungameid.to_string())
+                .env("PROTON_LOG", "1")
+                .env("PROTON_LOG_DIR", &log_dir)
+                .env("WINE_ENABLE_TIMEOUT_FIX", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(log_file_out))
+                .stderr(Stdio::from(log_file_err));
+
+            let mut child = match cmd.spawn() {
+                Ok(ch) => ch,
+                Err(e) => {
+                    let diag = format!("无法启动 {}：{}", cand.display_name, e);
+                    tried_tools.push(ProtonLaunchAttempt {
+                        tool_id: cand.tool_id.clone(),
+                        display_name: cand.display_name.clone(),
+                        used_sniper,
+                        status: "failed".into(),
+                        exit_code: None,
+                        diagnosis: diag.clone(),
+                    });
+                    last_diagnosis = diag;
+                    continue;
+                }
+            };
+
+            let child_pid = child.id();
+            let monitor_deadline = Instant::now() + Duration::from_millis(3500);
+            let mut early_exit: Option<Option<i32>> = None;
+
+            while Instant::now() < monitor_deadline {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        early_exit = Some(status.code());
+                        break;
+                    }
+                    Ok(None) => {
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
+                    Err(_) => break,
+                }
+            }
+
+            match early_exit {
+                None => {
+                    // Process is STILL ALIVE after 3.5 seconds — GUI window / installer is running!
+                    tried_tools.push(ProtonLaunchAttempt {
+                        tool_id: cand.tool_id.clone(),
+                        display_name: cand.display_name.clone(),
+                        used_sniper,
+                        status: "running".into(),
+                        exit_code: None,
+                        diagnosis: format!("已通过 {} 成功拉起运行（PID {}）", cand.display_name, child_pid),
+                    });
+
+                    // Best-effort sync winning Proton into config.vdf if Steam is NOT running right now
+                    if bound_tool.as_deref() != Some(cand.tool_id.as_str()) && !is_steam_running(&home) {
+                        let _ = upsert_compat_tool_mapping_file(
+                            &steam_root.join("config/config.vdf"),
+                            appid_u32,
+                            &cand.tool_id,
+                        );
+                    }
+
+                    let fallback_note = if tried_tools.len() > 1 {
+                        format!("（已自动轮换 {} 个兼容层并命中可用版本）", tried_tools.len())
+                    } else {
+                        String::new()
+                    };
+
+                    return Ok(SmartProtonLaunchResult {
+                        appid_u32,
+                        app_name: shortcut.app_name.clone(),
+                        exe_path: exe_str,
+                        launched: true,
+                        selected_proton_tool: Some(cand.tool_id.clone()),
+                        selected_proton_name: Some(cand.display_name.clone()),
+                        used_sniper_runtime: used_sniper,
+                        pid: Some(child_pid),
+                        tried_tools,
+                        diagnosis_summary: format!(
+                            "已使用 {} 成功启动「{}」{}！首次初始化虚拟 C 盘与着色器可能需要 15–40 秒，请稍候等待窗口弹出。",
+                            cand.display_name, shortcut.app_name, fallback_note
+                        ),
+                        log_excerpt: String::new(),
+                        log_path: Some(stderr_log_path.to_string_lossy().into_owned()),
+                        needs_proton_install: false,
+                        needs_sniper_install: false,
+                        recommended_steam_install_appid: None,
+                        message: format!(
+                            "已通过 {} 成功拉起「{}」{}",
+                            cand.display_name, shortcut.app_name, fallback_note
+                        ),
+                    });
+                }
+                Some(Some(0)) => {
+                    // Exited 0 quickly — some self-extracting installers spawn detached child processes & exit 0
+                    tried_tools.push(ProtonLaunchAttempt {
+                        tool_id: cand.tool_id.clone(),
+                        display_name: cand.display_name.clone(),
+                        used_sniper,
+                        status: "exited_ok".into(),
+                        exit_code: Some(0),
+                        diagnosis: format!("{} 已正常执行并返回退出码 0", cand.display_name),
+                    });
+                    return Ok(SmartProtonLaunchResult {
+                        appid_u32,
+                        app_name: shortcut.app_name.clone(),
+                        exe_path: exe_str,
+                        launched: true,
+                        selected_proton_tool: Some(cand.tool_id.clone()),
+                        selected_proton_name: Some(cand.display_name.clone()),
+                        used_sniper_runtime: used_sniper,
+                        pid: Some(child_pid),
+                        tried_tools,
+                        diagnosis_summary: format!(
+                            "{} 已完成拉起（返回码 0），请留意桌面窗口或任务栏是否已弹出安装界面。",
+                            cand.display_name
+                        ),
+                        log_excerpt: read_bounded_log_tail(&stderr_log_path, 8192),
+                        log_path: Some(stderr_log_path.to_string_lossy().into_owned()),
+                        needs_proton_install: false,
+                        needs_sniper_install: false,
+                        recommended_steam_install_appid: None,
+                        message: format!("已通过 {} 完成启动（返回码 0）", cand.display_name),
+                    });
+                }
+                Some(code) => {
+                    // Crashed early! Read stderr + PROTON_LOG tail, classify, and auto-try next installed Proton!
+                    let stderr_tail = read_bounded_log_tail(&stderr_log_path, 12_288);
+                    let proton_tail = read_bounded_log_tail(&proton_log_path, 12_288);
+                    let combined_log = if !stderr_tail.is_empty() && !proton_tail.is_empty() {
+                        format!("{}\n--- PROTON_LOG ---\n{}", stderr_tail, proton_tail)
+                    } else if !stderr_tail.is_empty() {
+                        stderr_tail
+                    } else {
+                        proton_tail
+                    };
+
+                    let (diag, needs_sniper, _suggest_reset) =
+                        classify_proton_log_failure(&combined_log, code, used_sniper);
+                    last_diagnosis = diag.clone();
+                    last_log_excerpt = combined_log;
+                    last_needs_sniper = needs_sniper || sniper_entry.is_none();
+
+                    tried_tools.push(ProtonLaunchAttempt {
+                        tool_id: cand.tool_id.clone(),
+                        display_name: cand.display_name.clone(),
+                        used_sniper,
+                        status: "failed".into(),
+                        exit_code: code,
+                        diagnosis: diag,
+                    });
+                }
+            }
+        }
+
+        let rec_appid = if last_needs_sniper {
+            Some(STEAM_LINUX_RUNTIME_SNIPER_APPID)
+        } else if !all_protons
+            .iter()
+            .any(|t| t.tool_id == "proton_experimental" && t.installed)
+        {
+            Some(1493710)
+        } else {
+            None
+        };
+
+        Ok(SmartProtonLaunchResult {
+            appid_u32,
+            app_name: shortcut.app_name,
+            exe_path: exe_str,
+            launched: false,
+            selected_proton_tool: None,
+            selected_proton_name: None,
+            used_sniper_runtime: sniper_entry.is_some(),
+            pid: None,
+            tried_tools,
+            diagnosis_summary: last_diagnosis.clone(),
+            log_excerpt: last_log_excerpt,
+            log_path: Some(stderr_log_path.to_string_lossy().into_owned()),
+            needs_proton_install: rec_appid == Some(1493710),
+            needs_sniper_install: last_needs_sniper,
+            recommended_steam_install_appid: rec_appid,
+            message: format!("已自动轮试本机已装 Proton 但启动失败：{}", last_diagnosis),
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (preferred_proton, account_id, auto_fallback);
+        Err(CoreError::UnsupportedPlatform(
+            "LinDeck 智能 Proton 直启与日志诊断仅在 SteamOS / Linux 环境下可用".into(),
         ))
     }
 }
@@ -2747,13 +3842,24 @@ mod tests {
         std::fs::create_dir_all(steam.join("config")).unwrap();
         std::fs::create_dir_all(steam.join("userdata/98765432/config")).unwrap();
         std::fs::create_dir_all(steam.join("steamapps/common/Proton - Experimental")).unwrap();
+        std::fs::create_dir_all(steam.join("steamapps/common/SteamLinuxRuntime_sniper")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/Proton - Experimental/proton"),
+            "#!/usr/bin/env python3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point"),
+            "#!/bin/sh\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(&downloads).unwrap();
         std::fs::create_dir_all(&games_dir).unwrap();
         std::fs::create_dir_all(flatpak_sys.join("com.google.Chrome/current")).unwrap();
 
         std::fs::write(
             steam.join("steamapps/appmanifest_1493710.acf"),
-            "\"AppState\" { \"appid\" \"1493710\" \"name\" \"Proton Experimental\" \"installdir\" \"Proton - Experimental\" }",
+            "\"AppState\" { \"appid\" \"1493710\" \"StateFlags\" \"4\" \"name\" \"Proton Experimental\" \"installdir\" \"Proton - Experimental\" }",
         )
         .unwrap();
 
@@ -2784,7 +3890,7 @@ mod tests {
         assert_eq!(overview.recipes[0].id, "genshin-impact");
         assert_eq!(overview.recipes[0].default_edition_id, "cn-official");
 
-        // 2. Stage 1: Register installer .exe + create Desktop shortcut
+        // 2. Stage 1: Register installer .exe with NO TF card mounted — must NOT inject dead STEAM_COMPAT_MOUNTS!
         let reg = register_non_steam_game_with_roots(
             &home,
             None,
@@ -2804,7 +3910,7 @@ mod tests {
         )
         .expect("register stage 1");
 
-        assert_eq!(reg.launch_options, "STEAM_COMPAT_MOUNTS=/run/media/ %command%");
+        assert_eq!(reg.launch_options, "");
         assert!(reg.desktop_shortcut_path.is_some());
         let desktop_content =
             std::fs::read_to_string(reg.desktop_shortcut_path.as_ref().unwrap()).unwrap();
@@ -2921,5 +4027,142 @@ mod tests {
         std::fs::write(&tmp, b"<!DOCTYPE html>error page").unwrap();
         assert!(verify_pe_mz_header(&tmp, 8).is_err());
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn strips_dead_mounts_repairs_broken_shortcut_and_classifies_proton_logs() {
+        // 1. Dead mount stripping when no TF card exists
+        let (cleaned, changed) =
+            strip_dead_microsd_mount_options("STEAM_COMPAT_MOUNTS=/run/media/ %command%", &[]);
+        assert!(changed);
+        assert_eq!(cleaned, "");
+
+        let (cleaned2, changed2) = strip_dead_microsd_mount_options(
+            "STEAM_COMPAT_MOUNTS=/run/media/ MANGOHUD=1 %command%",
+            &[],
+        );
+        assert!(changed2);
+        assert_eq!(cleaned2, "MANGOHUD=1 %command%");
+
+        // Tightens broad `/run/media/` to exact mounted TF card path when card exists
+        let sd = vec![PathBuf::from("/run/media/deck/SD1TB")];
+        let (cleaned3, changed3) =
+            strip_dead_microsd_mount_options("STEAM_COMPAT_MOUNTS=/run/media/ %command%", &sd);
+        assert!(changed3);
+        assert_eq!(cleaned3, "STEAM_COMPAT_MOUNTS=/run/media/deck/SD1TB %command%");
+
+        // No-TF-card launch option builder must NOT inject dead `/run/media/`
+        assert_eq!(
+            build_proton_launch_options_with_mounts(None, true, &[]).unwrap(),
+            ""
+        );
+        assert_eq!(
+            build_proton_launch_options_with_mounts(None, true, &sd).unwrap(),
+            "STEAM_COMPAT_MOUNTS=/run/media/deck/SD1TB %command%"
+        );
+
+        // 2. Crash log forensic classifier
+        let (diag_bwrap, need_sniper_1, _) = classify_proton_log_failure(
+            "bwrap: Can't find source path /run/media/: No such file or directory",
+            Some(1),
+            true,
+        );
+        assert!(diag_bwrap.contains("STEAM_COMPAT_MOUNTS"));
+        assert!(!need_sniper_1);
+
+        let (diag_sniper, need_sniper_2, _) = classify_proton_log_failure(
+            "error while loading shared libraries: libstdc++.so.6: cannot open shared object file",
+            Some(127),
+            false,
+        );
+        assert!(diag_sniper.contains("sniper"));
+        assert!(need_sniper_2);
+
+        let (diag_c355, _, _) =
+            classify_proton_log_failure("Unhandled exception c0000355 in mhypbase.dll", Some(1), true);
+        assert!(diag_c355.contains("c0000355"));
+
+        // 3. Full auto-repair of a broken v0.8.1 shortcut (dead mount + uninstalled Proton + missing trailing slash)
+        let root = std::env::temp_dir().join(format!("lindeck_repair_test_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let steam = home.join(".local/share/Steam");
+        let downloads = home.join("Downloads");
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        std::fs::create_dir_all(steam.join("userdata/55555/config")).unwrap();
+        std::fs::create_dir_all(steam.join("steamapps/common/Proton 9.0")).unwrap();
+        std::fs::write(steam.join("steamapps/common/Proton 9.0/proton"), "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            steam.join("steamapps/appmanifest_2805730.acf"),
+            "\"AppState\" { \"appid\" \"2805730\" \"StateFlags\" \"4\" \"name\" \"Proton 9.0\" \"installdir\" \"Proton 9.0\" }",
+        )
+        .unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        let setup_exe = downloads.join("yuanshen_setup_20261027.exe");
+        std::fs::write(&setup_exe, b"MZ000000").unwrap();
+
+        // Simulate legacy broken shortcut from v0.8.1
+        let shortcut_path = steam.join("userdata/55555/config/shortcuts.vdf");
+        let cfg_path = steam.join("config/config.vdf");
+        let legacy = upsert_shortcut_file(
+            &shortcut_path,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "原神 (国服官服)".into(),
+                exe: setup_exe.to_string_lossy().into_owned(),
+                start_dir: downloads.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: Some("STEAM_COMPAT_MOUNTS=/run/media/ %command%".into()),
+                allow_desktop_config: true,
+                allow_overlay: true,
+                tags: vec!["LinDeck".into()],
+            },
+        )
+        .unwrap();
+        upsert_compat_tool_mapping_file(&cfg_path, legacy.appid_u32, "proton_experimental")
+            .unwrap();
+
+        // Safety guard: create a compatdata containing YuanShen.exe — reset_prefix MUST refuse!
+        let compat_dir = steam
+            .join("steamapps/compatdata")
+            .join(legacy.appid_u32.to_string());
+        std::fs::create_dir_all(compat_dir.join("pfx/drive_c/Program Files/HoYoPlay")).unwrap();
+        std::fs::write(
+            compat_dir.join("pfx/drive_c/Program Files/HoYoPlay/YuanShen.exe"),
+            b"MZ",
+        )
+        .unwrap();
+        assert!(repair_managed_game_shortcut_with_roots(
+            &home,
+            &[],
+            &[steam.clone()],
+            legacy.appid_u32,
+            None,
+            true,
+            Some("55555"),
+            false,
+            false,
+        )
+        .is_err());
+
+        // Repair without reset_prefix fixes dead mount + switches uninstalled proton_experimental -> installed proton_9!
+        let repaired = repair_managed_game_shortcut_with_roots(
+            &home,
+            &[],
+            &[steam.clone()],
+            legacy.appid_u32,
+            None,
+            false,
+            Some("55555"),
+            false,
+            false,
+        )
+        .expect("repair broken shortcut");
+        assert_eq!(repaired.launch_options, "");
+        assert_eq!(repaired.proton_tool, "proton_9");
+        assert!(!repaired.prefix_reset);
+        assert!(repaired.fixed_items.iter().any(|m| m.contains("STEAM_COMPAT_MOUNTS")));
+        assert!(repaired.fixed_items.iter().any(|m| m.contains("proton_9")));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

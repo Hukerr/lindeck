@@ -34,11 +34,14 @@
     downloadGameOfficialInstaller,
     getGameInstallerDownloadProgress,
     inspectGameHub,
+    installSteamRuntimeTool,
+    launchGameSmartProton,
     launchManagedGame,
     openGameOfficialUrl,
     pickGameExePath,
     registerCloudWebShortcut,
     registerNonSteamGame,
+    repairManagedGameShortcut,
     retargetNonSteamShortcut,
     updateGameProtonTool,
     type DetectedGameBinary,
@@ -47,6 +50,7 @@
     type GameInstallerDownloadProgress,
     type GameRecipe,
     type ManagedGameShortcut,
+    type SmartProtonLaunchResult,
   } from "../games_api";
   import { toast } from "../toast.svelte";
 
@@ -63,10 +67,11 @@
   let selectedProtonTool = $state<string>("proton_experimental");
   let genshinExePath = $state<string>("");
   let genshinAppName = $state<string>("原神 (国服官服)");
-  let genshinMountSd = $state<boolean>(true);
+  let genshinMountSd = $state<boolean>(false);
   let genshinRestartSteam = $state<boolean>(true);
   let genshinCreateDesktop = $state<boolean>(true);
   let busyRegisterGenshin = $state<boolean>(false);
+  let initializedMountDefaults = $state<boolean>(false);
 
   // Cloud Genshin state
   let cloudDisplayName = $state<string>("云·原神 (官方云游戏)");
@@ -80,7 +85,7 @@
   let customExePath = $state<string>("");
   let customProtonTool = $state<string>("proton_experimental");
   let customExtraLaunch = $state<string>("");
-  let customMountSd = $state<boolean>(true);
+  let customMountSd = $state<boolean>(false);
   let customRestartSteam = $state<boolean>(true);
   let customCreateDesktop = $state<boolean>(false);
   let busyRegisterCustom = $state<boolean>(false);
@@ -88,12 +93,17 @@
   // Per-shortcut inline Proton selection & busy states
   let shortcutProtonDrafts = $state<Record<number, string>>({});
   let busyLaunchAppId = $state<number | null>(null);
+  let busySmartLaunchAppId = $state<number | null>(null);
+  let busyRepairAppId = $state<number | null>(null);
+  let busyInstallRuntimeId = $state<number | null>(null);
   let busyDesktopAppId = $state<number | null>(null);
   let busyProtonAppId = $state<number | null>(null);
   let busyOpeningUrl = $state<boolean>(false);
   let busyDownloadingInstaller = $state<boolean>(false);
   let downloadProgress = $state<GameInstallerDownloadProgress | null>(null);
   let busyPickingExe = $state<boolean>(false);
+  let smartLaunchReport = $state<SmartProtonLaunchResult | null>(null);
+  let showSmartLaunchLogs = $state<boolean>(false);
 
   // Retarget Modal state
   let retargetModalTarget = $state<ManagedGameShortcut | null>(null);
@@ -172,13 +182,23 @@
         selectedAccountId = data.active_account_id;
       }
 
+      if (!initializedMountDefaults) {
+        genshinMountSd = data.has_removable_storage;
+        customMountSd = data.has_removable_storage;
+        initializedMountDefaults = true;
+      }
+
       if (data.recommended_proton_tool) {
-        const currentValid = data.proton_tools.some((t) => t.tool_id === selectedProtonTool);
-        if (!currentValid) {
+        const currentInstalled = data.proton_tools.some(
+          (t) => t.tool_id === selectedProtonTool && t.installed,
+        );
+        if (!currentInstalled) {
           selectedProtonTool = data.recommended_proton_tool;
         }
-        const customValid = data.proton_tools.some((t) => t.tool_id === customProtonTool);
-        if (!customValid) {
+        const customInstalled = data.proton_tools.some(
+          (t) => t.tool_id === customProtonTool && t.installed,
+        );
+        if (!customInstalled) {
           customProtonTool = data.recommended_proton_tool;
         }
       }
@@ -447,6 +467,65 @@
       toast.error(`启动「${sc.app_name}」失败：${String(e)}`);
     } finally {
       busyLaunchAppId = null;
+    }
+  }
+
+  async function handleSmartProtonLaunch(sc: ManagedGameShortcut) {
+    if (busySmartLaunchAppId !== null) return;
+    busySmartLaunchAppId = sc.appid_u32;
+    showSmartLaunchLogs = false;
+    try {
+      const res = await launchGameSmartProton({
+        appidU32: sc.appid_u32,
+        preferredProton: shortcutProtonDrafts[sc.appid_u32] || sc.proton_tool || selectedProtonTool || null,
+        accountId: selectedAccountId || null,
+        autoFallback: true,
+      });
+      smartLaunchReport = res;
+      if (res.launched) {
+        toast.ok(res.message);
+      } else {
+        showSmartLaunchLogs = Boolean(res.log_excerpt);
+        toast.warn(res.diagnosis_summary || res.message);
+      }
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`智能启动「${sc.app_name}」失败：${String(e)}`);
+    } finally {
+      busySmartLaunchAppId = null;
+    }
+  }
+
+  async function handleRepairShortcut(sc: ManagedGameShortcut, resetPrefix = false) {
+    if (busyRepairAppId !== null) return;
+    busyRepairAppId = sc.appid_u32;
+    try {
+      const res = await repairManagedGameShortcut({
+        appidU32: sc.appid_u32,
+        preferredProton: shortcutProtonDrafts[sc.appid_u32] || selectedProtonTool || null,
+        resetPrefix,
+        accountId: selectedAccountId || null,
+        restartSteam: genshinRestartSteam,
+      });
+      toast.ok(res.message);
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`自动修复失败：${String(e)}`);
+    } finally {
+      busyRepairAppId = null;
+    }
+  }
+
+  async function handleInstallRuntimeTool(appid: number, label: string) {
+    if (busyInstallRuntimeId !== null) return;
+    busyInstallRuntimeId = appid;
+    try {
+      const res = await installSteamRuntimeTool(appid);
+      toast.ok(res.message || `已拉起 Steam 安装 ${label}`);
+    } catch (e) {
+      toast.error(`拉起 Steam 安装 ${label} 失败：${String(e)}`);
+    } finally {
+      busyInstallRuntimeId = null;
     }
   }
 
@@ -738,16 +817,29 @@
         {/if}
       </div>
 
-      <!-- Tile 2: Proton / GE-Proton Selector -->
+      <!-- Tile 2: Proton / GE-Proton & Sniper Runtime Readiness -->
       <div class="ld-sub-tile p-3 space-y-2 min-w-0">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 text-xs font-medium text-ink">
             <Cpu class="h-3.5 w-3.5 text-accent shrink-0" />
-            <span>默认 Proton / GE-Proton</span>
+            <span>兼容层与运行时体检</span>
           </div>
-          <span class="text-[10px] text-ink-subtle">
-            已装 {(overview?.proton_tools ?? []).filter((t) => t.installed).length} 个
-          </span>
+          <div class="flex items-center gap-1.5 text-[10px]">
+            <span
+              class="rounded px-1.5 py-0.5 border {overview?.has_any_installed_proton
+                ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
+                : 'bg-rose-500/12 border-rose-500/30 text-danger'}"
+            >
+              Proton {(overview?.proton_tools ?? []).filter((t) => t.installed).length} 个
+            </span>
+            <span
+              class="rounded px-1.5 py-0.5 border {overview?.sniper_runtime_installed
+                ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
+                : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
+            >
+              {overview?.sniper_runtime_installed ? "Sniper 就绪" : "缺 Sniper"}
+            </span>
+          </div>
         </div>
 
         <select
@@ -757,14 +849,39 @@
         >
           {#each overview?.proton_tools ?? [] as tool}
             <option value={tool.tool_id}>
-              {tool.display_name}{tool.recommended ? "（推荐）" : ""}{tool.installed ? "" : " [未缓存]"}
+              {tool.display_name}{tool.recommended ? "（推荐）" : ""}{tool.installed ? "" : " [未安装]"}
             </option>
           {/each}
         </select>
 
-        <p class="text-[10px] text-ink-subtle leading-snug">
-          推荐回退顺位：Experimental → Proton 10 → Proton 11 → Proton 9 → GE-Proton
-        </p>
+        {#if overview && (!overview.has_any_installed_proton || !overview.sniper_runtime_installed)}
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#if !overview.has_any_installed_proton}
+              <button
+                type="button"
+                onclick={() => handleInstallRuntimeTool(1493710, "Proton Experimental")}
+                disabled={busyInstallRuntimeId !== null}
+                class="ld-btn-pri rounded-md px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+              >
+                {busyInstallRuntimeId === 1493710 ? "拉起中…" : "一键安装 Proton Experimental"}
+              </button>
+            {/if}
+            {#if !overview.sniper_runtime_installed}
+              <button
+                type="button"
+                onclick={() => handleInstallRuntimeTool(1628350, "Steam Linux Runtime 3.0 (sniper)")}
+                disabled={busyInstallRuntimeId !== null}
+                class="ld-btn-ghost rounded-md px-2 py-1 text-[10px] font-medium text-warn cursor-pointer disabled:opacity-50"
+              >
+                {busyInstallRuntimeId === 1628350 ? "拉起中…" : "一键安装 Sniper 运行时"}
+              </button>
+            {/if}
+          </div>
+        {:else}
+          <p class="text-[10px] text-ink-subtle leading-snug">
+            已自动核验磁盘上的真实 Proton 与 Sniper 容器；LinDeck 启动时会自动择优并自动轮换兜底
+          </p>
+        {/if}
       </div>
 
       <!-- Tile 3: Live Bound Shortcut Status & Quick Launch -->
@@ -796,12 +913,17 @@
           <div class="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onclick={() => primaryGenshinShortcut && handleLaunchGame(primaryGenshinShortcut)}
-              disabled={busyLaunchAppId === primaryGenshinShortcut.appid_u32}
+              onclick={() =>
+                primaryGenshinShortcut &&
+                (primaryGenshinShortcut.is_installer_target
+                  ? handleSmartProtonLaunch(primaryGenshinShortcut)
+                  : handleLaunchGame(primaryGenshinShortcut))}
+              disabled={busyLaunchAppId === primaryGenshinShortcut.appid_u32 ||
+                busySmartLaunchAppId === primaryGenshinShortcut.appid_u32}
               class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
             >
               <Play class="h-3 w-3" />
-              <span>直接启动《原神》</span>
+              <span>{primaryGenshinShortcut.is_installer_target ? "智能运行安装器" : "直接启动《原神》"}</span>
             </button>
             <button
               type="button"
@@ -1060,8 +1182,20 @@
 
               <div class="space-y-1.5 pt-0.5 text-[11px] text-ink-muted">
                 <label class="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" bind:checked={genshinMountSd} class="accent-accent rounded" />
-                  <span>挂载 TF 卡权限 (<code class="font-mono text-[10px]">STEAM_COMPAT_MOUNTS=/run/media/</code>)</span>
+                  <input
+                    type="checkbox"
+                    bind:checked={genshinMountSd}
+                    disabled={!overview?.has_removable_storage}
+                    class="accent-accent rounded disabled:opacity-45"
+                  />
+                  <span>
+                    挂载 TF 卡权限
+                    {#if overview && !overview.has_removable_storage}
+                      <span class="text-ok">（未检测到 TF 卡 · 已自动关闭防报错）</span>
+                    {:else}
+                      (<code class="font-mono text-[10px]">STEAM_COMPAT_MOUNTS</code>)
+                    {/if}
+                  </span>
                 </label>
                 <label class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" bind:checked={genshinRestartSteam} class="accent-accent rounded" />
@@ -1149,38 +1283,182 @@
 
           {#if primaryGenshinShortcut}
             <div class="space-y-2">
-              {#if primaryGenshinShortcut.is_installer_target}
+              {#if primaryGenshinShortcut.needs_auto_repair && primaryGenshinShortcut.launch_issues.length > 0}
+                <div class="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2.5 space-y-2">
+                  <div class="flex items-start gap-1.5 text-[11px] text-danger font-medium">
+                    <AlertTriangle class="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>检测到当前快捷方式存在 {primaryGenshinShortcut.launch_issues.length} 项会导致打不开的问题：</span>
+                  </div>
+                  <ul class="space-y-0.5 pl-5 text-[10px] text-ink-muted list-disc">
+                    {#each primaryGenshinShortcut.launch_issues as iss}
+                      <li>{iss}</li>
+                    {/each}
+                  </ul>
+                  <button
+                    type="button"
+                    onclick={() => primaryGenshinShortcut && handleRepairShortcut(primaryGenshinShortcut, false)}
+                    disabled={busyRepairAppId === primaryGenshinShortcut.appid_u32}
+                    class="ld-btn-pri w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <Wrench class="h-3.5 w-3.5" />
+                    <span>
+                      {busyRepairAppId === primaryGenshinShortcut.appid_u32
+                        ? "正在自动清理挂载项并修正兼容层…"
+                        : "一键自动修复启动配置（免手动改 Steam 属性）"}
+                    </span>
+                  </button>
+                </div>
+              {:else if primaryGenshinShortcut.is_installer_target}
                 <div class="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-warn leading-snug">
-                  当前绑定的是安装器：请点下方按钮先运行安装（安装路径选外置目录），装完后点「刷新扫描」再切换目标到 <code class="font-mono">launcher.exe</code>。
+                  当前是安装器阶段：直接点下方<strong>「智能启动安装器」</strong>（LinDeck 自动匹配可用 Proton 并在失败时自动轮换，无需自己试！），安装路径选外置目录，装完点「刷新扫描」切到 <code class="font-mono">launcher.exe</code>。
                 </div>
               {/if}
-              <div class="flex flex-wrap items-center gap-2">
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onclick={() => primaryGenshinShortcut && handleSmartProtonLaunch(primaryGenshinShortcut)}
+                  disabled={busySmartLaunchAppId === primaryGenshinShortcut.appid_u32}
+                  class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Rocket class="h-3.5 w-3.5" />
+                  <span>
+                    {busySmartLaunchAppId === primaryGenshinShortcut.appid_u32
+                      ? "正在自动匹配兼容层并启动…"
+                      : primaryGenshinShortcut.is_installer_target
+                        ? "智能启动官方安装器（自动适配 Proton）"
+                        : "智能启动《原神》（自动适配 Proton）"}
+                  </span>
+                </button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onclick={() => primaryGenshinShortcut && handleLaunchGame(primaryGenshinShortcut)}
                   disabled={busyLaunchAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost flex-1 inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
                 >
-                  <Play class="h-3.5 w-3.5" />
-                  <span>{primaryGenshinShortcut.is_installer_target ? "启动官方安装器" : "直接启动《原神》"}</span>
+                  <Play class="h-3 w-3 text-accent" />
+                  <span>Steam 启动（手柄）</span>
                 </button>
                 <button
                   type="button"
                   onclick={() => primaryGenshinShortcut && openRetargetModal(primaryGenshinShortcut)}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
                 >
-                  <Wrench class="h-3.5 w-3.5" />
+                  <Wrench class="h-3 w-3" />
                   <span>改目标</span>
                 </button>
               </div>
             </div>
           {:else}
             <div class="rounded-lg bg-panel-alt border border-border px-2.5 py-1.5 text-[11px] text-ink-subtle text-center">
-              完成步骤 2 后即可在此一键直接启动
+              完成步骤 2 后即可在此一键智能启动
             </div>
           {/if}
         </div>
       </div>
+
+      <!-- Smart Proton Launch Live Result & Auto-Diagnosis Panel -->
+      {#if smartLaunchReport}
+        <div
+          class="rounded-xl border p-3.5 space-y-2.5 {smartLaunchReport.launched
+            ? 'border-emerald-500/35 bg-emerald-500/10'
+            : 'border-rose-500/35 bg-rose-500/10'}"
+        >
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="space-y-1 min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-semibold {smartLaunchReport.launched ? 'text-ok' : 'text-danger'}">
+                  {smartLaunchReport.launched
+                    ? `智能启动成功 · ${smartLaunchReport.selected_proton_name ?? smartLaunchReport.selected_proton_tool}`
+                    : "自动轮试兼容层未成功拉起 · 已生成精准诊断"}
+                </span>
+                {#if smartLaunchReport.used_sniper_runtime}
+                  <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    SteamLinuxRuntime_sniper
+                  </span>
+                {/if}
+              </div>
+              <p class="text-[11px] text-ink leading-relaxed">{smartLaunchReport.diagnosis_summary}</p>
+            </div>
+            <button
+              type="button"
+              onclick={() => (smartLaunchReport = null)}
+              class="ld-btn-ghost h-6 w-6 rounded-md flex items-center justify-center cursor-pointer shrink-0"
+              aria-label="关闭诊断面板"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {#if smartLaunchReport.tried_tools.length > 0}
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+              {#each smartLaunchReport.tried_tools as att}
+                <span
+                  class="rounded-md border px-2 py-0.5 font-mono {att.status === 'failed'
+                    ? 'border-rose-500/30 bg-rose-500/10 text-danger'
+                    : 'border-emerald-500/30 bg-emerald-500/10 text-ok'}"
+                >
+                  {att.display_name}: {att.status === "failed" ? `退出 ${att.exit_code ?? "?"}` : "运行中"}
+                </span>
+              {/each}
+            </div>
+          {/if}
+
+          {#if !smartLaunchReport.launched}
+            <div class="flex flex-wrap items-center gap-2">
+              {#if smartLaunchReport.needs_proton_install}
+                <button
+                  type="button"
+                  onclick={() => handleInstallRuntimeTool(1493710, "Proton Experimental")}
+                  disabled={busyInstallRuntimeId !== null}
+                  class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  <span>一键安装 Proton Experimental（Steam 国内满速）</span>
+                </button>
+              {/if}
+              {#if smartLaunchReport.needs_sniper_install}
+                <button
+                  type="button"
+                  onclick={() => handleInstallRuntimeTool(1628350, "Steam Linux Runtime 3.0 (sniper)")}
+                  disabled={busyInstallRuntimeId !== null}
+                  class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  <span>一键安装 Sniper 运行时（Steam 国内满速）</span>
+                </button>
+              {/if}
+              {#if primaryGenshinShortcut}
+                <button
+                  type="button"
+                  onclick={() => primaryGenshinShortcut && handleRepairShortcut(primaryGenshinShortcut, true)}
+                  disabled={busyRepairAppId === primaryGenshinShortcut.appid_u32}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Wrench class="h-3.5 w-3.5" />
+                  <span>一键修复并重建损坏前缀（保护外置游戏本体）</span>
+                </button>
+              {/if}
+              {#if smartLaunchReport.log_excerpt}
+                <button
+                  type="button"
+                  onclick={() => (showSmartLaunchLogs = !showSmartLaunchLogs)}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                >
+                  <span>{showSmartLaunchLogs ? "收起日志" : "查看 Proton 报错日志"}</span>
+                </button>
+              {/if}
+            </div>
+          {/if}
+
+          {#if showSmartLaunchLogs && smartLaunchReport.log_excerpt}
+            <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/40 p-2.5 font-mono text-[10px] text-ink-muted whitespace-pre-wrap break-all">{smartLaunchReport.log_excerpt}</pre>
+          {/if}
+        </div>
+      {/if}
 
       <!-- Controller / Gamepad Guide + First-Boot Shader Checklist (2-column) -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 min-w-0">
@@ -1400,14 +1678,38 @@
 
               <!-- Action Buttons -->
               <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                {#if sc.needs_auto_repair && !sc.is_cloud_shortcut}
+                  <button
+                    type="button"
+                    onclick={() => handleRepairShortcut(sc, false)}
+                    disabled={busyRepairAppId === sc.appid_u32}
+                    class="rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-danger inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <Wrench class="h-3 w-3" />
+                    <span>{busyRepairAppId === sc.appid_u32 ? "修复中…" : "一键修复"}</span>
+                  </button>
+                {/if}
+
+                {#if !sc.is_cloud_shortcut}
+                  <button
+                    type="button"
+                    onclick={() => handleSmartProtonLaunch(sc)}
+                    disabled={busySmartLaunchAppId === sc.appid_u32}
+                    class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <Rocket class="h-3 w-3" />
+                    <span>{busySmartLaunchAppId === sc.appid_u32 ? "匹配启动中…" : "智能启动"}</span>
+                  </button>
+                {/if}
+
                 <button
                   type="button"
                   onclick={() => handleLaunchGame(sc)}
                   disabled={busyLaunchAppId === sc.appid_u32}
-                  class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="{sc.is_cloud_shortcut ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Play class="h-3 w-3" />
-                  <span>{busyLaunchAppId === sc.appid_u32 ? "启动中…" : "直接启动"}</span>
+                  <span>{busyLaunchAppId === sc.appid_u32 ? "启动中…" : "Steam 启动"}</span>
                 </button>
 
                 <button
@@ -1432,6 +1734,14 @@
                 {/if}
               </div>
             </div>
+
+            {#if sc.launch_issues.length > 0 && !sc.is_cloud_shortcut}
+              <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-warn space-y-0.5">
+                {#each sc.launch_issues as iss}
+                  <div>• {iss}</div>
+                {/each}
+              </div>
+            {/if}
 
             <!-- Inline 1-Click Proton Switcher for Windows/Proton shortcuts -->
             {#if !sc.is_cloud_shortcut}

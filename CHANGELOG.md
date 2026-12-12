@@ -4,6 +4,23 @@
 
 ---
 
+## [v0.8.2] - 2026-12-12
+
+### 重点修复与升级（《原神》/非 Steam 游戏智能启动、兼容层自动适配与全新品牌图标）
+- **根治「无 TF 卡装在内置硬盘却打不开」问题（`STEAM_COMPAT_MOUNTS` 智能按需挂载）**：
+  - 修复 `v0.8.1` 默认勾选 TF 卡挂载、导致未插 TF 卡机器被写入失效 `STEAM_COMPAT_MOUNTS=/run/media/ %command%` 进而触发 Proton / `pressure-vessel` 容器启动失败的问题。
+  - 现仅在真实检测到已挂载 TF 卡/外置盘时才自动开启，并精确写入实际存在的挂载路径（未插 TF 卡时自动关闭，绝不写入死路径）。
+- **新增「智能启动（自动匹配并轮换兼容层）」与实时报错日志诊断**：
+  - 无需用户再手动逐个切换测试 Proton！点击步骤 3 或快捷方式上的 **「智能启动」**，LinDeck 将共享同一 Steam `compatdata/<AppID>` 前缀，自动通过 `SteamLinuxRuntime_sniper` + 本机已安装的最佳 Proton（内置 `WINE_ENABLE_TIMEOUT_FIX=1` 与 `PROTON_LOG=1`）直接拉起运行。
+  - 实时监测前 3.5 秒启动状态：若首个 Proton 异常早退，LinDeck 会**自动抓取日志诊断并自动轮换测试本机其余已安装 Proton（最多 3 个）**，直至成功拉起窗口；若全部受阻则直接展示中文病因诊断与报错日志摘录。
+- **真实磁盘 Proton / Sniper 运行时核验与「一键自动修复配置」**：
+  - 升级兼容层探测逻辑：核验 `appmanifest_*.acf` `StateFlags` 与磁盘真实 `proton` 可执行文件、新增 `Proton 7.0` 检测与 `Steam Linux Runtime 3.0 (sniper)` 独立体检；未安装运行时时提供 **「一键拉起 Steam 国内满速安装 Proton Experimental / Sniper」** 快捷按钮。
+  - 对之前已添加但打不开的旧快捷方式自动体检并标出故障，提供 **「一键自动修复配置」**（自动清除失效 `STEAM_COMPAT_MOUNTS`、补齐 `StartDir` 末尾斜杠、自动切换为本机真实已安装的 Proton、并支持受 120 GB 本体防误删保护的安全前缀重建）；同时增强 Steam 关闭等待逻辑（等待 `steam` 与 `steamwebhelper` 完全退出 + 写入回读校验），杜绝配置被内存覆盖。
+- **全新 LinDeck 几何品牌 Logo 与全套桌面/应用图标**：
+  - 全面换装全新极简月牙拨钮 `LINDECK` 品牌图标（覆盖 AppImage 图标、KDE 桌面与开始菜单快捷方式、网页图标与侧边栏徽标），并全面焕新 GitHub / GitCode 双端主页自述文档与实机视觉展示。
+
+---
+
 ## [v0.8.1] - 2026-12-12
 
 ### 重点体验修复（《原神》游戏专区实机反馈优化）
