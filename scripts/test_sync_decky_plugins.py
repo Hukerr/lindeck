@@ -1006,6 +1006,11 @@ class WorkflowInvariantsTests(unittest.TestCase):
         self.assertIn("--local-companion-zip", text)
         self.assertIn("--sync-github", text)
         self.assertIn("--sync-gitcode", text)
+        self.assertLess(
+            text.index("--sync-gitcode"),
+            text.index("--sync-github"),
+            "GitCode sync must run before GitHub publish so both platforms receive identical manifests",
+        )
 
 
 class GitCodeResilienceTests(unittest.TestCase):
@@ -1134,6 +1139,145 @@ class GitCodeResilienceTests(unittest.TestCase):
 
             self.assertIn("simulated mid-shard 429 failure", str(ctx.exception))
             self.assertEqual(restored, [("alltogether/lindeck", "dummy-token")])
+
+    def test_speed_test_in_skipped_store_names(self) -> None:
+        self.assertIn("speed test", sdp.SKIPPED_STORE_NAMES)
+        self.assertIn("speed-test", sdp.SKIPPED_STORE_NAMES)
+
+    def test_request_gitcode_upload_url_raises_moderation_error_without_legacy_fallback(self) -> None:
+        calls: list[str] = []
+
+        def fake_req(method: str, url: str, token: str, payload=None, retries: int = 5):
+            calls.append(url)
+            return (
+                400,
+                '{"error_code":400,"error_message":"The content of 附件名称 violates the rules. Please modify it and submit again."}',
+            )
+
+        with mock.patch.object(sdp, "gitcode_api_request", side_effect=fake_req):
+            with self.assertRaises(sdp.GitCodeModerationError) as ctx:
+                sdp.request_gitcode_upload_url(
+                    "alltogether/lindeck", "plugins-catalog-s3", "flagged-1.0.0.zip", "tok"
+                )
+
+        self.assertEqual(len(calls), 1)
+        self.assertIn("violates the rules", str(ctx.exception))
+
+    def test_sync_directory_to_gitcode_cleanly_skips_and_prunes_moderated_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            asset_dir = Path(td)
+            z_good = asset_dir / "good-ok-1.0.0.zip"
+            z_bad = asset_dir / "flagged-mod-1.0.0.zip"
+            z_good.write_bytes(b"PK\x03\x04good-plugin")
+            z_bad.write_bytes(b"PK\x03\x04flagged-plugin")
+
+            cat = {
+                "schema_version": 1,
+                "tag": "plugins-catalog",
+                "shard_tags": ["plugins-catalog-s1"],
+                "plugins": [
+                    {
+                        "id": "good-ok",
+                        "name": "Good OK",
+                        "version": "1.0.0",
+                        "zip_name": "good-ok-1.0.0.zip",
+                        "shard_tag": "plugins-catalog-s1",
+                        "sha256": sdp.sha256_file(z_good),
+                    },
+                    {
+                        "id": "flagged-mod",
+                        "name": "Flagged Mod",
+                        "version": "1.0.0",
+                        "zip_name": "flagged-mod-1.0.0.zip",
+                        "shard_tag": "plugins-catalog-s1",
+                        "sha256": sdp.sha256_file(z_bad),
+                    },
+                ],
+            }
+            cat_file = asset_dir / "plugins-catalog.json"
+            cat_file.write_text(json.dumps(cat, indent=2) + "\n", encoding="utf-8")
+            attr_file = asset_dir / "ATTRIBUTION.md"
+            attr_file.write_text(
+                "| Plugin | Asset |\n"
+                "| Good OK | `good-ok-1.0.0.zip` |\n"
+                "| Flagged Mod | `flagged-mod-1.0.0.zip` |\n",
+                encoding="utf-8",
+            )
+            sums_file = asset_dir / "PLUGINS_SHA256SUMS.txt"
+            sums_file.write_text(
+                f"{sdp.sha256_file(cat_file)}  plugins-catalog.json\n"
+                f"{sdp.sha256_file(attr_file)}  ATTRIBUTION.md\n"
+                f"{sdp.sha256_file(z_good)}  good-ok-1.0.0.zip\n"
+                f"{sdp.sha256_file(z_bad)}  flagged-mod-1.0.0.zip\n",
+                encoding="utf-8",
+            )
+
+            uploaded_names: list[str] = []
+            restored: list[str] = []
+
+            def fake_upload_url(repo: str, tag: str, filename: str, token: str):
+                if filename == "flagged-mod-1.0.0.zip":
+                    raise sdp.GitCodeModerationError(
+                        "GitCode moderation rejected attachment 'flagged-mod-1.0.0.zip': "
+                        "HTTP 400 (file_name): The content of 附件名称 violates the rules."
+                    )
+                return f"https://obs.example.invalid/{tag}/{filename}", {}
+
+            def fake_put(upload_url: str, headers: dict, file_path: Path):
+                uploaded_names.append(file_path.name)
+
+            def fake_verify_get(method: str, url: str, token: str, payload=None, retries: int = 5):
+                # Return matching digest of the freshly pruned plugins-catalog.json
+                cur_sha = sdp.sha256_file(cat_file)
+                cur_size = cat_file.stat().st_size
+                return 200, json.dumps(
+                    {
+                        "id": 99,
+                        "assets": [
+                            {
+                                "id": 500,
+                                "name": "plugins-catalog.json",
+                                "digest": f"sha256:{cur_sha}",
+                                "size": cur_size,
+                            }
+                        ],
+                    }
+                )
+
+            with (
+                mock.patch.dict("os.environ", {"GITCODE_TOKEN": "dummy-token"}),
+                mock.patch.object(sdp, "ensure_gitcode_prerelease", return_value={"id": 1}),
+                mock.patch.object(
+                    sdp, "reconcile_gitcode_attachments", side_effect=lambda _r, _t, _o, files, _tok, **kw: list(files)
+                ),
+                mock.patch.object(sdp, "request_gitcode_upload_url", side_effect=fake_upload_url),
+                mock.patch.object(sdp, "upload_file_via_curl", side_effect=fake_put),
+                mock.patch.object(sdp, "gitcode_api_request", side_effect=fake_verify_get),
+                mock.patch.object(sdp, "prune_gitcode_legacy_zips"),
+                mock.patch.object(sdp, "restore_gitcode_latest_semver_release", side_effect=lambda r, t: restored.append(r)),
+                mock.patch.object(sdp.time, "sleep"),
+            ):
+                sdp.sync_directory_to_gitcode(asset_dir, "alltogether/lindeck", "plugins-catalog")
+
+            # Compliant plugin & updated index files uploaded; moderated plugin excluded
+            self.assertIn("good-ok-1.0.0.zip", uploaded_names)
+            self.assertNotIn("flagged-mod-1.0.0.zip", uploaded_names)
+            self.assertEqual(uploaded_names[-1], "plugins-catalog.json")
+            self.assertEqual(restored, ["alltogether/lindeck"])
+
+            # Local dist manifests pruned cleanly so subsequent GitHub sync publishes identical state
+            self.assertFalse(z_bad.exists())
+            updated_cat = json.loads(cat_file.read_text(encoding="utf-8"))
+            self.assertEqual([p["id"] for p in updated_cat["plugins"]], ["good-ok"])
+
+            updated_attr = attr_file.read_text(encoding="utf-8")
+            self.assertIn("good-ok-1.0.0.zip", updated_attr)
+            self.assertNotIn("flagged-mod-1.0.0.zip", updated_attr)
+
+            updated_sums = sums_file.read_text(encoding="utf-8")
+            self.assertNotIn("flagged-mod-1.0.0.zip", updated_sums)
+            self.assertIn(f"{sdp.sha256_file(cat_file)}  plugins-catalog.json", updated_sums)
+            self.assertIn(f"{sdp.sha256_file(attr_file)}  ATTRIBUTION.md", updated_sums)
 
 
 if __name__ == "__main__":

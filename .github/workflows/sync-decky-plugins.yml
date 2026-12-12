@@ -71,17 +71,6 @@ jobs:
           ls -lh dist-plugins/
           cat dist-plugins/PLUGINS_SHA256SUMS.txt
 
-      - name: Publish or update sharded GitHub prereleases
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 scripts/sync_decky_plugins.py \
-            --upload-only-dir dist-plugins \
-            --sync-github "${GITHUB_REPOSITORY}" \
-            --target-sha "${GITHUB_SHA}"
-
       - name: Sync sharded plugins-catalog prereleases to GitCode
         env:
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
@@ -95,3 +84,14 @@ jobs:
           else
             echo "GITCODE_TOKEN secret is not set; skipping GitCode plugins-catalog sync."
           fi
+
+      - name: Publish or update sharded GitHub prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_decky_plugins.py \
+            --upload-only-dir dist-plugins \
+            --sync-github "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}"

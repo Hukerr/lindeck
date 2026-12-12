@@ -126,12 +126,14 @@ COMPLIANCE_BLOCK_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Stale store duplicates and obsolete SteamOS <3.5 plugins skipped during Layer-2 auto-ingest
+# Stale store duplicates, obsolete SteamOS <3.5 plugins, and platform-excluded entries skipped during Layer-2 auto-ingest
 SKIPPED_STORE_NAMES = frozenset(
     {
         "musiccontrol",  # stale duplicate (#42) superseded by "Music Control" (#57)
         "mixer",  # stale duplicate (#110) superseded by "Volume Mixer" (#32)
         "vibrantdeck",  # obsolete/broken on SteamOS 3.5+ (native saturation slider)
+        "speed test",  # redundant with LinDeck's built-in speed test & rejected by GitCode attachment moderation
+        "speed-test",
     }
 )
 
@@ -4385,6 +4387,92 @@ def prune_gitcode_legacy_zips(
             _delete_gitcode_attachment(owner_repo, tag, release_id, str(att_id), att_name, token)
 
 
+class GitCodeModerationError(RuntimeError):
+    """Raised when GitCode rejects an attachment under its content-moderation rules."""
+
+
+def _is_gitcode_moderation_rejection(status: int, body: str) -> bool:
+    if status != 400:
+        return False
+    lowered = body.lower()
+    return (
+        "violates the rules" in lowered
+        or "附件名称" in body
+        or "违规" in body
+    )
+
+
+def _prune_rejected_zips_from_dist(asset_dir: Path, rejected_zip_names: set[str]) -> dict:
+    """Cleanly exclude GitCode moderation-rejected plugins from local dist manifests before index/GitHub publish."""
+    catalog_file = asset_dir / "plugins-catalog.json"
+    sums_file = asset_dir / "PLUGINS_SHA256SUMS.txt"
+    attr_file = asset_dir / "ATTRIBUTION.md"
+
+    catalog_doc = json.loads(catalog_file.read_text(encoding="utf-8"))
+    orig_plugins = catalog_doc.get("plugins") or []
+    kept_plugins = [
+        item
+        for item in orig_plugins
+        if not (isinstance(item, dict) and str(item.get("zip_name") or "").strip() in rejected_zip_names)
+    ]
+    if not kept_plugins:
+        raise RuntimeError(
+            "All plugins were rejected by GitCode moderation; refusing to publish an empty catalog."
+        )
+
+    active_shards = {
+        str(item.get("shard_tag") or "").strip()
+        for item in kept_plugins
+        if isinstance(item, dict) and str(item.get("shard_tag") or "").strip()
+    }
+    declared_shards = catalog_doc.get("shard_tags")
+    if isinstance(declared_shards, list):
+        catalog_doc["shard_tags"] = [st for st in declared_shards if st in active_shards]
+
+    catalog_doc["plugins"] = kept_plugins
+    catalog_bytes = (json.dumps(catalog_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    write_file_atomic(catalog_file, catalog_bytes)
+
+    for zname in rejected_zip_names:
+        zp = asset_dir / zname
+        if zp.is_file():
+            zp.unlink(missing_ok=True)
+
+    if attr_file.is_file():
+        attr_lines = attr_file.read_text(encoding="utf-8").splitlines()
+        filtered_attr = [
+            line
+            for line in attr_lines
+            if not any(f"`{zname}`" in line for zname in rejected_zip_names)
+        ]
+        write_file_atomic(attr_file, ("\n".join(filtered_attr) + "\n").encode("utf-8"))
+
+    if sums_file.is_file():
+        new_sums: list[str] = []
+        refreshed_hashes = {
+            catalog_file.name: sha256_file(catalog_file),
+        }
+        if attr_file.is_file():
+            refreshed_hashes[attr_file.name] = sha256_file(attr_file)
+
+        for raw_line in sums_file.read_text(encoding="utf-8").splitlines():
+            parts = raw_line.split(None, 1)
+            if len(parts) != 2:
+                if raw_line.strip():
+                    new_sums.append(raw_line)
+                continue
+            fname = parts[1].strip()
+            if fname in rejected_zip_names:
+                continue
+            if fname in refreshed_hashes:
+                new_sums.append(f"{refreshed_hashes[fname]}  {fname}")
+            else:
+                new_sums.append(raw_line)
+        write_file_atomic(sums_file, ("\n".join(new_sums) + "\n").encode("utf-8"))
+
+    return catalog_doc
+
+
 def request_gitcode_upload_url(
     owner_repo: str,
     tag: str,
@@ -4406,9 +4494,14 @@ def request_gitcode_upload_url(
         if upload_url:
             return upload_url, headers
 
+    if _is_gitcode_moderation_rejection(status, body):
+        raise GitCodeModerationError(
+            f"GitCode moderation rejected attachment '{filename}': HTTP {status} (file_name): {body[:300]}"
+        )
+
     primary_err = f"HTTP {status} (file_name): {body[:300]}"
 
-    # Only fall back to legacy `name=` query param on HTTP 400 so rate-limit (429),
+    # Only fall back to legacy `name=` query param on HTTP 400 (non-moderation) so rate-limit (429),
     # server (5xx), auth (401/403), or network errors from `file_name` are never masked.
     if status == 400:
         fallback_url = (
@@ -4489,6 +4582,7 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
         # Step 1: Publish/update all shard releases FIRST (<= 40 .zips per shard)
         total_uploaded = 0
         total_files = 0
+        rejected_zip_names: set[str] = set()
         for shard_tag, shard_zips in ordered_shards.items():
             shard_body = render_release_notes_summary(
                 catalog_doc, shard_tag=shard_tag, shard_zip_count=len(shard_zips)
@@ -4508,17 +4602,41 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
                 token,
                 prune_extra_zips=True,
             )
+            shard_uploaded_now = 0
+            shard_rejected_now = 0
             for f in shard_to_upload:
-                upload_url, headers = request_gitcode_upload_url(cleaned_repo, shard_tag, f.name, token)
+                try:
+                    upload_url, headers = request_gitcode_upload_url(cleaned_repo, shard_tag, f.name, token)
+                except GitCodeModerationError as mod_err:
+                    print(
+                        f"[warn] Respecting GitCode moderation rejection for '{f.name}' on '{shard_tag}'; "
+                        f"excluding plugin from catalog and continuing: {mod_err}",
+                        file=sys.stderr,
+                    )
+                    rejected_zip_names.add(f.name)
+                    shard_rejected_now += 1
+                    continue
                 upload_file_via_curl(upload_url, headers, f)
+                shard_uploaded_now += 1
                 time.sleep(GITCODE_UPLOAD_PACING_SECS)
-            total_uploaded += len(shard_to_upload)
-            total_files += len(shard_zips)
+            total_uploaded += shard_uploaded_now
+            total_files += len(shard_zips) - shard_rejected_now
             print(
                 f"Synced GitCode shard {cleaned_repo}@{shard_tag}: "
-                f"uploaded={len(shard_to_upload)}/{len(shard_zips)} "
-                f"(skipped {len(shard_zips) - len(shard_to_upload)} unchanged)."
+                f"uploaded={shard_uploaded_now}/{len(shard_zips) - shard_rejected_now} "
+                f"(skipped {len(shard_zips) - len(shard_to_upload)} unchanged"
+                + (f", excluded {shard_rejected_now} moderated" if shard_rejected_now else "")
+                + ")."
             )
+
+        if rejected_zip_names:
+            print(
+                f"[compliance] Excluding {len(rejected_zip_names)} GitCode moderation-rejected "
+                f"plugin archive(s) from plugins-catalog.json & PLUGINS_SHA256SUMS.txt: "
+                f"{sorted(rejected_zip_names)}"
+            )
+            _prune_rejected_zips_from_dist(asset_dir, rejected_zip_names)
+            catalog_doc, ordered_shards, index_files = plan_sharded_release_uploads(asset_dir, tag)
 
         # Step 2: Publish/update index release (`plugins-catalog`) with concise body (<30 KiB),
         # uploading i18n-packs.json BEFORE plugins-catalog.json and plugins-catalog.json LAST.
