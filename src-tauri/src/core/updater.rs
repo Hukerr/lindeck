@@ -307,6 +307,36 @@ pub fn parse_release_json(
         }
     }
 
+    // GitCode API v5 fallback when release metadata exposes `attach_files` list
+    if appimage_url.is_none() {
+        if let Some(files) = val.get("attach_files").and_then(|v| v.as_array()) {
+            for asset in files {
+                let name = asset
+                    .get("name")
+                    .or_else(|| asset.get("file_name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let dl = asset
+                    .get("browser_download_url")
+                    .or_else(|| asset.get("download_url"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if name.is_empty() || dl.is_empty() {
+                    continue;
+                }
+                let lower = name.to_lowercase();
+                if lower.ends_with(".appimage") && lower.contains("x86_64") {
+                    appimage_name = Some(name.to_string());
+                    appimage_url = Some(dl.to_string());
+                } else if name == "SHA256SUMS.txt" || lower == "sha256sums.txt" {
+                    checksum_url = Some(dl.to_string());
+                }
+            }
+        }
+    }
+
     out.ok = true;
     out.tag_name = Some(tag_name);
     out.version = Some(version);

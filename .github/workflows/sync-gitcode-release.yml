@@ -1,0 +1,42 @@
+name: Sync GitHub Release to GitCode
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sync (e.g. v0.3.0)"
+        required: true
+        default: "v0.3.0"
+
+jobs:
+  sync-gitcode:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check GITCODE_TOKEN secret
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          if [ -z "$GITCODE_TOKEN" ]; then
+            echo "ERROR: Please add GITCODE_TOKEN in Repository Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+
+      - name: Download verified assets from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p sync-assets
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir sync-assets --pattern "*.AppImage" --pattern "SHA256SUMS.txt"
+          ls -lh sync-assets/
+
+      - name: Upload assets to GitCode Release
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 scripts/sync_gitcode_release.py "$GITCODE_REPO" "$TAG" sync-assets/*.AppImage sync-assets/SHA256SUMS.txt

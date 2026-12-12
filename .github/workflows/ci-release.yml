@@ -121,3 +121,13 @@ jobs:
           files: |
             release-assets/*.AppImage
             release-assets/SHA256SUMS.txt
+
+      - name: Sync Release assets to GitCode (when GITCODE_TOKEN secret is set)
+        if: startsWith(github.ref, 'refs/tags/v') && secrets.GITCODE_TOKEN != ''
+        continue-on-error: true
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          python3 scripts/sync_gitcode_release.py "$GITCODE_REPO" "$TAG" release-assets/*.AppImage release-assets/SHA256SUMS.txt
