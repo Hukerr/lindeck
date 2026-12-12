@@ -31,9 +31,12 @@
   import { formatBytes } from "../format";
   import {
     createGameDesktopShortcut,
+    downloadGameOfficialInstaller,
+    getGameInstallerDownloadProgress,
     inspectGameHub,
     launchManagedGame,
     openGameOfficialUrl,
+    pickGameExePath,
     registerCloudWebShortcut,
     registerNonSteamGame,
     retargetNonSteamShortcut,
@@ -41,6 +44,7 @@
     type DetectedGameBinary,
     type GameEdition,
     type GameHubOverview,
+    type GameInstallerDownloadProgress,
     type GameRecipe,
     type ManagedGameShortcut,
   } from "../games_api";
@@ -87,6 +91,9 @@
   let busyDesktopAppId = $state<number | null>(null);
   let busyProtonAppId = $state<number | null>(null);
   let busyOpeningUrl = $state<boolean>(false);
+  let busyDownloadingInstaller = $state<boolean>(false);
+  let downloadProgress = $state<GameInstallerDownloadProgress | null>(null);
+  let busyPickingExe = $state<boolean>(false);
 
   // Retarget Modal state
   let retargetModalTarget = $state<ManagedGameShortcut | null>(null);
@@ -243,9 +250,101 @@
       const res = await openGameOfficialUrl({ recipeId, editionId });
       toast.ok(res.message);
     } catch (e) {
-      toast.error(`打开官方页面失败：${String(e)}`);
+      toast.error(String(e));
     } finally {
       busyOpeningUrl = false;
+    }
+  }
+
+  async function handleDownloadOfficialInstaller(recipeId: string, editionId: string) {
+    if (busyDownloadingInstaller) return;
+    busyDownloadingInstaller = true;
+    downloadProgress = {
+      active: true,
+      recipe_id: recipeId,
+      edition_id: editionId,
+      file_name: "",
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      percent: 0,
+      speed_bps: 0,
+      stage: "resolving",
+      message: "正在直连官方接口解析最新版安装包…",
+      error: null,
+    };
+
+    const timer = setInterval(async () => {
+      try {
+        const snap = await getGameInstallerDownloadProgress();
+        if (snap.active || snap.stage === "downloading" || snap.stage === "verifying") {
+          downloadProgress = snap;
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 400);
+
+    try {
+      const res = await downloadGameOfficialInstaller({ recipeId, editionId });
+      downloadProgress = {
+        active: false,
+        recipe_id: recipeId,
+        edition_id: editionId,
+        file_name: res.file_name,
+        downloaded_bytes: res.size_bytes,
+        total_bytes: res.size_bytes,
+        percent: 100,
+        speed_bps: 0,
+        stage: "done",
+        message: res.message,
+        error: null,
+      };
+      genshinExePath = res.file_path;
+      const ed = genshinRecipe?.editions.find((e) => e.id === editionId);
+      if (ed && ed.supports_proton_install) {
+        genshinAppName = ed.recommended_shortcut_name;
+      }
+      toast.ok(res.message);
+      await refreshHub(false);
+    } catch (e) {
+      downloadProgress = {
+        active: false,
+        recipe_id: recipeId,
+        edition_id: editionId,
+        file_name: downloadProgress?.file_name ?? "",
+        downloaded_bytes: downloadProgress?.downloaded_bytes ?? 0,
+        total_bytes: downloadProgress?.total_bytes ?? 0,
+        percent: downloadProgress?.percent ?? 0,
+        speed_bps: 0,
+        stage: "error",
+        message: String(e),
+        error: String(e),
+      };
+      toast.error(`官方启动器下载失败：${String(e)}`);
+    } finally {
+      clearInterval(timer);
+      busyDownloadingInstaller = false;
+    }
+  }
+
+  async function handlePickExe(target: "genshin" | "custom" | "retarget") {
+    if (busyPickingExe) return;
+    busyPickingExe = true;
+    try {
+      const picked = await pickGameExePath(target !== "retarget");
+      if (!picked) return;
+      if (target === "genshin") {
+        genshinExePath = picked;
+      } else if (target === "custom") {
+        customExePath = picked;
+      } else {
+        retargetExePath = picked;
+      }
+      toast.info(`已选择：${picked.split("/").pop() ?? picked}`);
+    } catch (e) {
+      toast.error(`打开文件选择器失败：${String(e)}`);
+    } finally {
+      busyPickingExe = false;
     }
   }
 
@@ -791,19 +890,94 @@
             </div>
 
             <p class="text-[11px] text-ink-muted leading-relaxed">
-              从官方主页下载 PC 启动器（<code class="font-mono text-ink">.exe</code>），保存至
-              <code class="font-mono text-ink">~/Downloads</code> 后 LinDeck 会自动识别。
+              <strong>无需安装浏览器！</strong>点击下方按钮直接由 LinDeck 从米哈游官方 CDN 下载最新 PC
+              启动器（<code class="font-mono text-ink">.exe</code>，支持断点续传）到
+              <code class="font-mono text-ink">~/Downloads</code>，下完自动填入步骤 2。
             </p>
 
             <button
               type="button"
-              onclick={() => activeEdition && handleOpenOfficialUrl("genshin-impact", activeEdition.id)}
-              disabled={busyOpeningUrl}
-              class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+              onclick={() =>
+                activeEdition && handleDownloadOfficialInstaller("genshin-impact", activeEdition.id)}
+              disabled={busyDownloadingInstaller}
+              class="ld-btn-pri w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-60"
             >
-              <ExternalLink class="h-3.5 w-3.5 text-accent" />
-              <span>打开官网下载（{activeEdition.id === "global" ? "genshin.hoyoverse.com" : "ys.mihoyo.com"}）</span>
+              <Download class="h-3.5 w-3.5 {busyDownloadingInstaller ? 'animate-bounce' : ''}" />
+              <span>
+                {busyDownloadingInstaller
+                  ? "正在直连官方 CDN 下载…"
+                  : activeEdition.id === "global"
+                    ? "一键直接下载官方 HoYoPlay（免浏览器 · 约 220 MB）"
+                    : "一键直接下载官方米哈游启动器（免浏览器 · 约 225 MB）"}
+              </span>
             </button>
+
+            {#if downloadProgress && (busyDownloadingInstaller || downloadProgress.stage === "done" || downloadProgress.stage === "error")}
+              <div class="rounded-lg border border-border bg-panel-alt p-2.5 space-y-1.5 text-[11px]">
+                <div class="flex items-center justify-between gap-2 min-w-0">
+                  <span class="font-medium truncate {downloadProgress.stage === 'error' ? 'text-danger' : downloadProgress.stage === 'done' ? 'text-ok' : 'text-ink'}">
+                    {downloadProgress.stage === "resolving"
+                      ? "正在解析官方直链…"
+                      : downloadProgress.stage === "verifying"
+                        ? "校验 PE 文件头…"
+                        : downloadProgress.stage === "done"
+                          ? `下载就绪 · ${downloadProgress.file_name}`
+                          : downloadProgress.stage === "error"
+                            ? "下载中断（再次点击可续传）"
+                            : downloadProgress.file_name || "正在下载官方安装器…"}
+                  </span>
+                  {#if downloadProgress.total_bytes > 0}
+                    <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                      {downloadProgress.percent.toFixed(0)}%
+                    </span>
+                  {/if}
+                </div>
+                {#if busyDownloadingInstaller || downloadProgress.stage === "done"}
+                  <div class="h-1.5 w-full rounded-full bg-border overflow-hidden">
+                    <div
+                      class="h-full rounded-full transition-all duration-300 {downloadProgress.stage === 'done' ? 'bg-ok' : 'bg-accent'}"
+                      style="width: {Math.max(4, Math.min(100, downloadProgress.percent))}%"
+                    ></div>
+                  </div>
+                  <div class="flex items-center justify-between text-[10px] font-mono text-ink-subtle tabular-nums">
+                    <span>
+                      {formatBytes(downloadProgress.downloaded_bytes)}{downloadProgress.total_bytes > 0
+                        ? ` / ${formatBytes(downloadProgress.total_bytes)}`
+                        : ""}
+                    </span>
+                    {#if downloadProgress.speed_bps > 0 && busyDownloadingInstaller}
+                      <span>{formatBytes(downloadProgress.speed_bps)}/s</span>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onclick={() => activeEdition && handleOpenOfficialUrl("genshin-impact", activeEdition.id)}
+                disabled={busyOpeningUrl}
+                class="ld-btn-ghost flex-1 inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              >
+                <ExternalLink class="h-3 w-3 text-accent" />
+                <span>浏览器打开官网</span>
+              </button>
+              <button
+                type="button"
+                onclick={() =>
+                  activeEdition &&
+                  copyText("official-url", activeEdition.official_url, "官网链接")}
+                class="ld-btn-ghost inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer"
+              >
+                {#if copiedKey === "official-url"}
+                  <Check class="h-3 w-3 text-ok" />
+                {:else}
+                  <Copy class="h-3 w-3" />
+                {/if}
+                <span>复制网址</span>
+              </button>
+            </div>
 
             <!-- Auto-scanned installers in ~/Downloads -->
             <div class="space-y-1.5 pt-1">
@@ -854,12 +1028,24 @@
             <div class="space-y-2">
               <label class="block space-y-1">
                 <span class="text-[11px] text-ink-muted">安装包或启动器 .exe 路径</span>
-                <input
-                  type="text"
-                  bind:value={genshinExePath}
-                  placeholder="/home/deck/Downloads/miHoYoLauncher_install.exe"
-                  class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
-                />
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    bind:value={genshinExePath}
+                    placeholder="/home/deck/Downloads/yuanshen_setup_20261027.exe"
+                    class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+                  />
+                  <button
+                    type="button"
+                    onclick={() => handlePickExe("genshin")}
+                    disabled={busyPickingExe}
+                    class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    title="打开系统文件选择器挑选 .exe"
+                  >
+                    <FolderOpen class="h-3.5 w-3.5 text-accent" />
+                    <span>浏览</span>
+                  </button>
+                </div>
               </label>
 
               <label class="block space-y-1">
@@ -962,24 +1148,31 @@
           </div>
 
           {#if primaryGenshinShortcut}
-            <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onclick={() => primaryGenshinShortcut && handleLaunchGame(primaryGenshinShortcut)}
-                disabled={busyLaunchAppId === primaryGenshinShortcut.appid_u32}
-                class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
-              >
-                <Play class="h-3.5 w-3.5" />
-                <span>直接启动《原神》</span>
-              </button>
-              <button
-                type="button"
-                onclick={() => primaryGenshinShortcut && openRetargetModal(primaryGenshinShortcut)}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer"
-              >
-                <Wrench class="h-3.5 w-3.5" />
-                <span>改目标</span>
-              </button>
+            <div class="space-y-2">
+              {#if primaryGenshinShortcut.is_installer_target}
+                <div class="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-warn leading-snug">
+                  当前绑定的是安装器：请点下方按钮先运行安装（安装路径选外置目录），装完后点「刷新扫描」再切换目标到 <code class="font-mono">launcher.exe</code>。
+                </div>
+              {/if}
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onclick={() => primaryGenshinShortcut && handleLaunchGame(primaryGenshinShortcut)}
+                  disabled={busyLaunchAppId === primaryGenshinShortcut.appid_u32}
+                  class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Play class="h-3.5 w-3.5" />
+                  <span>{primaryGenshinShortcut.is_installer_target ? "启动官方安装器" : "直接启动《原神》"}</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => primaryGenshinShortcut && openRetargetModal(primaryGenshinShortcut)}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer"
+                >
+                  <Wrench class="h-3.5 w-3.5" />
+                  <span>改目标</span>
+                </button>
+              </div>
             </div>
           {:else}
             <div class="rounded-lg bg-panel-alt border border-border px-2.5 py-1.5 text-[11px] text-ink-subtle text-center">
@@ -1331,12 +1524,23 @@
 
         <label class="space-y-1 min-w-0">
           <span class="text-[11px] text-ink-muted">Windows .exe 绝对路径（支持 ~ 缩写）</span>
-          <input
-            type="text"
-            bind:value={customExePath}
-            placeholder="/home/deck/Downloads/GameSetup.exe"
-            class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
-          />
+          <div class="flex items-center gap-1.5">
+            <input
+              type="text"
+              bind:value={customExePath}
+              placeholder="/home/deck/Downloads/GameSetup.exe"
+              class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+            />
+            <button
+              type="button"
+              onclick={() => handlePickExe("custom")}
+              disabled={busyPickingExe}
+              class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+            >
+              <FolderOpen class="h-3.5 w-3.5 text-accent" />
+              <span>浏览</span>
+            </button>
+          </div>
         </label>
 
         <label class="space-y-1 min-w-0">
@@ -1483,12 +1687,23 @@
       <div class="space-y-2.5">
         <label class="block space-y-1">
           <span class="text-[11px] text-ink-muted">新的目标 .exe 路径</span>
-          <input
-            type="text"
-            bind:value={retargetExePath}
-            placeholder="/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe"
-            class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-accent"
-          />
+          <div class="flex items-center gap-1.5">
+            <input
+              type="text"
+              bind:value={retargetExePath}
+              placeholder="/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe"
+              class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-accent"
+            />
+            <button
+              type="button"
+              onclick={() => handlePickExe("retarget")}
+              disabled={busyPickingExe}
+              class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+            >
+              <FolderOpen class="h-3.5 w-3.5 text-accent" />
+              <span>浏览</span>
+            </button>
+          </div>
         </label>
 
         <label class="block space-y-1">

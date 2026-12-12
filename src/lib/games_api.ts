@@ -202,6 +202,31 @@ export interface OpenOfficialUrlResult {
   message: string;
 }
 
+export interface GameInstallerDownloadProgress {
+  active: boolean;
+  recipe_id: string;
+  edition_id: string;
+  file_name: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  speed_bps: number;
+  stage: "idle" | "resolving" | "downloading" | "verifying" | "done" | "error" | string;
+  message: string;
+  error: string | null;
+}
+
+export interface DownloadOfficialInstallerResult {
+  recipe_id: string;
+  edition_id: string;
+  file_name: string;
+  file_path: string;
+  size_bytes: number;
+  resolved_url: string;
+  reused_existing: boolean;
+  message: string;
+}
+
 // ==================== Stateful Preview-Mode Fixtures (!isTauriRuntime) ====================
 
 const MOCK_RECIPES: GameRecipe[] = [
@@ -880,4 +905,88 @@ export async function createGameDesktopShortcut(params: {
     trusted_applied: true,
     message: `已为「${params.displayName}」生成桌面图标与开始菜单快捷方式（Steam Input 手柄已启用）`,
   };
+}
+
+let mockDownloadProgress: GameInstallerDownloadProgress = {
+  active: false,
+  recipe_id: "",
+  edition_id: "",
+  file_name: "",
+  downloaded_bytes: 0,
+  total_bytes: 0,
+  percent: 0,
+  speed_bps: 0,
+  stage: "idle",
+  message: "",
+  error: null,
+};
+
+export async function getGameInstallerDownloadProgress(): Promise<GameInstallerDownloadProgress> {
+  if (isTauriRuntime()) {
+    return invoke<GameInstallerDownloadProgress>("get_game_installer_download_progress");
+  }
+  return { ...mockDownloadProgress };
+}
+
+export async function downloadGameOfficialInstaller(params: {
+  recipeId: string;
+  editionId: string;
+}): Promise<DownloadOfficialInstallerResult> {
+  if (isTauriRuntime()) {
+    return invoke<DownloadOfficialInstallerResult>("download_game_official_installer", {
+      recipeId: params.recipeId,
+      editionId: params.editionId,
+    });
+  }
+  const isGlobal = params.editionId === "global";
+  const fileName = isGlobal
+    ? "GenshinImpact_install_20261027_hoyoverse.exe"
+    : "yuanshen_setup_20261027.exe";
+  const totalBytes = isGlobal ? 229_659_960 : 236_005_344;
+  const filePath = `/home/deck/Downloads/${fileName}`;
+  mockDownloadProgress = {
+    active: true,
+    recipe_id: params.recipeId,
+    edition_id: params.editionId,
+    file_name: fileName,
+    downloaded_bytes: Math.round(totalBytes * 0.42),
+    total_bytes: totalBytes,
+    percent: 42,
+    speed_bps: 18_400_000,
+    stage: "downloading",
+    message: `正在直连官方 CDN 下载 ${fileName}…`,
+    error: null,
+  };
+  await delay(420);
+  mockDownloadProgress = {
+    ...mockDownloadProgress,
+    active: false,
+    downloaded_bytes: totalBytes,
+    percent: 100,
+    speed_bps: 0,
+    stage: "done",
+    message: `已下载官方启动器 ${fileName} 到下载目录！`,
+  };
+  return {
+    recipe_id: params.recipeId,
+    edition_id: params.editionId,
+    file_name: fileName,
+    file_path: filePath,
+    size_bytes: totalBytes,
+    resolved_url: isGlobal
+      ? "https://download-porter.hoyoverse.com/download-porter/2026/11/13/GenshinImpact_install_20261027_hoyoverse.exe"
+      : "https://autopatchcn.yuanshen.com/client_app/download/launcher/20261109/mihoyo/yuanshen_setup_20261027.exe",
+    reused_existing: false,
+    message: `已从官方 CDN 下载 ${fileName} 到 ~/Downloads 并自动填入步骤 2！（预览模式）`,
+  };
+}
+
+export async function pickGameExePath(startInDownloads = true): Promise<string | null> {
+  if (isTauriRuntime()) {
+    return invoke<string | null>("pick_game_exe_path", { startInDownloads });
+  }
+  await delay(100);
+  return startInDownloads
+    ? "/home/deck/Downloads/yuanshen_setup_20261027.exe"
+    : "/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe";
 }

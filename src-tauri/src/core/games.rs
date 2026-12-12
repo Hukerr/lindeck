@@ -26,9 +26,12 @@ use crate::core::steam_vdf::{
     UpsertShortcutParams,
 };
 use chrono::Utc;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Recommended minimum free disk space for 《原神》 installation & unpacking (140 GiB).
 pub const GENSHIN_REQUIRED_BYTES: u64 = 140 * 1024 * 1024 * 1024;
@@ -41,6 +44,27 @@ pub const ALLOWED_OFFICIAL_GAME_HOSTS: &[&str] = &[
     "www.biligame.com",
 ];
 
+/// Strict HTTPS host allowlist for direct official HoYoPlay / Genshin installer downloads (every hop validated!).
+pub const ALLOWED_OFFICIAL_INSTALLER_CDN_HOSTS: &[&str] = &[
+    "ys-api.mihoyo.com",
+    "api-takumi.mihoyo.com",
+    "autopatchcn.yuanshen.com",
+    "hyp-webstatic.mihoyo.com",
+    "sg-public-api.hoyoverse.com",
+    "download-porter.hoyoverse.com",
+    "autopatchhk.yuanshen.com",
+];
+
+/// Official MiHoYo / HoYoverse download-porter endpoints (HTTP 302 -> signed official CDN `.exe`).
+pub const GENSHIN_CN_OFFICIAL_PORTER_URL: &str =
+    "https://ys-api.mihoyo.com/event/download_porter/link/ys_cn/official/pc_default";
+pub const GENSHIN_GLOBAL_OFFICIAL_PORTER_URL: &str =
+    "https://sg-public-api.hoyoverse.com/event/download_porter/link/ys_global/genshinimpactpc/default";
+
+/// Minimum plausible size for official HoYoPlay setup `.exe` (5 MiB) to reject error pages.
+#[cfg(target_os = "linux")]
+const MIN_OFFICIAL_INSTALLER_BYTES: u64 = 5 * 1024 * 1024;
+
 /// Proton microSD mount launch prefix so SteamOS external mounts (`/run/media/...`) are visible inside Wine/Proton.
 pub const PROTON_MICROSD_MOUNT_PREFIX: &str = "STEAM_COMPAT_MOUNTS=/run/media/";
 
@@ -49,6 +73,30 @@ const CLOUD_FLATPAK_BROWSERS: &[(&str, &str)] = &[
     ("com.google.Chrome", "Google Chrome (Flatpak)"),
     ("com.microsoft.Edge", "Microsoft Edge (Flatpak)"),
     ("org.chromium.Chromium", "Chromium (Flatpak)"),
+];
+
+/// Real desktop browsers checked before calling `xdg-open` so SteamOS never silently dumps users into Discover.
+#[cfg(target_os = "linux")]
+const LINUX_REAL_BROWSER_BINS: &[&str] = &[
+    "google-chrome-stable",
+    "google-chrome",
+    "microsoft-edge-stable",
+    "microsoft-edge",
+    "firefox",
+    "chromium",
+    "chromium-browser",
+    "brave-browser",
+    "vivaldi-stable",
+];
+
+#[cfg(target_os = "linux")]
+const LINUX_REAL_FLATPAK_BROWSERS: &[&str] = &[
+    "org.mozilla.firefox",
+    "com.google.Chrome",
+    "com.microsoft.Edge",
+    "org.chromium.Chromium",
+    "com.brave.Browser",
+    "app.zen_browser.zen",
 ];
 
 // ==================== Public Data Models (All Carry #[serde(default)]) ====================
@@ -281,6 +329,49 @@ pub struct OpenOfficialUrlResult {
     pub edition_id: String,
     pub url: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GameInstallerDownloadProgress {
+    pub active: bool,
+    pub recipe_id: String,
+    pub edition_id: String,
+    pub file_name: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: f64,
+    pub speed_bps: u64,
+    /// "idle" | "resolving" | "downloading" | "verifying" | "done" | "error"
+    pub stage: String,
+    pub message: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DownloadOfficialInstallerResult {
+    pub recipe_id: String,
+    pub edition_id: String,
+    pub file_name: String,
+    pub file_path: String,
+    pub size_bytes: u64,
+    pub resolved_url: String,
+    pub reused_existing: bool,
+    pub message: String,
+}
+
+static INSTALLER_DOWNLOAD_PROGRESS: OnceLock<Mutex<GameInstallerDownloadProgress>> =
+    OnceLock::new();
+
+fn installer_progress_lock() -> &'static Mutex<GameInstallerDownloadProgress> {
+    INSTALLER_DOWNLOAD_PROGRESS
+        .get_or_init(|| Mutex::new(GameInstallerDownloadProgress::default()))
+}
+
+/// Read current in-flight official game installer download progress.
+pub fn get_game_installer_download_progress() -> GameInstallerDownloadProgress {
+    installer_progress_lock().lock().clone()
 }
 
 // ==================== Extensible Recipe-Driven Catalog ====================
@@ -852,18 +943,21 @@ pub fn scan_installed_genshin_binaries(
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 
-    // 1. Recommended external install dirs under $HOME/Games and <removable>/Games
-    let mut external_roots = vec![home_dir.join("Games")];
+    // 1. Recommended external install dirs under $HOME/Games, $HOME/HoYoPlay, and <removable>/Games|HoYoPlay|GenshinImpact
+    let mut external_roots = vec![home_dir.join("Games"), home_dir.join("HoYoPlay")];
     for r in removable_dirs {
         external_roots.push(r.join("Games"));
+        external_roots.push(r.join("HoYoPlay"));
+        external_roots.push(r.join("GenshinImpact"));
     }
     for root in external_roots {
-        scan_dir_shallow_for_game_exes(&root, 3, false, &mut seen, &mut out);
+        scan_dir_shallow_for_game_exes(&root, 4, false, &mut seen, &mut out);
     }
 
     // 2. Bounded known subpaths inside Steam compatdata prefixes (to detect existing installs & warn about deletion trap)
     const KNOWN_DRIVE_C_SUBPATHS: &[&str] = &[
         "Program Files/HoYoPlay",
+        "Program Files/HoYoPlay/games",
         "Program Files/Genshin Impact",
         "Program Files/Genshin Impact/Genshin Impact game",
         "Program Files (x86)/HoYoPlay",
@@ -1698,10 +1792,225 @@ fn apply_game_desktop_trust(_desktop_file: &Path, _apps_dir: &Path) -> bool {
     false
 }
 
+/// Resolve the official MiHoYo / HoYoverse download-porter endpoint for a given recipe & edition.
+pub fn resolve_official_installer_porter_url(
+    recipe_id: &str,
+    edition_id: &str,
+) -> CoreResult<&'static str> {
+    match (recipe_id.trim(), edition_id.trim()) {
+        ("genshin-impact", "cn-official") => Ok(GENSHIN_CN_OFFICIAL_PORTER_URL),
+        ("genshin-impact", "global") => Ok(GENSHIN_GLOBAL_OFFICIAL_PORTER_URL),
+        _ => Err(CoreError::InvalidInput(format!(
+            "当前版本（{}/{}）暂不支持内置直连下载官方安装包",
+            recipe_id, edition_id
+        ))),
+    }
+}
+
+/// Strictly validate an official installer HTTPS-443 CDN URL against `ALLOWED_OFFICIAL_INSTALLER_CDN_HOSTS`.
+pub fn validate_official_installer_cdn_url(url: &str) -> CoreResult<()> {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝非 HTTPS 官方安装器链接：{}",
+            trimmed
+        )));
+    };
+    if rest.contains(['\r', '\n', '\0', ' ']) {
+        return Err(CoreError::SecurityViolation(
+            "官方安装器链接包含非法空白或控制字符".into(),
+        ));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(CoreError::SecurityViolation(format!(
+            "官方安装器链接格式非法：{}",
+            trimmed
+        )));
+    }
+    let (host, port_opt) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if let Some(port) = port_opt {
+        if port != "443" {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝非 443 端口的官方安装器链接：{}",
+                trimmed
+            )));
+        }
+    }
+    let host_lower = host.to_ascii_lowercase();
+    if !ALLOWED_OFFICIAL_INSTALLER_CDN_HOSTS
+        .iter()
+        .any(|allowed| *allowed == host_lower)
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "官方安装器重定向域名不在白名单内：{}",
+            host_lower
+        )));
+    }
+    Ok(())
+}
+
+/// Extract a sanitized `.exe` filename from a validated official installer CDN URL.
+pub fn extract_safe_exe_filename_from_url(url: &str) -> CoreResult<String> {
+    validate_official_installer_cdn_url(url)?;
+    let no_query = url.trim().split(['?', '#']).next().unwrap_or("");
+    let leaf = no_query.rsplit('/').next().unwrap_or("").trim();
+    if leaf.is_empty() || !leaf.to_ascii_lowercase().ends_with(".exe") {
+        return Err(CoreError::InvalidInput(format!(
+            "无法从官方 CDN 地址解析有效的 .exe 文件名：{}",
+            url
+        )));
+    }
+    validate_single_entry_name(leaf)
+}
+
+/// Parse the last `Location:` redirect header from raw HTTP response headers.
+pub fn parse_http_redirect_location(headers_text: &str) -> Option<String> {
+    let mut location: Option<String> = None;
+    for raw_line in headers_text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("location") {
+                let val = value.trim();
+                if !val.is_empty() {
+                    location = Some(val.to_string());
+                }
+            }
+        }
+    }
+    location
+}
+
+/// Parse `Content-Length:` header value from raw HTTP response headers.
+pub fn parse_http_content_length(headers_text: &str) -> Option<u64> {
+    let mut found: Option<u64> = None;
+    for raw_line in headers_text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                if let Ok(v) = value.trim().parse::<u64>() {
+                    if v > 0 {
+                        found = Some(v);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Verify that a downloaded file starts with Windows PE `MZ` magic bytes and meets minimum size.
+pub fn verify_pe_mz_header(path: &Path, min_bytes: u64) -> CoreResult<u64> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "安装器文件非法或为符号链接：{}",
+            path.display()
+        )));
+    }
+    let size = meta.len();
+    if size < min_bytes {
+        return Err(CoreError::InvalidInput(format!(
+            "下载文件体积异常（仅 {} 字节），请检查网络后重试",
+            size
+        )));
+    }
+    let mut f = std::fs::File::open(path)?;
+    let mut magic = [0u8; 2];
+    f.read_exact(&mut magic)?;
+    if &magic != b"MZ" {
+        return Err(CoreError::SecurityViolation(
+            "下载文件不是有效的 Windows .exe 安装程序（缺少 PE MZ 文件头）".into(),
+        ));
+    }
+    Ok(size)
+}
+
+/// Check if an xdg default-web-browser desktop id is actually SteamOS's Discover / browser-install stub.
+pub fn is_discover_or_browser_stub_desktop_id(desktop_id: &str) -> bool {
+    let lower = desktop_id.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || lower.contains("discover")
+        || lower.contains("firefox-stub")
+        || lower.contains("chrome-stub")
+        || lower.contains("browser-stub")
+        || lower.contains("install-firefox")
+}
+
+#[cfg(target_os = "linux")]
+fn detect_real_linux_browser(home_dir: &Path) -> Option<(String, Vec<String>)> {
+    // 1. Native binaries in standard system paths
+    for bin in LINUX_REAL_BROWSER_BINS {
+        for dir in ["/usr/bin", "/usr/local/bin", "/bin"] {
+            let candidate = Path::new(dir).join(bin);
+            if candidate.is_file() {
+                return Some((candidate.to_string_lossy().into_owned(), Vec::new()));
+            }
+        }
+    }
+    // 2. Installed Flatpak browsers (common on SteamOS Desktop Mode)
+    let sys_fp = Path::new("/var/lib/flatpak/app");
+    let user_fp = home_dir.join(".local/share/flatpak/app");
+    for app_id in LINUX_REAL_FLATPAK_BROWSERS {
+        if sys_fp.join(app_id).join("current").is_dir()
+            || user_fp.join(app_id).join("current").is_dir()
+            || check_flatpak_cli_installed(app_id)
+        {
+            return Some((
+                "flatpak".into(),
+                vec!["run".into(), (*app_id).to_string()],
+            ));
+        }
+    }
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn open_url_via_xdg(url: &str) -> CoreResult<()> {
     use std::process::Stdio;
     validate_official_https_url(url)?;
+
+    let home = resolve_home_dir();
+    let default_handler = host_command("xdg-settings")
+        .args(["get", "default-web-browser"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+
+    let real_browser = detect_real_linux_browser(&home);
+
+    // If default handler is missing or points to Discover/firefox-stub, NEVER silently launch Discover!
+    if is_discover_or_browser_stub_desktop_id(&default_handler) {
+        if let Some((cmd, prefix_args)) = real_browser {
+            let mut proc = host_command(&cmd);
+            proc.args(&prefix_args)
+                .arg(url)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| {
+                    CoreError::CommandFailed(format!("启动已安装浏览器打开官方页面失败：{}", e))
+                })?;
+            return Ok(());
+        }
+        return Err(CoreError::NotFound(
+            "当前 SteamOS 尚未安装网页浏览器（直接跳转网址会被系统导向 Discover 商店）。无需装浏览器，请直接点击「一键直接下载官方米哈游启动器」由 LinDeck 直接下载，或点「复制官网链接」！".into(),
+        ));
+    }
+
+    // Even if default handler looks non-empty, verify a real browser exists when xdg-open might still be stubbed
+    if real_browser.is_none() && default_handler.to_ascii_lowercase().contains("firefox") {
+        return Err(CoreError::NotFound(
+            "检测到 SteamOS 默认 Firefox 快捷方式尚未真正安装浏览器（打开会转入 Discover）。无需装浏览器，请直接点击「一键直接下载官方米哈游启动器」由 LinDeck 直接下载！".into(),
+        ));
+    }
+
     host_command("xdg-open")
         .arg(url)
         .stdin(Stdio::null())
@@ -1748,7 +2057,7 @@ pub fn inspect_game_hub() -> GameHubOverview {
     )
 }
 
-/// Open an official allowlisted HTTPS portal/download page via `host_command("xdg-open")`.
+/// Open an official allowlisted HTTPS portal/download page (guarding against SteamOS Discover stub!).
 pub fn open_game_official_url(
     recipe_id: &str,
     edition_id: &str,
@@ -1761,6 +2070,443 @@ pub fn open_game_official_url(
         url: url.clone(),
         message: format!("已在系统浏览器打开官方页面：{}", url),
     })
+}
+
+/// Directly download the official MiHoYo / HoYoverse PC launcher `.exe` into `~/Downloads/`
+/// with strict HTTPS-443 hop-by-hop domain allowlist, breakpoint resume, live progress tracking,
+/// and Windows PE (`MZ`) header verification — ZERO browser required!
+pub fn download_game_official_installer(
+    recipe_id: &str,
+    edition_id: &str,
+) -> CoreResult<DownloadOfficialInstallerResult> {
+    let porter_url = resolve_official_installer_porter_url(recipe_id, edition_id)?;
+    validate_official_installer_cdn_url(porter_url)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        {
+            let mut p = installer_progress_lock().lock();
+            if p.active {
+                return Err(CoreError::InvalidInput(
+                    "已有官方启动器下载任务正在进行中，请等待完成".into(),
+                ));
+            }
+            *p = GameInstallerDownloadProgress {
+                active: true,
+                recipe_id: recipe_id.to_string(),
+                edition_id: edition_id.to_string(),
+                file_name: String::new(),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                percent: 0.0,
+                speed_bps: 0,
+                stage: "resolving".into(),
+                message: "正在向官方接口解析最新版米哈游启动器下载地址…".into(),
+                error: None,
+            };
+        }
+
+        let finish_err = |err: CoreError| -> CoreError {
+            let mut p = installer_progress_lock().lock();
+            p.active = false;
+            p.stage = "error".into();
+            p.error = Some(err.to_string());
+            p.message = err.to_string();
+            err
+        };
+
+        // 1. Resolve official 302 redirect cleanly without blindly following external hosts
+        let mut current_url = porter_url.to_string();
+        let mut resolved_cdn_url: Option<String> = None;
+        for _hop in 0..4 {
+            validate_official_installer_cdn_url(&current_url).map_err(&finish_err)?;
+            let out = host_command("curl")
+                .args([
+                    "-sS",
+                    "-D",
+                    "-",
+                    "-o",
+                    "/dev/null",
+                    "--max-redirs",
+                    "0",
+                    "--proto",
+                    "=https",
+                    "--connect-timeout",
+                    "15",
+                    "--max-time",
+                    "25",
+                    "-A",
+                    "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
+                    &current_url,
+                ])
+                .output()
+                .map_err(|e| {
+                    finish_err(CoreError::CommandFailed(format!(
+                        "调用 curl 解析官方下载地址失败：{}",
+                        e
+                    )))
+                })?;
+
+            let headers = String::from_utf8_lossy(&out.stdout);
+            if let Some(next_loc) = parse_http_redirect_location(&headers) {
+                validate_official_installer_cdn_url(&next_loc).map_err(&finish_err)?;
+                current_url = next_loc;
+                if current_url
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .ends_with(".exe")
+                {
+                    resolved_cdn_url = Some(current_url.clone());
+                    break;
+                }
+            } else {
+                if current_url
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .ends_with(".exe")
+                {
+                    resolved_cdn_url = Some(current_url.clone());
+                }
+                break;
+            }
+        }
+
+        let cdn_url = resolved_cdn_url.ok_or_else(|| {
+            finish_err(CoreError::CommandFailed(
+                "未能从官方接口解析出有效的 .exe 安装包地址，请检查 Wi-Fi 网络连接后重试".into(),
+            ))
+        })?;
+        let file_name = extract_safe_exe_filename_from_url(&cdn_url).map_err(&finish_err)?;
+
+        // 2. Query remote Content-Length via HEAD (validated HTTPS-443 CDN URL)
+        let total_bytes = host_command("curl")
+            .args([
+                "-sS",
+                "-I",
+                "--max-redirs",
+                "0",
+                "--proto",
+                "=https",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "20",
+                "-A",
+                "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
+                &cdn_url,
+            ])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| parse_http_content_length(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or(0);
+
+        let home = resolve_home_dir();
+        let downloads_dir = home.join("Downloads");
+        std::fs::create_dir_all(&downloads_dir).map_err(|e| finish_err(e.into()))?;
+        let final_path = downloads_dir.join(&file_name);
+        let part_path = downloads_dir.join(format!(".{}.lindeck.part", file_name));
+
+        // Refuse overwriting symlinks
+        if let Ok(meta) = std::fs::symlink_metadata(&final_path) {
+            if meta.file_type().is_symlink() {
+                return Err(finish_err(CoreError::SecurityViolation(format!(
+                    "拒绝覆盖符号链接路径：{}",
+                    final_path.display()
+                ))));
+            }
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&part_path) {
+            if meta.file_type().is_symlink() {
+                return Err(finish_err(CoreError::SecurityViolation(format!(
+                    "拒绝写入符号链接临时文件：{}",
+                    part_path.display()
+                ))));
+            }
+        }
+
+        // 3. Instant reuse if exact intact official installer already exists in ~/Downloads
+        if final_path.is_file() {
+            if let Ok(existing_size) = verify_pe_mz_header(&final_path, MIN_OFFICIAL_INSTALLER_BYTES)
+            {
+                if total_bytes == 0 || existing_size == total_bytes {
+                    let mut p = installer_progress_lock().lock();
+                    p.active = false;
+                    p.file_name = file_name.clone();
+                    p.downloaded_bytes = existing_size;
+                    p.total_bytes = existing_size;
+                    p.percent = 100.0;
+                    p.speed_bps = 0;
+                    p.stage = "done".into();
+                    p.message = format!("下载目录已存在完整官方安装包 {}，已直接选用！", file_name);
+                    return Ok(DownloadOfficialInstallerResult {
+                        recipe_id: recipe_id.to_string(),
+                        edition_id: edition_id.to_string(),
+                        file_name: file_name.clone(),
+                        file_path: final_path.to_string_lossy().into_owned(),
+                        size_bytes: existing_size,
+                        resolved_url: cdn_url,
+                        reused_existing: true,
+                        message: format!(
+                            "下载目录已存在完整的官方启动器安装包 {}（已自动填入步骤 2）",
+                            file_name
+                        ),
+                    });
+                }
+            }
+        }
+
+        // If stale .part is larger than remote total_bytes, discard it before resuming
+        if total_bytes > 0 {
+            if let Ok(m) = std::fs::metadata(&part_path) {
+                if m.len() > total_bytes {
+                    let _ = std::fs::remove_file(&part_path);
+                }
+            }
+        }
+
+        {
+            let mut p = installer_progress_lock().lock();
+            p.file_name = file_name.clone();
+            p.total_bytes = total_bytes;
+            p.stage = "downloading".into();
+            p.message = format!("正在直连官方 CDN 下载 {}…", file_name);
+        }
+
+        // 4. Download via curl with breakpoint resume & live progress polling
+        let mut child = host_command("curl")
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--max-redirs",
+                "0",
+                "--proto",
+                "=https",
+                "--continue-at",
+                "-",
+                "--connect-timeout",
+                "20",
+                "--speed-time",
+                "30",
+                "--speed-limit",
+                "1024",
+                "-A",
+                "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
+                "-o",
+            ])
+            .arg(&part_path)
+            .arg(&cdn_url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                finish_err(CoreError::CommandFailed(format!(
+                    "启动 curl 下载官方启动器失败：{}",
+                    e
+                )))
+            })?;
+
+        let started_at = Instant::now();
+        let initial_part_bytes = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        let mut last_sample_time = started_at;
+        let mut last_sample_bytes = initial_part_bytes;
+        let mut smooth_speed_bps: u64 = 0;
+
+        let exit_status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => {
+                    let now = Instant::now();
+                    let cur_bytes = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+                    let dt = now.duration_since(last_sample_time).as_secs_f64();
+                    if dt >= 0.45 {
+                        let delta = cur_bytes.saturating_sub(last_sample_bytes);
+                        let inst_speed = (delta as f64 / dt) as u64;
+                        smooth_speed_bps = if smooth_speed_bps == 0 {
+                            inst_speed
+                        } else {
+                            (smooth_speed_bps * 2 + inst_speed) / 3
+                        };
+                        last_sample_time = now;
+                        last_sample_bytes = cur_bytes;
+                    }
+                    let pct = if total_bytes > 0 {
+                        ((cur_bytes as f64 / total_bytes as f64) * 100.0).min(99.5)
+                    } else {
+                        0.0
+                    };
+                    {
+                        let mut p = installer_progress_lock().lock();
+                        p.downloaded_bytes = cur_bytes;
+                        p.total_bytes = total_bytes;
+                        p.percent = pct;
+                        p.speed_bps = smooth_speed_bps;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(finish_err(CoreError::CommandFailed(format!(
+                        "等待下载进程失败：{}",
+                        e
+                    ))));
+                }
+            }
+        };
+
+        if !exit_status.success() {
+            let mut err_buf = String::new();
+            if let Some(mut se) = child.stderr.take() {
+                let _ = se.read_to_string(&mut err_buf);
+            }
+            return Err(finish_err(CoreError::CommandFailed(format!(
+                "官方启动器下载中断（再次点击可断点续传）：{}",
+                err_buf.trim()
+            ))));
+        }
+
+        // 5. Verify PE header & total size before atomic rename
+        {
+            let mut p = installer_progress_lock().lock();
+            p.stage = "verifying".into();
+            p.percent = 99.8;
+            p.message = format!("下载完成，正在校验 {} 完整性…", file_name);
+        }
+
+        let final_size = match verify_pe_mz_header(&part_path, MIN_OFFICIAL_INSTALLER_BYTES) {
+            Ok(sz) => {
+                if total_bytes > 0 && sz != total_bytes {
+                    let _ = std::fs::remove_file(&part_path);
+                    return Err(finish_err(CoreError::CommandFailed(format!(
+                        "下载文件大小不匹配（实际 {} 字节，预期 {} 字节），已清理损坏临时文件，请重试",
+                        sz, total_bytes
+                    ))));
+                }
+                sz
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&part_path);
+                return Err(finish_err(e));
+            }
+        };
+
+        std::fs::rename(&part_path, &final_path).map_err(|e| finish_err(e.into()))?;
+
+        {
+            let mut p = installer_progress_lock().lock();
+            p.active = false;
+            p.file_name = file_name.clone();
+            p.downloaded_bytes = final_size;
+            p.total_bytes = final_size;
+            p.percent = 100.0;
+            p.speed_bps = 0;
+            p.stage = "done".into();
+            p.message = format!("已下载官方启动器 {} 到下载目录！", file_name);
+        }
+
+        Ok(DownloadOfficialInstallerResult {
+            recipe_id: recipe_id.to_string(),
+            edition_id: edition_id.to_string(),
+            file_name: file_name.clone(),
+            file_path: final_path.to_string_lossy().into_owned(),
+            size_bytes: final_size,
+            resolved_url: cdn_url,
+            reused_existing: false,
+            message: format!(
+                "已从官方 CDN 下载 {} 到 ~/Downloads 并自动填入步骤 2！",
+                file_name
+            ),
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(CoreError::UnsupportedPlatform(
+            "内置官方启动器直连下载仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
+}
+
+/// Open a native KDE (`kdialog`) or GTK (`zenity`) file picker to choose a Windows `.exe` file.
+pub fn pick_game_exe_path(start_in_downloads: bool) -> CoreResult<Option<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = resolve_home_dir();
+        let preferred = if start_in_downloads {
+            home.join("Downloads")
+        } else {
+            let games = home.join("Games");
+            if games.is_dir() {
+                games
+            } else {
+                home.join("Downloads")
+            }
+        };
+        let start_str = if preferred.is_dir() {
+            preferred.to_string_lossy().into_owned()
+        } else {
+            home.to_string_lossy().into_owned()
+        };
+
+        let kd = host_command("kdialog")
+            .args([
+                "--title",
+                "选择 Windows .exe 启动器或游戏主程序 - LinDeck",
+                "--getopenfilename",
+                &start_str,
+                "*.exe *.EXE|Windows 可执行程序 (.exe)",
+            ])
+            .output();
+        if let Ok(out) = kd {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            if out.status.code() == Some(1) {
+                return Ok(None);
+            }
+        }
+
+        let zn = host_command("zenity")
+            .args([
+                "--file-selection",
+                "--title=选择 Windows .exe 启动器或游戏主程序 - LinDeck",
+                "--file-filter=Windows 程序 (*.exe) | *.exe *.EXE",
+                &format!("--filename={}/", start_str.trim_end_matches('/')),
+            ])
+            .output();
+        if let Ok(out) = zn {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            if out.status.code() == Some(1) {
+                return Ok(None);
+            }
+        }
+
+        Err(CoreError::UnsupportedPlatform(
+            "未检测到系统文件选择器（kdialog / zenity），请直接输入 .exe 路径".into(),
+        ))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = start_in_downloads;
+        Err(CoreError::UnsupportedPlatform(
+            "原生文件选择器仅在 SteamOS / Linux 桌面环境下可用".into(),
+        ))
+    }
 }
 
 /// Register a Windows `.exe` (installer or installed game) as a Steam Non-Steam Game with Proton + microSD mount.
@@ -2116,5 +2862,64 @@ mod tests {
             .any(|s| s.launch_options.contains("--app=https://ys.mihoyo.com/cloud/")));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn official_installer_cdn_allowlist_header_parsing_and_browser_stub_guards() {
+        assert_eq!(
+            resolve_official_installer_porter_url("genshin-impact", "cn-official").unwrap(),
+            GENSHIN_CN_OFFICIAL_PORTER_URL
+        );
+        assert_eq!(
+            resolve_official_installer_porter_url("genshin-impact", "global").unwrap(),
+            GENSHIN_GLOBAL_OFFICIAL_PORTER_URL
+        );
+        assert!(resolve_official_installer_porter_url("genshin-impact", "cn-bilibili").is_err());
+
+        let cn_cdn = "https://autopatchcn.yuanshen.com/client_app/download/launcher/20261109/mihoyo/yuanshen_setup_20261027.exe";
+        let global_cdn = "https://download-porter.hoyoverse.com/download-porter/2026/11/13/GenshinImpact_install_20261027_hoyoverse.exe";
+        assert!(validate_official_installer_cdn_url(cn_cdn).is_ok());
+        assert!(validate_official_installer_cdn_url(global_cdn).is_ok());
+        assert_eq!(
+            extract_safe_exe_filename_from_url(cn_cdn).unwrap(),
+            "yuanshen_setup_20261027.exe"
+        );
+        assert_eq!(
+            extract_safe_exe_filename_from_url(global_cdn).unwrap(),
+            "GenshinImpact_install_20261027_hoyoverse.exe"
+        );
+
+        // Reject HTTP, wrong ports, spoofed hosts, and non-exe URLs
+        assert!(validate_official_installer_cdn_url("http://autopatchcn.yuanshen.com/a.exe").is_err());
+        assert!(validate_official_installer_cdn_url("https://autopatchcn.yuanshen.com:8443/a.exe").is_err());
+        assert!(validate_official_installer_cdn_url("https://autopatchcn.yuanshen.com.evil.test/a.exe").is_err());
+        assert!(extract_safe_exe_filename_from_url("https://autopatchcn.yuanshen.com/readme.txt").is_err());
+
+        // Redirect & Content-Length header parsing
+        let raw_headers = "HTTP/2 302 \r\ncontent-type: text/html\r\nLocation: https://autopatchcn.yuanshen.com/client_app/yuanshen_setup_20261027.exe\r\nContent-Length: 236005344\r\n\r\n";
+        assert_eq!(
+            parse_http_redirect_location(raw_headers).as_deref(),
+            Some("https://autopatchcn.yuanshen.com/client_app/yuanshen_setup_20261027.exe")
+        );
+        assert_eq!(parse_http_content_length(raw_headers), Some(236_005_344));
+
+        // Discover/browser-stub detection
+        assert!(is_discover_or_browser_stub_desktop_id(""));
+        assert!(is_discover_or_browser_stub_desktop_id("org.kde.discover.desktop"));
+        assert!(is_discover_or_browser_stub_desktop_id("firefox-stub.desktop"));
+        assert!(!is_discover_or_browser_stub_desktop_id("com.google.Chrome.desktop"));
+        assert!(!is_discover_or_browser_stub_desktop_id("org.mozilla.firefox.desktop"));
+
+        // PE MZ header verification
+        let tmp = std::env::temp_dir().join(format!("lindeck_pe_test_{}.exe", Uuid::new_v4()));
+        let mut pe_bytes = vec![0u8; 4096];
+        pe_bytes[0] = b'M';
+        pe_bytes[1] = b'Z';
+        std::fs::write(&tmp, &pe_bytes).unwrap();
+        assert_eq!(verify_pe_mz_header(&tmp, 1024).unwrap(), 4096);
+        assert!(verify_pe_mz_header(&tmp, 8192).is_err());
+        std::fs::write(&tmp, b"<!DOCTYPE html>error page").unwrap();
+        assert!(verify_pe_mz_header(&tmp, 8).is_err());
+        let _ = std::fs::remove_file(&tmp);
     }
 }

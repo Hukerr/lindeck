@@ -4,6 +4,21 @@
 
 ---
 
+## [v0.8.1] - 2026-12-12
+
+### 重点体验修复（《原神》游戏专区实机反馈优化）
+- **新增免浏览器「一键直接下载官方米哈游启动器」**：
+  - 解决全新 SteamOS 桌面模式下未装浏览器时，点击官网跳转被系统导向 Discover 商店、卡住第一步的问题。
+  - LinDeck 现可直接通过官方接口（`ys-api.mihoyo.com` / `sg-public-api.hoyoverse.com`）逐跳校验 HTTPS-443 白名单域名，直连官方 CDN（`autopatchcn.yuanshen.com` / `download-porter.hoyoverse.com`）下载最新官方 PC 启动器（`.exe`）至 `~/Downloads`，内置实时进度条、下载速度显示、断点续传、已有完整包自动复用与 Windows PE (`MZ`) 文件头校验，下载完成后自动填入步骤 2！
+- **拦截 SteamOS Discover 伪浏览器跳转**：
+  - 打开官网前主动探测已安装的真实原生/Flatpak 浏览器，若系统仅剩 `firefox-stub` / Discover 占位项，不再静默弹出 Discover，而是明确提醒使用内置一键下载，并新增 **「复制网址」** 快捷按钮。
+- **全流程傻瓜式打通（步骤 1 → 2 → 3）**：
+  - 步骤 2、通用 Windows 游戏导入与「改目标」弹窗均新增 **「浏览 .exe」** 原生文件选择器（`kdialog`/`zenity`），无需手敲路径；
+  - 步骤 2 绑定安装器后，步骤 3 按钮自动变为 **「启动官方安装器」** 并提示安装完成后的切换指引；
+  - 扩大已装程序扫描范围（自动覆盖 `~/Games`、`~/HoYoPlay`、TF 卡 `Games`/`HoYoPlay`/`GenshinImpact` 与 `HoYoPlay/games` 子目录）。
+
+---
+
 ## [v0.8.0] - 2026-12-12
 
 ### 重大新增与核心升级

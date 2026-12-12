@@ -48,12 +48,16 @@ use crate::core::gamemode::{
 };
 use crate::core::games::{
     create_game_desktop_shortcut as core_create_game_desktop_shortcut,
+    download_game_official_installer as core_download_game_official_installer,
+    get_game_installer_download_progress as core_get_game_installer_download_progress,
     inspect_game_hub as core_inspect_game_hub, launch_managed_game as core_launch_managed_game,
     open_game_official_url as core_open_game_official_url,
+    pick_game_exe_path as core_pick_game_exe_path,
     register_cloud_web_shortcut as core_register_cloud_web_shortcut,
     register_non_steam_game as core_register_non_steam_game,
     retarget_non_steam_shortcut as core_retarget_non_steam_shortcut,
-    update_game_proton_tool as core_update_game_proton_tool, CloudShortcutResult, GameHubOverview,
+    update_game_proton_tool as core_update_game_proton_tool, CloudShortcutResult,
+    DownloadOfficialInstallerResult, GameHubOverview, GameInstallerDownloadProgress,
     LaunchGameResult, OpenOfficialUrlResult, RegisterNonSteamGameRequest,
     RegisterNonSteamGameResult, UpdateProtonToolResult,
 };
@@ -2222,6 +2226,63 @@ pub async fn open_game_official_url(
     })
     .await
     .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn download_game_official_installer(
+    state: State<'_, AppState>,
+    recipe_id: String,
+    edition_id: String,
+) -> Result<DownloadOfficialInstallerResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_download_game_official_installer(&recipe_id, &edition_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "download_official_installer",
+                    &done.file_name,
+                    &format!(
+                        "recipe={} edition={} size={} reused={} path={}",
+                        done.recipe_id,
+                        done.edition_id,
+                        done.size_bytes,
+                        done.reused_existing,
+                        done.file_path
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "download_official_installer",
+                    &format!("{}:{}", recipe_id, edition_id),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub fn get_game_installer_download_progress() -> GameInstallerDownloadProgress {
+    core_get_game_installer_download_progress()
+}
+
+#[tauri::command]
+pub async fn pick_game_exe_path(start_in_downloads: Option<bool>) -> Result<Option<String>, String> {
+    let in_dl = start_in_downloads.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || core_pick_game_exe_path(in_dl).map_err(map_err))
+        .await
+        .map_err(map_err)?
 }
 
 #[tauri::command]
