@@ -18,6 +18,7 @@
     { id: "files", label: "文件与压缩" },
     { id: "hardware", label: "硬件配置" },
     { id: "steam", label: "Steam 清理" },
+    { id: "gamemode", label: "游戏模式" },
     { id: "cache", label: "系统缓存" },
     { id: "system", label: "系统开关" },
     { id: "network", label: "网络测速" },

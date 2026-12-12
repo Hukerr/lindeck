@@ -21,7 +21,7 @@ pub const DEFAULT_GITCODE_OWNER_REPO: &str = "alltogether/lindeck";
 #[cfg(target_os = "linux")]
 const MIN_APPIMAGE_BYTES: u64 = 5 * 1024 * 1024;
 #[cfg(target_os = "linux")]
-const UPDATER_USER_AGENT: &str = "LinDeck/0.4";
+const UPDATER_USER_AGENT: &str = "LinDeck/0.6";
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,10 +228,29 @@ pub fn validate_update_url(url: &str, source: UpdateSourceKind) -> CoreResult<St
     Ok(host)
 }
 
-/// Parse GitHub / GitCode v5 Release JSON payload into a normalized `SourceProbeResult`.
-pub fn parse_release_json(
+fn json_flag_is_true(val: &serde_json::Value, key: &str) -> bool {
+    match val.get(key) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
+
+/// Returns `true` when a parsed release probe is a stable `v*`/`V*` release carrying an `.AppImage` asset.
+pub fn is_valid_appimage_release(probe: &SourceProbeResult) -> bool {
+    probe.ok
+        && probe
+            .tag_name
+            .as_deref()
+            .map(|t| t.starts_with(['v', 'V']))
+            .unwrap_or(false)
+        && probe.version.as_deref().and_then(parse_semver).is_some()
+        && probe.appimage_url.is_some()
+}
+
+fn parse_release_value(
     source: UpdateSourceKind,
-    body: &str,
+    val: &serde_json::Value,
     latency_ms: u64,
 ) -> SourceProbeResult {
     let mut out = SourceProbeResult {
@@ -239,11 +258,6 @@ pub fn parse_release_json(
         label: source.display_name().into(),
         latency_ms,
         ..Default::default()
-    };
-
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
-        out.error = Some("发行版 JSON 无法解析".into());
-        return out;
     };
 
     // Detect API error payloads (e.g. 401/404 message on private or empty release repo)
@@ -254,6 +268,15 @@ pub fn parse_release_json(
             .and_then(|v| v.as_str())
             .unwrap_or("该源暂无已发布的 Release（私有库需配置访问令牌或设为公开）");
         out.error = Some(msg.to_string());
+        return out;
+    }
+
+    if json_flag_is_true(val, "draft") {
+        out.error = Some("跳过草稿发行版".into());
+        return out;
+    }
+    if json_flag_is_true(val, "prerelease") {
+        out.error = Some("跳过预发行版".into());
         return out;
     }
 
@@ -318,6 +341,88 @@ pub fn parse_release_json(
     out.appimage_name = appimage_name;
     out.appimage_url = appimage_url;
     out.checksum_url = checksum_url;
+    out
+}
+
+/// Parse GitHub / GitCode v5 Release JSON payload into a normalized `SourceProbeResult`.
+pub fn parse_release_json(
+    source: UpdateSourceKind,
+    body: &str,
+    latency_ms: u64,
+) -> SourceProbeResult {
+    let mut out = SourceProbeResult {
+        source: source.as_str().into(),
+        label: source.display_name().into(),
+        latency_ms,
+        ..Default::default()
+    };
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        out.error = Some("发行版 JSON 无法解析".into());
+        return out;
+    };
+
+    parse_release_value(source, &val, latency_ms)
+}
+
+/// Parse a GitHub / GitCode `/releases?per_page=10` JSON array, filtering for non-prerelease
+/// releases whose `tag_name` starts with `v`/`V` and carries an `.AppImage` asset, picking the newest.
+pub fn parse_releases_list_json(
+    source: UpdateSourceKind,
+    body: &str,
+    latency_ms: u64,
+) -> SourceProbeResult {
+    let mut out = SourceProbeResult {
+        source: source.as_str().into(),
+        label: source.display_name().into(),
+        latency_ms,
+        ..Default::default()
+    };
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        out.error = Some("发行版列表 JSON 无法解析".into());
+        return out;
+    };
+
+    let Some(items) = val.as_array() else {
+        let msg = val
+            .get("message")
+            .or_else(|| val.get("error_message"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("发行版列表响应格式异常");
+        out.error = Some(msg.to_string());
+        return out;
+    };
+
+    let mut best: Option<((u64, u64, u64), SourceProbeResult)> = None;
+    for item in items {
+        let parsed = parse_release_value(source, item, latency_ms);
+        if !is_valid_appimage_release(&parsed) {
+            continue;
+        }
+        let Some(ver) = parsed.version.as_deref().and_then(parse_semver) else {
+            continue;
+        };
+
+        let replace = match &best {
+            None => true,
+            Some((best_ver, best_probe)) => {
+                ver > *best_ver
+                    || (ver == *best_ver
+                        && best_probe.checksum_url.is_none()
+                        && parsed.checksum_url.is_some())
+            }
+        };
+        if replace {
+            best = Some((ver, parsed));
+        }
+    }
+
+    if let Some((_, winner)) = best {
+        return winner;
+    }
+
+    out.error = Some("未在最近发行版中找到包含 AppImage 的正式版本".into());
     out
 }
 
@@ -817,13 +922,23 @@ pub fn format_probe_http_failure(
 }
 
 #[cfg(target_os = "linux")]
-fn run_probe_curl_linux(
-    source: UpdateSourceKind,
+struct RawProbeResponse {
+    ok: bool,
+    http_code: Option<u16>,
+    body: String,
+    stderr: String,
+    exit_code: Option<i32>,
+    latency_ms: u64,
+    spawn_error: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+fn fetch_probe_response_linux(
     url: &str,
     accept_header: &str,
     noproxy_all: bool,
     bearer_token: Option<&str>,
-) -> SourceProbeResult {
+) -> RawProbeResponse {
     let invoke = |force_ipv4: bool| -> std::io::Result<(std::process::Output, u64)> {
         let start = std::time::Instant::now();
         let ua_header = format!("User-Agent: {}", UPDATER_USER_AGENT);
@@ -864,12 +979,14 @@ fn run_probe_curl_linux(
     let (mut out, mut latency_ms) = match invoke(false) {
         Ok(res) => res,
         Err(e) => {
-            return SourceProbeResult {
-                source: source.as_str().into(),
-                label: source.display_name().into(),
+            return RawProbeResponse {
                 ok: false,
-                error: Some(format!("curl 调用失败: {}", e)),
-                ..Default::default()
+                http_code: None,
+                body: String::new(),
+                stderr: String::new(),
+                exit_code: None,
+                latency_ms: 0,
+                spawn_error: Some(format!("curl 调用失败: {}", e)),
             };
         }
     };
@@ -887,35 +1004,96 @@ fn run_probe_curl_linux(
     }
 
     let raw_stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let (body, http_code) = split_curl_body_and_http_code(&raw_stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let (body_slice, http_code) = split_curl_body_and_http_code(&raw_stdout);
+    let ok = out.status.success() && matches!(http_code, Some(200..=299) | None);
 
-    if out.status.success() && matches!(http_code, Some(200..=299) | None) {
-        return parse_release_json(source, body, latency_ms);
+    RawProbeResponse {
+        ok,
+        http_code,
+        body: body_slice.to_string(),
+        stderr,
+        exit_code: out.status.code(),
+        latency_ms,
+        spawn_error: None,
     }
+}
 
+#[cfg(target_os = "linux")]
+fn raw_probe_error(source: UpdateSourceKind, resp: &RawProbeResponse) -> SourceProbeResult {
+    let err = if let Some(se) = &resp.spawn_error {
+        se.clone()
+    } else {
+        format_probe_http_failure(resp.http_code, &resp.body, &resp.stderr, resp.exit_code)
+    };
     SourceProbeResult {
         source: source.as_str().into(),
         label: source.display_name().into(),
         ok: false,
-        latency_ms,
-        error: Some(format_probe_http_failure(
-            http_code,
-            body,
-            &stderr,
-            out.status.code(),
-        )),
+        latency_ms: resp.latency_ms,
+        error: Some(err),
         ..Default::default()
     }
 }
 
 #[cfg(target_os = "linux")]
+fn run_probe_curl_linux(
+    source: UpdateSourceKind,
+    latest_url: &str,
+    releases_list_url: &str,
+    accept_header: &str,
+    noproxy_all: bool,
+    bearer_token: Option<&str>,
+) -> SourceProbeResult {
+    let latest_resp =
+        fetch_probe_response_linux(latest_url, accept_header, noproxy_all, bearer_token);
+
+    let fallback_needed = if latest_resp.ok {
+        let parsed = parse_release_json(source, &latest_resp.body, latest_resp.latency_ms);
+        if is_valid_appimage_release(&parsed) {
+            return parsed;
+        }
+        true
+    } else {
+        // Fall back to /releases?per_page=10 when /releases/latest returns 404 (no stable latest pointer).
+        // Skip extra round-trip for auth/rate-limit/network failures.
+        latest_resp.http_code == Some(404)
+    };
+
+    if fallback_needed && validate_update_url(releases_list_url, source).is_ok() {
+        let list_resp = fetch_probe_response_linux(
+            releases_list_url,
+            accept_header,
+            noproxy_all,
+            bearer_token,
+        );
+        if list_resp.ok {
+            let fallback_parsed =
+                parse_releases_list_json(source, &list_resp.body, list_resp.latency_ms);
+            if is_valid_appimage_release(&fallback_parsed) || latest_resp.ok {
+                return fallback_parsed;
+            }
+        }
+    }
+
+    if latest_resp.ok {
+        parse_release_json(source, &latest_resp.body, latest_resp.latency_ms)
+    } else {
+        raw_probe_error(source, &latest_resp)
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
-    let url = format!(
+    let latest_url = format!(
         "https://api.gitcode.com/api/v5/repos/{}/releases/latest",
         owner_repo
     );
-    if let Err(e) = validate_update_url(&url, UpdateSourceKind::GitCode) {
+    let list_url = format!(
+        "https://api.gitcode.com/api/v5/repos/{}/releases?per_page=10",
+        owner_repo
+    );
+    if let Err(e) = validate_update_url(&latest_url, UpdateSourceKind::GitCode) {
         return SourceProbeResult {
             source: "gitcode".into(),
             label: "GitCode 国内源".into(),
@@ -928,7 +1106,8 @@ fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
     let tok = token.trim();
     run_probe_curl_linux(
         UpdateSourceKind::GitCode,
-        &url,
+        &latest_url,
+        &list_url,
         "Accept: application/json",
         true,
         if tok.is_empty() { None } else { Some(tok) },
@@ -937,11 +1116,15 @@ fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
 
 #[cfg(target_os = "linux")]
 fn probe_github_linux() -> SourceProbeResult {
-    let url = format!(
+    let latest_url = format!(
         "https://api.github.com/repos/{}/releases/latest",
         GITHUB_OWNER_REPO
     );
-    if let Err(e) = validate_update_url(&url, UpdateSourceKind::GitHub) {
+    let list_url = format!(
+        "https://api.github.com/repos/{}/releases?per_page=10",
+        GITHUB_OWNER_REPO
+    );
+    if let Err(e) = validate_update_url(&latest_url, UpdateSourceKind::GitHub) {
         return SourceProbeResult {
             source: "github".into(),
             label: "GitHub 国际源".into(),
@@ -953,7 +1136,8 @@ fn probe_github_linux() -> SourceProbeResult {
 
     run_probe_curl_linux(
         UpdateSourceKind::GitHub,
-        &url,
+        &latest_url,
+        &list_url,
         "Accept: application/vnd.github+json",
         false,
         None,
@@ -1417,5 +1601,111 @@ mod tests {
             Some("LinDeck_0.4.0_amd64.AppImage")
         );
         assert!(parsed.checksum_url.is_some());
+    }
+
+    #[test]
+    fn ignores_plugins_catalog_and_prereleases_in_releases_list_and_picks_v0_6_0() {
+        let releases_payload = r#"[
+            {
+                "tag_name": "plugins-catalog",
+                "prerelease": true,
+                "draft": false,
+                "body": "Curated Decky plugins",
+                "assets": [
+                    {"name": "plugins-catalog.json", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/plugins-catalog/plugins-catalog.json"},
+                    {"name": "decky-framegen-0.9.5.zip", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/plugins-catalog/decky-framegen-0.9.5.zip"}
+                ]
+            },
+            {
+                "tag_name": "plugins-catalog",
+                "prerelease": false,
+                "draft": false,
+                "assets": [
+                    {"name": "plugins-catalog.json", "browser_download_url": "https://gitcode.com/alltogether/lindeck/releases/download/plugins-catalog/plugins-catalog.json"}
+                ]
+            },
+            {
+                "tag_name": "v0.7.0-rc1",
+                "prerelease": true,
+                "draft": false,
+                "assets": [
+                    {"name": "LinDeck-0.7.0-rc1-x86_64.AppImage", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.7.0-rc1/LinDeck-0.7.0-rc1-x86_64.AppImage"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.7.0-rc1/SHA256SUMS.txt"}
+                ]
+            },
+            {
+                "tag_name": "v0.6.1",
+                "prerelease": false,
+                "draft": false,
+                "assets": [
+                    {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.6.1/SHA256SUMS.txt"}
+                ]
+            },
+            {
+                "tag_name": "v0.5.0",
+                "prerelease": false,
+                "draft": false,
+                "assets": [
+                    {"name": "LinDeck-0.5.0-x86_64.AppImage", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.5.0/LinDeck-0.5.0-x86_64.AppImage"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.5.0/SHA256SUMS.txt"}
+                ]
+            },
+            {
+                "tag_name": "v0.6.0",
+                "prerelease": false,
+                "draft": false,
+                "body": "Game Mode plugin center release",
+                "assets": [
+                    {"name": "LinDeck-0.6.0-x86_64.AppImage", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.6.0/LinDeck-0.6.0-x86_64.AppImage"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Hukerr/lindeck/releases/download/v0.6.0/SHA256SUMS.txt"}
+                ]
+            }
+        ]"#;
+
+        let picked = parse_releases_list_json(UpdateSourceKind::GitHub, releases_payload, 48);
+        assert!(picked.ok);
+        assert!(is_valid_appimage_release(&picked));
+        assert_eq!(picked.tag_name.as_deref(), Some("v0.6.0"));
+        assert_eq!(picked.version.as_deref(), Some("0.6.0"));
+        assert_eq!(
+            picked.appimage_name.as_deref(),
+            Some("LinDeck-0.6.0-x86_64.AppImage")
+        );
+        assert!(picked.checksum_url.is_some());
+
+        // Single /releases/latest returning plugins-catalog or prerelease must fail validity check
+        let catalog_latest = parse_release_json(
+            UpdateSourceKind::GitCode,
+            r#"{"tag_name":"plugins-catalog","prerelease":false,"assets":[{"name":"plugins-catalog.json","browser_download_url":"https://gitcode.com/alltogether/lindeck/releases/download/plugins-catalog/plugins-catalog.json"}]}"#,
+            30,
+        );
+        assert!(!is_valid_appimage_release(&catalog_latest));
+
+        let missing_appimage = parse_release_json(
+            UpdateSourceKind::GitHub,
+            r#"{"tag_name":"v0.6.1","prerelease":false,"assets":[]}"#,
+            30,
+        );
+        assert!(!is_valid_appimage_release(&missing_appimage));
+
+        let prerelease_latest = parse_release_json(
+            UpdateSourceKind::GitHub,
+            r#"{"tag_name":"v0.7.0-rc1","prerelease":true,"assets":[{"name":"LinDeck-0.7.0-rc1-x86_64.AppImage","browser_download_url":"https://github.com/Hukerr/lindeck/releases/download/v0.7.0-rc1/LinDeck-0.7.0-rc1-x86_64.AppImage"}]}"#,
+            30,
+        );
+        assert!(!prerelease_latest.ok);
+        assert!(!is_valid_appimage_release(&prerelease_latest));
+
+        // GitCode /releases?per_page=10 URL passes strict HTTPS-443 allowlist
+        assert!(validate_update_url(
+            "https://api.gitcode.com/api/v5/repos/alltogether/lindeck/releases?per_page=10",
+            UpdateSourceKind::GitCode
+        )
+        .is_ok());
+        assert!(validate_update_url(
+            "https://api.github.com/repos/Hukerr/lindeck/releases?per_page=10",
+            UpdateSourceKind::GitHub
+        )
+        .is_ok());
     }
 }

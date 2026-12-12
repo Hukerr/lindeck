@@ -176,6 +176,18 @@ pub fn run() {
             commands::snooze_update,
             commands::skip_update_version,
             commands::apply_update,
+            commands::diagnose_steam_login,
+            commands::repair_steam_login_cache,
+            commands::optimize_wifi_for_steam,
+            commands::inspect_decky_environment,
+            commands::set_decky_service_state,
+            commands::toggle_cef_debugging,
+            commands::fetch_plugin_catalog,
+            commands::install_catalog_plugin,
+            commands::install_local_plugin_zip,
+            commands::toggle_decky_plugin,
+            commands::uninstall_decky_plugin,
+            commands::backup_decky_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");

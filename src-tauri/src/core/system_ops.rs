@@ -49,6 +49,7 @@ pub fn validate_pkexec_systemctl_args(
     let fixed_unit: &'static str = match unit_name {
         "sshd.service" => "sshd.service",
         "ssh.service" => "ssh.service",
+        "plugin_loader.service" => "plugin_loader.service",
         _ => {
             return Err(CoreError::SecurityViolation(format!(
                 "Unit '{}' is not in the privileged allowlist",
@@ -58,6 +59,30 @@ pub fn validate_pkexec_systemctl_args(
     };
     let fixed_action: &'static str = if enable { "enable" } else { "disable" };
     Ok(vec!["systemctl", fixed_action, "--now", fixed_unit])
+}
+
+/// Strict whitelist validator for `pkexec systemctl <start|stop|restart> <unit>`.
+/// Delegates unit verification to `validate_pkexec_systemctl_args` so both share one allowlist.
+pub fn validate_pkexec_systemctl_action_args(
+    action: &str,
+    unit_name: &str,
+) -> CoreResult<Vec<&'static str>> {
+    let validated = validate_pkexec_systemctl_args(true, unit_name)?;
+    let fixed_unit = *validated
+        .last()
+        .ok_or_else(|| CoreError::SecurityViolation("Missing allowlisted systemd unit".into()))?;
+    let fixed_action: &'static str = match action.trim() {
+        "start" => "start",
+        "stop" => "stop",
+        "restart" => "restart",
+        _ => {
+            return Err(CoreError::SecurityViolation(format!(
+                "Systemctl action '{}' is not in the allowlist (start|stop|restart)",
+                action
+            )))
+        }
+    };
+    Ok(vec!["systemctl", fixed_action, fixed_unit])
 }
 
 /// Validate a Bento shortcut target before saving or launching.
@@ -511,6 +536,16 @@ mod tests {
             validate_pkexec_systemctl_args(false, "ssh.service").unwrap(),
             vec!["systemctl", "disable", "--now", "ssh.service"]
         );
+        assert_eq!(
+            validate_pkexec_systemctl_args(true, "plugin_loader.service").unwrap(),
+            vec!["systemctl", "enable", "--now", "plugin_loader.service"]
+        );
+        assert_eq!(
+            validate_pkexec_systemctl_action_args("restart", "plugin_loader.service").unwrap(),
+            vec!["systemctl", "restart", "plugin_loader.service"]
+        );
+        assert!(validate_pkexec_systemctl_action_args("mask", "plugin_loader.service").is_err());
+        assert!(validate_pkexec_systemctl_action_args("restart", "systemd-journald.service").is_err());
         assert!(validate_pkexec_systemctl_args(true, "sshd.service; rm -rf /").is_err());
         assert!(validate_pkexec_systemctl_args(true, "systemd-journald.service").is_err());
     }

@@ -8,6 +8,7 @@ pub mod db;
 pub mod env;
 pub mod error;
 pub mod files;
+pub mod gamemode;
 pub mod hardware;
 pub mod host_cmd;
 pub mod network;

@@ -11,6 +11,8 @@ SHA256SUMS.txt
 *.log
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc
 
 # Local database / test outputs
 *.db

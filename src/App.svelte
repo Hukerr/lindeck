@@ -5,6 +5,7 @@
     Download,
     FileClock,
     FolderOpen,
+    Gamepad2,
     Globe,
     HardDrive,
     LayoutDashboard,
@@ -33,13 +34,14 @@
   } from "./lib/types";
   import AuditView from "./lib/views/AuditView.svelte";
   import FilesView from "./lib/views/FilesView.svelte";
+  import GameModeView from "./lib/views/GameModeView.svelte";
   import NetworkView from "./lib/views/NetworkView.svelte";
   import OverviewView from "./lib/views/OverviewView.svelte";
   import SettingsView from "./lib/views/SettingsView.svelte";
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.5.0");
+  let appVersion = $state("0.6.0");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -80,6 +82,7 @@
     { id: "overview", label: "系统总览", desc: "遥测与硬件配置单" },
     { id: "files", label: "文件管理", desc: "Windows 管理与解压" },
     { id: "storage", label: "存储与 Steam", desc: "存储感知与一键清理" },
+    { id: "gamemode", label: "游戏模式与插件", desc: "Decky 商店与卡登录急救" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },
     { id: "settings", label: "偏好设置", desc: "更新、外观与环境" },
@@ -264,6 +267,8 @@
                 <FolderOpen class="h-4 w-4" />
               {:else if item.id === "storage"}
                 <HardDrive class="h-4 w-4" />
+              {:else if item.id === "gamemode"}
+                <Gamepad2 class="h-4 w-4" />
               {:else if item.id === "network"}
                 <Globe class="h-4 w-4" />
               {:else if item.id === "audit"}
@@ -396,6 +401,8 @@
       <FilesView />
     {:else if activeTab === "storage"}
       <StorageView />
+    {:else if activeTab === "gamemode"}
+      <GameModeView />
     {:else if activeTab === "network"}
       <NetworkView
         defaultPingTarget={settings.ping_target}
