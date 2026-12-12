@@ -1,75 +1,157 @@
-# LinDeck
+![LinDeck — Native System Control Center for SteamOS & Linux](docs/assets/hero.png)
 
-面向 **SteamOS 3.5+（Steam Deck 桌面模式 / KDE Plasma）** 与通用桌面 Linux（x86_64）的轻量、统一、本地可审计原生系统控制中心。
+<p align="center">
+  <a href="https://gitcode.com/alltogether/lindeck/releases/latest"><strong>GitCode 国内高速下载</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Hukerr/lindeck/releases/latest"><strong>GitHub Releases</strong></a>
+  &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">更新日志</a>
+  &nbsp;·&nbsp;
+  <a href="#02--核心能力">核心能力</a>
+  &nbsp;·&nbsp;
+  <a href="#04--架构与安全模型">架构与安全</a>
+  &nbsp;·&nbsp;
+  <a href="#05--从源码构建与验证">源码构建</a>
+</p>
 
-- **分发形态**：单文件便携 `x86_64.AppImage`（在 `ubuntu-22.04` / glibc 2.35 环境下构建，兼容 SteamOS 3.5+ 与主流桌面 Linux）。
-- **持久化策略**：配置、Bento 快捷卡片与操作审计日志均写入 `$XDG_DATA_HOME/lindeck/lindeck.db`（SQLite WAL），**绝不写入 SteamOS 只读根分区 `/usr`**，免疫系统更新。
-- **当前版本**：`v0.4.0`（内置类 Windows 11 资源管理器 + 存储感知与一键批量清理 + SteamOS AppImage 环境隔离全链路修复）。
+<br />
 
----
+> **SteamOS 是一个极其优秀的掌机操作系统，但它的桌面端日常维护不该是一场终端命令与路径迷宫的苦役。**
+>
+> **LinDeck** 是为 **SteamOS 3.5+（Steam Deck / KDE Plasma）** 与通用 x86_64 桌面 Linux 打造的原生系统控制中心。它以单文件便携 **`x86_64.AppImage`** 形态分发，绝不触碰 SteamOS 只读根分区 `/usr`，将硬件遥测、类 Windows 文件与存储管理、**114+ 国内直连 Decky 插件镜像**、一键安全汉化、系统更新无损恢复、桌面模组引擎与合规游戏专区收束于一套克制、可审计的原生界面之中。
 
-## v0.4.0 核心能力（桌面模式）
+<br />
 
-1. **系统总览与桌面快捷控制**
-   - `/proc` + `/sys` 实时 CPU / 内存 / 内置盘与 `/run/media/*` microSD 容量遥测，并清晰标注 **「设备本次开机」** 时长。
-   - `/sys/class/hwmon`（Steam Deck APU 温度、风扇 RPM、功耗）与 `/sys/class/power_supply/BAT*`（自动忽略蓝牙外设电量与 Steam Deck EC 桩值 `0 次循环`，展示真实电量、健康度、实时 Wh 能量与功耗）。
-   - **SSH（`sshd`）一键启停**（严格白名单固定参数 `pkexec`，点击时才显式授权，绝不静默提权）。
-   - **临时防休眠（`systemd-inhibit`）**（管道托管子进程，退出 LinDeck 即自动释放锁）。
-   - **Bento 自定义快捷卡片**：一键打开目录或启动本地 `.AppImage` / `.desktop` / 可执行脚本。
-2. **文件管理（内置类 Windows 资源管理器）**
-   - **应用内原生浏览与虚拟盘符**：自动将用户主目录映射为 `C: 用户主盘 (内置 SSD)`、将 `/run/media/*` 映射为 `D:/E: microSD / 外置盘`，搭配 Windows 风格可点击面包屑地址栏与前进/后退/上一级导航。
-   - **完整安全文件操作**：支持新建文件夹、F2 重命名、多选复制/剪切/粘贴（含 SSD ↔ microSD 跨文件系统复制移动与自动重名保护 `file (1).ext`）、移入标准 Freedesktop XDG 回收站（写 `.trashinfo`，拒绝直接操作 `/`、`/usr`、`/etc`、`$HOME` 等受保护路径），并全量写入 SQLite 操作审计。
-   - **内置文本/配置只读预览抽屉**：无需切出即可预览 `.ini` / `.cfg` / `.toml` / `.json` / `.md` / `.desktop` / `.sh` / `.vdf` / `.acf` 等常见配置与存档脚本（上限 64 KB，自动拦截二进制文件）。
-   - **极速检索、AppImage 赋权与 Steam 存档直达**：集成类 Everything 快速搜索、Steam 游戏本体与 Proton 模拟 `C:\users\steamuser\` 存档快捷跳转、`.AppImage` 一键安全赋予执行权限（`u+x`）并启动，以及按需调用 KDE Dolphin 高亮定位。
-3. **存储感知与 Steam 空间管理**
-   - **Windows 存储感知风格全景条**：按内置 SSD（`/home`）与 microSD 分盘呈现 6 段比例堆积条（游戏本体 / 着色器缓存 / Proton 前缀 / 可安全回收孤立残留与缓存 / 其他已用 / 剩余空间）。
-   - **游戏空间排行**：自动解析多库 `libraryfolders.vdf` 与 `appmanifest_*.acf`，汇总每款已安装游戏的本体 + 跨盘 `shadercache` + `compatdata` 总占用，支持一键清理单游戏着色器与定位安装目录。
-   - **一键批量安全清理**：提供 **「一键清理全部孤立 Proton 前缀」** 与 **「一键清空全部系统/Flatpak 缓存」**，带可滚动明细清单二次确认弹窗；全部路径经由符号链接防逃逸、白名单与 Steam/Proton 运行时保护校验。
-   - **物理硬件与分区视图**：`lsblk`（叠加纯 Rust `/sys/block` 兜底解析）展示 NVMe / microSD / USB 设备及 SteamOS `/` 只读标识。
-4. **网络与双通道分流诊断**
-   - **双通道隔离公网 IP 监控**：国内直连（`--noproxy '*'` 仅查国内 HTTPS-443 白名单，含 `ipip.net` / 百度 / `useragentinfo` / `ipw.cn`）与海外/代理出口（仅查海外白名单，含 `ip.sb` / `ipapi.co` / `ifconfig.co` / `ipify`），**严禁跨区回退**。
-   - 自动识别 `tun0` / `wg` / `tailscale` 接口与 `mihomo` / `sing-box` 等代理核心分流状态。
-   - 免 root 连续 Ping 实时 SVG 抖动图、逐跳 TTL 路由追踪（`ping -4 -n -c 1 -t <ttl>`）、4 流并发零写盘 HTTPS 测速（`-o /dev/null`）、`nmcli` 网卡/DNS 与 `ss -tulpnH` 监听端口视图。
-5. **SteamOS AppImage 环境隔离 + 智能双源校验自更新 & 本地审计**
-   - **宿主机命令环境隔离（`core::host_cmd`）**：所有子进程调用（`curl` / `ping` / `nmcli` / `ss` / `lsblk` / `systemctl` / `pkexec` / `systemd-inhibit` / `dolphin` / `xdg-open` / 自更新重启）自动剥离 AppImage 注入的 `LD_LIBRARY_PATH` / `LD_PRELOAD` / `QT_PLUGIN_PATH` / `GTK_PATH` / `APPDIR` / `OPENSSL_CONF` 等变量并按需恢复 `ORIG_LD_LIBRARY_PATH`，避免 Ubuntu 22.04 打包库污染 Arch 系 SteamOS 宿主机二进制。
-   - **智能双源并行测速择优更新**：自动并行探测 **GitCode 国内直连源（`--noproxy '*'`）** 与 **GitHub 国际源**，择优下载并执行强制 HTTPS-443、逐跳域名白名单、`SHA256SUMS.txt` 常量时间 SHA-256（`subtle`）与 ELF 魔数 `7f454c46` 校验后原子替换 `$APPIMAGE` 重启。
-   - 所有文件操作、单条与批量清理、开关切换、`.AppImage` 赋权、测速、更新与配置修改全量落盘 SQLite WAL 审计日志；支持深/浅/跟随系统与 3 套暗色玻璃底调（`Dusk` / `Titanium` / `Warm`）及 KDE SNI 托盘优雅降级。
+![LinDeck Live Interface — Titanium Liquid Glass 1280×800](docs/assets/showcase-hero.png)
 
 ---
 
-## Steam Deck 桌面模式快速上手
+## 01 · 设计原则
 
-### 方式一：浏览器直接下载（零命令行）
-1. 在 Steam Deck 桌面模式打开浏览器，访问 [GitHub Releases 最新版](https://github.com/Hukerr/lindeck/releases/latest) 下载 `LinDeck-0.4.0-x86_64.AppImage`。
-2. 打开 Dolphin 文件管理器进入 `Downloads`，右键该文件 → **属性 (Properties) → 权限 (Permissions) → 勾选「可执行 (Is executable)」** → 确定后双击即可运行。
+| 原则 | 工程实现 |
+| :--- | :--- |
+| **免疫只读系统更新** | 配置、快捷启动台、模组注册表与操作审计全部落盘于 `$XDG_DATA_HOME/lindeck/`（SQLite WAL），**零 `/usr` 分区写入**；Polkit 规则与 Decky 服务同步写入 `/etc/atomic-update.conf.d/`，SteamOS 大版本更新后状态不丢失。 |
+| **国内网络原生闭环** | 应用自更新与 **114+ 款 Decky 开源插件**全量分片镜像至 **GitCode 国内直连源**（GitHub 自动并行测速兜底）；游戏专区内置免浏览器官方 CDN 直连下载，不依赖第三方代理或外部浏览器。 |
+| **两级最小权限边界** | 90% 日常能力 **0-root 用户态运行**；可选插件免密严格收敛于 `/etc/lindeck/decky-plugin-op.sh`（执行前校验 `uid=0` 与 SHA-256）；Decky Loader 二进制替换与 `sshd` 始终独立走显式单次 `pkexec`。 |
+| **本地可审计、零遥测** | 无账号体系、无云端上报、无常驻轮询守护（空闲守护通过 `Condvar` 零唤醒挂起）；每一次文件变更、空间清理、服务切换与权限操作均写入本地 SQLite 审计日志，可随时核查与导出。 |
 
-### 方式二：Konsole 终端一键安装并启动
+---
+
+## 02 · 核心能力
+
+![LinDeck Core Modules — Live 1280×800 Showcase](docs/assets/showcase-bento.png)
+
+### 系统总览、硬件配置单与桌面控制
+- **内核级硬件遥测**：直读 `/proc`、`/sys/class/hwmon` 与 `/sys/class/power_supply/BAT*`，实时呈现 APU/GPU 温度、风扇 RPM、整机功耗、真实电池健康度与充电上限，自动过滤蓝牙外设电量与 EC 桩值。
+- **完整硬件配置单**：一键展开 APU、显卡驱动、内存、屏幕面板、NVMe / microSD 健康状态、BIOS 与 SteamOS 精确版本。
+- **桌面运维快捷开关**：`sshd.service` 白名单启停、`systemd-inhibit` 管道托管防休眠（退出 LinDeck 即自动释放锁），以及可自定义 `.AppImage` / `.desktop` / 脚本 / 目录的 **Bento 快捷启动台**。
+
+### 类 Windows 文件管理器与归档引擎
+- **虚拟盘符与零门槛交互**：自动将主目录映射为 `C: 用户主盘 (SSD)`、外置卡映射为 `D:/E: microSD`，提供可点击面包屑地址栏、前进/后退、多选复制/剪切/粘贴（跨盘安全移动 + 重名保护）、F2 重命名、标准 Freedesktop XDG 回收站与详细文件属性。
+- **内置压缩包在线预览与解压/打包**：无需切出终端即可预览 `.zip` / `.7z` / `.rar` / `.tar.*` 目录结构（内置 Zip-Slip 路径穿越拦截），支持一键解压到当前/指定目录与多选打包。
+- **掌机专属直达**：一键定位 Steam 游戏安装目录、Proton 模拟 `C:\users\steamuser\` 存档目录，支持 `.AppImage` 一键安全赋权（`u+x`）运行及右键「发送到桌面快捷方式」。
+
+### 存储感知与 Steam 专项清理
+- **Windows 存储感知全景条**：按内置 SSD 与 microSD 分盘展示 **6 段空间分布**（游戏本体 / 着色器缓存 / Proton 前缀 / 可安全回收残留 / 其他已用 / 剩余空间）。
+- **孤立 Proton 前缀自动识别**：解析多库 `libraryfolders.vdf` 与 `appmanifest_*.acf`，精准标出已卸载游戏遗留的 `compatdata` 与 `shadercache`，支持单游戏精准清理与**一键批量安全回收**（内置运行中游戏进程与 Proton 运行时保护白名单）。
+
+### 114+ Decky 国内镜像商店、一键汉化与更新恢复
+- **全量分片国内镜像**：每周自动同步上游开源仓库并分片发布至 GitCode（`s1` / `s2` / `s3`）与 GitHub，全量附带 `PLUGINS_SHA256SUMS.txt` 与 `ATTRIBUTION.md`。支持中文外号秒搜（如「红酒杯」→ `Wine Cellar`、「小黄鸭」→ `Decky LSFG-VK`、「风灵月影」→ `CheatDeck`）与热门下载榜单，诚实标注插件运行时网络分级。
+- **安全一键汉化与无损还原**：内置 **30 套精选简体中文界面词典包**（支持云端热更新），通过 **5 路实测识别引擎**区分原生中文、Steam 原生词条、已汉化与纯英文，绝不误覆盖原生中文插件；JS 词法安全补丁器严守括号平衡与 RPC 调用完整性，支持安装自动汉化与一键无损回滚英文原版。
+- **SteamOS / Steam 更新后 7 项深度体检与无损恢复**：0-root 排查服务状态、`.cef-enable-remote-debugging`、端口占用、Steam Beta 频道与 Decky 分支匹配度、权限漂移与日志故障取证；提供**一键修复服务与 CEF**、**国内镜像无损修复/切换正式版与测试版**（完整保留已装插件与数据）以及**一键安全模式**。
+- **小黄鸭补帧专区 & 卡登录急救**：深度适配正版 `Lossless Scaling`（`Decky LSFG-VK v2.0`），支持离线部署 Vulkan 底层与清理旧版 v1 残留；内置 Steam 卡登录转圈 3 步脱困指南与 SSH 隔空逃生指引。
+
+### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
+- 随插件商店内置 MIT 开源 Decky v3 插件 [`LinDeckCompanion`](decky-companion/)，在游戏模式按下 **`...`** 键即可：
+  - **Wi-Fi 热点快切**：基于异步 `nmcli` 秒扫周边与已保存热点，无需退回桌面或翻找系统设置即可切换网络，支持虚拟键盘输密与隐藏 SSID。
+  - **模组实时开关**：通过统一文件锁与共享注册表（`registry.json` + `registry.lock`）与桌面端实时同步，游戏模式内直接启停已装游戏模组（内置运行中游戏写保护）。
+
+### 傻瓜式桌面模组管理（Mod Engine）
+- **自动识游戏与免解压探测**：内置 **46 款 Steam Deck 热门游戏画像**（UE4/5、RE Engine、Unity/BepInEx、Creation、SMAPI、LSPK 等）及未知游戏动态引擎识别，自动扫描 `~/Downloads` 候选模组包并智能剥离多层套娃目录。
+- **零额外空间与不可变原版备份**：同盘优先采用硬链接部署（零额外体积），覆盖冲突支持优先级排序，所有被替换的原版文件自动落盘至不可变备份区，停用或卸载即毫秒级无损还原。
+- **Proxy DLL 启动项助手**：自动识别 `dinput8` / `winhttp` / `version` / `dwmapi` 钩子库，一键生成 `WINEDLLOVERRIDES` 并只读核验 Steam `localconfig.vdf` 生效状态。
+
+### 游戏专区 & 双通道网络诊断
+- **合规游戏专区（首期：《原神》国服官服首选）**：针对全新 SteamOS 未装浏览器导致跳转 Discover 的痛点，内置**免浏览器官方 CDN 直连下载器**（逐跳校验 HTTPS-443 白名单、断点续传、PE 文件头校验），自动检测 140 GB 空间并预警 `compatdata` 误删陷阱；无损读写二进制 `shortcuts.vdf` 与 `config.vdf`（写入前自动 `.lindeck.bak` 备份），一键绑定原生 Proton / GE-Proton、TF 卡挂载权限与 Steam Input 手柄模式，支持安装器到游戏本体两阶段无损切换目标，同时涵盖《云·原神》与通用 Windows `.exe` 一键导入。
+- **双通道隔离网络诊断**：国内直连（`--noproxy '*'` 仅查国内白名单）与海外/代理出口严格隔离探测，绝不跨区回退；提供免 root 连续 Ping SVG 抖动图、逐跳 TTL 路由追踪、4 流零写盘 HTTPS 测速、`nmcli` 网卡/DNS 与 `ss` 监听端口视图。
+
+---
+
+## 03 · Steam Deck 极速上手
+
+### 方式一：Konsole 终端一键下载运行（推荐）
+
+**国内直连首选（GitCode 高速源）**
+
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/latest/download/LinDeck-0.4.0-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.8.1/LinDeck-0.8.1-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
 
-首次运行后，后续升级直接点击 LinDeck 左下角 **「检查更新」** 即可自动择优下载、校验并原子重启更新。
-3. 也可直接将 AppImage 放入 `~/Applications/` 并在 Dolphin 中双击运行。
-
----
-
-## 架构与安全红线
-
-- `src-tauri/src/core/` 为纯 Rust 核心层，**严禁依赖 `tauri::`**，核心解析逻辑跨平台可测（`cargo test --lib`）。
-- 绝不修改 SteamOS 只读根分区 `/usr`；特权操作仅走白名单固定参数 `pkexec`，绝不拼接 shell。
-- 所有 `kv_store` 反序列化结构体均带 `#[serde(default)]`，保证跨版本向前/向后兼容。
-- 后台守护原语（`core::daemon::ParkedDaemon`）默认关闭且禁用时 `Condvar` 零唤醒挂起。
-
----
-
-## 本地开发与校验
+**国际源（GitHub Releases）**
 
 ```bash
+mkdir -p ~/Applications && cd ~/Applications
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/latest/download/LinDeck-0.8.1-x86_64.AppImage"
+chmod +x LinDeck.AppImage
+./LinDeck.AppImage
+```
+
+### 方式二：图形化直接下载（零命令行）
+1. 在 Steam Deck 桌面模式打开 [GitCode 最新版](https://gitcode.com/alltogether/lindeck/releases/latest) 或 [GitHub Releases](https://github.com/Hukerr/lindeck/releases/latest)，下载 `LinDeck-0.8.1-x86_64.AppImage`。
+2. 在 Dolphin 文件管理器右键文件 → **属性 (Properties)** → **权限 (Permissions)** → 勾选 **可执行 (Is executable)**，双击启动。
+
+> **首次启动后无需再次手动下载**：在 **偏好设置** 点击 **「创建桌面与开始菜单图标」** 即可像原生应用一样从桌面双击打开；后续版本只需点击左下角 **「检查更新」**，LinDeck 将自动并行测速择优（GitCode / GitHub）、校验常量时间 SHA-256 与 ELF64 魔数后原子替换并平滑重启。
+
+---
+
+## 04 · 架构与安全模型
+
+![LinDeck Architecture & Two-Tier Security Boundary](docs/assets/architecture.png)
+
+LinDeck 在架构层面强制执行以下可验证的工程不变量（均由 CI 自动门禁把关）：
+
+- **纯 Rust 核心严格解耦**：`src-tauri/src/core/` 严禁引入任何 `tauri::` 运行时依赖，所有 `/proc`、`/sys`、VDF、归档、汉化词法、模组冲突与安全校验逻辑均可在无头 Linux 与 Windows 下通过 `cargo test --lib` 独立回归（当前 **111 项** 核心单测）。
+- **宿主机命令环境隔离（`core::host_cmd`）**：项目唯一 `Command::new` 出口，调用 `curl` / `nmcli` / `pkexec` / `systemctl` / `dolphin` 等宿主机工具前自动剥离 AppImage 注入的 `LD_LIBRARY_PATH` / `LD_PRELOAD` / `QT_PLUGIN_PATH` / `OPENSSL_CONF` 等变量，彻底杜绝 Ubuntu 22.04 打包库污染 Arch 系 SteamOS 二进制。
+- **两级提权与伴侣降权隔离**：
+  - Tier-1 插件免密（可选）仅暴露固定受限子命令，且拒绝覆盖 `PluginLoader` 本体；
+  - Tier-2 Decky Loader 恢复脚本永不写入 Polkit 规则，必须在 root 提权侧二次复验 `ELF64 x86_64` 与 SHA-256；
+  - 游戏模式伴侣插件 `LinDeck 助手` 中的 `mod_worker.py` 强制降权至普通用户 UID/GID（硬性拒绝以 `UID 0` 执行），确保桌面端与游戏模式共享模组目录永不产生 `root:root` 权限锁死。
+- **全量校验自更新**：仅信任 HTTPS-443 官方域名白名单并执行逐跳重定向域名校验，采用 `subtle` 常量时间比对 `SHA256SUMS.txt`，校验通过后原子替换 `$APPIMAGE` 并自动保活桌面快捷方式。
+
+---
+
+## 05 · 从源码构建与验证
+
+项目在 **Ubuntu 22.04（glibc 2.35）** 环境下通过 GitHub Actions 自动构建兼容 SteamOS 3.5+ 与主流发行版的单文件 `x86_64.AppImage`，并双端同步至 GitHub 与 GitCode。
+
+```bash
+# 1. 前端类型检查与构建（Svelte 5 + TypeScript + Tailwind CSS v4）
 pnpm install
 pnpm check
 pnpm build
-cd src-tauri && cargo test --lib
+
+# 2. Rust 纯核心层单元测试（跨平台可运行）
+cd src-tauri && cargo test --lib && cd ..
+
+# 3. 自研游戏模式伴侣插件（LinDeck 助手）构建与校验
+cd decky-companion && pnpm install && pnpm run build && python3 package_plugin.py --verify && cd ..
+
+# 4. Linux 本地打包便携 AppImage（需 WebKitGTK / GTK3 开发依赖）
+APPIMAGE_EXTRACT_AND_RUN=1 pnpm tauri build --bundles appimage
 ```
+
+---
+
+## 06 · 合规边界、仓库镜像与许可
+
+- **严格合规原则**：LinDeck 仅集成开源合规项目与官方原版渠道。本项目**不提供、不内置、不引导**任何反作弊绕过补丁、破解启动器、代理/翻墙类插件，亦**不二次分发**任何付费专有二进制文件（如 `Lossless.dll` / `lsfg-vk.dll`）。
+- **开源归属与变更追溯**：
+  - 全部版本演进详见 [CHANGELOG.md](CHANGELOG.md)；
+  - 镜像收录的所有第三方 Decky 开源插件均保留完整上游仓库、作者与开源协议清单（随 `plugins-catalog` Release 自动生成 `ATTRIBUTION.md` 与 `PLUGINS_SHA256SUMS.txt`）。
+- **双端官方仓库**：
+  - GitHub：`https://github.com/Hukerr/lindeck`
+  - GitCode（国内镜像同步）：`https://gitcode.com/alltogether/lindeck`
+- **开源协议**：基于 [MIT License](LICENSE) 发布。

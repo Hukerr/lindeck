@@ -46,7 +46,7 @@
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.8.0");
+  let appVersion = $state("0.8.1");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -232,25 +232,21 @@
       <!-- Brand header -->
       <div class="flex items-center gap-2.5 px-1.5 pt-0.5 shrink-0">
         <div
-          class="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border border-white/20 shadow-sm"
-          style="background: linear-gradient(145deg, #1b3460, #0d1629);"
+          class="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border border-black/10 shadow-sm"
+          style="background: #f6f5f0;"
         >
-          <svg viewBox="0 0 36 36" class="h-6 w-6">
-            <rect
-              x="4"
-              y="10"
-              width="28"
-              height="16"
-              rx="7"
-              fill="none"
-              stroke="#eef6ff"
-              stroke-width="2.4"
+          <svg viewBox="0 0 256 256" class="h-7 w-7" aria-hidden="true">
+            <path
+              d="M 128.25 22 A 106 106 0 1 0 128.25 234 L 128.25 206 A 78 78 0 1 1 128.25 50 Z"
+              fill="#161615"
             />
-            <rect x="11.5" y="13.5" width="13" height="9" rx="2.5" fill="rgba(10,18,34,0.85)" />
-            <circle cx="8.5" cy="18" r="1.6" fill="#4cc2ff" />
-            <circle cx="27.5" cy="18" r="1.6" fill="#4cc2ff" />
-            <rect x="13.5" y="16" width="8.5" height="1.7" rx="0.85" fill="#4cc2ff" />
-            <rect x="13.5" y="19.1" width="6" height="1.7" rx="0.85" fill="#34d399" />
+            <path
+              fill-rule="evenodd"
+              clip-rule="evenodd"
+              d="M 162.75 57 A 71 71 0 1 0 162.75 199 A 71 71 0 1 0 162.75 57 Z M 139.25 105.75 H 186.25 A 22.25 22.25 0 0 1 186.25 150.25 H 139.25 A 22.25 22.25 0 0 1 139.25 105.75 Z"
+              fill="#161615"
+            />
+            <circle cx="186" cy="128" r="17.5" fill="#161615" />
           </svg>
         </div>
         <div class="min-w-0">
