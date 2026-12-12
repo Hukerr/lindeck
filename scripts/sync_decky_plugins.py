@@ -1294,19 +1294,34 @@ def ensure_gitcode_prerelease(
         except json.JSONDecodeError:
             existing = {}
 
-        # Best-effort PATCH to keep prerelease=true and refresh notes
+        # Best-effort PATCH to keep prerelease=true and refresh ATTRIBUTION notes.
+        # GitCode v5 identifies releases by :tag in PATCH /repos/:owner/:repo/releases/:tag.
         release_id = existing.get("id") if isinstance(existing, dict) else None
+        patch_urls = [f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}"]
         if release_id is not None:
-            patch_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{release_id}"
-            patch_payload = {
-                "tag_name": tag,
-                "name": "LinDeck Decky Plugin Catalog Mirror",
-                "body": release_body[:30000],
-                "prerelease": True,
-            }
-            p_status, _ = gitcode_api_request("PATCH", patch_url, token, patch_payload)
+            patch_urls.append(f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{release_id}")
+        patch_urls.append(f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}")
+
+        patch_payload = {
+            "tag_name": tag,
+            "name": "LinDeck Decky Plugin Catalog Mirror",
+            "body": release_body[:30000],
+            "prerelease": True,
+        }
+        patched = False
+        last_patch_err = ""
+        for patch_url in patch_urls:
+            p_status, p_body = gitcode_api_request("PATCH", patch_url, token, patch_payload)
             if p_status in (200, 201):
-                print(f"Updated GitCode release '{tag}' metadata (prerelease=true).")
+                print(f"Updated GitCode release '{tag}' metadata via PATCH ({patch_url}).")
+                patched = True
+                break
+            last_patch_err = f"HTTP {p_status} ({patch_url}): {p_body[:200]}"
+        if not patched:
+            print(
+                f"[warn] Could not PATCH GitCode release '{tag}' metadata ({last_patch_err}).",
+                file=sys.stderr,
+            )
         return existing if isinstance(existing, dict) else {}
 
     create_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases"
@@ -1333,35 +1348,107 @@ def ensure_gitcode_prerelease(
     )
 
 
-def cleanup_gitcode_existing_attachments(
+def _extract_gitcode_attachments(
     owner_repo: str,
+    tag: str,
     release_obj: dict,
-    target_filenames: set[str],
     token: str,
-) -> None:
-    """Best-effort deletion of duplicate or stale attachments before re-uploading."""
-    release_id = release_obj.get("id")
-    if release_id is None:
-        return
-
+) -> list[dict]:
+    """Collect non-source release attachments from GitCode release JSON (or attach_files API)."""
+    encoded_tag = urllib.parse.quote(tag, safe="")
     candidates: list[dict] = []
     for key in ("attach_files", "assets"):
         items = release_obj.get(key)
         if isinstance(items, list):
-            candidates.extend(i for i in items if isinstance(i, dict))
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("type") or "").lower() == "source":
+                    continue
+                candidates.append(item)
 
     if not candidates:
-        list_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{release_id}/attach_files"
-        l_status, l_body = gitcode_api_request("GET", list_url, token)
-        if l_status == 200:
-            try:
-                parsed = json.loads(l_body)
-                if isinstance(parsed, list):
-                    candidates.extend(i for i in parsed if isinstance(i, dict))
-            except json.JSONDecodeError:
-                pass
+        list_urls = [f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}/attach_files"]
+        release_id = release_obj.get("id")
+        if release_id is not None:
+            list_urls.append(
+                f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{release_id}/attach_files"
+            )
+        for list_url in list_urls:
+            l_status, l_body = gitcode_api_request("GET", list_url, token)
+            if l_status == 200:
+                try:
+                    parsed = json.loads(l_body)
+                    if isinstance(parsed, list):
+                        for item in parsed:
+                            if isinstance(item, dict) and str(item.get("type") or "").lower() != "source":
+                                candidates.append(item)
+                        if candidates:
+                            break
+                except json.JSONDecodeError:
+                    pass
+    return candidates
 
+
+def _delete_gitcode_attachment(
+    owner_repo: str,
+    tag: str,
+    release_id: object | None,
+    att_id_str: str,
+    att_name: str,
+    token: str,
+) -> bool:
+    encoded_tag = urllib.parse.quote(tag, safe="")
+    encoded_name = urllib.parse.quote(att_name, safe="")
+    del_urls = [
+        f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}/attach_files/{att_id_str}",
+        f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}/attach_files/{encoded_name}",
+    ]
+    if release_id is not None:
+        del_urls.append(
+            f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{release_id}/attach_files/{att_id_str}"
+        )
+    del_urls.append(f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/assets/{att_id_str}")
+
+    last_err = ""
+    for del_url in del_urls:
+        status, body = gitcode_api_request("DELETE", del_url, token)
+        if status in (200, 204):
+            print(f"Deleted existing GitCode attachment '{att_name}' (id={att_id_str}).")
+            return True
+        last_err = f"HTTP {status} ({del_url}): {body[:160]}"
+    print(
+        f"[warn] Could not delete existing GitCode attachment '{att_name}' "
+        f"(id={att_id_str}): {last_err}",
+        file=sys.stderr,
+    )
+    return False
+
+
+def reconcile_gitcode_attachments(
+    owner_repo: str,
+    tag: str,
+    release_obj: dict,
+    files: list[Path],
+    token: str,
+) -> list[Path]:
+    """Delete stale/changed GitCode attachments and skip re-uploading identical ones.
+
+    GitCode v5 does NOT overwrite an existing attachment when uploading the same filename
+    to the same release tag, so changed files (like plugins-catalog.json) MUST be deleted
+    by attachment ID via DELETE /releases/:tag/attach_files/:attach_file_id first.
+    """
+    release_id = release_obj.get("id")
+    candidates = _extract_gitcode_attachments(owner_repo, tag, release_obj, token)
+
+    target_meta: dict[str, tuple[str, int]] = {
+        f.name: (sha256_file(f).lower(), f.stat().st_size) for f in files
+    }
+    target_filenames = set(target_meta.keys())
+
+    unchanged_names: set[str] = set()
     seen_ids: set[str] = set()
+
     for item in candidates:
         att_id = item.get("id") or item.get("attach_file_id")
         att_name = str(item.get("file_name") or item.get("name") or "").strip()
@@ -1370,30 +1457,34 @@ def cleanup_gitcode_existing_attachments(
         att_id_str = str(att_id)
         if att_id_str in seen_ids:
             continue
-
-        # Delete matching filenames (to avoid duplicates) and obsolete .zip archives
-        should_delete = att_name in target_filenames or (
-            att_name.endswith(".zip") and att_name not in target_filenames
-        )
-        if not should_delete:
-            continue
         seen_ids.add(att_id_str)
 
-        deleted = False
-        for del_url in (
-            f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{release_id}/attach_files/{att_id_str}",
-            f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/assets/{att_id_str}",
-        ):
-            status, _ = gitcode_api_request("DELETE", del_url, token)
-            if status in (200, 204):
-                print(f"Deleted existing GitCode attachment '{att_name}' (id={att_id_str}).")
-                deleted = True
-                break
-        if not deleted:
-            print(
-                f"[info] Could not delete existing GitCode attachment '{att_name}' "
-                f"(id={att_id_str}); proceeding with fresh upload."
+        if att_name in target_meta:
+            local_sha, local_size = target_meta[att_name]
+            remote_digest = str(item.get("digest") or "").strip().lower()
+            if remote_digest.startswith("sha256:"):
+                remote_digest = remote_digest.removeprefix("sha256:")
+            remote_size = item.get("size")
+            size_matches = remote_size is None or int(remote_size) == local_size
+
+            # Keep a single byte-identical existing attachment; delete stale or duplicate copies
+            if remote_digest == local_sha and size_matches and att_name not in unchanged_names:
+                unchanged_names.add(att_name)
+                print(
+                    f"Skipping unchanged GitCode attachment '{att_name}' "
+                    f"(id={att_id_str}, sha256={local_sha[:12]}...)."
+                )
+                continue
+
+            _delete_gitcode_attachment(
+                owner_repo, tag, release_id, att_id_str, att_name, token
             )
+        elif att_name.endswith(".zip") and att_name not in target_filenames:
+            _delete_gitcode_attachment(
+                owner_repo, tag, release_id, att_id_str, att_name, token
+            )
+
+    return [f for f in files if f.name not in unchanged_names]
 
 
 def request_gitcode_upload_url(
@@ -1499,19 +1590,54 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
     )
 
     release_obj = ensure_gitcode_prerelease(cleaned_repo, tag, token, release_body)
-    cleanup_gitcode_existing_attachments(
+    files_to_upload = reconcile_gitcode_attachments(
         cleaned_repo,
+        tag,
         release_obj,
-        {f.name for f in files},
+        files,
         token,
     )
 
-    for f in files:
+    for f in files_to_upload:
         upload_url, headers = request_gitcode_upload_url(cleaned_repo, tag, f.name, token)
         upload_file_via_curl(upload_url, headers, f)
 
+    # Verify plugins-catalog.json on GitCode actually updated to the freshly generated SHA-256
+    catalog_file = asset_dir / "plugins-catalog.json"
+    expected_catalog_sha = sha256_file(catalog_file).lower()
+    expected_catalog_size = catalog_file.stat().st_size
+    encoded_tag = urllib.parse.quote(tag, safe="")
+    verify_url = f"{GITCODE_API_BASE}/repos/{cleaned_repo}/releases/tags/{encoded_tag}"
+    v_status, v_body = gitcode_api_request("GET", verify_url, token)
+    if v_status == 200:
+        try:
+            v_obj = json.loads(v_body)
+            remote_assets = _extract_gitcode_attachments(cleaned_repo, tag, v_obj, token)
+            cat_assets = [
+                a
+                for a in remote_assets
+                if str(a.get("file_name") or a.get("name") or "").strip() == "plugins-catalog.json"
+            ]
+            if not cat_assets:
+                raise RuntimeError("GitCode verification failed: plugins-catalog.json missing after sync")
+            cat_digest = str(cat_assets[-1].get("digest") or "").strip().lower().removeprefix("sha256:")
+            cat_size = cat_assets[-1].get("size")
+            if cat_digest and cat_digest != expected_catalog_sha:
+                raise RuntimeError(
+                    "GitCode verification failed: remote plugins-catalog.json digest mismatch "
+                    f"(remote={cat_digest}, expected={expected_catalog_sha}, remote_size={cat_size}, "
+                    f"expected_size={expected_catalog_size})"
+                )
+            print(
+                f"Verified GitCode plugins-catalog.json digest={expected_catalog_sha[:12]}... "
+                f"({expected_catalog_size} bytes)."
+            )
+        except json.JSONDecodeError:
+            pass
+
     print(
-        f"Successfully synced {len(files)} file(s) to GitCode {cleaned_repo}@{tag} (prerelease)."
+        f"Successfully synced {len(files_to_upload)}/{len(files)} file(s) "
+        f"(skipped {len(files) - len(files_to_upload)} unchanged) to GitCode {cleaned_repo}@{tag}."
     )
 
 

@@ -68,7 +68,9 @@ def patch_existing_release_body(
         except json.JSONDecodeError:
             release_id = None
 
-    candidate_urls: list[str] = []
+    candidate_urls: list[str] = [
+        f"{API_BASE}/repos/{owner_repo}/releases/{encoded_tag}",
+    ]
     if release_id is not None:
         candidate_urls.append(f"{API_BASE}/repos/{owner_repo}/releases/{release_id}")
     candidate_urls.append(f"{API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}")
