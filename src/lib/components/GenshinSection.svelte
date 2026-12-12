@@ -64,6 +64,7 @@
   interface Props {
     overview: GameHubOverview | null;
     selectedAccountId: string;
+    coverUrl?: string;
     refreshHub: (showToast?: boolean) => Promise<void>;
     openRetargetModal: (sc: ManagedGameShortcut, prefillPath?: string) => void;
     onOpenShortcutsTab: () => void;
@@ -72,6 +73,7 @@
   let {
     overview,
     selectedAccountId,
+    coverUrl,
     refreshHub,
     openRetargetModal,
     onOpenShortcutsTab,
@@ -156,7 +158,9 @@
   );
 
   let filteredInstallers = $derived.by(() => {
-    const all = overview?.detected_installers ?? [];
+    const all = (overview?.detected_installers ?? []).filter(
+      (i) => i.recipe_hint !== "honkai-star-rail",
+    );
     if (activeEditionId === "global") {
       const exact = all.filter((i) => i.edition_hint === "global");
       return exact.length > 0 ? exact : all;
@@ -165,7 +169,9 @@
   });
 
   let filteredInstallations = $derived.by(() => {
-    const all = overview?.detected_installations ?? [];
+    const all = (overview?.detected_installations ?? []).filter(
+      (i) => i.recipe_hint !== "honkai-star-rail",
+    );
     if (activeEditionId === "global") {
       const exact = all.filter(
         (i) => i.edition_hint === "global" || i.file_name.toLowerCase() === "launcher.exe",
@@ -234,10 +240,16 @@
       }
     }
 
-    if (!genshinExePath && data.detected_installers.length > 0) {
-      genshinExePath = data.detected_installers[0].path;
-    } else if (!genshinExePath && data.detected_installations.length > 0) {
-      genshinExePath = data.detected_installations[0].path;
+    const genshinInstallers = data.detected_installers.filter(
+      (i) => i.recipe_hint !== "honkai-star-rail",
+    );
+    const genshinInstallations = data.detected_installations.filter(
+      (i) => i.recipe_hint !== "honkai-star-rail",
+    );
+    if (!genshinExePath && genshinInstallers.length > 0) {
+      genshinExePath = genshinInstallers[0].path;
+    } else if (!genshinExePath && genshinInstallations.length > 0) {
+      genshinExePath = genshinInstallations[0].path;
     }
 
     if (!setupWizardInitialized) {
@@ -750,15 +762,23 @@
   <!-- ==================== Genshin Dedicated Section Header & Edition Tabs ==================== -->
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="min-w-0 space-y-1">
-      <div class="flex flex-wrap items-center gap-2">
-        <span
-          class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent/25 shrink-0"
-        >
-          <Sparkles class="h-4 w-4" />
-        </span>
+      <div class="flex flex-wrap items-center gap-3">
+        {#if coverUrl}
+          <div
+            class="h-12 w-22 sm:h-13 sm:w-24 rounded-xl overflow-hidden border border-border bg-black/30 shrink-0 shadow-sm"
+          >
+            <img src={coverUrl} alt="《原神》官方封面" class="h-full w-full object-cover object-center" />
+          </div>
+        {:else}
+          <span
+            class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent/25 shrink-0"
+          >
+            <Sparkles class="h-4 w-4" />
+          </span>
+        {/if}
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <h2 class="text-base font-semibold text-ink tracking-tight">《原神》专属板块</h2>
+            <h2 class="text-base font-semibold text-ink tracking-tight">《原神》</h2>
             <span
               class="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-ok"
             >

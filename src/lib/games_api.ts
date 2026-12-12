@@ -81,6 +81,7 @@ export interface StorageVolumeCheck {
 
 export interface DetectedGameBinary {
   kind: "installer" | "launcher" | "game_exe" | string;
+  recipe_hint: "genshin-impact" | "honkai-star-rail" | "hoyoplay" | string;
   edition_hint: "cn-official" | "global" | "generic" | string;
   label: string;
   file_name: string;
@@ -119,6 +120,7 @@ export interface ManagedGameShortcut {
   wine_borderless_applied: boolean;
   has_borderless_window_args: boolean;
   needs_dwproton_for_cn_genshin: boolean;
+  needs_dwproton_for_hsr: boolean;
 }
 
 export interface CloudBrowserOption {
@@ -481,6 +483,115 @@ const MOCK_RECIPES: GameRecipe[] = [
     ],
   },
   {
+    id: "honkai-star-rail",
+    name: "《崩坏：星穹铁道》",
+    subtitle: "米哈游启动器复用 + 开源 DW-Proton 实机方案 · 含官方零风险《云·星穹铁道》",
+    featured: true,
+    roadmap_only: false,
+    compat_tier: "stock_proton_caveats",
+    compat_label: "DW-Proton 可玩 · 含云游戏",
+    disk_required_gb: 100,
+    default_edition_id: "cn-official",
+    recommended_proton_order: ["dwproton", "proton_experimental", "proton_10", "GE-Proton"],
+    recommended_install_subpath: "Games/StarRail",
+    editions: [
+      {
+        id: "cn-official",
+        label: "国服官服 · 星穹列车",
+        badge: "复用米哈游启动器 · DW-Proton",
+        recommended: true,
+        compat_tier: "stock_proton_caveats",
+        official_url: "https://sr.mihoyo.com/",
+        expected_exe_names: ["launcher.exe", "StarRail.exe"],
+        recommended_shortcut_name: "崩坏：星穹铁道 (国服官服)",
+        disk_required_gb: 100,
+        network_note: "国内 Wi-Fi 直连满速下载与登录（官方国内 CDN；与《原神》共用米哈游启动器）",
+        summary:
+          "Steam 商店目前未上架《崩坏：星穹铁道》。若已按《原神》流程安装好米哈游启动器（HoYoPlay）与开源 DW-Proton（11.0-10+），可直接复用已有启动器把游戏本体下载至 Z:\\home\\deck\\Games\\StarRail，再将 StarRail.exe 独立接入 Steam 游戏模式。",
+        caveats: [
+          "【诚实兼容风险告知】与《原神》不同，Valve 原版 Proton 无法直接通过《星穹铁道》客户端校验；开源 DW-Proton（11.0-10+）内置了 Wine 层签名兼容机制（零修改游戏本体文件、无第三方魔改启动器），但仍属非官方社区兼容方案，理论上存在版本大更新短暂失效或协议风险。零风险玩家建议优先选右侧《云·星穹铁道》。",
+          "安装本体约需 85–100 GB 可用空间，务必在米哈游启动器里把安装目录改到外置路径 Z:\\home\\deck\\Games\\StarRail，切勿装在默认 C 盘（compatdata 前缀内）！",
+          "装完后日常将 Steam 快捷方式指向 StarRail.exe 直启；每 6 周大版本更新时在本页「大版本更新中心」一键原前缀拉起 launcher.exe 更新即可，免改游戏模式直启配置。",
+        ],
+        supports_proton_install: true,
+        supports_cloud_shortcut: false,
+      },
+      {
+        id: "cn-cloud",
+        label: "《云·星穹铁道》 · 零风险免 100 GB",
+        badge: "官方零风险 · 官服通行证",
+        recommended: false,
+        compat_tier: "cloud_web_alternative",
+        official_url: "https://sr.mihoyo.com/cloud/",
+        expected_exe_names: [],
+        recommended_shortcut_name: "云·星穹铁道 (官方云游戏)",
+        disk_required_gb: 1,
+        network_note: "米哈游官方云端直连，完全共享官服星穹列车账号与存档（不支持 B 服），零封号风险",
+        summary:
+          "完全免占 100 GB 硬盘、且零任何兼容层协议顾虑的官方方案：一键将官方《云·星穹铁道》网页版注册为 Steam 非 Steam 快捷方式（自动调用 Chrome/Edge Flatpak 应用窗口模式）。",
+        caveats: [
+          "官方免费时长规则：每个大版本更新均赠 10 小时免费时长；购买 128 元大月卡「无名客的奖章」另赠 42 天畅玩卡。",
+          "回合制玩法对网络延迟极度宽容，日常清体力、打模拟宇宙在 5GHz Wi-Fi 下体验极佳。",
+        ],
+        supports_proton_install: false,
+        supports_cloud_shortcut: true,
+      },
+      {
+        id: "global",
+        label: "国际服 (Global)",
+        badge: "HoYoPlay Global",
+        recommended: false,
+        compat_tier: "stock_proton_caveats",
+        official_url: "https://hsr.hoyoverse.com/",
+        expected_exe_names: ["launcher.exe", "StarRail.exe"],
+        recommended_shortcut_name: "Honkai: Star Rail (国际服)",
+        disk_required_gb: 100,
+        network_note: "使用统一国际服 HoYoPlay 启动器；国内直连海外节点较慢，需依赖用户自有合规网络环境",
+        summary:
+          "使用官方 HoYoPlay 国际服启动器配合开源 DW-Proton（11.0-10+）运行，推荐同样安装至外置目录 Z:\\home\\deck\\Games\\StarRail，并将 StarRail.exe 单独接入 Steam。",
+        caveats: [
+          "与国服官服账号不互通；请同样留意 DW-Proton Wine 层非官方兼容风险提示。",
+          "安装解压同样建议预留 100 GB 可用空间。",
+        ],
+        supports_proton_install: true,
+        supports_cloud_shortcut: false,
+      },
+      {
+        id: "cn-bilibili",
+        label: "国服 B 服",
+        badge: "原生 Proton 兼容受限",
+        recommended: false,
+        compat_tier: "stock_proton_caveats",
+        official_url: "https://www.biligame.com/detail/?id=108340",
+        expected_exe_names: [],
+        recommended_shortcut_name: "崩坏：星穹铁道 (B 服)",
+        disk_required_gb: 100,
+        network_note: "独立 B 站账号体系，与官服米哈游通行证不互通",
+        summary:
+          "诚实提醒：官方米哈游启动器不包含 B 服。B 站渠道客户端依赖 B 站登录 SDK 与验证码组件，在 SteamOS Proton 下极易闪退或无法登录。",
+        caveats: [
+          "LinDeck 严格遵守合规红线，绝不提供任何 DLL 替换、反作弊绕过或第三方魔改启动器。",
+          "B 服玩家建议使用 Windows 双系统，或通过 Steam Remote Play / Moonlight 从 PC 串流至 Steam Deck。",
+        ],
+        supports_proton_install: false,
+        supports_cloud_shortcut: false,
+      },
+    ],
+    first_boot_checklist: [
+      "【60 帧流畅画质预设】设置 → 图像：帧率改为 60、垂直同步关闭（游戏模式由 Gamescope 接管，避免双层同步腰斩锁 30 帧）、渲染精度 0.8–1.0、阴影质量低、光效/反射中、泛光低；星铁回合制负载低于大世界，内置 SSD 可稳跑 60 帧。",
+      "【复用米哈游启动器 + 大版本无损更新】若本机已因《原神》安装过米哈游启动器（launcher.exe），直接在本页拉起该启动器切到《星穹铁道》下载到 Z:\\home\\deck\\Games\\StarRail 即可；日常保持 StarRail.exe 直启，每 6 周大版本更新再一键原前缀拉起 launcher.exe 更新。",
+      "【保护 100 GB 游戏本体】切勿把游戏装在默认 C 盘（compatdata 前缀内），务必改到外置路径 Z:\\home\\deck\\Games\\StarRail；LinDeck 已将 StarRail.exe 纳入前缀重置防误删白名单，绝不会误删本体。",
+    ],
+    gamepad_checklist: [
+      "【首次进游戏切换手柄（必看）】PC 版首次启动默认键鼠模式；进主界面后按机身组合键 STEAM + 十字键左 (←)（即 Esc）打开手机菜单 → 点右侧齿轮「设置」→「其他设置」→ 将「控制模式」切换为「手柄」，重启或切回画面即生效！",
+      "【游戏模式原生 Xbox 键位】日常在【游戏模式】从 Steam 库启动 StarRail.exe，控制器布局保持默认「游戏手柄与摇杆触控板」即可完美适配原生手柄键位（LB/RB 切角色、Y 放秘技、LT/RT 调倍速与自动战斗）。",
+      "【自动战斗 + 原生背键省按键】回合制日常清体力可开启游戏内二倍速与自动战斗；如需过剧情自动慢速确认，可沿用 Steam 控制器原生背键 R4 绑定 A 键 + 开启「切换」与「按住以重复（Turbo 400ms）」，零插件护按键。",
+    ],
+    caveats: [
+      "《崩坏：星穹铁道》暂无官方 Linux / Steam 原生版；本地直玩依赖开源 DW-Proton（11.0-10+），大版本更新后若出现短暂失效可同步更新 DW-Proton 或临时使用官方《云·星穹铁道》。",
+    ],
+  },
+  {
     id: "custom-windows-game",
     name: "通用 Windows 游戏 / 启动器导入",
     subtitle: "任意正版 Windows .exe 安装包或已安装游戏一键接入 Steam + Proton + TF 卡挂载 + 手柄映射",
@@ -517,26 +628,7 @@ const MOCK_RECIPES: GameRecipe[] = [
     first_boot_checklist: [],
     gamepad_checklist: [],
     caveats: [
-      "已于 2026 年 6 月随 v3.0 正式登陆 Steam 商店（Steam Deck Playable 认证且支持跨平台存档）；国服官服也可沿用米哈游启动器 + 原生 Proton 方案，后续版本将接入专属引导。",
-    ],
-  },
-  {
-    id: "hsr",
-    name: "《崩坏：星穹铁道》",
-    subtitle: "Honkai: Star Rail · 如实标注原生 Proton 限制",
-    featured: false,
-    roadmap_only: true,
-    compat_tier: "anti_cheat_blocked_on_stock_proton",
-    compat_label: "暂不兼容原生 Proton",
-    disk_required_gb: 90,
-    default_edition_id: "cloud-or-stream",
-    recommended_proton_order: [],
-    recommended_install_subpath: "Games/StarRail",
-    editions: [],
-    first_boot_checklist: [],
-    gamepad_checklist: [],
-    caveats: [
-      "官方反作弊机制当前会阻断 SteamOS 原生 Proton 运行；LinDeck 绝不提供任何反作弊绕过手段。建议通过官方《云·星穹铁道》、Windows 双系统或局域网串流（Steam Remote Play / Moonlight）游玩。",
+      "已于 2026 年 6 月随 v3.0 正式登陆 Steam 商店（Steam Deck Playable 认证且支持跨平台存档）；国服官服也可沿用米哈游启动器 + 原生 Proton 方案，后续将作为独立游戏卡片接入。",
     ],
   },
   {
@@ -594,6 +686,7 @@ let mockManagedShortcuts: ManagedGameShortcut[] = [
     wine_borderless_applied: false,
     has_borderless_window_args: false,
     needs_dwproton_for_cn_genshin: true,
+    needs_dwproton_for_hsr: false,
   },
 ];
 
@@ -726,6 +819,7 @@ function buildMockOverview(): GameHubOverview {
     detected_installers: [
       {
         kind: "installer",
+        recipe_hint: "hoyoplay",
         edition_hint: "cn-official",
         label: "检测到官方安装包 · miHoYoLauncher_install_1.4.0.exe",
         file_name: "miHoYoLauncher_install_1.4.0.exe",
@@ -739,8 +833,9 @@ function buildMockOverview(): GameHubOverview {
     detected_installations: [
       {
         kind: "launcher",
+        recipe_hint: "hoyoplay",
         edition_hint: "cn-official",
-        label: "官方启动器 (launcher.exe)",
+        label: "官方米哈游启动器 (launcher.exe)",
         file_name: "launcher.exe",
         path: "/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe",
         parent_dir: "/run/media/mmcblk0p1/Games/GenshinImpact",
@@ -750,6 +845,7 @@ function buildMockOverview(): GameHubOverview {
       },
       {
         kind: "game_exe",
+        recipe_hint: "genshin-impact",
         edition_hint: "cn-official",
         label: "国服官服本体直启 (YuanShen.exe)",
         file_name: "YuanShen.exe",
@@ -873,13 +969,20 @@ export async function registerNonSteamGame(
     has_dead_microsd_mount: false,
     needs_auto_repair: false,
     launch_issues: [],
-    tags: req.recipe_id === "genshin-impact" ? ["LinDeck", "原神"] : ["LinDeck"],
+    tags:
+      req.recipe_id === "genshin-impact"
+        ? ["LinDeck", "原神"]
+        : req.recipe_id === "honkai-star-rail"
+          ? ["LinDeck", "星穹铁道"]
+          : ["LinDeck"],
     wine_borderless_applied: false,
     has_borderless_window_args: launchOpts.includes("-popupwindow"),
     needs_dwproton_for_cn_genshin:
       req.recipe_id === "genshin-impact" &&
       req.edition_id === "cn-official" &&
       !req.proton_tool.toLowerCase().includes("dwproton"),
+    needs_dwproton_for_hsr:
+      req.recipe_id === "honkai-star-rail" && !req.proton_tool.toLowerCase().includes("dwproton"),
   };
 
   mockManagedShortcuts = [
@@ -1130,7 +1233,10 @@ export async function registerCloudWebShortcut(params: {
     });
   }
   await delay(220);
-  const name = params.displayName.trim() || "云·原神 (官方云游戏)";
+  const isHsr = params.recipeId === "honkai-star-rail";
+  const cloudUrl = isHsr ? "https://sr.mihoyo.com/cloud/" : "https://ys.mihoyo.com/cloud/";
+  const name =
+    params.displayName.trim() || (isHsr ? "云·星穹铁道 (官方云游戏)" : "云·原神 (官方云游戏)");
   const appid = mockHashAppId(`cloud:${params.recipeId}:${name}`);
   const rungameid = appid * 4294967296 + 33554432;
   const entry: ManagedGameShortcut = {
@@ -1140,12 +1246,12 @@ export async function registerCloudWebShortcut(params: {
     app_name: name,
     exe_path: "/usr/bin/flatpak",
     start_dir: "/usr/bin",
-    launch_options: "run com.google.Chrome --app=https://ys.mihoyo.com/cloud/",
+    launch_options: `run com.google.Chrome --app=${cloudUrl}`,
     proton_tool: null,
     has_microsd_mount: false,
     allow_desktop_config: false,
     allow_overlay: true,
-    recipe_id: "genshin-impact",
+    recipe_id: isHsr ? "honkai-star-rail" : "genshin-impact",
     edition_id: "cn-cloud",
     is_installer_target: false,
     is_cloud_shortcut: true,
@@ -1161,6 +1267,7 @@ export async function registerCloudWebShortcut(params: {
     wine_borderless_applied: false,
     has_borderless_window_args: false,
     needs_dwproton_for_cn_genshin: false,
+    needs_dwproton_for_hsr: false,
   };
   mockManagedShortcuts = [
     ...mockManagedShortcuts.filter((s) => s.appid_u32 !== appid),
@@ -1171,7 +1278,7 @@ export async function registerCloudWebShortcut(params: {
     browser_app_id: "com.google.Chrome",
     appid_u32: appid,
     rungameid,
-    url: "https://ys.mihoyo.com/cloud/",
+    url: cloudUrl,
     steam_restarted: params.restartSteam,
     needs_steam_restart: !params.restartSteam,
     desktop_shortcut_path: params.createDesktopShortcut
@@ -1239,10 +1346,13 @@ export async function downloadGameOfficialInstaller(params: {
     });
   }
   const isGlobal = params.editionId === "global";
+  const isHsr = params.recipeId === "honkai-star-rail";
   const fileName = isGlobal
     ? "GenshinImpact_install_20261027_hoyoverse.exe"
-    : "yuanshen_setup_20261027.exe";
-  const totalBytes = isGlobal ? 229_659_960 : 236_005_344;
+    : isHsr
+      ? "StarRail_setup_1.20.1.392.exe"
+      : "yuanshen_setup_20261027.exe";
+  const totalBytes = isGlobal ? 229_659_960 : isHsr ? 242_810_240 : 236_005_344;
   const filePath = `/home/deck/Downloads/${fileName}`;
   mockDownloadProgress = {
     active: true,

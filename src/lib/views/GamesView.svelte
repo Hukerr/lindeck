@@ -1,10 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    ArrowLeft,
+    ArrowRight,
     Check,
+    CheckCircle2,
+    Cpu,
     Download,
     FolderOpen,
+    Gamepad2,
+    HardDrive,
     Layers,
+    LayoutGrid,
     Monitor,
     Play,
     Plus,
@@ -16,7 +23,13 @@
     Wrench,
     X,
   } from "lucide-svelte";
+  import genshinCover from "../../assets/games/genshin-cover.webp";
+  import hsrCover from "../../assets/games/hsr-cover.webp";
+  import wuwaCover from "../../assets/games/wuwa-cover.webp";
+  import zzzCover from "../../assets/games/zzz-cover.webp";
   import GenshinSection from "../components/GenshinSection.svelte";
+  import HsrSection from "../components/HsrSection.svelte";
+  import { formatBytes } from "../format";
   import {
     applyGameDisplayFix,
     createGameDesktopShortcut,
@@ -40,11 +53,64 @@
   import { portal } from "../portal";
   import { toast } from "../toast.svelte";
 
-  type GameHubSectionId = "genshin" | "shortcuts" | "generic";
+  type GameHubSectionId = "non-steam" | "shortcuts" | "generic";
+  type InteractiveGameId = "genshin-impact" | "honkai-star-rail";
+
+  // ==================== Static Cover Art Registry (Bundled Local WebP · Zero External CSP) ====================
+
+  const GAME_COVER_ART: Record<string, string> = {
+    "genshin-impact": genshinCover,
+    "honkai-star-rail": hsrCover,
+    zzz: zzzCover,
+    "wuthering-waves": wuwaCover,
+  };
+
+  interface FeaturedCardMeta {
+    id: InteractiveGameId;
+    title: string;
+    englishTitle: string;
+    cover: string;
+    badgeLabel: string;
+    badgeTone: "ok" | "warn";
+    tagline: string;
+    summary: string;
+    chips: string[];
+    diskGb: number;
+  }
+
+  const FEATURED_GAME_CARDS: FeaturedCardMeta[] = [
+    {
+      id: "genshin-impact",
+      title: "《原神》",
+      englishTitle: "Genshin Impact · 天空岛 / 国际服 / 云·原神",
+      cover: genshinCover,
+      badgeLabel: "实机通关 · 零破解",
+      badgeTone: "ok",
+      tagline: "Steam Deck 60 帧实机验证",
+      summary:
+        "官方米哈游启动器（HoYoPlay）配合开源 DW-Proton 国内直连镜像，内置 4 步零踩坑安装、大版本原前缀无损更新与原生手柄调优。",
+      chips: ["DW-Proton 国内镜像", "大版本无损更新", "60 帧 + 原生手柄"],
+      diskGb: 140,
+    },
+    {
+      id: "honkai-star-rail",
+      title: "《崩坏：星穹铁道》",
+      englishTitle: "Honkai: Star Rail · 星穹列车 / 国际服 / 云游戏",
+      cover: hsrCover,
+      badgeLabel: "DW-Proton 可玩 · 含云游戏",
+      badgeTone: "warn",
+      tagline: "支持直接复用已有米哈游启动器",
+      summary:
+        "Steam 商店未上架；支持直接复用本机已装米哈游启动器与 DW-Proton 下载并直启 StarRail.exe，同时提供零风险官方《云·星穹铁道》入口。",
+      chips: ["复用米哈游启动器", "兼容风险透明告知", "含官方云·星穹铁道"],
+      diskGb: 100,
+    },
+  ];
 
   // ==================== Core State ====================
 
-  let activeSection = $state<GameHubSectionId>("genshin");
+  let activeSection = $state<GameHubSectionId>("non-steam");
+  let selectedGameId = $state<InteractiveGameId | null>(null);
   let overview = $state<GameHubOverview | null>(null);
   let loading = $state<boolean>(true);
   let selectedAccountId = $state<string>("");
@@ -91,6 +157,21 @@
 
   let detectedInstallations = $derived<DetectedGameBinary[]>(
     overview?.detected_installations ?? [],
+  );
+
+  let hasDetectedHoYoPlayLauncher = $derived<boolean>(
+    detectedInstallations.some((b) => b.kind === "launcher"),
+  );
+
+  let maxAvailableBytes = $derived<number>(
+    (overview?.storage_volumes ?? []).reduce(
+      (best, vol) => Math.max(best, vol.available_bytes),
+      0,
+    ),
+  );
+
+  let selectedGameTitle = $derived<string>(
+    selectedGameId === "honkai-star-rail" ? "《崩坏：星穹铁道》" : "《原神》",
   );
 
   // ==================== Lifecycle & Shared Helpers ====================
@@ -140,6 +221,81 @@
   onMount(() => {
     refreshHub(false);
   });
+
+  function openNonSteamGallery() {
+    activeSection = "non-steam";
+    selectedGameId = null;
+  }
+
+  function openGameCardDetail(id: InteractiveGameId) {
+    activeSection = "non-steam";
+    selectedGameId = id;
+  }
+
+  function getCardLiveStatus(id: InteractiveGameId): {
+    pillText: string;
+    pillClass: string;
+    footerText: string;
+    footerOk: boolean;
+  } {
+    const shortcuts = (overview?.managed_shortcuts ?? []).filter((s) => s.recipe_id === id);
+    const localSc = shortcuts.find((s) => !s.is_cloud_shortcut) ?? null;
+    const cloudSc = shortcuts.find((s) => s.is_cloud_shortcut) ?? null;
+
+    if (localSc) {
+      const needsDw =
+        id === "genshin-impact"
+          ? localSc.needs_dwproton_for_cn_genshin
+          : localSc.needs_dwproton_for_hsr;
+      if (needsDw) {
+        return {
+          pillText: "已接入 · 待绑定 DW-Proton",
+          pillClass: "bg-amber-500/80 text-black border-amber-300/60",
+          footerText: `已接入 Steam · 建议切 DW-Proton`,
+          footerOk: false,
+        };
+      }
+      const exeLower = localSc.exe_path.toLowerCase();
+      const modeLabel = localSc.is_installer_target
+        ? "安装器阶段"
+        : exeLower.endsWith("launcher.exe")
+          ? "启动器模式"
+          : "本体直启就绪";
+      return {
+        pillText: `已接入 Steam · ${modeLabel}`,
+        pillClass: "bg-emerald-500/85 text-black border-emerald-300/60",
+        footerText: `${localSc.proton_tool ?? "Proton"} · ${modeLabel}`,
+        footerOk: true,
+      };
+    }
+
+    if (cloudSc) {
+      return {
+        pillText: "已接入官方云游戏",
+        pillClass: "bg-sky-500/80 text-white border-sky-300/50",
+        footerText: "官方云游戏快捷方式已就绪",
+        footerOk: true,
+      };
+    }
+
+    if (id === "honkai-star-rail" && hasDetectedHoYoPlayLauncher) {
+      return {
+        pillText: "可复用本机米哈游启动器",
+        pillClass: "bg-black/65 text-white/95 border-white/20",
+        footerText: "检测到 launcher.exe · 点卡片直接下载",
+        footerOk: false,
+      };
+    }
+
+    return {
+      pillText: "未接入 · 点卡片部署",
+      pillClass: "bg-black/60 text-white/90 border-white/20",
+      footerText: overview?.has_dwproton_installed
+        ? "DW-Proton 已就绪 · 随时可部署"
+        : "内置 4 步零踩坑部署引导",
+      footerOk: false,
+    };
+  }
 
   function openRetargetModal(sc: ManagedGameShortcut, prefillPath?: string) {
     retargetModalTarget = sc;
@@ -270,7 +426,8 @@
     try {
       const res = await repairManagedGameShortcut({
         appidU32: sc.appid_u32,
-        preferredProton: shortcutProtonDrafts[sc.appid_u32] || overview?.recommended_proton_tool || null,
+        preferredProton:
+          shortcutProtonDrafts[sc.appid_u32] || overview?.recommended_proton_tool || null,
         resetPrefix,
         accountId: selectedAccountId || null,
         restartSteam: true,
@@ -321,7 +478,11 @@
     }
   }
 
-  async function handleInstantSwitchTarget(sc: ManagedGameShortcut, targetExePath: string, label: string) {
+  async function handleInstantSwitchTarget(
+    sc: ManagedGameShortcut,
+    targetExePath: string,
+    label: string,
+  ) {
     if (busyQuickSwitchAppId !== null) return;
     busyQuickSwitchAppId = sc.appid_u32;
     try {
@@ -404,8 +565,32 @@
     }
   }
 
-  function findDetectedGameExe(kind: "game_exe" | "launcher"): DetectedGameBinary | null {
-    return detectedInstallations.find((b) => b.kind === kind) ?? null;
+  function findDetectedExeForShortcut(
+    sc: ManagedGameShortcut,
+    kind: "game_exe" | "launcher",
+  ): DetectedGameBinary | null {
+    if (kind === "launcher") {
+      return detectedInstallations.find((b) => b.kind === "launcher") ?? null;
+    }
+    if (sc.recipe_id === "honkai-star-rail") {
+      return (
+        detectedInstallations.find(
+          (b) => b.kind === "game_exe" && b.recipe_hint === "honkai-star-rail",
+        ) ?? null
+      );
+    }
+    if (sc.recipe_id === "genshin-impact") {
+      return (
+        detectedInstallations.find(
+          (b) =>
+            b.kind === "game_exe" &&
+            (b.recipe_hint === "genshin-impact" ||
+              b.file_name.toLowerCase() === "yuanshen.exe" ||
+              b.file_name.toLowerCase() === "genshinimpact.exe"),
+        ) ?? null
+      );
+    }
+    return null;
   }
 
   function compatBadgeMeta(tier: string): { pillClass: string; dotClass: string } {
@@ -413,7 +598,7 @@
       case "stock_proton_playable":
       case "native_steam_available":
         return {
-          pillClass: "bg-emerald-500/12 border-emerald-500/30 text-ok",
+          pillClass: "bg-emerald-500/15 border-emerald-500/35 text-ok",
           dotClass: "bg-ok",
         };
       case "cloud_web_alternative":
@@ -423,12 +608,12 @@
         };
       case "anti_cheat_blocked_on_stock_proton":
         return {
-          pillClass: "bg-rose-500/12 border-rose-500/30 text-danger",
+          pillClass: "bg-rose-500/15 border-rose-500/35 text-danger",
           dotClass: "bg-danger",
         };
       default:
         return {
-          pillClass: "bg-amber-500/12 border-amber-500/30 text-warn",
+          pillClass: "bg-amber-500/15 border-amber-500/35 text-warn",
           dotClass: "bg-warn",
         };
     }
@@ -469,7 +654,7 @@
         {/if}
       </div>
       <p class="text-xs text-ink-muted mt-0.5">
-        SteamOS 分游戏模块化兼容专区 · 一键部署、大版本原前缀无损更新与非 Steam 快捷方式管理
+        SteamOS 分类游戏控制中心 · 非 Steam 游戏封面卡片库、大版本原前缀无损更新与快捷方式托管
       </p>
     </div>
 
@@ -503,26 +688,26 @@
     </div>
   </div>
 
-  <!-- ==================== Modular Game Hub Section Switcher ==================== -->
+  <!-- ==================== Category-Level Section Switcher ==================== -->
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div
       class="ld-seg inline-flex flex-wrap items-center gap-1"
       role="tablist"
-      aria-label="游戏专区子板块切换"
+      aria-label="游戏专区分类板块切换"
     >
       <button
         type="button"
         role="tab"
-        aria-selected={activeSection === "genshin"}
-        onclick={() => (activeSection = "genshin")}
-        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'genshin'
+        aria-selected={activeSection === "non-steam"}
+        onclick={openNonSteamGallery}
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'non-steam'
           ? 'ld-seg-active text-ink'
           : 'text-ink-muted hover:text-ink'}"
       >
-        <Sparkles class="h-3.5 w-3.5 {activeSection === 'genshin' ? 'text-accent' : ''}" />
-        <span>原神</span>
-        <span class="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 text-[9px] font-medium text-ok">
-          已通关
+        <LayoutGrid class="h-3.5 w-3.5 {activeSection === 'non-steam' ? 'text-accent' : ''}" />
+        <span>非 Steam 游戏</span>
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+          {FEATURED_GAME_CARDS.length}
         </span>
       </button>
 
@@ -536,7 +721,7 @@
           : 'text-ink-muted hover:text-ink'}"
       >
         <Layers class="h-3.5 w-3.5 {activeSection === 'shortcuts' ? 'text-accent' : ''}" />
-        <span>已托管游戏</span>
+        <span>已托管快捷方式</span>
         <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
           {overview?.managed_shortcuts.length ?? 0}
         </span>
@@ -552,24 +737,303 @@
           : 'text-ink-muted hover:text-ink'}"
       >
         <Plus class="h-3.5 w-3.5 {activeSection === 'generic' ? 'text-accent' : ''}" />
-        <span>通用导入与扩展榜</span>
+        <span>通用 Windows 导入</span>
       </button>
     </div>
 
     <span class="text-[11px] text-ink-subtle hidden md:inline">
-      模块化分区架构 · 后续新游戏配方将独立挂载至顶栏
+      按大类分板块扩展 · 后续可平级新增云游戏 / 模拟器等板块
     </span>
   </div>
 
-  <!-- ==================== Active Section Content ==================== -->
-  {#if activeSection === "genshin"}
-    <GenshinSection
-      {overview}
-      {selectedAccountId}
-      {refreshHub}
-      {openRetargetModal}
-      onOpenShortcutsTab={() => (activeSection = "shortcuts")}
-    />
+  <!-- ==================== Section 1: Non-Steam Games (Cover Card Gallery -> Detail View) ==================== -->
+  {#if activeSection === "non-steam"}
+    {#if selectedGameId === null}
+      <!-- Compact Environment Telemetry Strip -->
+      {#if overview}
+        <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px]">
+          <div class="flex flex-wrap items-center gap-3 min-w-0">
+            <span class="inline-flex items-center gap-1.5">
+              <Cpu class="h-3.5 w-3.5 {overview.has_dwproton_installed ? 'text-ok' : 'text-warn'}" />
+              <span class="text-ink-muted">DW-Proton：</span>
+              <span class="font-medium {overview.has_dwproton_installed ? 'text-ok' : 'text-warn'}">
+                {overview.has_dwproton_installed
+                  ? overview.installed_dwproton_display_name ?? overview.installed_dwproton_tool_id
+                  : "未安装（点游戏卡片一键国内直连装）"}
+              </span>
+            </span>
+
+            <span class="text-border hidden sm:inline">|</span>
+
+            <span class="inline-flex items-center gap-1.5">
+              <CheckCircle2
+                class="h-3.5 w-3.5 {overview.sniper_runtime_installed ? 'text-ok' : 'text-warn'}"
+              />
+              <span class="text-ink-muted">Sniper 运行时：</span>
+              <span class="font-medium text-ink">
+                {overview.sniper_runtime_installed ? "已就绪" : "待 Steam 补齐"}
+              </span>
+            </span>
+
+            {#if hasDetectedHoYoPlayLauncher}
+              <span class="text-border hidden sm:inline">|</span>
+              <span class="inline-flex items-center gap-1 text-ok font-medium">
+                <Check class="h-3.5 w-3.5" />
+                <span>已检测到米哈游启动器</span>
+              </span>
+            {/if}
+          </div>
+
+          {#if maxAvailableBytes > 0}
+            <span class="inline-flex items-center gap-1.5 text-ink-muted shrink-0">
+              <HardDrive class="h-3.5 w-3.5 text-accent" />
+              <span>最大可用存储：</span>
+              <span class="font-mono font-medium text-ink tabular-nums">
+                {formatBytes(maxAvailableBytes)}
+              </span>
+            </span>
+          {/if}
+        </div>
+      {/if}
+
+      <!-- Featured Non-Steam Game Cover Cards -->
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <Gamepad2 class="h-4 w-4 text-accent" />
+            <h2 class="text-sm font-semibold text-ink">非 Steam 游戏卡片库</h2>
+            <span class="text-[11px] text-ink-subtle">点击任意游戏封面卡片进入专属部署与更新控制台</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
+          {#each FEATURED_GAME_CARDS as card (card.id)}
+            {@const live = getCardLiveStatus(card.id)}
+            <button
+              type="button"
+              onclick={() => openGameCardDetail(card.id)}
+              class="group text-left ld-glass-card overflow-hidden flex flex-col min-w-0 transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            >
+              <!-- 16:9 Official Game Cover Art -->
+              <div class="relative aspect-[16/9] w-full overflow-hidden bg-black/50 shrink-0">
+                <img
+                  src={card.cover}
+                  alt={`${card.title} 官方游戏封面`}
+                  class="h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+                />
+                <!-- Legibility scrim for crisp contrast in both Light and Dark themes -->
+                <div
+                  class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-black/25 to-black/20"
+                ></div>
+
+                <!-- Top Badges Row -->
+                <div class="absolute top-2.5 inset-x-2.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span
+                    class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full {card.badgeTone === 'ok'
+                        ? 'bg-emerald-400'
+                        : 'bg-amber-400'}"
+                    ></span>
+                    <span>{card.badgeLabel}</span>
+                  </span>
+
+                  <span
+                    class="inline-flex items-center rounded-full border backdrop-blur-md px-2.5 py-0.5 text-[10px] font-semibold {live.pillClass}"
+                  >
+                    {live.pillText}
+                  </span>
+                </div>
+
+                <!-- Bottom Title Overlay -->
+                <div class="absolute bottom-2.5 inset-x-3 space-y-0.5">
+                  <h3 class="text-base sm:text-lg font-semibold tracking-tight text-white drop-shadow-sm">
+                    {card.title}
+                  </h3>
+                  <p class="text-[11px] text-white/80 truncate">{card.englishTitle}</p>
+                </div>
+              </div>
+
+              <!-- Clean Titanium Glass Footer -->
+              <div class="p-3.5 space-y-3 flex-1 flex flex-col justify-between min-w-0">
+                <div class="space-y-2.5">
+                  <p class="text-[11px] text-ink-muted leading-relaxed">
+                    {card.summary}
+                  </p>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    {#each card.chips as chip}
+                      <span
+                        class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted"
+                      >
+                        {chip}
+                      </span>
+                    {/each}
+                  </div>
+                </div>
+
+                <div class="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-mono text-[10px] text-ink-subtle shrink-0">约 {card.diskGb} GB</span>
+                    <span class="text-border">·</span>
+                    <span class="truncate {live.footerOk ? 'text-ok font-medium' : 'text-ink-muted'}">
+                      {live.footerText}
+                    </span>
+                  </div>
+                  <span
+                    class="inline-flex items-center gap-1 font-medium text-accent shrink-0 group-hover:translate-x-0.5 transition-transform"
+                  >
+                    <span>进入管理</span>
+                    <ArrowRight class="h-3.5 w-3.5" />
+                  </span>
+                </div>
+              </div>
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <!-- Secondary Cards: Upcoming Compatible Watchlist + Custom Import Shortcut -->
+      <div class="space-y-2.5 pt-1">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <Sparkles class="h-4 w-4 text-accent" />
+            <h2 class="text-sm font-semibold text-ink">更多游戏观察与自定义接入</h2>
+          </div>
+          <span class="text-[11px] text-ink-subtle">后续接入新游戏将以同款封面卡片挂载于此</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
+          {#each roadmapRecipes as item (item.id)}
+            {@const badge = compatBadgeMeta(item.compat_tier)}
+            {@const cover = GAME_COVER_ART[item.id]}
+            <div class="ld-glass-card overflow-hidden flex flex-col justify-between min-w-0">
+              {#if cover}
+                <div class="relative aspect-[16/9] w-full overflow-hidden bg-black/45 shrink-0">
+                  <img
+                    src={cover}
+                    alt={`${item.name} 官方封面`}
+                    class="h-full w-full object-cover object-center opacity-90"
+                  />
+                  <div
+                    class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/20"
+                  ></div>
+                  <div class="absolute top-2 right-2">
+                    <span
+                      class="inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/65 backdrop-blur-md px-2 py-0.5 text-[10px] font-medium text-white"
+                    >
+                      <span class="h-1.5 w-1.5 rounded-full {badge.dotClass}"></span>
+                      <span>{item.compat_label}</span>
+                    </span>
+                  </div>
+                  <div class="absolute bottom-2 inset-x-3">
+                    <h3 class="text-sm font-semibold text-white">{item.name}</h3>
+                    <p class="text-[10px] text-white/75 truncate">{item.subtitle}</p>
+                  </div>
+                </div>
+              {/if}
+
+              <div class="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                <div class="space-y-1.5">
+                  {#each item.caveats as note}
+                    <p class="text-[11px] text-ink-muted leading-relaxed">{note}</p>
+                  {/each}
+                </div>
+                <div class="flex items-center justify-between pt-2 border-t border-border text-[10px] text-ink-subtle">
+                  <span>参考空间：约 {item.disk_required_gb} GB</span>
+                  <span>兼容观察 · 暂未上架卡片</span>
+                </div>
+              </div>
+            </div>
+          {/each}
+
+          <!-- Custom Windows Game Importer Card -->
+          <button
+            type="button"
+            onclick={() => (activeSection = "generic")}
+            class="group text-left ld-glass-card p-4 flex flex-col justify-between gap-3 border-dashed hover:border-accent/55 hover:-translate-y-0.5 transition-all duration-200 cursor-pointer min-w-0"
+          >
+            <div class="space-y-3">
+              <div
+                class="h-11 w-11 rounded-xl bg-accent-soft border border-accent/25 text-accent flex items-center justify-center group-hover:scale-105 transition-transform"
+              >
+                <Plus class="h-5 w-5" />
+              </div>
+              <div class="space-y-1">
+                <h3 class="text-sm font-semibold text-ink">自定义导入 Windows 游戏</h3>
+                <p class="text-[11px] text-ink-muted leading-relaxed">
+                  有其他不在列表里的正版 Windows <code class="font-mono">.exe</code> 游戏或第三方启动器（Epic、GOG、战网、单机安装包等）？一键接入 Steam 并自动配好 Proton 与手柄。
+                </p>
+              </div>
+            </div>
+
+            <div class="pt-2.5 border-t border-border flex items-center justify-between text-[11px]">
+              <span class="text-ink-subtle">任意正版 .exe 通用自动化</span>
+              <span
+                class="inline-flex items-center gap-1 font-medium text-accent group-hover:translate-x-0.5 transition-transform"
+              >
+                <span>前往导入</span>
+                <ArrowRight class="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </button>
+        </div>
+      </div>
+    {:else}
+      <!-- ==================== Game Detail View with Back Breadcrumb ==================== -->
+      <div class="ld-glass-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onclick={() => (selectedGameId = null)}
+            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
+          >
+            <ArrowLeft class="h-3.5 w-3.5" />
+            <span>返回非 Steam 游戏</span>
+          </button>
+          <span class="text-xs text-ink-subtle hidden sm:inline">/</span>
+          <span class="text-xs font-medium text-ink truncate hidden sm:inline">
+            {selectedGameTitle}
+          </span>
+        </div>
+
+        <!-- Quick Game Switcher Pills -->
+        <div class="flex items-center gap-1 shrink-0">
+          {#each FEATURED_GAME_CARDS as card (card.id)}
+            <button
+              type="button"
+              onclick={() => (selectedGameId = card.id)}
+              class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors {selectedGameId === card.id
+                ? 'bg-accent-soft border border-accent/35 text-accent'
+                : 'text-ink-muted hover:text-ink hover:bg-panel-alt border border-transparent'}"
+            >
+              {card.title}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      {#if selectedGameId === "genshin-impact"}
+        <GenshinSection
+          {overview}
+          {selectedAccountId}
+          coverUrl={genshinCover}
+          {refreshHub}
+          {openRetargetModal}
+          onOpenShortcutsTab={() => (activeSection = "shortcuts")}
+        />
+      {:else if selectedGameId === "honkai-star-rail"}
+        <HsrSection
+          {overview}
+          {selectedAccountId}
+          coverUrl={hsrCover}
+          {refreshHub}
+          {openRetargetModal}
+          onOpenShortcutsTab={() => (activeSection = "shortcuts")}
+        />
+      {/if}
+    {/if}
+
   {:else if activeSection === "shortcuts"}
     <!-- ==================== Section 2: Managed Non-Steam Shortcuts ==================== -->
     <section class="ld-glass-card p-4 space-y-3 min-w-0">
@@ -595,9 +1059,21 @@
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="text-xs font-semibold text-ink">{sc.app_name}</span>
                     {#if sc.recipe_id === "genshin-impact"}
-                      <span class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                      <button
+                        type="button"
+                        onclick={() => openGameCardDetail("genshin-impact")}
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                      >
                         {sc.is_cloud_shortcut ? "云·原神" : sc.edition_id === "global" ? "原神 · 国际服" : "原神 · 国服官服"}
-                      </span>
+                      </button>
+                    {:else if sc.recipe_id === "honkai-star-rail"}
+                      <button
+                        type="button"
+                        onclick={() => openGameCardDetail("honkai-star-rail")}
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                      >
+                        {sc.is_cloud_shortcut ? "云·星穹铁道" : sc.edition_id === "global" ? "星穹铁道 · 国际服" : "星穹铁道 · 国服官服"}
+                      </button>
                     {/if}
                     {#if sc.is_installer_target}
                       <span class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn">
@@ -617,6 +1093,11 @@
                     {#if sc.needs_dwproton_for_cn_genshin}
                       <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
                         建议绑定 DW-Proton 防 1 分钟闪退
+                      </span>
+                    {/if}
+                    {#if sc.needs_dwproton_for_hsr}
+                      <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                        星铁需绑定 DW-Proton 才可进游戏
                       </span>
                     {/if}
                     {#if sc.wine_borderless_applied}
@@ -699,8 +1180,11 @@
               {/if}
 
               {#if !sc.is_cloud_shortcut}
-                {@const detectedGameExe = sc.recipe_id === "genshin-impact" ? findDetectedGameExe("game_exe") : null}
-                {@const detectedLauncherExe = sc.recipe_id === "genshin-impact" ? findDetectedGameExe("launcher") : null}
+                {@const detectedGameExe = findDetectedExeForShortcut(sc, "game_exe")}
+                {@const detectedLauncherExe =
+                  sc.recipe_id === "genshin-impact" || sc.recipe_id === "honkai-star-rail"
+                    ? findDetectedExeForShortcut(sc, "launcher")
+                    : null}
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
                   <div class="flex flex-wrap items-center gap-2 min-w-0">
                     <span class="text-[11px] text-ink-subtle shrink-0">兼容层 Proton：</span>
@@ -740,7 +1224,7 @@
                       class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-accent cursor-pointer disabled:opacity-50"
                     >
                       <Play class="h-3 w-3" />
-                      <span>{busyQuickSwitchAppId === sc.appid_u32 ? "切换中…" : "一键切回本体直启 (YuanShen.exe)"}</span>
+                      <span>{busyQuickSwitchAppId === sc.appid_u32 ? "切换中…" : `一键切回本体直启 (${detectedGameExe.file_name})`}</span>
                     </button>
                   {/if}
                   {#if detectedLauncherExe && sc.exe_path.toLowerCase() !== detectedLauncherExe.path.toLowerCase()}
@@ -791,7 +1275,7 @@
         </div>
       {:else}
         <div class="rounded-xl border border-dashed border-border p-4 text-center text-xs text-ink-subtle">
-          当前 Steam 账号暂无已托管的非 Steam 游戏快捷方式，可在「原神」板块或「通用导入与扩展榜」中一键添加。
+          当前 Steam 账号暂无已托管的非 Steam 游戏快捷方式，可在「非 Steam 游戏」封面卡片库或「通用 Windows 导入」中一键添加。
         </div>
       {/if}
 
@@ -871,8 +1355,9 @@
         </div>
       {/if}
     </section>
+
   {:else}
-    <!-- ==================== Section 3: Generic Windows Importer + Honest Expandable Roadmap ==================== -->
+    <!-- ==================== Section 3: Generic Windows Importer ==================== -->
     <section class="ld-glass-card p-4 space-y-3 min-w-0">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
@@ -983,44 +1468,6 @@
             <span>{busyRegisterCustom ? "正在写入 Steam…" : "一键注册到 Steam"}</span>
           </button>
         </div>
-      </div>
-    </section>
-
-    <section class="ld-glass-card p-4 space-y-3 min-w-0">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <Sparkles class="h-4 w-4 text-accent" />
-          <h2 class="text-sm font-semibold text-ink">后续可扩展游戏兼容榜（原生 Proton 诚实实测）</h2>
-        </div>
-        <span class="text-[11px] text-ink-subtle">只读预览 · 不误导、不提供反作弊绕过</span>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
-        {#each roadmapRecipes as item (item.id)}
-          {@const badge = compatBadgeMeta(item.compat_tier)}
-          <div class="ld-sub-tile p-3.5 space-y-2 flex flex-col justify-between min-w-0">
-            <div class="space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-1.5">
-                <h3 class="text-xs font-semibold text-ink">{item.name}</h3>
-                <span
-                  class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium {badge.pillClass}"
-                >
-                  <span class="h-1.5 w-1.5 rounded-full {badge.dotClass}"></span>
-                  <span>{item.compat_label}</span>
-                </span>
-              </div>
-              <p class="text-[11px] text-ink-subtle">{item.subtitle}</p>
-              {#each item.caveats as note}
-                <p class="text-[11px] text-ink-muted leading-relaxed">{note}</p>
-              {/each}
-            </div>
-
-            <div class="flex items-center justify-between pt-1 border-t border-border text-[10px] text-ink-subtle">
-              <span>参考空间：约 {item.disk_required_gb} GB</span>
-              <span>待挂载独立板块</span>
-            </div>
-          </div>
-        {/each}
       </div>
     </section>
   {/if}
