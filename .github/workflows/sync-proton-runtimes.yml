@@ -1,0 +1,67 @@
+name: Sync Open-Source Proton Runtime Mirror
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-proton-runtimes
+  cancel-in-progress: false
+
+jobs:
+  sync-proton-runtimes:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Python mirror unit tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/sync_proton_runtimes.py
+          python3 -m unittest scripts/test_sync_proton_runtimes.py -v
+
+      - name: Download, verify SHA-512, inspect & chunk latest DW-Proton
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_proton_runtimes.py \
+            --output-dir dist-proton \
+            --github-repo "${GITHUB_REPOSITORY}" \
+            --gitcode-repo "${GITCODE_REPO}" \
+            --chunk-mb 70
+          ls -lh dist-proton/
+          cat dist-proton/PROTON_SHA256SUMS.txt
+
+      - name: Publish chunked proton-runtimes prerelease to GitCode (CN mirror)
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$GITCODE_TOKEN" ]; then
+            python3 scripts/sync_proton_runtimes.py \
+              --output-dir dist-proton \
+              --upload-only \
+              --sync-gitcode "$GITCODE_REPO"
+          else
+            echo "GITCODE_TOKEN secret is not set; skipping GitCode sync."
+          fi
+
+      - name: Publish chunked proton-runtimes prerelease to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_proton_runtimes.py \
+            --output-dir dist-proton \
+            --upload-only \
+            --sync-github "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}"
