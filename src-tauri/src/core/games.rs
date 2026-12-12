@@ -19,11 +19,12 @@ use crate::core::host_cmd::host_command;
 use crate::core::steam::discover_steam_libraries;
 use crate::core::steam_vdf::{
     compute_shortcut_rungameid, detect_sniper_runtime, discover_proton_tools,
-    discover_steam_accounts, find_primary_steam_root, is_steam_running, launch_steam_rungameid,
-    read_compat_tool_mapping_file, read_shortcuts_file, relaunch_steam_silent,
-    retarget_shortcut_file, shutdown_steam_gracefully, trigger_steam_install_tool,
-    upsert_compat_tool_mapping_file, upsert_shortcut_file, ProtonToolOption, SteamAccountInfo,
-    SteamShortcutEntry, UpsertShortcutParams, STEAM_LINUX_RUNTIME_SNIPER_APPID,
+    discover_steam_accounts, find_primary_steam_root, is_live_steam_env_tainted, is_steam_running,
+    launch_steam_rungameid, read_compat_tool_mapping_file, read_shortcuts_file,
+    relaunch_steam_silent, retarget_shortcut_file, shutdown_steam_gracefully,
+    trigger_steam_install_tool, upsert_compat_tool_mapping_file, upsert_shortcut_file,
+    ProtonToolOption, SteamAccountInfo, SteamShortcutEntry, UpsertShortcutParams,
+    STEAM_LINUX_RUNTIME_SNIPER_APPID,
 };
 use chrono::Utc;
 use parking_lot::Mutex;
@@ -900,6 +901,19 @@ pub fn classify_proton_log_failure(
 ) -> (String, bool, bool) {
     let lower = log_text.to_ascii_lowercase();
 
+    if lower.contains("/.mount_")
+        && (lower.contains("sys.prefix")
+            || lower.contains("python")
+            || lower.contains("pyshared")
+            || lower.contains("encodings"))
+    {
+        return (
+            "检测到旧版 AppImage 泄漏了 PYTHONHOME/PYTHONPATH 导致 Proton 的 Python3 启动失败，请更新至 LinDeck v0.8.3+ 并重启 Steam 即可根治。".into(),
+            false,
+            false,
+        );
+    }
+
     if lower.contains("can't find source path")
         || lower.contains("bwrap:")
         || (lower.contains("steam_compat_mounts") && lower.contains("no such file"))
@@ -1491,6 +1505,7 @@ pub fn inspect_game_hub_with_roots(
     let sniper_runtime_installed = sniper_entry_path.is_some();
     let sniper_entry_point = sniper_entry_path.map(|p| p.to_string_lossy().into_owned());
     let has_removable_storage = !removable_dirs.is_empty();
+    let live_steam_env_tainted = steam_running && is_live_steam_env_tainted(home_dir);
 
     // Build SSD + microSD/USB storage volume checks with Genshin 140 GB threshold
     let virtual_drives = build_virtual_drives(home_dir, removable_dirs);
@@ -1553,7 +1568,7 @@ pub fn inspect_game_hub_with_roots(
             let compatdata_path = find_compatdata_dir(steam_libraries, s.appid_u32);
             let desktop_shortcut_exists =
                 check_desktop_shortcut_exists(home_dir, xdg_data_home, s.appid_u32, &s.app_name);
-            let (exe_exists, proton_is_installed, has_dead_microsd_mount, launch_issues) =
+            let (exe_exists, proton_is_installed, has_dead_microsd_mount, mut launch_issues) =
                 evaluate_shortcut_launch_health(
                     &s,
                     is_cloud_shortcut,
@@ -1562,8 +1577,14 @@ pub fn inspect_game_hub_with_roots(
                     removable_dirs,
                     sniper_runtime_installed,
                 );
+            if !is_cloud_shortcut && live_steam_env_tainted {
+                launch_issues.push(
+                    "当前运行中的 Steam 进程残留了旧版 AppImage 的 PYTHONHOME 环境变量，会导致在 Steam 内点开始游戏打不开；点「一键自动修复配置」干净重启 Steam 即可恢复！".into(),
+                );
+            }
             let needs_auto_repair = !is_cloud_shortcut
                 && (has_dead_microsd_mount
+                    || live_steam_env_tainted
                     || !proton_is_installed
                     || proton_tool.is_none()
                     || (!s.start_dir_unquoted.is_empty() && !s.start_dir_unquoted.ends_with('/')));
@@ -4081,6 +4102,19 @@ mod tests {
         let (diag_c355, _, _) =
             classify_proton_log_failure("Unhandled exception c0000355 in mhypbase.dll", Some(1), true);
         assert!(diag_c355.contains("c0000355"));
+
+        let (diag_py, _, _) = classify_proton_log_failure(
+            "sys.prefix = '/tmp/.mount_LinDecbiBFNK/usr'\nsys.path = ['/tmp/.mount_LinDecbiBFNK/usr/share/pyshared/']",
+            Some(1),
+            true,
+        );
+        assert!(diag_py.contains("PYTHONHOME"));
+        assert!(crate::core::steam_vdf::environ_bytes_tainted_by_appimage(
+            b"HOME=/home/deck\0PYTHONHOME=/tmp/.mount_LinDecABC/usr\0"
+        ));
+        assert!(!crate::core::steam_vdf::environ_bytes_tainted_by_appimage(
+            b"HOME=/home/deck\0PATH=/usr/bin\0"
+        ));
 
         // 3. Full auto-repair of a broken v0.8.1 shortcut (dead mount + uninstalled Proton + missing trailing slash)
         let root = std::env::temp_dir().join(format!("lindeck_repair_test_{}", Uuid::new_v4()));

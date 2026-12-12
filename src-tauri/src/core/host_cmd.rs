@@ -1,38 +1,123 @@
-//! Host command builder that strips AppImage runtime environment pollution.
+//! Host command builder that strips ALL AppImage / linuxdeploy runtime environment pollution.
 //!
-//! Inside a Tauri v2 AppImage built on Ubuntu 22.04, `LD_LIBRARY_PATH` and related
-//! loader/toolkit variables point into `$APPDIR/usr/lib`. When LinDeck spawns
-//! SteamOS (Arch-based) host binaries such as `curl`, `ping`, `nmcli`, `ss`,
-//! `lsblk`, `systemctl`, `pkexec`, `systemd-inhibit`, `dolphin`, `xdg-open`, or
-//! `gtk-launch`, inheriting Ubuntu's older `libcrypto.so.3` / `libcurl` /
-//! `libstdc++` causes immediate dynamic-linker crashes.
+//! Inside a Tauri v2 AppImage built on Ubuntu 22.04, `AppRun` / `linuxdeploy` injects not only
+//! `LD_LIBRARY_PATH`, but also `PYTHONHOME`, `PYTHONPATH`, `PERLLIB`, `GCONV_PATH`,
+//! `GSETTINGS_SCHEMA_DIR`, `GTK_*`, `GDK_PIXBUF_*`, `GST_PLUGIN_*`, `QT_PLUGIN_PATH`, `APPDIR`,
+//! `APPIMAGE`, and prepends `/tmp/.mount_*` directories onto `PATH` and `XDG_DATA_DIRS`.
 //!
-//! All external host commands under `core/` should be built via [`host_command`]
-//! so child processes run with a clean host dynamic-linker environment.
+//! When LinDeck spawns SteamOS (Arch-based) host binaries — especially `steam`, Valve `proton`
+//! (a Python 3 script!), `SteamLinuxRuntime_sniper`, `curl`, `nmcli`, `pkexec`, `dolphin`,
+//! `kdialog`, or even a self-updated AppImage — inheriting Ubuntu's `LD_LIBRARY_PATH` or
+//! `PYTHONHOME=/tmp/.mount_LinDec.../usr` causes immediate dynamic-linker or Python `encodings`
+//! startup crashes (`exit 1`).
+//!
+//! All external host commands under `core/` MUST be built via [`host_command`] so child
+//! processes always run with a pristine host environment.
 
 use std::ffi::OsStr;
 use std::process::Command;
 
-/// Environment variables injected or overridden by AppImage / linuxdeploy runtimes
+/// Environment variables injected or overridden by AppImage / linuxdeploy / Tauri AppRun
 /// that must be stripped before spawning SteamOS / Linux host binaries.
 pub const SANITIZED_ENV_VARS: &[&str] = &[
+    // Dynamic linker & glibc gconv
     "LD_LIBRARY_PATH",
     "LD_PRELOAD",
+    "APPIMAGE_LD_LIBRARY_PATH",
+    "GCONV_PATH",
+    // Python runtime (critical for Valve Proton & host python3 tools!)
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONUSERBASE",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTHONNOUSERSITE",
+    // Perl runtime
+    "PERLLIB",
+    "PERL5LIB",
+    // Qt / GTK / GDK / WebKit / GStreamer / OpenSSL toolkits
     "QT_PLUGIN_PATH",
     "QML2_IMPORT_PATH",
     "GTK_PATH",
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_IM_MODULE_FILE",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
     "GIO_EXTRA_MODULES",
-    "APPDIR",
-    "APPIMAGE_LD_LIBRARY_PATH",
+    "GSETTINGS_SCHEMA_DIR",
+    "GST_PLUGIN_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "WEBKIT_EXEC_PATH",
     "OPENSSL_CONF",
+    // AppImage runtime metadata
+    "APPDIR",
+    "APPIMAGE",
+    "ARGV0",
+    "OWD",
 ];
 
-/// Construct a [`Command`] for a host binary with AppImage loader/toolkit
-/// environment variables removed, restoring `ORIG_LD_LIBRARY_PATH` if present
-/// and non-empty.
+/// Colon-delimited search-path variables where AppRun prepends `$APPDIR/...` or `/tmp/.mount_...`.
+const COLON_PATH_VARS: &[&str] = &["PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS"];
+
+/// Filter out any colon-delimited segment that points inside an AppImage FUSE mount (`/tmp/.mount_*`)
+/// or the active `$APPDIR`, preserving all real host directories in original order.
+pub fn strip_appimage_mount_paths(raw: &str, appdir: Option<&str>) -> String {
+    let appdir_clean = appdir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/'));
+
+    let kept: Vec<&str> = raw
+        .split(':')
+        .filter(|segment| {
+            let trimmed = segment.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            if trimmed.contains("/.mount_") || trimmed.starts_with("/tmp/.mount_") {
+                return false;
+            }
+            if let Some(ad) = appdir_clean {
+                let norm = trimmed.trim_end_matches('/');
+                if norm == ad || norm.starts_with(&format!("{}/", ad)) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    kept.join(":")
+}
+
+/// Construct a [`Command`] for a host binary with ALL AppImage loader, Python, toolkit, and
+/// `/tmp/.mount_*` path pollution removed, restoring `ORIG_LD_LIBRARY_PATH` if present and non-empty.
 pub fn host_command<S: AsRef<OsStr>>(program: S) -> Command {
     let orig_ld = std::env::var_os("ORIG_LD_LIBRARY_PATH");
-    build_host_command_with_orig_ld(program, orig_ld.as_deref())
+    let appdir = std::env::var("APPDIR").ok();
+    let mut cmd = build_host_command_with_orig_ld(program, orig_ld.as_deref());
+
+    for var in COLON_PATH_VARS {
+        if let Ok(val) = std::env::var(var) {
+            if val.contains("/.mount_")
+                || appdir
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|ad| val.contains(ad))
+                    .unwrap_or(false)
+            {
+                let cleaned = strip_appimage_mount_paths(&val, appdir.as_deref());
+                if cleaned.is_empty() {
+                    cmd.env_remove(var);
+                } else {
+                    cmd.env(var, cleaned);
+                }
+            }
+        }
+    }
+
+    cmd
 }
 
 /// Deterministic inner helper for constructing a sanitized host [`Command`]
@@ -46,8 +131,12 @@ pub fn build_host_command_with_orig_ld<S: AsRef<OsStr>>(
         cmd.env_remove(key);
     }
     if let Some(orig) = orig_ld_library_path {
-        if !orig.is_empty() && !orig.to_string_lossy().trim().is_empty() {
-            cmd.env("LD_LIBRARY_PATH", orig);
+        let orig_str = orig.to_string_lossy();
+        if !orig_str.trim().is_empty() {
+            let cleaned = strip_appimage_mount_paths(&orig_str, None);
+            if !cleaned.is_empty() {
+                cmd.env("LD_LIBRARY_PATH", cleaned);
+            }
         }
     }
     cmd
@@ -73,6 +162,11 @@ mod tests {
                 key
             );
         }
+        // Explicitly assert Python & AppImage vars that previously broke Valve Proton
+        assert_eq!(envs.get(OsStr::new("PYTHONHOME")).copied(), Some(None));
+        assert_eq!(envs.get(OsStr::new("PYTHONPATH")).copied(), Some(None));
+        assert_eq!(envs.get(OsStr::new("APPIMAGE")).copied(), Some(None));
+        assert_eq!(envs.get(OsStr::new("GSETTINGS_SCHEMA_DIR")).copied(), Some(None));
     }
 
     #[test]
@@ -102,6 +196,30 @@ mod tests {
     }
 
     #[test]
+    fn strips_appimage_mount_segments_from_colon_paths() {
+        let raw_path = "/tmp/.mount_LinDecbiBFNK/usr/bin:/tmp/.mount_LinDecFGapOE/usr/sbin:/usr/local/bin:/usr/bin:/bin";
+        assert_eq!(
+            strip_appimage_mount_paths(raw_path, Some("/tmp/.mount_LinDecbiBFNK")),
+            "/usr/local/bin:/usr/bin:/bin"
+        );
+
+        let raw_xdg = "/tmp/.mount_LinDecbiBFNK/usr/share:/home/deck/.local/share:/usr/share";
+        assert_eq!(
+            strip_appimage_mount_paths(raw_xdg, Some("/tmp/.mount_LinDecbiBFNK")),
+            "/home/deck/.local/share:/usr/share"
+        );
+
+        // Even ORIG_LD_LIBRARY_PATH containing stale /.mount_ segments is scrubbed
+        let tainted_orig = OsStr::new("/tmp/.mount_LinDecOLD/usr/lib:/usr/lib");
+        let cmd = build_host_command_with_orig_ld("steam", Some(tainted_orig));
+        let envs: HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
+        assert_eq!(
+            envs.get(OsStr::new("LD_LIBRARY_PATH")).copied(),
+            Some(Some(OsStr::new("/usr/lib")))
+        );
+    }
+
+    #[test]
     fn ignores_empty_or_whitespace_orig_ld_library_path() {
         for blank in ["", "   ", "\t\n"] {
             let cmd = build_host_command_with_orig_ld("ping", Some(OsStr::new(blank)));
@@ -121,6 +239,8 @@ mod tests {
         assert_eq!(cmd_str.get_program(), OsStr::new("systemctl"));
         let envs: HashMap<&OsStr, Option<&OsStr>> = cmd_str.get_envs().collect();
         assert_eq!(envs.get(OsStr::new("APPDIR")).copied(), Some(None));
+        assert_eq!(envs.get(OsStr::new("PYTHONHOME")).copied(), Some(None));
+        assert_eq!(envs.get(OsStr::new("PYTHONPATH")).copied(), Some(None));
         assert_eq!(envs.get(OsStr::new("OPENSSL_CONF")).copied(), Some(None));
         assert_eq!(envs.get(OsStr::new("QT_PLUGIN_PATH")).copied(), Some(None));
         assert_eq!(envs.get(OsStr::new("GIO_EXTRA_MODULES")).copied(), Some(None));

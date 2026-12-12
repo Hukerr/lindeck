@@ -1883,6 +1883,67 @@ pub fn is_steam_running(_home_dir: &Path) -> bool {
     false
 }
 
+/// Pure helper checking whether raw NUL-delimited `/proc/<pid>/environ` bytes carry
+/// leaked AppImage Python environment variables (`PYTHONHOME` / `PYTHONPATH` / `/.mount_`).
+pub fn environ_bytes_tainted_by_appimage(environ_bytes: &[u8]) -> bool {
+    for entry in environ_bytes.split(|&b| b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let s = String::from_utf8_lossy(entry);
+        if (s.starts_with("PYTHONHOME=") || s.starts_with("PYTHONPATH="))
+            && s.contains("/.mount_")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Check whether the currently running Steam client process inherited leaked AppImage
+/// `PYTHONHOME` / `PYTHONPATH` variables (which break Valve Proton's Python 3 launcher).
+#[cfg(target_os = "linux")]
+pub fn is_live_steam_env_tainted(home_dir: &Path) -> bool {
+    let pid_file = home_dir.join(".steam/steam.pid");
+    if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
+        let trimmed = pid_str.trim();
+        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
+            let env_path = PathBuf::from("/proc").join(trimmed).join("environ");
+            if let Ok(bytes) = std::fs::read(&env_path) {
+                if environ_bytes_tainted_by_appimage(&bytes) {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let Some(pid_s) = fname.to_str() else {
+                continue;
+            };
+            if !pid_s.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
+                if comm.trim() == "steam" {
+                    if let Ok(bytes) = std::fs::read(entry.path().join("environ")) {
+                        if environ_bytes_tainted_by_appimage(&bytes) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_live_steam_env_tainted(_home_dir: &Path) -> bool {
+    false
+}
+
 /// Gracefully request Steam to exit via `steam -shutdown` and wait up to `timeout_ms` (default 8000ms).
 /// NEVER sends `SIGKILL`. Returns `Ok(true)` if Steam was running and exited cleanly, `Ok(false)` if
 /// Steam was already not running, or `Err` if Steam failed to exit within the timeout.

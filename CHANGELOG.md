@@ -4,6 +4,17 @@
 
 ---
 
+## [v0.8.3] - 2026-12-12
+
+### 紧急根治（Proton / 原神启动器秒退退出码 1 的真正元凶修复）
+- **彻底清除 AppImage 注入的 `PYTHONHOME` / `PYTHONPATH` 与 `/tmp/.mount_*` 环境变量污染（`core::host_cmd`）**：
+  - 根因定位：Tauri / `linuxdeploy` 打包的 AppImage 会在进程中注入 `PYTHONHOME=/tmp/.mount_LinDec.../usr` 与 `PYTHONPATH`（且每次原地自更新还会叠加多层旧挂载目录）。当 LinDeck 启动 Valve `proton`（Python 3 脚本）或自动重启 `steam` 客户端时，宿主机 `/usr/bin/python3` 继承了错误的 `PYTHONHOME`，在执行 Proton 第一行前即因找不到 Python 标准库而以 **退出码 1** 秒退——同时波及 Steam 内点击「开始游戏」与 LinDeck「智能启动」。
+  - 修复方案：在全局唯一子进程隔离入口 `core::host_cmd::host_command` 中全量剥离 `PYTHONHOME`、`PYTHONPATH`、`PYTHONUSERBASE`、`PYTHONDONTWRITEBYTECODE`、`PYTHONNOUSERSITE`、`PERLLIB`、`GCONV_PATH`、`GSETTINGS_SCHEMA_DIR`、`GTK_*`、`GDK_PIXBUF_*`、`GST_PLUGIN_*`、`WEBKIT_EXEC_PATH`、`APPIMAGE`、`ARGV0`、`OWD`，并自动过滤 `PATH` / `XDG_DATA_DIRS` / `XDG_CONFIG_DIRS` / `ORIG_LD_LIBRARY_PATH` 中所有 `/tmp/.mount_*` 残留路径，一劳永逸杜绝任何子进程与自更新链路的环境污染。
+- **自动检测已受旧版污染的运行中 Steam 进程并一键干净重启**：
+  - 「游戏专区」自动巡检运行中 `steam` 进程的 `/proc/<pid>/environ`，若发现仍残留旧版 `PYTHONHOME=/tmp/.mount_*`，自动提示并在点击 **「一键自动修复配置」** 时以 100% 干净环境重启 Steam。
+
+---
+
 ## [v0.8.2] - 2026-12-12
 
 ### 重点修复与升级（《原神》/非 Steam 游戏智能启动、兼容层自动适配与全新品牌图标）
