@@ -212,6 +212,7 @@ pub fn run() {
             commands::launch_managed_game,
             commands::repair_managed_game_shortcut,
             commands::launch_game_smart_proton,
+            commands::launch_game_updater_in_prefix,
             commands::install_steam_runtime_tool,
             commands::get_community_proton_install_progress,
             commands::install_community_proton_runtime,

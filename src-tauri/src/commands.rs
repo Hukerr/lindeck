@@ -58,6 +58,7 @@ use crate::core::games::{
     install_community_proton_runtime as core_install_community_proton_runtime,
     install_steam_runtime_tool as core_install_steam_runtime_tool,
     launch_game_smart_proton as core_launch_game_smart_proton,
+    launch_game_updater_in_prefix as core_launch_game_updater_in_prefix,
     launch_managed_game as core_launch_managed_game,
     open_game_official_url as core_open_game_official_url,
     pick_game_exe_path as core_pick_game_exe_path,
@@ -2647,6 +2648,59 @@ pub async fn launch_game_smart_proton(
                     "launch_game_smart_proton",
                     &appid_u32.to_string(),
                     &format!("err={}", e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_game_updater_in_prefix(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    updater_exe_path: String,
+    preferred_proton: Option<String>,
+    account_id: Option<String>,
+    ensure_borderless: bool,
+) -> Result<SmartProtonLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_game_updater_in_prefix(
+            appid_u32,
+            &updater_exe_path,
+            preferred_proton.as_deref(),
+            account_id.as_deref(),
+            ensure_borderless,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "launch_game_updater_in_prefix",
+                    &done.app_name,
+                    &format!(
+                        "appid={} exe={} launched={} tool={} borderless={}",
+                        done.appid_u32,
+                        done.exe_path,
+                        done.launched,
+                        done.selected_proton_tool.as_deref().unwrap_or("none"),
+                        ensure_borderless
+                    ),
+                    0,
+                    if done.launched { "ok" } else { "warn" },
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "launch_game_updater_in_prefix",
+                    &appid_u32.to_string(),
+                    &format!("exe={} err={}", updater_exe_path, e),
                     0,
                     "error",
                 );

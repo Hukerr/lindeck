@@ -466,15 +466,15 @@ const MOCK_RECIPES: GameRecipe[] = [
       },
     ],
     first_boot_checklist: [
-      "首次启动或大版本更新后，Mesa 会自动编译 Vulkan 着色器，出现 1–3 分钟黑屏或白屏属正常现象，请耐心等待不要强制关闭。",
-      "切勿将 120 GB 游戏本体装在 Proton 默认 C:\\Program Files（即 compatdata 前缀内），务必改到外置路径 Z:\\home\\deck\\Games\\GenshinImpact 或 TF 卡 Z:\\run\\media\\<卡名>\\Games\\GenshinImpact！",
-      "若更新后遇到 c0000355 报错或启动器白屏，直接在「已托管快捷方式」中一键切换 Proton Experimental / Proton 10 / GE-Proton 即可恢复。",
+      "【60 帧实机黄金画质】设置 → 图像：帧率改 60、垂直同步关闭（游戏模式由 Gamescope 接管，开双层垂直同步掉帧会直接腰斩锁死 30 帧）、渲染精度 0.8–1.0、抗锯齿选 FSR 2（勿选 TAA 防糊）、阴影质量低、体积雾/动态模糊/泛光关闭、人群密度低。",
+      "【大版本更新闭环】日常保持 YuanShen.exe 直启；每 6 周大版本来临时，在「大版本更新中心」可选先更新 DW-Proton，再一键原前缀拉起 launcher.exe 下完更新包（免改游戏模式直启、免重启 Steam），关掉启动器回游戏模式即可开玩新版本。",
+      "【着色器编译与防丢 120 GB】刚装完或大版本更新后前 5–10 分钟会编译 Vulkan 着色器（机身偏热属正常，编完即回稳）；切勿将本体装在默认 C 盘（compatdata 内），务必装在外置路径 Z:\\home\\deck\\Games\\GenshinImpact！",
     ],
     gamepad_checklist: [
-      "点击 LinDeck「直接启动」或生成的桌面图标，会通过 steam://rungameid/... 拉起 Steam Input 自动激活手柄（已自动写入 AllowDesktopConfig=0）。",
-      "在米哈游启动器界面，可直接用触屏点击「开始游戏」，或按住 STEAM 键 + 右触控板临时移动鼠标。",
-      "首次进入提瓦特必做：用触屏打开派蒙菜单（或按 STEAM + 左方向键 = Esc）→ 设置 → 控制 → 控制设备 → 切换为「手柄」，并正常退出设置菜单使其持久化保存。",
-      "桌面模式应急热键：若进入游戏后仍停留在键鼠模式，长按右侧菜单键 ≡（Start）约 2–3 秒即可在桌面键鼠与手柄模式间瞬间切换。",
+      "【首次进大世界解锁手柄（必看）】《原神》PC 版首次默认锁死键鼠视角并屏蔽所有手柄按键；此时按机身组合键 STEAM + 十字键左 (←)（即 Esc）立刻弹出派蒙菜单并解锁鼠标指针 → 手指点 设置 → 控制 → 控制设备 → 改为「手柄」，以后自动记住！",
+      "【游戏模式原生 Xbox 键位】日常务必在【游戏模式】从 Steam 库启动 YuanShen.exe，控制器布局保持默认「游戏手柄与摇杆触控板」即可 100% 映射为 PC 原生手柄，Steam + X 虚拟键盘与扫码登录也最稳定。",
+      "【老机子护正面按键过剧情（原生免插件）】对话内先开自动播放；再进 Steam 控制器设置 → 开启背面握把按钮 → 选 R4 绑定确认键 A → 点齿轮设置开启「切换」+「按住以重复（Turbo）」，频率调至 350–500 ms，按一下自动慢速点剧情、再按一下停止。",
+      "【桌面模式应急】桌面运行米哈游启动器若顶部被标题栏裁切，点「修复启动器裁切（无边框）」即可一键消除；若右触控板暂不能移动鼠标，按住 STEAM + 右触控板或长按菜单键 ≡ 3 秒恢复。",
     ],
     caveats: [
       "米哈游尚未提供官方 Linux 原生版本，重大版本更新偶尔会出现短暂 Proton 回归，可通过一键切换 Proton 版本干净解决。",
@@ -1414,6 +1414,58 @@ export async function cleanProtonLogs(): Promise<CleanProtonLogsResult> {
     removed_files: removed,
     freed_bytes: freed,
     message: `已清理 ${removed} 个 Proton 调试日志文件，释放 ${(freed / (1024 * 1024)).toFixed(1)} MB 空间（预览模式）`,
+  };
+}
+
+export async function launchGameUpdaterInPrefix(params: {
+  appidU32: number;
+  updaterExePath: string;
+  preferredProton: string | null;
+  accountId: string | null;
+  ensureBorderless: boolean;
+}): Promise<SmartProtonLaunchResult> {
+  if (isTauriRuntime()) {
+    return invoke<SmartProtonLaunchResult>("launch_game_updater_in_prefix", {
+      appidU32: params.appidU32,
+      updaterExePath: params.updaterExePath,
+      preferredProton: params.preferredProton,
+      accountId: params.accountId,
+      ensureBorderless: params.ensureBorderless,
+    });
+  }
+  await delay(280);
+  const tool = params.preferredProton || (mockDwProtonInstalled ? "dwproton-11.0-18" : "proton_experimental");
+  if (params.ensureBorderless) {
+    mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+      s.appid_u32 === params.appidU32 ? { ...s, wine_borderless_applied: true } : s,
+    );
+  }
+  return {
+    appid_u32: params.appidU32,
+    app_name: "launcher.exe（原前缀更新器）",
+    exe_path: params.updaterExePath,
+    launched: true,
+    selected_proton_tool: tool,
+    selected_proton_name: tool,
+    used_sniper_runtime: true,
+    pid: 24680,
+    tried_tools: [
+      {
+        tool_id: tool,
+        display_name: tool,
+        used_sniper: true,
+        status: "running",
+        exit_code: null,
+        diagnosis: `已复用原前缀（AppID ${params.appidU32}）通过 ${tool} 成功拉起米哈游启动器（预览模式）`,
+      },
+    ],
+    diagnosis_summary: `已复用原前缀（AppID ${params.appidU32}）通过 ${tool} 拉起「launcher.exe」！更新完成后关闭启动器窗口即可直接切回【游戏模式】游玩新版本，无需修改快捷方式或重启 Steam。`,
+    log_excerpt: "",
+    log_path: null,
+    needs_proton_install: false,
+    needs_sniper_install: false,
+    recommended_steam_install_appid: null,
+    message: `已原前缀拉起米哈游启动器更新（保留游戏模式 YuanShen.exe 直启）`,
   };
 }
 
