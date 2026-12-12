@@ -19,20 +19,22 @@ use crate::core::host_cmd::host_command;
 use crate::core::steam::discover_steam_libraries;
 use crate::core::steam_vdf::{
     compute_shortcut_rungameid, detect_sniper_runtime, discover_proton_tools,
-    discover_steam_accounts, find_primary_steam_root, is_live_steam_env_tainted, is_steam_running,
-    launch_steam_rungameid, read_compat_tool_mapping_file, read_shortcuts_file,
-    relaunch_steam_silent, retarget_shortcut_file, shutdown_steam_gracefully,
-    trigger_steam_install_tool, upsert_compat_tool_mapping_file, upsert_shortcut_file,
-    ProtonToolOption, SteamAccountInfo, SteamShortcutEntry, UpsertShortcutParams,
-    STEAM_LINUX_RUNTIME_SNIPER_APPID,
+    discover_steam_accounts, find_primary_steam_root, is_dwproton_tool_id,
+    is_live_steam_env_tainted, is_steam_running, launch_steam_rungameid,
+    read_compat_tool_mapping_file, read_shortcuts_file, relaunch_steam_silent,
+    retarget_shortcut_file, shutdown_steam_gracefully, trigger_steam_install_tool,
+    upsert_compat_tool_mapping_file, upsert_shortcut_file, ProtonToolOption, SteamAccountInfo,
+    SteamShortcutEntry, UpsertShortcutParams, STEAM_LINUX_RUNTIME_SNIPER_APPID,
 };
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use subtle::ConstantTimeEq;
 
 /// Recommended minimum free disk space for 《原神》 installation & unpacking (140 GiB).
 pub const GENSHIN_REQUIRED_BYTES: u64 = 140 * 1024 * 1024 * 1024;
@@ -68,6 +70,16 @@ const MIN_OFFICIAL_INSTALLER_BYTES: u64 = 5 * 1024 * 1024;
 
 /// Proton microSD mount launch prefix so SteamOS external mounts (`/run/media/...`) are visible inside Wine/Proton.
 pub const PROTON_MICROSD_MOUNT_PREFIX: &str = "STEAM_COMPAT_MOUNTS=/run/media/";
+
+/// Open-source Proton runtime mirror release tag & manifest filename (published to GitCode & GitHub).
+pub const PROTON_RUNTIMES_TAG: &str = "proton-runtimes";
+pub const PROTON_RUNTIMES_MANIFEST_FILE: &str = "proton-runtimes.json";
+pub const PROTON_MIRROR_GITCODE_REPO: &str = "alltogether/lindeck";
+pub const PROTON_MIRROR_GITHUB_REPO: &str = "Hukerr/lindeck";
+
+/// Unity 1280x800 borderless window flags so Steam Deck virtual keyboard (`Steam+X`) overlays cleanly even in Desktop Mode.
+pub const UNITY_BORDERLESS_1280X800_ARGS: &str =
+    "-popupwindow -screen-fullscreen 0 -screen-width 1280 -screen-height 800";
 
 /// Supported Flatpak Chromium-family browsers for 《云·原神》 `--app=` Non-Steam shortcuts.
 const CLOUD_FLATPAK_BROWSERS: &[(&str, &str)] = &[
@@ -211,6 +223,9 @@ pub struct ManagedGameShortcut {
     pub needs_auto_repair: bool,
     pub launch_issues: Vec<String>,
     pub tags: Vec<String>,
+    pub wine_borderless_applied: bool,
+    pub has_borderless_window_args: bool,
+    pub needs_dwproton_for_cn_genshin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -232,6 +247,11 @@ pub struct GameHubOverview {
     pub proton_tools: Vec<ProtonToolOption>,
     pub recommended_proton_tool: String,
     pub has_any_installed_proton: bool,
+    pub has_dwproton_installed: bool,
+    pub installed_dwproton_tool_id: Option<String>,
+    pub installed_dwproton_display_name: Option<String>,
+    pub proton_logs_file_count: u64,
+    pub proton_logs_total_bytes: u64,
     pub sniper_runtime_installed: bool,
     pub sniper_entry_point: Option<String>,
     pub has_removable_storage: bool,
@@ -426,17 +446,135 @@ pub struct InstallSteamRuntimeResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProtonRuntimePartInfo {
+    pub index: usize,
+    pub name: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub url_gitcode: String,
+    pub url_github: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CommunityProtonRuntimeInfo {
+    pub id: String,
+    pub tool_id: String,
+    pub display_name: String,
+    pub dir_name: String,
+    pub version: String,
+    pub upstream_tag: String,
+    pub archive_name: String,
+    pub total_bytes: u64,
+    pub sha256: String,
+    pub sha512: String,
+    pub upstream_repo: String,
+    pub upstream_url: String,
+    pub license: String,
+    pub fixes_genshin_cn_mhypbase: bool,
+    pub summary: String,
+    pub parts: Vec<ProtonRuntimePartInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProtonRuntimeManifest {
+    pub schema_version: u32,
+    pub tag: String,
+    pub generated_at: String,
+    pub runtimes: Vec<CommunityProtonRuntimeInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CommunityProtonInstallProgress {
+    pub active: bool,
+    pub runtime_id: String,
+    pub version: String,
+    pub source_used: String,
+    pub part_index: usize,
+    pub part_count: usize,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: f64,
+    pub speed_bps: u64,
+    /// "idle" | "fetching_manifest" | "downloading" | "verifying" | "extracting" | "binding" | "done" | "error"
+    pub stage: String,
+    pub message: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct InstallCommunityProtonResult {
+    pub runtime_id: String,
+    pub tool_id: String,
+    pub display_name: String,
+    pub version: String,
+    pub install_dir: String,
+    pub source_used: String,
+    pub sha256_verified: bool,
+    pub bound_appid_u32: Option<u32>,
+    pub steam_restarted: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GameCrashDiagnosis {
+    pub appid_u32: u32,
+    pub found_logs: bool,
+    /// "none" | "genshin_cn_mhypbase_crypt32" | "hoyokprotect_c0000355" | "oom" | "x11_session_closed" | "unknown"
+    pub detected_issue_code: String,
+    pub summary: String,
+    pub recommendation: String,
+    pub recommend_install_dwproton: bool,
+    pub log_files_checked: Vec<String>,
+    pub excerpt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CleanProtonLogsResult {
+    pub removed_files: u64,
+    pub freed_bytes: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ApplyGameDisplayFixResult {
+    pub appid_u32: u32,
+    pub wine_borderless_written: bool,
+    pub borderless_launch_options: Option<String>,
+    pub steam_restarted: bool,
+    pub message: String,
+}
+
 static INSTALLER_DOWNLOAD_PROGRESS: OnceLock<Mutex<GameInstallerDownloadProgress>> =
     OnceLock::new();
+static PROTON_INSTALL_PROGRESS: OnceLock<Mutex<CommunityProtonInstallProgress>> = OnceLock::new();
 
 fn installer_progress_lock() -> &'static Mutex<GameInstallerDownloadProgress> {
     INSTALLER_DOWNLOAD_PROGRESS
         .get_or_init(|| Mutex::new(GameInstallerDownloadProgress::default()))
 }
 
+fn proton_install_progress_lock() -> &'static Mutex<CommunityProtonInstallProgress> {
+    PROTON_INSTALL_PROGRESS
+        .get_or_init(|| Mutex::new(CommunityProtonInstallProgress::default()))
+}
+
 /// Read current in-flight official game installer download progress.
 pub fn get_game_installer_download_progress() -> GameInstallerDownloadProgress {
     installer_progress_lock().lock().clone()
+}
+
+/// Read current in-flight community Proton (DW-Proton) mirror install progress.
+pub fn get_community_proton_install_progress() -> CommunityProtonInstallProgress {
+    proton_install_progress_lock().lock().clone()
 }
 
 // ==================== Extensible Recipe-Driven Catalog ====================
@@ -455,11 +593,11 @@ pub fn build_game_catalog() -> Vec<GameRecipe> {
             disk_required_gb: GENSHIN_REQUIRED_GB,
             default_edition_id: "cn-official".into(),
             recommended_proton_order: vec![
+                "dwproton".into(),
                 "proton_experimental".into(),
                 "proton_10".into(),
-                "proton_11".into(),
-                "proton_9".into(),
                 "GE-Proton".into(),
+                "proton_9".into(),
             ],
             recommended_install_subpath: "Games/GenshinImpact".into(),
             editions: vec![
@@ -474,11 +612,11 @@ pub fn build_game_catalog() -> Vec<GameRecipe> {
                     recommended_shortcut_name: "原神 (国服官服)".into(),
                     disk_required_gb: GENSHIN_REQUIRED_GB,
                     network_note: "国内 Wi-Fi 直连满速下载与登录（官方国内 CDN）".into(),
-                    summary: "使用官方米哈游启动器（HoYoPlay 国服版）配合 Steam 原生 Proton / GE-Proton 直接运行，无需任何反作弊绕过或补丁；Steam Deck 1280×800 中画质约 40–55 FPS，低画质可稳 60 FPS。".into(),
+                    summary: "使用官方米哈游启动器（HoYoPlay 国服版）配合开源 DW-Proton 兼容层运行（已合入上游 Wine crypt32.dll 证书排序修复，彻底根治国服约 1 分钟 mhypbase 闪退；零反作弊绕过）。Steam Deck 1280×800 中画质约 40–55 FPS，低画质可稳 60 FPS。".into(),
                     caveats: vec![
-                        "游戏本体约 100–130 GB，安装与解压需预留至少 140 GB 可用空间。".into(),
-                        "安装时务必改到外置路径（如 Z:\\home\\deck\\Games\\GenshinImpact 或 TF 卡 Z:\\run\\media\\<卡名>\\Games\\GenshinImpact），切勿装在默认 C 盘（compatdata 内）！".into(),
-                        "大版本更新后若遇 c0000355 或启动器白屏，在下方快捷方式一键切换 Proton Experimental / Proton 10 / GE-Proton 即可。".into(),
+                        "国服《原神》必装开源 DW-Proton：Valve 原版 Proton（含 11 / Experimental / Hotfix）存在上游 Wine crypt32.dll 证书属性排序缺陷，会导致国服 mhypbase 约 1 分钟闪退；点击下方「一键国内直连安装 DW-Proton」即可彻底根治。".into(),
+                        "游戏本体约 100–130 GB，安装与解压需预留至少 140 GB 可用空间；安装时务必改到外置路径（如 Z:\\home\\deck\\Games\\GenshinImpact），切勿装在默认 C 盘（compatdata 内）！".into(),
+                        "装完后推荐日常直接切到 YuanShen.exe 在【游戏模式】游玩（Steam+X 虚拟键盘与扫码登录均完美兼容，且省下 1 GB 启动器内存）；仅每 6 周大版本更新时切回一次 launcher.exe 更新即可。".into(),
                     ],
                     supports_proton_install: true,
                     supports_cloud_shortcut: false,
@@ -542,15 +680,15 @@ pub fn build_game_catalog() -> Vec<GameRecipe> {
                 },
             ],
             first_boot_checklist: vec![
+                "【国服 1 分钟闪退根治】若使用 Valve 原版 Proton 出现约 1 分钟闪退（output_log.txt 报 mhypbase），一键安装并绑定开源 DW-Proton 即可彻底解决。".into(),
                 "首次启动或大版本更新后，Mesa 会自动编译 Vulkan 着色器，出现 1–3 分钟黑屏或白屏属正常现象，请耐心等待不要强制关闭。".into(),
-                "切勿将 120 GB 游戏本体装在 Proton 默认 C:\\Program Files（即 compatdata 前缀内），务必改到外置路径 Z:\\home\\deck\\Games\\GenshinImpact 或 TF 卡 Z:\\run\\media\\<卡名>\\Games\\GenshinImpact！".into(),
-                "若更新后遇到 c0000355 报错或启动器白屏，直接在「已托管快捷方式」中一键切换 Proton Experimental / Proton 10 / GE-Proton 即可恢复。".into(),
+                "切勿将 120 GB 游戏本体装在 Proton 默认 C:\\Program Files（即 compatdata 前缀内），务必改到外置路径 Z:\\home\\deck\\Games\\GenshinImpact 或 TF 卡路径！".into(),
             ],
             gamepad_checklist: vec![
-                "点击 LinDeck「直接启动」或生成的桌面图标，会通过 steam://rungameid/... 拉起 Steam Input 自动激活手柄（已自动写入 AllowDesktopConfig=0）。".into(),
-                "在米哈游启动器界面，可直接用触屏点击「开始游戏」，或按住 STEAM 键 + 右触控板临时移动鼠标。".into(),
+                "日常最推荐在【游戏模式（Gaming Mode）】从 Steam 库启动 YuanShen.exe：不仅自动激活 Steam Input 手柄，按 Steam + X 虚拟键盘也会稳定弹在最顶层；国服还支持右上角手机扫码登录免输密码！".into(),
+                "在米哈游启动器界面，可直接用触屏点击「开始游戏」；若桌面模式顶部被 KDE 标题栏裁切，点下方「修复启动器裁切（无边框）」即可一键消除。".into(),
                 "首次进入提瓦特必做：用触屏打开派蒙菜单（或按 STEAM + 左方向键 = Esc）→ 设置 → 控制 → 控制设备 → 切换为「手柄」，并正常退出设置菜单使其持久化保存。".into(),
-                "桌面模式应急热键：若进入游戏后仍停留在键鼠模式，长按右侧菜单键 ≡（Start）约 2–3 秒即可在桌面键鼠与手柄模式间瞬间切换。".into(),
+                "桌面模式触控板应急：若退出游戏或重启 Steam 后右触控板暂时不能移动鼠标，按住 STEAM 键 + 滑右触控板可强制移动，或长按右侧菜单键 ≡（Start）3 秒切回桌面键鼠模式。".into(),
             ],
             caveats: vec![
                 "米哈游尚未提供官方 Linux 原生版本，重大版本更新偶尔会出现短暂 Proton 回归，可通过一键切换 Proton 版本干净解决。".into(),
@@ -1494,6 +1632,14 @@ pub fn inspect_game_hub_with_roots(
 
     let proton_tools = discover_proton_tools(home_dir, steam_root.as_deref(), steam_libraries);
     let has_any_installed_proton = proton_tools.iter().any(|t| t.installed);
+    let installed_dwproton = proton_tools.iter().find(|t| {
+        t.installed && (is_dwproton_tool_id(&t.tool_id) || is_dwproton_tool_id(&t.display_name))
+    });
+    let has_dwproton_installed = installed_dwproton.is_some();
+    let installed_dwproton_tool_id = installed_dwproton.map(|t| t.tool_id.clone());
+    let installed_dwproton_display_name = installed_dwproton.map(|t| t.display_name.clone());
+    let (proton_logs_file_count, proton_logs_total_bytes) =
+        inspect_proton_logs_usage(home_dir, xdg_data_home);
     let recommended_proton_tool = proton_tools
         .iter()
         .find(|t| t.recommended)
@@ -1588,6 +1734,24 @@ pub fn inspect_game_hub_with_roots(
                     || !proton_is_installed
                     || proton_tool.is_none()
                     || (!s.start_dir_unquoted.is_empty() && !s.start_dir_unquoted.ends_with('/')));
+            let wine_borderless_applied = compatdata_path
+                .as_deref()
+                .map(|cp| {
+                    let user_reg = Path::new(cp).join("pfx/user.reg");
+                    std::fs::read_to_string(&user_reg)
+                        .map(|txt| is_wine_x11_decorated_disabled(&txt))
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
+            let has_borderless_window_args = s.launch_options.contains("-popupwindow")
+                && s.launch_options.contains("-screen-fullscreen 0");
+            let needs_dwproton_for_cn_genshin = !is_cloud_shortcut
+                && recipe_id.as_deref() == Some("genshin-impact")
+                && edition_id.as_deref() == Some("cn-official")
+                && !proton_tool
+                    .as_deref()
+                    .map(is_dwproton_tool_id)
+                    .unwrap_or(false);
 
             ManagedGameShortcut {
                 appid_u32: s.appid_u32,
@@ -1614,6 +1778,9 @@ pub fn inspect_game_hub_with_roots(
                 needs_auto_repair,
                 launch_issues,
                 tags: s.tags,
+                wine_borderless_applied,
+                has_borderless_window_args,
+                needs_dwproton_for_cn_genshin,
             }
         })
         .collect();
@@ -1647,6 +1814,11 @@ pub fn inspect_game_hub_with_roots(
         proton_tools,
         recommended_proton_tool,
         has_any_installed_proton,
+        has_dwproton_installed,
+        installed_dwproton_tool_id,
+        installed_dwproton_display_name,
+        proton_logs_file_count,
+        proton_logs_total_bytes,
         sniper_runtime_installed,
         sniper_entry_point,
         has_removable_storage,
@@ -3449,8 +3621,9 @@ pub fn launch_game_smart_proton(
                 .env("STEAM_COMPAT_APP_ID", appid_u32.to_string())
                 .env("SteamAppId", appid_u32.to_string())
                 .env("SteamGameId", rungameid.to_string())
-                .env("PROTON_LOG", "1")
-                .env("PROTON_LOG_DIR", &log_dir)
+                // Explicitly remove PROTON_LOG so long-running games/launchers NEVER dump tens of MB of Wine debug logs!
+                .env_remove("PROTON_LOG")
+                .env_remove("PROTON_LOG_DIR")
                 .env("WINE_ENABLE_TIMEOUT_FIX", "1")
                 .stdin(Stdio::null())
                 .stdout(Stdio::from(log_file_out))
@@ -3767,6 +3940,1328 @@ pub fn create_game_desktop_shortcut(
         let _ = (appid_u32, display_name);
         Err(CoreError::UnsupportedPlatform(
             "创建游戏桌面快捷方式仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
+}
+
+// ==================== Proton Log Usage, Cleanup & Genshin Crash Log Forensics ====================
+
+fn inspect_proton_logs_usage(home_dir: &Path, xdg_data_home: Option<&Path>) -> (u64, u64) {
+    let data_base = xdg_data_home
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home_dir.join(".local/share"));
+    let log_dir = data_base.join("lindeck/proton-logs");
+    let Ok(entries) = std::fs::read_dir(&log_dir) else {
+        return (0, 0);
+    };
+    let mut count = 0u64;
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = std::fs::symlink_metadata(&p) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                count += 1;
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    (count, total)
+}
+
+/// Core testable implementation of cleaning LinDeck's `~/.local/share/lindeck/proton-logs/` directory.
+pub fn clean_proton_logs_with_roots(
+    home_dir: &Path,
+    xdg_data_home: Option<&Path>,
+) -> CoreResult<CleanProtonLogsResult> {
+    let data_base = xdg_data_home
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home_dir.join(".local/share"));
+    let log_dir = data_base.join("lindeck/proton-logs");
+    if !log_dir.is_dir() {
+        return Ok(CleanProtonLogsResult {
+            removed_files: 0,
+            freed_bytes: 0,
+            message: "当前没有可清理的 Proton 调试日志".into(),
+        });
+    }
+    let mut removed_files = 0u64;
+    let mut freed_bytes = 0u64;
+    for entry in std::fs::read_dir(&log_dir)?.flatten() {
+        let p = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let sz = meta.len();
+        if std::fs::remove_file(&p).is_ok() {
+            removed_files += 1;
+            freed_bytes = freed_bytes.saturating_add(sz);
+        }
+    }
+    let freed_mb = (freed_bytes as f64) / (1024.0 * 1024.0);
+    Ok(CleanProtonLogsResult {
+        removed_files,
+        freed_bytes,
+        message: if removed_files > 0 {
+            format!(
+                "已清理 {} 个 Proton 调试日志文件，释放 {:.1} MB 空间",
+                removed_files, freed_mb
+            )
+        } else {
+            "当前没有可清理的 Proton 调试日志".into()
+        },
+    })
+}
+
+/// Clean bloated Proton debug logs under `$XDG_DATA_HOME/lindeck/proton-logs/`.
+pub fn clean_proton_logs() -> CoreResult<CleanProtonLogsResult> {
+    let home = resolve_home_dir();
+    let xdg = read_xdg_data_home_env();
+    clean_proton_logs_with_roots(&home, xdg.as_deref())
+}
+
+fn read_file_tail_bounded(path: &Path, max_bytes: usize, max_lines: usize) -> String {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if len == 0 {
+        return String::new();
+    }
+    let start = len.saturating_sub(max_bytes as u64);
+    let _ = f.seek(SeekFrom::Start(start));
+    let mut buf = Vec::new();
+    let _ = f.take(max_bytes as u64).read_to_end(&mut buf);
+    let raw = String::from_utf8_lossy(&buf).into_owned();
+    let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = if lines.len() > max_lines {
+        &lines[lines.len() - max_lines..]
+    } else {
+        &lines[..]
+    };
+    tail.join("\n")
+}
+
+/// Classify a Genshin Impact Unity `output_log.txt` / crash tail into `(code, summary, recommendation, recommend_dwproton)`.
+pub fn classify_unity_crash_log(text: &str) -> (String, String, String, bool) {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("(mhypbase)")
+        || lower.contains("mhypbase.dll")
+        || (lower.contains("mhypbase") && lower.contains("stacktrace"))
+    {
+        return (
+            "genshin_cn_mhypbase_crypt32".into(),
+            "命中《原神》国服专属 Wine crypt32.dll 证书属性排序缺陷（崩溃栈停在 mhypbase.dll，通常在启动约 1 分钟时触发闪退）".into(),
+            "Valve 原版 Proton（含 Proton 11 / Experimental / Hotfix）当前均未合入此修复。请直接点击「一键国内直连安装并绑定开源 DW-Proton」，无需任何反作弊绕过即可彻底根治！".into(),
+            true,
+        );
+    }
+    if lower.contains("c0000355") || lower.contains("hoyokprotect") || lower.contains("hoyoprotect") {
+        return (
+            "hoyokprotect_c0000355".into(),
+            "检测到 HoYoKProtect 初始化超时或兼容异常（c0000355）".into(),
+            "建议一键安装并切换至开源 DW-Proton，并在【游戏模式】从 Steam 库直接启动 YuanShen.exe。".into(),
+            true,
+        );
+    }
+    if lower.contains("outofmemory")
+        || lower.contains("out of memory")
+        || lower.contains("vk_error_out_of_device_memory")
+    {
+        return (
+            "oom".into(),
+            "检测到内存或显存不足导致游戏崩溃（OutOfMemory）".into(),
+            "建议先关闭桌面模式后台浏览器与米哈游启动器，在【游戏模式】直启 YuanShen.exe，并将画质设为中/低。".into(),
+            false,
+        );
+    }
+    if lower.contains("xio:  fatal io error") || lower.contains("xio: fatal io error") {
+        return (
+            "x11_session_closed".into(),
+            "检测到桌面 X11 显示会话断开（通常是在游戏/启动器未退出时直接切换了游戏模式）".into(),
+            "请先正常关闭桌面模式中的启动器，再切回【游戏模式】从 Steam 库直接启动。".into(),
+            false,
+        );
+    }
+    (
+        "unknown".into(),
+        "已读取近期日志末尾，未命中已知的 mhypbase / c0000355 / OOM 特征码".into(),
+        "若《原神》国服仍出现约 1 分钟定时闪退，优先安装并绑定开源 DW-Proton 并在游戏模式直启 YuanShen.exe。".into(),
+        false,
+    )
+}
+
+/// Core testable implementation of Genshin Unity `output_log.txt` crash log inspection.
+pub fn diagnose_genshin_crash_logs_with_roots(
+    steam_libraries: &[PathBuf],
+    appid_u32: u32,
+) -> GameCrashDiagnosis {
+    let mut checked: Vec<String> = Vec::new();
+    let mut combined = String::new();
+
+    if let Some(compat_str) = find_compatdata_dir(steam_libraries, appid_u32) {
+        let base = PathBuf::from(&compat_str)
+            .join("pfx/drive_c/users/steamuser/AppData/LocalLow/miHoYo");
+        let candidate_files = [
+            base.join("原神/output_log.txt"),
+            base.join("原神/output_log.txt.last"),
+            base.join("Genshin Impact/output_log.txt"),
+            base.join("Genshin Impact/output_log.txt.last"),
+        ];
+        for f in &candidate_files {
+            if f.is_file() {
+                let tail = read_file_tail_bounded(f, 32_768, 22);
+                checked.push(f.to_string_lossy().into_owned());
+                if !tail.is_empty() {
+                    if !combined.is_empty() {
+                        combined.push_str("\n---\n");
+                    }
+                    combined.push_str(&format!("=== {} ===\n{}", f.display(), tail));
+                }
+            }
+        }
+    }
+
+    if checked.is_empty() {
+        return GameCrashDiagnosis {
+            appid_u32,
+            found_logs: false,
+            detected_issue_code: "none".into(),
+            summary: "暂未在该前缀内找到《原神》Unity 运行日志（output_log.txt）".into(),
+            recommendation: "运行一次游戏后即可在此一键抓取崩溃栈；若国服遇到约 1 分钟闪退，建议直接一键安装并绑定开源 DW-Proton。".into(),
+            recommend_install_dwproton: false,
+            log_files_checked: checked,
+            excerpt: String::new(),
+        };
+    }
+
+    let (code, summary, recommendation, recommend_dw) = classify_unity_crash_log(&combined);
+    GameCrashDiagnosis {
+        appid_u32,
+        found_logs: true,
+        detected_issue_code: code,
+        summary,
+        recommendation,
+        recommend_install_dwproton: recommend_dw,
+        log_files_checked: checked,
+        excerpt: combined,
+    }
+}
+
+/// Inspect Genshin Impact's Unity `output_log.txt` inside the shortcut's Proton prefix and diagnose crash stacks.
+pub fn diagnose_genshin_crash_logs(appid_u32: u32) -> CoreResult<GameCrashDiagnosis> {
+    if appid_u32 == 0 {
+        return Err(CoreError::InvalidInput("无效的非 Steam 游戏 AppID".into()));
+    }
+    let home = resolve_home_dir();
+    let libs = discover_steam_libraries(&home);
+    Ok(diagnose_genshin_crash_logs_with_roots(&libs, appid_u32))
+}
+
+// ==================== HoYoPlay Desktop Borderless (user.reg) & Unity 1280x800 Preset ====================
+
+/// Returns `true` when Wine `user.reg` already disables X11 window manager decorations (`"Decorated"="N"`).
+pub fn is_wine_x11_decorated_disabled(user_reg_content: &str) -> bool {
+    let mut in_x11_driver = false;
+    for raw_line in user_reg_content.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('[') {
+            let lower = line.to_ascii_lowercase();
+            in_x11_driver = lower.starts_with("[software\\\\wine\\\\x11 driver]");
+            continue;
+        }
+        if in_x11_driver {
+            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.eq_ignore_ascii_case("\"decorated\"=\"n\"") {
+                return true;
+            }
+            if compact.eq_ignore_ascii_case("\"decorated\"=\"y\"") {
+                return false;
+            }
+        }
+    }
+    false
+}
+
+/// Losslessly upsert `"Decorated"="N"` (or `"Y"`) inside `[Software\\Wine\\X11 Driver]` of Wine `user.reg`,
+/// fixing KDE Plasma Desktop Mode's redundant 30px titlebar clipping the top of HoYoPlay's 1280x730 frame.
+pub fn upsert_wine_x11_decorated_reg(user_reg_content: &str, decorated: bool) -> String {
+    let target_val = if decorated { "Y" } else { "N" };
+    let target_line = format!("\"Decorated\"=\"{}\"", target_val);
+
+    let mut lines: Vec<String> = user_reg_content
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+
+    let mut section_start: Option<usize> = None;
+    let mut section_end: usize = lines.len();
+
+    for (idx, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with('[') {
+            let lower = trimmed.to_ascii_lowercase();
+            if section_start.is_some() {
+                section_end = idx;
+                break;
+            }
+            if lower.starts_with("[software\\\\wine\\\\x11 driver]") {
+                section_start = Some(idx);
+            }
+        }
+    }
+
+    if let Some(start) = section_start {
+        let mut replaced = false;
+        for line in &mut lines[(start + 1)..section_end] {
+            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.to_ascii_lowercase().starts_with("\"decorated\"=") {
+                *line = target_line.clone();
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            // Insert immediately after section header (skipping optional `#time=...` line)
+            let mut insert_pos = start + 1;
+            if insert_pos < section_end && lines[insert_pos].trim_start().starts_with('#') {
+                insert_pos += 1;
+            }
+            lines.insert(insert_pos, target_line);
+        }
+    } else {
+        if lines.is_empty() {
+            lines.push("WINE REGISTRY Version 2".into());
+            lines.push(";; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000".into());
+        }
+        if lines.last().map(|l| !l.trim().is_empty()).unwrap_or(false) {
+            lines.push(String::new());
+        }
+        lines.push("[Software\\\\Wine\\\\X11 Driver]".into());
+        lines.push(target_line);
+    }
+
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Cleanly append or remove Unity 1280x800 borderless window launch flags while preserving any env prefix (`%command%`).
+pub fn toggle_unity_borderless_1280x800_args(launch_options: &str, enable: bool) -> String {
+    let tokens: Vec<&str> = launch_options.split_whitespace().collect();
+    let mut cleaned: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if tok.eq_ignore_ascii_case("-popupwindow") {
+            i += 1;
+            continue;
+        }
+        if matches!(
+            tok.to_ascii_lowercase().as_str(),
+            "-screen-fullscreen" | "-screen-width" | "-screen-height"
+        ) {
+            i += 2;
+            continue;
+        }
+        cleaned.push(tok.to_string());
+        i += 1;
+    }
+
+    // If stripping left only bare `%command%`, normalize to empty string
+    if cleaned.len() == 1 && cleaned[0] == "%command%" {
+        cleaned.clear();
+    }
+
+    if !enable {
+        return cleaned.join(" ");
+    }
+
+    if cleaned.is_empty() {
+        UNITY_BORDERLESS_1280X800_ARGS.to_string()
+    } else if cleaned.iter().any(|t| t == "%command%") {
+        format!("{} {}", cleaned.join(" "), UNITY_BORDERLESS_1280X800_ARGS)
+    } else {
+        format!("{} {}", cleaned.join(" "), UNITY_BORDERLESS_1280X800_ARGS)
+    }
+}
+
+/// Core testable implementation of HoYoPlay borderless `user.reg` patch & optional Unity 1280x800 launch preset.
+pub fn apply_game_display_fix_with_roots(
+    home_dir: &Path,
+    steam_libraries: &[PathBuf],
+    appid_u32: u32,
+    disable_wine_window_decorations: bool,
+    enable_unity_borderless_1280x800: Option<bool>,
+    account_id: Option<&str>,
+    restart_steam: bool,
+    manage_live_steam: bool,
+) -> CoreResult<ApplyGameDisplayFixResult> {
+    if appid_u32 == 0 {
+        return Err(CoreError::InvalidInput("无效的非 Steam 游戏 AppID".into()));
+    }
+    let steam_root = find_primary_steam_root(home_dir).ok_or_else(|| {
+        CoreError::NotFound("未检测到本机 Steam 安装目录（~/.local/share/Steam）".into())
+    })?;
+
+    let mut wine_borderless_written = false;
+    let mut notes: Vec<String> = Vec::new();
+
+    if disable_wine_window_decorations {
+        let compat_dir = find_compatdata_dir(steam_libraries, appid_u32)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                steam_root
+                    .join("steamapps/compatdata")
+                    .join(appid_u32.to_string())
+            });
+        let pfx_dir = compat_dir.join("pfx");
+        std::fs::create_dir_all(&pfx_dir)?;
+        let user_reg = pfx_dir.join("user.reg");
+        if let Ok(meta) = std::fs::symlink_metadata(&user_reg) {
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "拒绝覆盖符号链接 Wine 注册表：{}",
+                    user_reg.display()
+                )));
+            }
+        }
+        let existing = std::fs::read_to_string(&user_reg).unwrap_or_default();
+        if user_reg.is_file() {
+            let bak = pfx_dir.join("user.reg.lindeck.bak");
+            if !bak.exists() {
+                let _ = std::fs::write(&bak, existing.as_bytes());
+            }
+        }
+        let updated = upsert_wine_x11_decorated_reg(&existing, false);
+        let tmp = pfx_dir.join(format!(".user.reg.{}.tmp", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, updated.as_bytes())?;
+        if let Err(e) = std::fs::rename(&tmp, &user_reg) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        wine_borderless_written = true;
+        notes.push("已写入 Wine 无边框规则（Decorated=N，消除桌面模式 KDE 标题栏裁切启动器顶部）".into());
+    }
+
+    let mut borderless_launch_options: Option<String> = None;
+    let mut steam_restarted = false;
+
+    if let Some(enable_unity_args) = enable_unity_borderless_1280x800 {
+        let account = select_account_for_mutation(&steam_root, account_id)?;
+        let shortcuts_vdf = PathBuf::from(&account.shortcuts_vdf_path);
+        let existing = read_shortcuts_file(&shortcuts_vdf)?
+            .into_iter()
+            .find(|s| s.appid_u32 == appid_u32)
+            .ok_or_else(|| {
+                CoreError::NotFound(format!("未在 Steam 快捷方式中找到 AppID {}", appid_u32))
+            })?;
+        let new_opts = toggle_unity_borderless_1280x800_args(&existing.launch_options, enable_unity_args);
+
+        let steam_was_running =
+            ensure_steam_safe_for_vdf_write(home_dir, restart_steam, manage_live_steam)?;
+        retarget_shortcut_file(
+            &shortcuts_vdf,
+            appid_u32,
+            &existing.exe_unquoted,
+            &existing.start_dir_unquoted,
+            None,
+            Some(&new_opts),
+        )?;
+        let (restarted, _) =
+            finalize_steam_restart(steam_was_running, restart_steam, manage_live_steam);
+        steam_restarted = restarted;
+        borderless_launch_options = Some(new_opts);
+        notes.push(if enable_unity_args {
+            "已启用 Unity 1280×800 无边框窗口启动项（桌面模式下 Steam+X 键盘也能弹在顶层）".into()
+        } else {
+            "已还原默认全屏启动项（游戏模式原生适配）".into()
+        });
+    }
+
+    Ok(ApplyGameDisplayFixResult {
+        appid_u32,
+        wine_borderless_written,
+        borderless_launch_options,
+        steam_restarted,
+        message: if notes.is_empty() {
+            "未选择任何显示修复项".into()
+        } else {
+            notes.join("；")
+        },
+    })
+}
+
+/// Apply HoYoPlay desktop borderless fix (`user.reg` `Decorated=N`) and/or Unity 1280×800 borderless window flags.
+pub fn apply_game_display_fix(
+    appid_u32: u32,
+    disable_wine_window_decorations: bool,
+    enable_unity_borderless_1280x800: Option<bool>,
+    account_id: Option<&str>,
+    restart_steam: bool,
+) -> CoreResult<ApplyGameDisplayFixResult> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = resolve_home_dir();
+        let libs = discover_steam_libraries(&home);
+        apply_game_display_fix_with_roots(
+            &home,
+            &libs,
+            appid_u32,
+            disable_wine_window_decorations,
+            enable_unity_borderless_1280x800,
+            account_id,
+            restart_steam,
+            true,
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            appid_u32,
+            disable_wine_window_decorations,
+            enable_unity_borderless_1280x800,
+            account_id,
+            restart_steam,
+        );
+        Err(CoreError::UnsupportedPlatform(
+            "应用 Wine/Unity 显示修复仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
+}
+
+// ==================== Open-Source Community Proton Mirror Installer (DW-Proton) ====================
+
+/// Strict HTTPS-443 host allowlist validation for LinDeck's GitCode / GitHub Proton runtime mirror.
+pub fn validate_proton_mirror_url(url: &str, source: &str) -> CoreResult<String> {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err(CoreError::SecurityViolation(format!(
+            "Proton 镜像链接必须使用 HTTPS-443：{}",
+            trimmed
+        )));
+    };
+    if rest.contains(['\r', '\n', '\0', ' ']) {
+        return Err(CoreError::SecurityViolation(
+            "Proton 镜像链接包含非法空白或控制字符".into(),
+        ));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(CoreError::SecurityViolation(
+            "Proton 镜像链接域名或凭证格式非法".into(),
+        ));
+    }
+    let host = if let Some((h, port)) = authority.split_once(':') {
+        if port != "443" {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝非 443 端口的 Proton 镜像链接：{}",
+                port
+            )));
+        }
+        h.to_ascii_lowercase()
+    } else {
+        authority.to_ascii_lowercase()
+    };
+
+    let allowed = match source.trim().to_ascii_lowercase().as_str() {
+        "gitcode" => {
+            host == "gitcode.com"
+                || host == "api.gitcode.com"
+                || host == "raw.gitcode.com"
+                || host.ends_with(".gitcode.com")
+                || host == "gitcode.net"
+                || host.ends_with(".gitcode.net")
+                || host.ends_with(".myhuaweicloud.com")
+                || host.ends_with(".huaweicloud.com")
+                || host.ends_with(".aliyuncs.com")
+        }
+        "github" => {
+            host == "github.com"
+                || host == "api.github.com"
+                || host == "objects.githubusercontent.com"
+                || host == "release-assets.githubusercontent.com"
+                || host == "github-releases.githubusercontent.com"
+                || host.ends_with(".githubusercontent.com")
+        }
+        other => {
+            return Err(CoreError::InvalidInput(format!(
+                "不支持的 Proton 镜像源：{}",
+                other
+            )));
+        }
+    };
+    if !allowed {
+        return Err(CoreError::SecurityViolation(format!(
+            "域名 '{}' 不在 {} 源 HTTPS-443 白名单内",
+            host, source
+        )));
+    }
+    Ok(host)
+}
+
+/// Compute lowercase hex SHA-256 of a file and compare in constant time against `expected_hex`.
+pub fn verify_file_sha256_ct(path: &Path, expected_hex: &str) -> CoreResult<String> {
+    let expected_norm = expected_hex.trim().to_ascii_lowercase();
+    if expected_norm.len() != 64 || !expected_norm.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CoreError::InvalidInput(format!(
+            "无效的 SHA-256 校验值格式：{}",
+            expected_hex
+        )));
+    }
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝校验符号链接或非普通文件：{}",
+            path.display()
+        )));
+    }
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual_hex = format!("{:x}", hasher.finalize());
+    if !bool::from(actual_hex.as_bytes().ct_eq(expected_norm.as_bytes())) {
+        return Err(CoreError::SecurityViolation(format!(
+            "文件 {} SHA-256 校验失败（实际 {}，预期 {}）",
+            path.display(),
+            &actual_hex[..16],
+            &expected_norm[..16]
+        )));
+    }
+    Ok(actual_hex)
+}
+
+/// Validate `tar -tJf` output entries to prevent absolute paths, backslashes, `..` traversal, or multi-root escapes.
+pub fn validate_tar_listing_entries(listing: &str, expected_root: &str) -> CoreResult<()> {
+    let safe_root = validate_single_entry_name(expected_root)?;
+    let mut saw_vdf = false;
+    let mut saw_proton = false;
+
+    for raw_line in listing.lines() {
+        let entry = raw_line.trim();
+        if entry.is_empty() || entry == "." || entry == "./" {
+            continue;
+        }
+        if entry.starts_with('/') || entry.contains('\\') || entry.contains('\0') {
+            return Err(CoreError::SecurityViolation(format!(
+                "压缩包包含非法绝对路径或反斜杠：{}",
+                entry
+            )));
+        }
+        let norm = entry.trim_start_matches("./");
+        let segs: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.is_empty() || segs.contains(&"..") {
+            return Err(CoreError::SecurityViolation(format!(
+                "压缩包包含非法目录穿越条目：{}",
+                entry
+            )));
+        }
+        if segs[0] != safe_root {
+            return Err(CoreError::SecurityViolation(format!(
+                "压缩包顶层目录 '{}' 与声明目录 '{}' 不一致",
+                segs[0], safe_root
+            )));
+        }
+        if segs.len() == 2 && segs[1] == "compatibilitytool.vdf" {
+            saw_vdf = true;
+        }
+        if segs.len() == 2 && segs[1] == "proton" {
+            saw_proton = true;
+        }
+    }
+
+    if !saw_vdf || !saw_proton {
+        return Err(CoreError::InvalidInput(format!(
+            "兼容层归档 '{}' 缺少顶层 compatibilitytool.vdf 或 proton 可执行脚本",
+            safe_root
+        )));
+    }
+    Ok(())
+}
+
+/// Verify each downloaded chunk SHA-256, reassemble into `dest_archive`, and verify the full archive SHA-256 in constant time.
+pub fn reassemble_verified_chunks(
+    chunks: &[(PathBuf, String)],
+    dest_archive: &Path,
+    expected_full_sha256: &str,
+) -> CoreResult<u64> {
+    if chunks.is_empty() {
+        return Err(CoreError::InvalidInput("分片列表为空，无法拼装兼容层归档".into()));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(dest_archive) {
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝覆盖符号链接归档路径：{}",
+                dest_archive.display()
+            )));
+        }
+    }
+    if let Some(parent) = dest_archive.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let tmp_dest = dest_archive.with_extension("assembling.tmp");
+    let mut out = std::fs::File::create(&tmp_dest)?;
+    let mut full_hasher = Sha256::new();
+    let mut total_written = 0u64;
+    let mut buf = vec![0u8; 256 * 1024];
+
+    for (chunk_path, expected_chunk_sha) in chunks {
+        verify_file_sha256_ct(chunk_path, expected_chunk_sha)?;
+        let mut src = std::fs::File::open(chunk_path)?;
+        loop {
+            let n = src.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+            full_hasher.update(&buf[..n]);
+            total_written = total_written.saturating_add(n as u64);
+        }
+    }
+    out.flush()?;
+    drop(out);
+
+    let actual_full = format!("{:x}", full_hasher.finalize());
+    let expected_norm = expected_full_sha256.trim().to_ascii_lowercase();
+    if expected_norm.len() != 64
+        || !bool::from(actual_full.as_bytes().ct_eq(expected_norm.as_bytes()))
+    {
+        let _ = std::fs::remove_file(&tmp_dest);
+        return Err(CoreError::SecurityViolation(format!(
+            "拼装后的完整兼容层归档 SHA-256 校验失败（实际 {}，预期 {}）",
+            &actual_full[..16],
+            &expected_norm[..expected_norm.len().min(16)]
+        )));
+    }
+
+    std::fs::rename(&tmp_dest, dest_archive)?;
+    Ok(total_written)
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_mirror_redirect_chain(initial_url: &str, source: &str) -> CoreResult<String> {
+    let mut current = initial_url.trim().to_string();
+    for _ in 0..5 {
+        validate_proton_mirror_url(&current, source)?;
+        let mut cmd = host_command("curl");
+        if source == "gitcode" {
+            cmd.args(["--noproxy", "*"]);
+        }
+        let out = cmd
+            .args([
+                "-sS",
+                "-I",
+                "--max-redirs",
+                "0",
+                "--proto",
+                "=https",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "25",
+                "-A",
+                "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
+                &current,
+            ])
+            .output()
+            .map_err(|e| CoreError::CommandFailed(format!("解析镜像跳转失败：{}", e)))?;
+        let headers = String::from_utf8_lossy(&out.stdout);
+        if let Some(next_loc) = parse_http_redirect_location(&headers) {
+            validate_proton_mirror_url(&next_loc, source)?;
+            current = next_loc;
+            continue;
+        }
+        return Ok(current);
+    }
+    validate_proton_mirror_url(&current, source)?;
+    Ok(current)
+}
+
+#[cfg(target_os = "linux")]
+fn fetch_proton_runtime_manifest() -> CoreResult<(ProtonRuntimeManifest, String)> {
+    let sources = [
+        (
+            "gitcode",
+            format!(
+                "https://gitcode.com/{}/releases/download/{}/{}",
+                PROTON_MIRROR_GITCODE_REPO, PROTON_RUNTIMES_TAG, PROTON_RUNTIMES_MANIFEST_FILE
+            ),
+        ),
+        (
+            "github",
+            format!(
+                "https://github.com/{}/releases/download/{}/{}",
+                PROTON_MIRROR_GITHUB_REPO, PROTON_RUNTIMES_TAG, PROTON_RUNTIMES_MANIFEST_FILE
+            ),
+        ),
+    ];
+
+    let mut errors: Vec<String> = Vec::new();
+    for (source, url) in &sources {
+        let final_url = match resolve_mirror_redirect_chain(url, source) {
+            Ok(u) => u,
+            Err(e) => {
+                errors.push(format!("{}: {}", source, e));
+                continue;
+            }
+        };
+        let mut cmd = host_command("curl");
+        if *source == "gitcode" {
+            cmd.args(["--noproxy", "*"]);
+        }
+        let out = cmd
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--max-redirs",
+                "0",
+                "--proto",
+                "=https",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "30",
+                "-A",
+                "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
+                &final_url,
+            ])
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                let text = String::from_utf8_lossy(&o.stdout);
+                match serde_json::from_str::<ProtonRuntimeManifest>(&text) {
+                    Ok(manifest) if !manifest.runtimes.is_empty() => {
+                        return Ok((manifest, (*source).to_string()));
+                    }
+                    Ok(_) => errors.push(format!("{}: manifest runtimes 为空", source)),
+                    Err(e) => errors.push(format!("{}: 解析 JSON 失败 ({})", source, e)),
+                }
+            }
+            Ok(o) => errors.push(format!(
+                "{}: HTTP/curl 失败 ({})",
+                source,
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => errors.push(format!("{}: 调用 curl 失败 ({})", source, e)),
+        }
+    }
+
+    Err(CoreError::CommandFailed(format!(
+        "无法从 GitCode 或 GitHub 获取开源 Proton 镜像清单（{}）",
+        errors.join("；")
+    )))
+}
+
+/// Download, constant-time SHA-256 verify, safely extract into `<steam_root>/compatibilitytools.d/`,
+/// and optionally bind an open-source community Proton build (currently `DW-Proton` with upstream
+/// Wine `crypt32.dll` fix for Genshin Impact CN 1-minute `mhypbase` crashes) via GitCode CN mirror
+/// with automatic GitHub fallback.
+pub fn install_community_proton_runtime(
+    runtime_id: &str,
+    bind_appid_u32: Option<u32>,
+    restart_steam: bool,
+) -> CoreResult<InstallCommunityProtonResult> {
+    let target_id = if runtime_id.trim().is_empty() {
+        "dwproton"
+    } else {
+        runtime_id.trim()
+    };
+    if !target_id.eq_ignore_ascii_case("dwproton") {
+        return Err(CoreError::InvalidInput(format!(
+            "暂不支持的社区 Proton 镜像标识：{}（当前支持 dwproton）",
+            target_id
+        )));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        {
+            let mut p = proton_install_progress_lock().lock();
+            if p.active {
+                return Err(CoreError::InvalidInput(
+                    "已有开源 Proton 兼容层安装任务正在进行中，请等待完成".into(),
+                ));
+            }
+            *p = CommunityProtonInstallProgress {
+                active: true,
+                runtime_id: target_id.to_string(),
+                version: String::new(),
+                source_used: String::new(),
+                part_index: 0,
+                part_count: 0,
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                percent: 1.0,
+                speed_bps: 0,
+                stage: "fetching_manifest".into(),
+                message: "正在直连国内镜像获取最新开源 DW-Proton 清单…".into(),
+                error: None,
+            };
+        }
+
+        let finish_err = |err: CoreError| -> CoreError {
+            let mut p = proton_install_progress_lock().lock();
+            p.active = false;
+            p.stage = "error".into();
+            p.error = Some(err.to_string());
+            p.message = err.to_string();
+            err
+        };
+
+        let home = resolve_home_dir();
+        let steam_root = find_primary_steam_root(&home).ok_or_else(|| {
+            finish_err(CoreError::NotFound(
+                "未检测到本机 Steam 安装目录（~/.local/share/Steam）".into(),
+            ))
+        })?;
+
+        let (manifest, primary_source) = fetch_proton_runtime_manifest().map_err(&finish_err)?;
+        let runtime = manifest
+            .runtimes
+            .into_iter()
+            .find(|r| r.id.eq_ignore_ascii_case(target_id))
+            .ok_or_else(|| {
+                finish_err(CoreError::NotFound(format!(
+                    "镜像清单中未找到 {} 记录",
+                    target_id
+                )))
+            })?;
+
+        let safe_dir_name = validate_single_entry_name(&runtime.dir_name).map_err(&finish_err)?;
+        let safe_archive_name =
+            validate_single_entry_name(&runtime.archive_name).map_err(&finish_err)?;
+        if runtime.parts.is_empty() {
+            return Err(finish_err(CoreError::InvalidInput(
+                "开源 Proton 镜像分片列表为空".into(),
+            )));
+        }
+
+        let data_base = read_xdg_data_home_env().unwrap_or_else(|| home.join(".local/share"));
+        let cache_dir = data_base
+            .join("lindeck/runtime-cache")
+            .join(&safe_dir_name);
+        std::fs::create_dir_all(&cache_dir).map_err(|e| finish_err(e.into()))?;
+
+        let part_count = runtime.parts.len();
+        let total_bytes = runtime.total_bytes.max(1);
+        let source_label = if primary_source == "gitcode" {
+            "GitCode 国内直连镜像"
+        } else {
+            "GitHub 官方镜像"
+        };
+
+        {
+            let mut p = proton_install_progress_lock().lock();
+            p.version = runtime.version.clone();
+            p.source_used = primary_source.clone();
+            p.part_count = part_count;
+            p.total_bytes = total_bytes;
+            p.stage = "downloading".into();
+            p.message = format!(
+                "已连接{}，准备下载 DW-Proton {}（共 {} 个分片，支持断点续传）…",
+                source_label, runtime.version, part_count
+            );
+        }
+
+        let mut completed_bytes: u64 = 0;
+        let mut verified_chunks: Vec<(PathBuf, String)> = Vec::with_capacity(part_count);
+        let mut used_source_final = primary_source.clone();
+
+        for (idx, part) in runtime.parts.iter().enumerate() {
+            let safe_part_name = validate_single_entry_name(&part.name).map_err(&finish_err)?;
+            let part_path = cache_dir.join(&safe_part_name);
+
+            // Fast resume: if chunk is already downloaded & passes SHA-256, reuse immediately!
+            if part_path.is_file() && verify_file_sha256_ct(&part_path, &part.sha256).is_ok() {
+                completed_bytes = completed_bytes.saturating_add(part.size_bytes);
+                verified_chunks.push((part_path, part.sha256.clone()));
+                let mut p = proton_install_progress_lock().lock();
+                p.part_index = idx + 1;
+                p.downloaded_bytes = completed_bytes.min(total_bytes);
+                p.percent = ((completed_bytes as f64 / total_bytes as f64) * 84.0).min(84.0);
+                p.message = format!(
+                    "已复用本地校验通过的分片 {}/{}…",
+                    idx + 1,
+                    part_count
+                );
+                continue;
+            }
+
+            // Discard oversized stale part before resuming
+            if let Ok(m) = std::fs::metadata(&part_path) {
+                if m.len() > part.size_bytes {
+                    let _ = std::fs::remove_file(&part_path);
+                }
+            }
+
+            let candidate_sources: Vec<(&str, &str)> = if primary_source == "gitcode" {
+                vec![
+                    ("gitcode", part.url_gitcode.as_str()),
+                    ("github", part.url_github.as_str()),
+                ]
+            } else {
+                vec![
+                    ("github", part.url_github.as_str()),
+                    ("gitcode", part.url_gitcode.as_str()),
+                ]
+            };
+
+            let mut part_ok = false;
+            let mut last_part_err = String::new();
+
+            for (src_kind, raw_url) in candidate_sources {
+                if raw_url.trim().is_empty() {
+                    continue;
+                }
+                let final_url = match resolve_mirror_redirect_chain(raw_url, src_kind) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        last_part_err = e.to_string();
+                        continue;
+                    }
+                };
+
+                {
+                    let mut p = proton_install_progress_lock().lock();
+                    p.part_index = idx + 1;
+                    p.source_used = src_kind.to_string();
+                    p.message = format!(
+                        "正在从 {} 下载 DW-Proton {}（分片 {}/{}）…",
+                        if src_kind == "gitcode" {
+                            "GitCode 国内源"
+                        } else {
+                            "GitHub 国际源"
+                        },
+                        runtime.version,
+                        idx + 1,
+                        part_count
+                    );
+                }
+
+                let mut cmd = host_command("curl");
+                if src_kind == "gitcode" {
+                    cmd.args(["--noproxy", "*"]);
+                }
+                let mut child = match cmd
+                    .args([
+                        "--fail",
+                        "--silent",
+                        "--show-error",
+                        "--max-redirs",
+                        "0",
+                        "--proto",
+                        "=https",
+                        "--continue-at",
+                        "-",
+                        "--connect-timeout",
+                        "20",
+                        "--speed-time",
+                        "35",
+                        "--speed-limit",
+                        "1024",
+                        "-A",
+                        "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.8",
+                        "-o",
+                    ])
+                    .arg(&part_path)
+                    .arg(&final_url)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                {
+                    Ok(ch) => ch,
+                    Err(e) => {
+                        last_part_err = e.to_string();
+                        continue;
+                    }
+                };
+
+                let mut last_t = Instant::now();
+                let mut last_b = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+                let mut smooth_bps = 0u64;
+
+                let st = loop {
+                    match child.try_wait() {
+                        Ok(Some(s)) => break s,
+                        Ok(None) => {
+                            let now = Instant::now();
+                            let cur_part =
+                                std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+                            let dt = now.duration_since(last_t).as_secs_f64();
+                            if dt >= 0.45 {
+                                let delta = cur_part.saturating_sub(last_b);
+                                let inst = (delta as f64 / dt) as u64;
+                                smooth_bps = if smooth_bps == 0 {
+                                    inst
+                                } else {
+                                    (smooth_bps * 2 + inst) / 3
+                                };
+                                last_t = now;
+                                last_b = cur_part;
+                            }
+                            let cur_total = completed_bytes.saturating_add(cur_part);
+                            let pct = ((cur_total as f64 / total_bytes as f64) * 84.0).min(84.0);
+                            {
+                                let mut p = proton_install_progress_lock().lock();
+                                p.downloaded_bytes = cur_total.min(total_bytes);
+                                p.percent = pct.max(2.0);
+                                p.speed_bps = smooth_bps;
+                            }
+                            std::thread::sleep(Duration::from_millis(250));
+                        }
+                        Err(e) => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            last_part_err = e.to_string();
+                            break std::process::ExitStatus::default();
+                        }
+                    }
+                };
+
+                if !st.success() {
+                    let mut err_s = String::new();
+                    if let Some(mut se) = child.stderr.take() {
+                        let _ = se.read_to_string(&mut err_s);
+                    }
+                    last_part_err = err_s.trim().to_string();
+                    continue;
+                }
+
+                match verify_file_sha256_ct(&part_path, &part.sha256) {
+                    Ok(_) => {
+                        used_source_final = src_kind.to_string();
+                        part_ok = true;
+                        break;
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&part_path);
+                        last_part_err = e.to_string();
+                    }
+                }
+            }
+
+            if !part_ok {
+                return Err(finish_err(CoreError::CommandFailed(format!(
+                    "下载或校验 DW-Proton 分片 {}/{} 失败（再次点击可断点续传）：{}",
+                    idx + 1,
+                    part_count,
+                    last_part_err
+                ))));
+            }
+
+            completed_bytes = completed_bytes.saturating_add(part.size_bytes);
+            verified_chunks.push((part_path, part.sha256.clone()));
+        }
+
+        // Reassemble & verify full archive SHA-256 in constant time
+        {
+            let mut p = proton_install_progress_lock().lock();
+            p.stage = "verifying".into();
+            p.downloaded_bytes = total_bytes;
+            p.percent = 87.0;
+            p.speed_bps = 0;
+            p.message = "分片下载完成，正在拼装并执行全量 SHA-256 完整性校验…".into();
+        }
+        let full_archive_path = cache_dir.join(&safe_archive_name);
+        reassemble_verified_chunks(&verified_chunks, &full_archive_path, &runtime.sha256)
+            .map_err(&finish_err)?;
+
+        // Inspect tar listing against traversal attacks before extracting
+        let list_out = host_command("tar")
+            .args(["-tJf"])
+            .arg(&full_archive_path)
+            .output()
+            .map_err(|e| {
+                finish_err(CoreError::CommandFailed(format!(
+                    "调用 tar 校验兼容层归档结构失败：{}",
+                    e
+                )))
+            })?;
+        if !list_out.status.success() {
+            return Err(finish_err(CoreError::CommandFailed(format!(
+                "兼容层 tar.xz 归档校验失败：{}",
+                String::from_utf8_lossy(&list_out.stderr).trim()
+            ))));
+        }
+        let listing = String::from_utf8_lossy(&list_out.stdout);
+        validate_tar_listing_entries(&listing, &safe_dir_name).map_err(&finish_err)?;
+
+        // Extract cleanly into staging dir inside <steam_root>/compatibilitytools.d/
+        {
+            let mut p = proton_install_progress_lock().lock();
+            p.stage = "extracting".into();
+            p.percent = 92.0;
+            p.message = format!(
+                "SHA-256 校验通过！正在解压 DW-Proton {} 到 Steam 兼容层目录（约 15–30 秒）…",
+                runtime.version
+            );
+        }
+        let compat_tools_root = steam_root.join("compatibilitytools.d");
+        std::fs::create_dir_all(&compat_tools_root).map_err(|e| finish_err(e.into()))?;
+        let stage_dir = compat_tools_root.join(format!(".lindeck-stage-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&stage_dir).map_err(|e| finish_err(e.into()))?;
+
+        let extract_out = host_command("tar")
+            .args(["-xJf"])
+            .arg(&full_archive_path)
+            .arg("-C")
+            .arg(&stage_dir)
+            .output()
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                finish_err(CoreError::CommandFailed(format!(
+                    "解压 DW-Proton 归档失败：{}",
+                    e
+                )))
+            })?;
+        if !extract_out.status.success() {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return Err(finish_err(CoreError::CommandFailed(format!(
+                "tar 解压 DW-Proton 失败：{}",
+                String::from_utf8_lossy(&extract_out.stderr).trim()
+            ))));
+        }
+
+        let extracted_root = stage_dir.join(&safe_dir_name);
+        if !extracted_root.join("compatibilitytool.vdf").is_file()
+            || !extracted_root.join("proton").is_file()
+        {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return Err(finish_err(CoreError::CommandFailed(
+                "解压后的 DW-Proton 目录缺少 compatibilitytool.vdf 或 proton 可执行脚本".into(),
+            )));
+        }
+
+        let final_install_dir = compat_tools_root.join(&safe_dir_name);
+        if let Ok(meta) = std::fs::symlink_metadata(&final_install_dir) {
+            if meta.file_type().is_symlink() {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return Err(finish_err(CoreError::SecurityViolation(format!(
+                    "拒绝覆盖符号链接兼容层目录：{}",
+                    final_install_dir.display()
+                ))));
+            }
+            if meta.is_dir() {
+                std::fs::remove_dir_all(&final_install_dir).map_err(|e| {
+                    let _ = std::fs::remove_dir_all(&stage_dir);
+                    finish_err(e.into())
+                })?;
+            }
+        }
+        std::fs::rename(&extracted_root, &final_install_dir).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            finish_err(e.into())
+        })?;
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        // Clean temporary chunk cache after verified install succeeds
+        let _ = std::fs::remove_dir_all(&cache_dir);
+
+        // Optional: automatically bind the newly installed DW-Proton to target Steam shortcut (e.g. Genshin CN)!
+        let mut bound_appid = None;
+        let mut steam_restarted = false;
+        if let Some(appid) = bind_appid_u32.filter(|&id| id != 0) {
+            {
+                let mut p = proton_install_progress_lock().lock();
+                p.stage = "binding".into();
+                p.percent = 97.0;
+                p.message = format!(
+                    "DW-Proton {} 已安装！正在自动绑定至快捷方式并安全重启 Steam…",
+                    runtime.version
+                );
+            }
+            match update_game_proton_tool_with_roots(
+                &home,
+                appid,
+                &runtime.tool_id,
+                restart_steam,
+                true,
+            ) {
+                Ok(upd) => {
+                    bound_appid = Some(appid);
+                    steam_restarted = upd.steam_restarted;
+                }
+                Err(e) => {
+                    return Err(finish_err(CoreError::CommandFailed(format!(
+                        "DW-Proton {} 已成功安装至 {}，但自动绑定快捷方式时出错：{}",
+                        runtime.version,
+                        final_install_dir.display(),
+                        e
+                    ))));
+                }
+            }
+        }
+
+        let done_msg = if bound_appid.is_some() {
+            format!(
+                "已通过{}安装开源 {}（SHA-256 校验通过）并自动绑定到《原神》{}！现在切回【游戏模式】启动即可告别 1 分钟闪退。",
+                if used_source_final == "gitcode" {
+                    "GitCode 国内源"
+                } else {
+                    "GitHub 源"
+                },
+                runtime.display_name,
+                if steam_restarted {
+                    "（已安全重启 Steam 生效）"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            format!(
+                "已通过{}安装开源 {} 到 compatibilitytools.d（SHA-256 校验通过），重启 Steam 后即可选用！",
+                if used_source_final == "gitcode" {
+                    "GitCode 国内源"
+                } else {
+                    "GitHub 源"
+                },
+                runtime.display_name
+            )
+        };
+
+        {
+            let mut p = proton_install_progress_lock().lock();
+            p.active = false;
+            p.percent = 100.0;
+            p.stage = "done".into();
+            p.message = done_msg.clone();
+        }
+
+        Ok(InstallCommunityProtonResult {
+            runtime_id: runtime.id,
+            tool_id: runtime.tool_id,
+            display_name: runtime.display_name,
+            version: runtime.version,
+            install_dir: final_install_dir.to_string_lossy().into_owned(),
+            source_used: used_source_final,
+            sha256_verified: true,
+            bound_appid_u32: bound_appid,
+            steam_restarted,
+            message: done_msg,
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (bind_appid_u32, restart_steam);
+        Err(CoreError::UnsupportedPlatform(
+            "一键安装社区开源 DW-Proton 兼容层仅在 SteamOS / Linux 环境下可用".into(),
         ))
     }
 }
@@ -4196,6 +5691,131 @@ mod tests {
         assert!(!repaired.prefix_reset);
         assert!(repaired.fixed_items.iter().any(|m| m.contains("STEAM_COMPAT_MOUNTS")));
         assert!(repaired.fixed_items.iter().any(|m| m.contains("proton_9")));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_proton_mirror_urls_chunks_tar_listings_and_crash_logs() {
+        // 1. Strict HTTPS-443 mirror URL allowlist
+        assert!(validate_proton_mirror_url(
+            "https://gitcode.com/alltogether/lindeck/releases/download/proton-runtimes/proton-runtimes.json",
+            "gitcode"
+        )
+        .is_ok());
+        assert!(validate_proton_mirror_url(
+            "https://obs.cn-north-4.myhuaweicloud.com/bucket/dwproton.part00",
+            "gitcode"
+        )
+        .is_ok());
+        assert!(validate_proton_mirror_url(
+            "https://github.com/Hukerr/lindeck/releases/download/proton-runtimes/proton-runtimes.json",
+            "github"
+        )
+        .is_ok());
+        assert!(validate_proton_mirror_url(
+            "http://gitcode.com/alltogether/lindeck/releases/download/proton-runtimes/a.part00",
+            "gitcode"
+        )
+        .is_err());
+        assert!(validate_proton_mirror_url(
+            "https://gitcode.com:8443/a.part00",
+            "gitcode"
+        )
+        .is_err());
+        assert!(validate_proton_mirror_url(
+            "https://evil.example.com/a.part00",
+            "gitcode"
+        )
+        .is_err());
+
+        // 2. Tar listing path-traversal defense
+        let good_listing = "dwproton-11.0-18/\ndwproton-11.0-18/compatibilitytool.vdf\ndwproton-11.0-18/proton\ndwproton-11.0-18/files/bin/wine64\n";
+        assert!(validate_tar_listing_entries(good_listing, "dwproton-11.0-18").is_ok());
+        assert!(validate_tar_listing_entries(
+            "dwproton-11.0-18/compatibilitytool.vdf\ndwproton-11.0-18/../../etc/passwd\n",
+            "dwproton-11.0-18"
+        )
+        .is_err());
+        assert!(validate_tar_listing_entries(
+            "/etc/passwd\ndwproton-11.0-18/compatibilitytool.vdf\ndwproton-11.0-18/proton\n",
+            "dwproton-11.0-18"
+        )
+        .is_err());
+        assert!(validate_tar_listing_entries("dwproton-11.0-18/proton\n", "dwproton-11.0-18").is_err());
+
+        // 3. Chunk reassembly & constant-time SHA-256 verification
+        let root = std::env::temp_dir().join(format!("lindeck_dw_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let p0 = root.join("archive.part00");
+        let p1 = root.join("archive.part01");
+        let b0 = b"hello-dwproton-part-0-";
+        let b1 = b"world-dwproton-part-1!";
+        std::fs::write(&p0, b0).unwrap();
+        std::fs::write(&p1, b1).unwrap();
+        let h0 = format!("{:x}", Sha256::digest(b0));
+        let h1 = format!("{:x}", Sha256::digest(b1));
+        let mut combined_bytes = Vec::new();
+        combined_bytes.extend_from_slice(b0);
+        combined_bytes.extend_from_slice(b1);
+        let h_full = format!("{:x}", Sha256::digest(&combined_bytes));
+
+        let dest = root.join("reassembled.tar.xz");
+        let written = reassemble_verified_chunks(
+            &[(p0.clone(), h0.clone()), (p1.clone(), h1.clone())],
+            &dest,
+            &h_full,
+        )
+        .expect("reassemble valid chunks");
+        assert_eq!(written, combined_bytes.len() as u64);
+        assert_eq!(std::fs::read(&dest).unwrap(), combined_bytes);
+        // Reject tampered expected full hash
+        assert!(reassemble_verified_chunks(
+            &[(p0, h0), (p1, h1)],
+            &root.join("bad.tar.xz"),
+            &"0".repeat(64)
+        )
+        .is_err());
+
+        // 4. Genshin Unity output_log.txt mhypbase forensic detector
+        let mhyp_log = "0x00006FFFFC520E03 (mhypbase) (function-name not available)\n========== END OF STACKTRACE ===========\n";
+        let (code, summary, _, rec_dw) = classify_unity_crash_log(mhyp_log);
+        assert_eq!(code, "genshin_cn_mhypbase_crypt32");
+        assert!(summary.contains("crypt32"));
+        assert!(rec_dw);
+
+        let steam = root.join("Steam");
+        let log_dir = steam.join("steamapps/compatdata/4184067406/pfx/drive_c/users/steamuser/AppData/LocalLow/miHoYo/原神");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::write(log_dir.join("output_log.txt"), mhyp_log).unwrap();
+        let diag = diagnose_genshin_crash_logs_with_roots(&[steam.clone()], 4184067406);
+        assert!(diag.found_logs);
+        assert_eq!(diag.detected_issue_code, "genshin_cn_mhypbase_crypt32");
+        assert!(diag.recommend_install_dwproton);
+
+        // 5. Wine user.reg Decorated=N idempotent upsert & Unity 1280x800 launch option toggle
+        let sample_reg = "WINE REGISTRY Version 2\n\n[Software\\\\Wine\\\\Direct3D]\n\"MaxVersionGL\"=dword:00040006\n";
+        assert!(!is_wine_x11_decorated_disabled(sample_reg));
+        let patched_reg = upsert_wine_x11_decorated_reg(sample_reg, false);
+        assert!(is_wine_x11_decorated_disabled(&patched_reg));
+        assert!(patched_reg.contains("[Software\\\\Wine\\\\Direct3D]"));
+        let repatched = upsert_wine_x11_decorated_reg(&patched_reg, true);
+        assert!(!is_wine_x11_decorated_disabled(&repatched));
+
+        let with_args = toggle_unity_borderless_1280x800_args("MANGOHUD=1 %command%", true);
+        assert!(with_args.contains("-popupwindow"));
+        assert!(with_args.contains("-screen-width 1280"));
+        assert!(with_args.contains("MANGOHUD=1 %command%"));
+        let stripped_args = toggle_unity_borderless_1280x800_args(&with_args, false);
+        assert_eq!(stripped_args, "MANGOHUD=1 %command%");
+
+        // 6. Clean Proton debug logs
+        let plogs = root.join("xdg/lindeck/proton-logs");
+        std::fs::create_dir_all(&plogs).unwrap();
+        std::fs::write(plogs.join("steam-123.log"), vec![b'x'; 2048]).unwrap();
+        let cleaned = clean_proton_logs_with_roots(&root, Some(&root.join("xdg"))).unwrap();
+        assert_eq!(cleaned.removed_files, 1);
+        assert_eq!(cleaned.freed_bytes, 2048);
 
         let _ = std::fs::remove_dir_all(&root);
     }

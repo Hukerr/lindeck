@@ -47,10 +47,15 @@ use crate::core::gamemode::{
     PluginInstallResult, SteamCacheRepairResult, SteamLoginDiagnostics, WifiOptimizeResult,
 };
 use crate::core::games::{
+    apply_game_display_fix as core_apply_game_display_fix,
+    clean_proton_logs as core_clean_proton_logs,
     create_game_desktop_shortcut as core_create_game_desktop_shortcut,
+    diagnose_genshin_crash_logs as core_diagnose_genshin_crash_logs,
     download_game_official_installer as core_download_game_official_installer,
+    get_community_proton_install_progress as core_get_community_proton_install_progress,
     get_game_installer_download_progress as core_get_game_installer_download_progress,
     inspect_game_hub as core_inspect_game_hub,
+    install_community_proton_runtime as core_install_community_proton_runtime,
     install_steam_runtime_tool as core_install_steam_runtime_tool,
     launch_game_smart_proton as core_launch_game_smart_proton,
     launch_managed_game as core_launch_managed_game,
@@ -60,11 +65,13 @@ use crate::core::games::{
     register_non_steam_game as core_register_non_steam_game,
     repair_managed_game_shortcut as core_repair_managed_game_shortcut,
     retarget_non_steam_shortcut as core_retarget_non_steam_shortcut,
-    update_game_proton_tool as core_update_game_proton_tool, CloudShortcutResult,
-    DownloadOfficialInstallerResult, GameHubOverview, GameInstallerDownloadProgress,
-    InstallSteamRuntimeResult, LaunchGameResult, OpenOfficialUrlResult,
-    RegisterNonSteamGameRequest, RegisterNonSteamGameResult, RepairGameShortcutResult,
-    SmartProtonLaunchResult, UpdateProtonToolResult,
+    update_game_proton_tool as core_update_game_proton_tool, ApplyGameDisplayFixResult,
+    CleanProtonLogsResult, CloudShortcutResult, CommunityProtonInstallProgress,
+    DownloadOfficialInstallerResult, GameCrashDiagnosis, GameHubOverview,
+    GameInstallerDownloadProgress, InstallCommunityProtonResult, InstallSteamRuntimeResult,
+    LaunchGameResult, OpenOfficialUrlResult, RegisterNonSteamGameRequest,
+    RegisterNonSteamGameResult, RepairGameShortcutResult, SmartProtonLaunchResult,
+    UpdateProtonToolResult,
 };
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
@@ -2675,6 +2682,151 @@ pub async fn install_steam_runtime_tool(
                     "games",
                     "install_steam_runtime_tool",
                     &appid.to_string(),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub fn get_community_proton_install_progress() -> CommunityProtonInstallProgress {
+    core_get_community_proton_install_progress()
+}
+
+#[tauri::command]
+pub async fn install_community_proton_runtime(
+    state: State<'_, AppState>,
+    runtime_id: String,
+    bind_appid_u32: Option<u32>,
+    restart_steam: bool,
+) -> Result<InstallCommunityProtonResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_install_community_proton_runtime(&runtime_id, bind_appid_u32, restart_steam);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "install_community_proton_runtime",
+                    &done.tool_id,
+                    &format!(
+                        "ver={} src={} bound={:?} restarted={} dir={}",
+                        done.version,
+                        done.source_used,
+                        done.bound_appid_u32,
+                        done.steam_restarted,
+                        done.install_dir
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "install_community_proton_runtime",
+                    &runtime_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn diagnose_genshin_crash_logs(appid_u32: u32) -> Result<GameCrashDiagnosis, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_diagnose_genshin_crash_logs(appid_u32).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn clean_proton_logs(
+    state: State<'_, AppState>,
+) -> Result<CleanProtonLogsResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_clean_proton_logs();
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "clean_proton_logs",
+                    "proton-logs",
+                    &done.message,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "clean_proton_logs",
+                    "proton-logs",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn apply_game_display_fix(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    disable_wine_window_decorations: bool,
+    enable_unity_borderless_1280x800: Option<bool>,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<ApplyGameDisplayFixResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_apply_game_display_fix(
+            appid_u32,
+            disable_wine_window_decorations,
+            enable_unity_borderless_1280x800,
+            account_id.as_deref(),
+            restart_steam,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "apply_game_display_fix",
+                    &format!("appid:{}", done.appid_u32),
+                    &format!(
+                        "wine_borderless={} opts={:?} restarted={}",
+                        done.wine_borderless_written,
+                        done.borderless_launch_options,
+                        done.steam_restarted
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "apply_game_display_fix",
+                    &format!("appid:{}", appid_u32),
                     &e.to_string(),
                     0,
                     "error",

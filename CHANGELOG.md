@@ -4,6 +4,25 @@
 
 ---
 
+## [v0.8.4] - 2026-12-12
+
+### 重点根治与升级（《原神》国服 1 分钟 `mhypbase` 闪退终极修复、全局弹窗修复与显示优化）
+- **根治《原神》国服启动约 1 分钟必现 `mhypbase` 闪退：内置开源 `DW-Proton` 国内分片直连镜像一键安装与自动绑定**：
+  - **实机取证根因**：SteamOS 原版 Valve Proton（含 `Proton 11.0-3` / `Proton Experimental` / `Proton Hotfix`）目前均未合入上游 Wine `crypt32.dll` 数字证书签名属性排序修复；国服 `YuanShen.exe` 启动约 1 分钟后，`mhypbase.dll` 校验签名时因收到异常排序数据触发指针损坏与 `0xc0000005` 闪退（与内存/Swap 无关，零反作弊绕过问题）。
+  - **合规纯开源方案**：新增独立 CI 同步流水线（`proton-runtimes` 预发布镜像），将基于开源 Proton-CachyOS / Wine、已合入 `crypt32.dll` 修复的 **`DW-Proton`**（约 326 MB）经上游 SHA-512 校验与安全目录穿越核验后，切分为 `<= 70 MB` 分片同步至 **GitCode 国内直连镜像**（GitHub 自动兜底，且自动保持 `/releases/latest` 指向正式 AppImage 版本）。
+  - **一键直达**：在「游戏专区 → 国服官服」新增 **「一键国内直连安装并绑定 DW-Proton」**，支持实时分片进度、速率显示、断点续传、逐片与全量常量时间 `SHA-256` 校验、防路径穿越安全解压到 `compatibilitytools.d` 并自动为《原神》绑定兼容层与安全重启 Steam；同步在兼容层探测中将已装 `DW-Proton` 提权至首位，并将当前易闪退的 Valve `Proton 11` 降权避坑。
+- **彻底修复全应用弹窗在页面滚动后「点击无反应 / 被锁在顶部」的 UI Bug（`use:portal`）**：
+  - 根因定位：主内容区 `<main class="ld-main-glass overflow-y-auto">` 同时启用了液态玻璃 `backdrop-filter` 与纵向滚动条，在 WebKitGTK / Chromium 下会拦截子级 `fixed inset-0` 弹窗的定位包含块，导致页面向下滚动后点击 **「切换至此目标」** 等按钮时确认弹窗落到视口上方不可见区域。
+  - 修复方案：新增轻量 `use:portal` 顶层挂载动作，将「游戏专区」及全应用全部 9 处视图/组件弹窗统一挂载至 `document.body`，无论页面滚动至任意位置均稳定居中覆盖整个窗口；并在《原神》快捷方式卡片上新增 **「一键切回本体直启 (`YuanShen.exe`)」** 与 **「切回米哈游启动器更新 (`launcher.exe`)」** 双入口快捷切换。
+- **修复「智能启动」默认开启 `PROTON_LOG=1` 狂写数十 MB 调试日志的隐患 + 新增崩溃日志自动取证**：
+  - `launch_game_smart_proton` 正常拉起时默认显式移除 `PROTON_LOG`，不再让游戏子进程持续向磁盘写入 30–40+ MB 全量 Wine 调试日志；在兼容层体检卡片新增 **「清理旧日志」** 一键释放空间。
+  - 在快捷方式工具条新增 **「诊断闪退日志」**，自动读取前缀内《原神》Unity `output_log.txt` 尾部栈，命中 `mhypbase` / `c0000355` / `OutOfMemory` / `XIO` 时直接给出中文根因与一键装 `DW-Proton` 入口。
+- **修复桌面模式下米哈游启动器顶部被 KDE 标题栏裁切 + 桌面键盘 1280×800 无边框预设**：
+  - 新增 **「修复启动器裁切（无边框）」**：安全备份并向对应前缀的 Wine `user.reg` 写入 `[Software\\Wine\\X11 Driver] "Decorated"="N"`，消除 KDE Plasma 在 `1280×730` 无边框米哈游启动器顶部强加 30px 系统标题栏导致的按钮裁切。
+  - 新增 **「桌面键盘 1280×800 无边框」** 一键开关（附加 `-popupwindow -screen-fullscreen 0 -screen-width 1280 -screen-height 800`），便于桌面模式下呼出 `Steam + X` 虚拟键盘，并同步补充了游戏模式扫码登录与触控板鼠标恢复指引。
+
+---
+
 ## [v0.8.3] - 2026-12-12
 
 ### 紧急根治（Proton / 原神启动器秒退退出码 1 的真正元凶修复）

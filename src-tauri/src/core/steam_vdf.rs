@@ -30,29 +30,23 @@ const MAX_BINARY_VDF_DEPTH: usize = 32;
 pub const STEAM_LINUX_RUNTIME_SNIPER_APPID: u64 = 1_628_350;
 
 /// Built-in Valve Proton AppIDs mapped to their Steam `CompatToolMapping` tool IDs and preference rank.
-/// Preference order matches 2025–2026 Genshin Impact / HoYoPlay reliability on SteamOS:
-/// `proton_experimental` -> `GE-Proton` -> `proton_10` -> `proton_11` -> `proton_9` -> `proton_hotfix` -> `proton_8` -> `proton_7`.
+/// Preference order matches 2026 Genshin Impact / HoYoPlay reliability on SteamOS:
+/// `DW-Proton` (custom rank 5) -> `proton_experimental` (10) -> `GE-Proton` (15) -> `proton_10` (20)
+/// -> `proton_9` (40) -> `proton_hotfix` (60) -> `proton_8` (70) -> `proton_11` (75, demoted due to CN crypt32/mhypbase regression) -> `proton_7` (80).
 pub const BUILTIN_PROTON_TOOLS: &[(u64, &str, &str, u32, &str)] = &[
     (
         1493710,
         "proton_experimental",
         "Proton Experimental",
         10,
-        "Valve 官方滚动测试分支，对米哈游启动器 WebView2 与新版补丁适配最快",
+        "Valve 官方滚动测试分支；通用单机兼容性好（注：《原神》国服当前请优先一键安装 DW-Proton 以避开 crypt32 1 分钟闪退）",
     ),
     (
         3658110,
         "proton_10",
         "Proton 10.0",
         20,
-        "Valve 官方 Proton 10 稳定分支，适合作为 Experimental 回归时的首选回退",
-    ),
-    (
-        4628710,
-        "proton_11",
-        "Proton 11.0",
-        30,
-        "Valve 官方 Proton 11 新一代分支",
+        "Valve 官方 Proton 10 稳定分支，适合作为通用游戏稳定首选",
     ),
     (
         2805730,
@@ -74,6 +68,13 @@ pub const BUILTIN_PROTON_TOOLS: &[(u64, &str, &str, u32, &str)] = &[
         "Proton 8.0",
         70,
         "较旧版本 Valve Proton 分支",
+    ),
+    (
+        4628710,
+        "proton_11",
+        "Proton 11.0",
+        75,
+        "Valve 官方 Proton 11 分支（当前未合入 Wine crypt32 排序修复，跑《原神》国服会触发约 1 分钟 mhypbase 闪退）",
     ),
     (
         1887720,
@@ -1573,6 +1574,13 @@ fn extract_version_numbers(name: &str) -> Vec<u32> {
     nums
 }
 
+/// Returns `true` if a Steam compatibility tool ID / display name identifies open-source `DW-Proton`
+/// (which carries the upstream Wine `crypt32.dll` certificate attribute sorting fix for Genshin CN).
+pub fn is_dwproton_tool_id(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("dwproton") || lower.contains("dw-proton")
+}
+
 fn parse_compatibilitytool_vdf(content: &str, tool_dir: &Path) -> Vec<ProtonToolOption> {
     let tokens = tokenize_text_vdf_spanned(content);
     let Some((_, ct_open, ct_close)) =
@@ -1601,6 +1609,7 @@ fn parse_compatibilitytool_vdf(content: &str, tool_dir: &Path) -> Vec<ProtonTool
             continue;
         }
         let has_proton_bin = tool_dir.join("proton").is_file();
+        let is_dw = is_dwproton_tool_id(&tool_id) || is_dwproton_tool_id(&display_name);
         let is_ge = tool_id.to_ascii_lowercase().contains("ge-proton")
             || display_name.to_ascii_lowercase().contains("ge-proton");
         out.push(ProtonToolOption {
@@ -1611,8 +1620,10 @@ fn parse_compatibilitytool_vdf(content: &str, tool_dir: &Path) -> Vec<ProtonTool
             recommended: false,
             install_path: Some(tool_dir.to_string_lossy().into_owned()),
             steam_appid: None,
-            notes: if is_ge {
-                "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，对米哈游启动器兼容性极佳".into()
+            notes: if is_dw {
+                "开源社区 DW-Proton（含上游 Wine crypt32.dll 证书排序修复），彻底解决《原神》国服约 1 分钟 mhypbase 闪退（零反作弊绕过）".into()
+            } else if is_ge {
+                "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，通用兼容性极佳".into()
             } else {
                 "用户自定义 Steam 兼容层工具 (compatibilitytools.d)".into()
             },
@@ -1756,9 +1767,18 @@ pub fn discover_proton_tools(
                         continue;
                     }
                     if seen_ids.insert(opt.tool_id.clone()) {
+                        let is_dw = is_dwproton_tool_id(&opt.tool_id)
+                            || is_dwproton_tool_id(&opt.display_name);
                         let is_ge = opt.tool_id.to_ascii_lowercase().contains("ge-proton");
-                        // Installed GE-Proton ranks right alongside Proton Experimental (15)
-                        let rank = if is_ge { 15 } else { 85 };
+                        // Installed DW-Proton ranks #1 (5) for Genshin CN crypt32 stability;
+                        // GE-Proton ranks right beside Proton Experimental (15).
+                        let rank = if is_dw {
+                            5
+                        } else if is_ge {
+                            15
+                        } else {
+                            85
+                        };
                         let ver = extract_version_numbers(&opt.tool_id);
                         ranked.push((rank, ver, opt));
                     }
@@ -2432,6 +2452,23 @@ mod tests {
         assert!(tools[0].installed);
         assert!(!tools[4].installed);
         assert!(!tools[1].recommended);
+
+        // 3. Adding DW-Proton should rank it #1 above Proton Experimental & GE-Proton
+        std::fs::create_dir_all(steam.join("compatibilitytools.d/dwproton-11.0-18")).unwrap();
+        std::fs::write(
+            steam.join("compatibilitytools.d/dwproton-11.0-18/proton"),
+            "#!/usr/bin/env python3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("compatibilitytools.d/dwproton-11.0-18/compatibilitytool.vdf"),
+            "\"compatibilitytools\" { \"compat_tools\" { \"dwproton-11.0-18\" { \"display_name\" \"dwproton-11.0-18\" \"from_oslist\" \"windows\" \"to_oslist\" \"linux\" } } }",
+        )
+        .unwrap();
+        let tools_with_dw = discover_proton_tools(&root, Some(&steam), &[steam.clone()]);
+        assert_eq!(tools_with_dw[0].tool_id, "dwproton-11.0-18");
+        assert!(tools_with_dw[0].recommended);
+        assert!(is_dwproton_tool_id(&tools_with_dw[0].tool_id));
 
         let _ = std::fs::remove_dir_all(&root);
     }

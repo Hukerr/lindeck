@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { portal } from "../portal";
   import {
     Activity,
     BatteryCharging,
@@ -673,7 +674,7 @@
 
 <!-- Add / Edit Bento Modal -->
 {#if modalOpen}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+  <div use:portal class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
     <div class="ld-glass-card w-full max-w-md p-5 space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-ink">{editId ? "编辑 Bento 快捷卡片" : "添加 Bento 快捷卡片"}</h3>

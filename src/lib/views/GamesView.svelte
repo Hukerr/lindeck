@@ -25,15 +25,22 @@
     ShieldAlert,
     ShieldCheck,
     Sparkles,
+    Stethoscope,
+    Trash2,
     Wrench,
     X,
   } from "lucide-svelte";
   import { formatBytes } from "../format";
   import {
+    applyGameDisplayFix,
+    cleanProtonLogs,
     createGameDesktopShortcut,
+    diagnoseGenshinCrashLogs,
     downloadGameOfficialInstaller,
+    getCommunityProtonInstallProgress,
     getGameInstallerDownloadProgress,
     inspectGameHub,
+    installCommunityProtonRuntime,
     installSteamRuntimeTool,
     launchGameSmartProton,
     launchManagedGame,
@@ -44,7 +51,9 @@
     repairManagedGameShortcut,
     retargetNonSteamShortcut,
     updateGameProtonTool,
+    type CommunityProtonInstallProgress,
     type DetectedGameBinary,
+    type GameCrashDiagnosis,
     type GameEdition,
     type GameHubOverview,
     type GameInstallerDownloadProgress,
@@ -52,6 +61,7 @@
     type ManagedGameShortcut,
     type SmartProtonLaunchResult,
   } from "../games_api";
+  import { portal } from "../portal";
   import { toast } from "../toast.svelte";
 
   // ==================== Core State ====================
@@ -104,6 +114,16 @@
   let busyPickingExe = $state<boolean>(false);
   let smartLaunchReport = $state<SmartProtonLaunchResult | null>(null);
   let showSmartLaunchLogs = $state<boolean>(false);
+
+  // Open-source DW-Proton China-mirror installer, crash forensics & display fix states
+  let busyInstallingDwProton = $state<boolean>(false);
+  let dwProtonProgress = $state<CommunityProtonInstallProgress | null>(null);
+  let busyDiagnosingCrashAppId = $state<number | null>(null);
+  let crashDiagnosisReport = $state<GameCrashDiagnosis | null>(null);
+  let showCrashExcerpt = $state<boolean>(false);
+  let busyCleaningLogs = $state<boolean>(false);
+  let busyDisplayFixAppId = $state<number | null>(null);
+  let busyQuickSwitchAppId = $state<number | null>(null);
 
   // Retarget Modal state
   let retargetModalTarget = $state<ManagedGameShortcut | null>(null);
@@ -612,6 +632,185 @@
     openRetargetModal(sc, bin.path);
   }
 
+  async function handleInstallDwProton(bindAppid: number | null) {
+    if (busyInstallingDwProton) return;
+    busyInstallingDwProton = true;
+    dwProtonProgress = {
+      active: true,
+      runtime_id: "dwproton",
+      version: "",
+      source_used: "gitcode",
+      part_index: 0,
+      part_count: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      percent: 2,
+      speed_bps: 0,
+      stage: "fetching_manifest",
+      message: "正在直连国内镜像获取最新开源 DW-Proton 清单…",
+      error: null,
+    };
+
+    const timer = setInterval(async () => {
+      try {
+        const snap = await getCommunityProtonInstallProgress();
+        if (snap.active || snap.stage !== "idle") {
+          dwProtonProgress = snap;
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 450);
+
+    try {
+      const res = await installCommunityProtonRuntime({
+        runtimeId: "dwproton",
+        bindAppidU32: bindAppid,
+        restartSteam: genshinRestartSteam,
+      });
+      dwProtonProgress = {
+        active: false,
+        runtime_id: res.runtime_id,
+        version: res.version,
+        source_used: res.source_used,
+        part_index: dwProtonProgress?.part_count ?? 1,
+        part_count: dwProtonProgress?.part_count ?? 1,
+        downloaded_bytes: dwProtonProgress?.total_bytes ?? 0,
+        total_bytes: dwProtonProgress?.total_bytes ?? 0,
+        percent: 100,
+        speed_bps: 0,
+        stage: "done",
+        message: res.message,
+        error: null,
+      };
+      selectedProtonTool = res.tool_id;
+      toast.ok(res.message);
+      await refreshHub(false);
+    } catch (e) {
+      dwProtonProgress = {
+        active: false,
+        runtime_id: "dwproton",
+        version: dwProtonProgress?.version ?? "",
+        source_used: dwProtonProgress?.source_used ?? "",
+        part_index: dwProtonProgress?.part_index ?? 0,
+        part_count: dwProtonProgress?.part_count ?? 0,
+        downloaded_bytes: dwProtonProgress?.downloaded_bytes ?? 0,
+        total_bytes: dwProtonProgress?.total_bytes ?? 0,
+        percent: dwProtonProgress?.percent ?? 0,
+        speed_bps: 0,
+        stage: "error",
+        message: String(e),
+        error: String(e),
+      };
+      toast.error(`安装 DW-Proton 失败：${String(e)}`);
+    } finally {
+      clearInterval(timer);
+      busyInstallingDwProton = false;
+    }
+  }
+
+  async function handleBindInstalledDwProton(sc: ManagedGameShortcut) {
+    const dwId = overview?.installed_dwproton_tool_id;
+    if (!dwId || busyProtonAppId !== null) return;
+    busyProtonAppId = sc.appid_u32;
+    try {
+      const res = await updateGameProtonTool({
+        appidU32: sc.appid_u32,
+        protonToolName: dwId,
+        restartSteam: genshinRestartSteam,
+      });
+      toast.ok(res.message);
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`绑定 DW-Proton 失败：${String(e)}`);
+    } finally {
+      busyProtonAppId = null;
+    }
+  }
+
+  async function handleDiagnoseCrashLogs(sc: ManagedGameShortcut) {
+    if (busyDiagnosingCrashAppId !== null) return;
+    busyDiagnosingCrashAppId = sc.appid_u32;
+    showCrashExcerpt = false;
+    try {
+      const report = await diagnoseGenshinCrashLogs(sc.appid_u32);
+      crashDiagnosisReport = report;
+      if (report.recommend_install_dwproton) {
+        toast.warn(report.summary);
+      } else if (report.found_logs) {
+        toast.info(report.summary);
+      } else {
+        toast.info("当前前缀尚未发现崩溃日志");
+      }
+    } catch (e) {
+      toast.error(`读取崩溃日志失败：${String(e)}`);
+    } finally {
+      busyDiagnosingCrashAppId = null;
+    }
+  }
+
+  async function handleCleanProtonLogs() {
+    if (busyCleaningLogs) return;
+    busyCleaningLogs = true;
+    try {
+      const res = await cleanProtonLogs();
+      toast.ok(res.message);
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`清理旧日志失败：${String(e)}`);
+    } finally {
+      busyCleaningLogs = false;
+    }
+  }
+
+  async function handleApplyDisplayFix(
+    sc: ManagedGameShortcut,
+    disableWineDecor: boolean,
+    unityBorderless: boolean | null,
+  ) {
+    if (busyDisplayFixAppId !== null) return;
+    busyDisplayFixAppId = sc.appid_u32;
+    try {
+      const res = await applyGameDisplayFix({
+        appidU32: sc.appid_u32,
+        disableWineWindowDecorations: disableWineDecor,
+        enableUnityBorderless1280x800: unityBorderless,
+        accountId: selectedAccountId || null,
+        restartSteam: genshinRestartSteam,
+      });
+      toast.ok(res.message);
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`应用显示修复失败：${String(e)}`);
+    } finally {
+      busyDisplayFixAppId = null;
+    }
+  }
+
+  async function handleInstantSwitchTarget(sc: ManagedGameShortcut, targetExePath: string, label: string) {
+    if (busyQuickSwitchAppId !== null) return;
+    busyQuickSwitchAppId = sc.appid_u32;
+    try {
+      const res = await retargetNonSteamShortcut({
+        appidU32: sc.appid_u32,
+        newExePath: targetExePath,
+        newName: sc.app_name,
+        accountId: selectedAccountId || null,
+        restartSteam: genshinRestartSteam,
+      });
+      toast.ok(`已一键切换为「${label}」：${res.message}`);
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`切换目标失败：${String(e)}`);
+    } finally {
+      busyQuickSwitchAppId = null;
+    }
+  }
+
+  function findDetectedGameExe(kind: "game_exe" | "launcher"): DetectedGameBinary | null {
+    return filteredInstallations.find((b) => b.kind === kind) ?? null;
+  }
+
   function compatBadgeMeta(tier: string): { pillClass: string; dotClass: string } {
     switch (tier) {
       case "stock_proton_playable":
@@ -729,7 +928,7 @@
               </span>
             </div>
             <p class="text-[11px] text-ink-muted">
-              官方米哈游启动器 (HoYoPlay) + 原生 Proton / GE-Proton + Steam Input 手柄自动启用
+              官方米哈游启动器 (HoYoPlay) + 开源 DW-Proton / 原生 Proton + Steam Input 手柄自动启用
             </p>
           </div>
         </div>
@@ -824,13 +1023,13 @@
             <Cpu class="h-3.5 w-3.5 text-accent shrink-0" />
             <span>兼容层与运行时体检</span>
           </div>
-          <div class="flex items-center gap-1.5 text-[10px]">
+          <div class="flex flex-wrap items-center gap-1 text-[10px]">
             <span
-              class="rounded px-1.5 py-0.5 border {overview?.has_any_installed_proton
+              class="rounded px-1.5 py-0.5 border {overview?.has_dwproton_installed
                 ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
-                : 'bg-rose-500/12 border-rose-500/30 text-danger'}"
+                : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
             >
-              Proton {(overview?.proton_tools ?? []).filter((t) => t.installed).length} 个
+              {overview?.has_dwproton_installed ? "DW-Proton 就绪" : "推荐装 DW-Proton"}
             </span>
             <span
               class="rounded px-1.5 py-0.5 border {overview?.sniper_runtime_installed
@@ -854,7 +1053,7 @@
           {/each}
         </select>
 
-        {#if overview && (!overview.has_any_installed_proton || !overview.sniper_runtime_installed)}
+        {#if overview && (!overview.has_any_installed_proton || !overview.sniper_runtime_installed || overview.proton_logs_total_bytes > 1024 * 1024)}
           <div class="flex flex-wrap items-center gap-1.5">
             {#if !overview.has_any_installed_proton}
               <button
@@ -876,10 +1075,26 @@
                 {busyInstallRuntimeId === 1628350 ? "拉起中…" : "一键安装 Sniper 运行时"}
               </button>
             {/if}
+            {#if overview.proton_logs_total_bytes > 1024 * 1024}
+              <button
+                type="button"
+                onclick={handleCleanProtonLogs}
+                disabled={busyCleaningLogs}
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                title="清理旧版智能启动留下的大体积 Proton 调试日志"
+              >
+                <Trash2 class="h-3 w-3 text-warn" />
+                <span>
+                  {busyCleaningLogs
+                    ? "清理中…"
+                    : `清理旧日志 (${formatBytes(overview.proton_logs_total_bytes)})`}
+                </span>
+              </button>
+            {/if}
           </div>
         {:else}
           <p class="text-[10px] text-ink-subtle leading-snug">
-            已自动核验磁盘上的真实 Proton 与 Sniper 容器；LinDeck 启动时会自动择优并自动轮换兜底
+            已自动核验磁盘上的真实 Proton 与 Sniper 容器；国服《原神》优先选用含 crypt32 修复的开源 DW-Proton
           </p>
         {/if}
       </div>
@@ -955,6 +1170,131 @@
           {activeEdition.network_note}
         </span>
       </div>
+
+      <!-- CN Official Exclusive: Open-Source DW-Proton 1-Minute Crash Fix Banner (GitCode China Direct Mirror) -->
+      {#if activeEdition.id === "cn-official"}
+        <div
+          class="rounded-xl border p-3.5 space-y-2.5 {overview?.has_dwproton_installed && !primaryGenshinShortcut?.needs_dwproton_for_cn_genshin
+            ? 'border-emerald-500/35 bg-emerald-500/8'
+            : 'border-amber-500/40 bg-amber-500/10'}"
+        >
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-start gap-2.5 min-w-0 flex-1">
+              {#if overview?.has_dwproton_installed && !primaryGenshinShortcut?.needs_dwproton_for_cn_genshin}
+                <ShieldCheck class="h-4 w-4 text-ok shrink-0 mt-0.5" />
+              {:else}
+                <ShieldAlert class="h-4 w-4 text-warn shrink-0 mt-0.5" />
+              {/if}
+              <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="text-xs font-semibold text-ink">
+                    {overview?.has_dwproton_installed && !primaryGenshinShortcut?.needs_dwproton_for_cn_genshin
+                      ? `国服 1 分钟闪退修复已生效 · ${overview.installed_dwproton_display_name ?? "DW-Proton"}`
+                      : "国服《原神》必装：开源 DW-Proton（根治约 1 分钟 mhypbase 闪退）"}
+                  </p>
+                  <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    GitCode 国内直连 · SHA-256 校验 · 零反作弊绕过
+                  </span>
+                </div>
+                <p class="text-[11px] text-ink-muted leading-relaxed">
+                  {#if overview?.has_dwproton_installed && !primaryGenshinShortcut?.needs_dwproton_for_cn_genshin}
+                    本机已就绪含上游 Wine <code class="font-mono text-ink">crypt32.dll</code> 证书排序修复的开源 DW-Proton，并已绑定至国服快捷方式；推荐在【游戏模式】直接从 Steam 库启动 <code class="font-mono text-ink">YuanShen.exe</code> 游玩。
+                  {:else}
+                    Valve 原版 Proton（含 Proton 11 / Experimental / Hotfix）当前存在上游 Wine
+                    <code class="font-mono text-ink">crypt32.dll</code> 证书属性排序缺陷，运行国服
+                    <code class="font-mono text-ink">YuanShen.exe</code> 约 1 分钟会稳定触发
+                    <code class="font-mono text-ink">mhypbase</code> 闪退。一键安装纯开源 <strong>DW-Proton</strong>（约 326 MB，分片直连支持断点续传）即可彻底解决。
+                  {/if}
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              {#if overview?.has_dwproton_installed && primaryGenshinShortcut?.needs_dwproton_for_cn_genshin}
+                <button
+                  type="button"
+                  onclick={() => primaryGenshinShortcut && handleBindInstalledDwProton(primaryGenshinShortcut)}
+                  disabled={busyProtonAppId === primaryGenshinShortcut.appid_u32}
+                  class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 class="h-3.5 w-3.5" />
+                  <span>
+                    {busyProtonAppId === primaryGenshinShortcut.appid_u32
+                      ? "正在绑定…"
+                      : `一键绑定已装 ${overview.installed_dwproton_display_name ?? "DW-Proton"}`}
+                  </span>
+                </button>
+              {:else if !overview?.has_dwproton_installed}
+                <button
+                  type="button"
+                  onclick={() => handleInstallDwProton(primaryGenshinShortcut?.appid_u32 ?? null)}
+                  disabled={busyInstallingDwProton}
+                  class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+                >
+                  <Download class="h-3.5 w-3.5 {busyInstallingDwProton ? 'animate-bounce' : ''}" />
+                  <span>
+                    {busyInstallingDwProton
+                      ? "正在直连镜像安装 DW-Proton…"
+                      : primaryGenshinShortcut
+                        ? "一键国内直连安装并绑定 DW-Proton"
+                        : "一键国内直连安装开源 DW-Proton"}
+                  </span>
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => handleInstallDwProton(primaryGenshinShortcut?.appid_u32 ?? null)}
+                  disabled={busyInstallingDwProton}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw class="h-3 w-3 {busyInstallingDwProton ? 'animate-spin' : ''}" />
+                  <span>{busyInstallingDwProton ? "更新中…" : "更新到最新 DW-Proton"}</span>
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          {#if dwProtonProgress && (busyInstallingDwProton || dwProtonProgress.stage === "done" || dwProtonProgress.stage === "error")}
+            <div class="rounded-lg border border-border bg-panel-alt p-2.5 space-y-1.5 text-[11px]">
+              <div class="flex items-center justify-between gap-2 min-w-0">
+                <span
+                  class="font-medium truncate {dwProtonProgress.stage === 'error'
+                    ? 'text-danger'
+                    : dwProtonProgress.stage === 'done'
+                      ? 'text-ok'
+                      : 'text-ink'}"
+                >
+                  {dwProtonProgress.message}
+                </span>
+                <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                  {#if dwProtonProgress.part_count > 0 && dwProtonProgress.stage === "downloading"}
+                    分片 {dwProtonProgress.part_index}/{dwProtonProgress.part_count} ·
+                  {/if}
+                  {dwProtonProgress.percent.toFixed(0)}%
+                </span>
+              </div>
+              {#if busyInstallingDwProton || dwProtonProgress.stage === "done"}
+                <div class="h-1.5 w-full rounded-full bg-border overflow-hidden">
+                  <div
+                    class="h-full rounded-full transition-all duration-300 {dwProtonProgress.stage === 'done' ? 'bg-ok' : 'bg-accent'}"
+                    style="width: {Math.max(4, Math.min(100, dwProtonProgress.percent))}%"
+                  ></div>
+                </div>
+                <div class="flex items-center justify-between text-[10px] font-mono text-ink-subtle tabular-nums">
+                  <span>
+                    {formatBytes(dwProtonProgress.downloaded_bytes)}{dwProtonProgress.total_bytes > 0
+                      ? ` / ${formatBytes(dwProtonProgress.total_bytes)}`
+                      : ""}
+                  </span>
+                  {#if dwProtonProgress.speed_bps > 0 && busyInstallingDwProton}
+                    <span>{formatBytes(dwProtonProgress.speed_bps)}/s</span>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
 
       <!-- CRITICAL compatdata Deletion Trap Red/Amber Guard Banner -->
       <div class="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 flex flex-wrap items-start justify-between gap-3">
@@ -1669,6 +2009,16 @@
                       手柄优先
                     </span>
                   {/if}
+                  {#if sc.needs_dwproton_for_cn_genshin}
+                    <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                      建议绑定 DW-Proton 防 1 分钟闪退
+                    </span>
+                  {/if}
+                  {#if sc.wine_borderless_applied}
+                    <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-ok">
+                      启动器无边框
+                    </span>
+                  {/if}
                   <span class="font-mono text-[10px] text-ink-subtle">AppID {sc.appid_u32}</span>
                 </div>
                 <p class="font-mono text-[11px] text-ink-muted truncate" title={sc.exe_path}>
@@ -1743,8 +2093,10 @@
               </div>
             {/if}
 
-            <!-- Inline 1-Click Proton Switcher for Windows/Proton shortcuts -->
+            <!-- Inline 1-Click Proton Switcher & Display/Crash Toolkit for Windows/Proton shortcuts -->
             {#if !sc.is_cloud_shortcut}
+              {@const detectedGameExe = sc.recipe_id === "genshin-impact" ? findDetectedGameExe("game_exe") : null}
+              {@const detectedLauncherExe = sc.recipe_id === "genshin-impact" ? findDetectedGameExe("launcher") : null}
               <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
                 <div class="flex flex-wrap items-center gap-2 min-w-0">
                   <span class="text-[11px] text-ink-subtle shrink-0">兼容层 Proton：</span>
@@ -1774,6 +2126,66 @@
                   </span>
                 {/if}
               </div>
+
+              <!-- Quick Dual-Entry Switch, HoYoPlay Borderless Fix & Unity Crash Forensics -->
+              <div class="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                {#if detectedGameExe && sc.exe_path.toLowerCase() !== detectedGameExe.path.toLowerCase()}
+                  <button
+                    type="button"
+                    onclick={() => handleInstantSwitchTarget(sc, detectedGameExe.path, "游戏本体直启")}
+                    disabled={busyQuickSwitchAppId === sc.appid_u32}
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-accent cursor-pointer disabled:opacity-50"
+                    title="日常推荐：跳过启动器直启 YuanShen.exe，省 1 GB 内存且游戏模式 Steam+X 键盘最稳"
+                  >
+                    <Play class="h-3 w-3" />
+                    <span>{busyQuickSwitchAppId === sc.appid_u32 ? "切换中…" : "一键切回本体直启 (YuanShen.exe)"}</span>
+                  </button>
+                {/if}
+                {#if detectedLauncherExe && sc.exe_path.toLowerCase() !== detectedLauncherExe.path.toLowerCase()}
+                  <button
+                    type="button"
+                    onclick={() => handleInstantSwitchTarget(sc, detectedLauncherExe.path, "官方启动器")}
+                    disabled={busyQuickSwitchAppId === sc.appid_u32}
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                    title="大版本更新时一键切回米哈游启动器下载更新"
+                  >
+                    <Download class="h-3 w-3" />
+                    <span>{busyQuickSwitchAppId === sc.appid_u32 ? "切换中…" : "切回米哈游启动器更新 (launcher.exe)"}</span>
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  onclick={() => handleApplyDisplayFix(sc, true, null)}
+                  disabled={busyDisplayFixAppId === sc.appid_u32}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                  title="向 Wine user.reg 写入 Decorated=N，消除桌面模式 KDE 多余标题栏把米哈游启动器顶部裁切掉 30px 的问题"
+                >
+                  {#if sc.wine_borderless_applied}
+                    <Check class="h-3 w-3 text-ok" />
+                  {:else}
+                    <Monitor class="h-3 w-3 text-accent" />
+                  {/if}
+                  <span>{sc.wine_borderless_applied ? "已修启动器顶部裁切" : "修复启动器裁切 (无边框)"}</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => handleApplyDisplayFix(sc, false, !sc.has_borderless_window_args)}
+                  disabled={busyDisplayFixAppId === sc.appid_u32}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                  title="附加 -popupwindow -screen-fullscreen 0 -screen-width 1280 -screen-height 800，桌面模式下也可呼出 Steam+X 虚拟键盘"
+                >
+                  <span>{sc.has_borderless_window_args ? "取消 1280×800 桌面无边框" : "桌面键盘 1280×800 无边框"}</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => handleDiagnoseCrashLogs(sc)}
+                  disabled={busyDiagnosingCrashAppId === sc.appid_u32}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Stethoscope class="h-3 w-3 text-accent" />
+                  <span>{busyDiagnosingCrashAppId === sc.appid_u32 ? "分析中…" : "诊断闪退日志"}</span>
+                </button>
+              </div>
             {/if}
           </div>
         {/each}
@@ -1781,6 +2193,64 @@
     {:else}
       <div class="rounded-xl border border-dashed border-border p-4 text-center text-xs text-ink-subtle">
         当前 Steam 账号暂无已托管的非 Steam 游戏快捷方式，可在上方《原神》引导或下方「通用 Windows 游戏导入」中一键添加。
+      </div>
+    {/if}
+
+    <!-- Unity Crash Forensics Report Card -->
+    {#if crashDiagnosisReport}
+      <div
+        class="rounded-xl border p-3.5 space-y-2 {crashDiagnosisReport.recommend_install_dwproton
+          ? 'border-amber-500/40 bg-amber-500/10'
+          : 'border-border bg-panel-alt'}"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="space-y-1 min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <Stethoscope class="h-3.5 w-3.5 text-accent shrink-0" />
+              <span class="text-xs font-semibold text-ink">游戏崩溃日志自动诊断结果</span>
+              <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                {crashDiagnosisReport.detected_issue_code}
+              </span>
+            </div>
+            <p class="text-[11px] font-medium text-ink leading-relaxed">{crashDiagnosisReport.summary}</p>
+            <p class="text-[11px] text-ink-muted leading-relaxed">{crashDiagnosisReport.recommendation}</p>
+          </div>
+          <button
+            type="button"
+            onclick={() => (crashDiagnosisReport = null)}
+            class="ld-btn-ghost h-6 w-6 rounded-md flex items-center justify-center cursor-pointer shrink-0"
+            aria-label="关闭崩溃诊断面板"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          {#if crashDiagnosisReport.recommend_install_dwproton && !overview?.has_dwproton_installed}
+            <button
+              type="button"
+              onclick={() => handleInstallDwProton(crashDiagnosisReport?.appid_u32 ?? null)}
+              disabled={busyInstallingDwProton}
+              class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+            >
+              <Download class="h-3.5 w-3.5" />
+              <span>{busyInstallingDwProton ? "安装中…" : "一键国内直连安装并绑定 DW-Proton"}</span>
+            </button>
+          {/if}
+          {#if crashDiagnosisReport.excerpt}
+            <button
+              type="button"
+              onclick={() => (showCrashExcerpt = !showCrashExcerpt)}
+              class="ld-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+            >
+              {showCrashExcerpt ? "收起原始崩溃栈" : "查看原始崩溃栈"}
+            </button>
+          {/if}
+        </div>
+
+        {#if showCrashExcerpt && crashDiagnosisReport.excerpt}
+          <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/45 p-2.5 font-mono text-[10px] text-ink-muted whitespace-pre-wrap break-all">{crashDiagnosisReport.excerpt}</pre>
+        {/if}
       </div>
     {/if}
   </section>
@@ -1945,15 +2415,22 @@
   </section>
 </div>
 
-<!-- ==================== Retarget Shortcut Modal ==================== -->
+<!-- ==================== Retarget Shortcut Modal (Portaled to document.body) ==================== -->
 {#if retargetModalTarget}
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+    use:portal
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
     role="dialog"
     aria-modal="true"
     aria-label="切换非 Steam 游戏启动目标"
   >
-    <div class="ld-popover w-full max-w-lg p-5 space-y-4">
+    <button
+      type="button"
+      aria-label="关闭切换目标弹窗"
+      onclick={() => !busyRetarget && (retargetModalTarget = null)}
+      class="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
+    ></button>
+    <div class="ld-popover relative z-10 w-full max-w-lg p-5 space-y-4">
       <div class="flex items-start justify-between gap-3">
         <div class="space-y-0.5 min-w-0">
           <h3 class="text-sm font-semibold text-ink">

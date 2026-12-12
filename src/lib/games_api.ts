@@ -116,6 +116,9 @@ export interface ManagedGameShortcut {
   needs_auto_repair: boolean;
   launch_issues: string[];
   tags: string[];
+  wine_borderless_applied: boolean;
+  has_borderless_window_args: boolean;
+  needs_dwproton_for_cn_genshin: boolean;
 }
 
 export interface CloudBrowserOption {
@@ -133,6 +136,11 @@ export interface GameHubOverview {
   proton_tools: ProtonToolOption[];
   recommended_proton_tool: string;
   has_any_installed_proton: boolean;
+  has_dwproton_installed: boolean;
+  installed_dwproton_tool_id: string | null;
+  installed_dwproton_display_name: string | null;
+  proton_logs_file_count: number;
+  proton_logs_total_bytes: number;
   sniper_runtime_installed: boolean;
   sniper_entry_point: string | null;
   has_removable_storage: boolean;
@@ -280,6 +288,76 @@ export interface SmartProtonLaunchResult {
 export interface InstallSteamRuntimeResult {
   appid: number;
   steam_uri: string;
+  message: string;
+}
+
+export interface CommunityProtonInstallProgress {
+  active: boolean;
+  runtime_id: string;
+  version: string;
+  source_used: string;
+  part_index: number;
+  part_count: number;
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  speed_bps: number;
+  stage:
+    | "idle"
+    | "fetching_manifest"
+    | "downloading"
+    | "verifying"
+    | "extracting"
+    | "binding"
+    | "done"
+    | "error"
+    | string;
+  message: string;
+  error: string | null;
+}
+
+export interface InstallCommunityProtonResult {
+  runtime_id: string;
+  tool_id: string;
+  display_name: string;
+  version: string;
+  install_dir: string;
+  source_used: string;
+  sha256_verified: boolean;
+  bound_appid_u32: number | null;
+  steam_restarted: boolean;
+  message: string;
+}
+
+export interface GameCrashDiagnosis {
+  appid_u32: number;
+  found_logs: boolean;
+  detected_issue_code:
+    | "none"
+    | "genshin_cn_mhypbase_crypt32"
+    | "hoyokprotect_c0000355"
+    | "oom"
+    | "x11_session_closed"
+    | "unknown"
+    | string;
+  summary: string;
+  recommendation: string;
+  recommend_install_dwproton: boolean;
+  log_files_checked: string[];
+  excerpt: string;
+}
+
+export interface CleanProtonLogsResult {
+  removed_files: number;
+  freed_bytes: number;
+  message: string;
+}
+
+export interface ApplyGameDisplayFixResult {
+  appid_u32: number;
+  wine_borderless_written: boolean;
+  borderless_launch_options: string | null;
+  steam_restarted: boolean;
   message: string;
 }
 
@@ -513,8 +591,15 @@ let mockManagedShortcuts: ManagedGameShortcut[] = [
     needs_auto_repair: false,
     launch_issues: [],
     tags: ["LinDeck", "原神"],
+    wine_borderless_applied: false,
+    has_borderless_window_args: false,
+    needs_dwproton_for_cn_genshin: true,
   },
 ];
+
+let mockDwProtonInstalled = false;
+let mockProtonLogsFiles = 2;
+let mockProtonLogsBytes = 40_580_000;
 
 function buildMockOverview(): GameHubOverview {
   return {
@@ -533,15 +618,30 @@ function buildMockOverview(): GameHubOverview {
     ],
     active_account_id: "102938475",
     proton_tools: [
+      ...(mockDwProtonInstalled
+        ? [
+            {
+              tool_id: "dwproton-11.0-18",
+              display_name: "dwproton-11.0-18",
+              source: "custom_compat_tool",
+              installed: true,
+              recommended: true,
+              install_path: "/home/deck/.local/share/Steam/compatibilitytools.d/dwproton-11.0-18",
+              steam_appid: null,
+              notes:
+                "开源社区 DW-Proton（含上游 Wine crypt32.dll 证书排序修复），彻底解决《原神》国服约 1 分钟 mhypbase 闪退（零反作弊绕过）",
+            },
+          ]
+        : []),
       {
         tool_id: "proton_experimental",
         display_name: "Proton Experimental",
         source: "valve_builtin",
         installed: true,
-        recommended: true,
+        recommended: !mockDwProtonInstalled,
         install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton - Experimental",
         steam_appid: 1493710,
-        notes: "Valve 官方滚动测试分支，对米哈游启动器 WebView2 与新版补丁适配最快",
+        notes: "Valve 官方滚动测试分支；通用单机兼容性好（注：《原神》国服当前请优先一键安装 DW-Proton）",
       },
       {
         tool_id: "proton_10",
@@ -584,8 +684,13 @@ function buildMockOverview(): GameHubOverview {
         notes: "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，对米哈游启动器兼容性极佳",
       },
     ],
-    recommended_proton_tool: "proton_experimental",
+    recommended_proton_tool: mockDwProtonInstalled ? "dwproton-11.0-18" : "proton_experimental",
     has_any_installed_proton: true,
+    has_dwproton_installed: mockDwProtonInstalled,
+    installed_dwproton_tool_id: mockDwProtonInstalled ? "dwproton-11.0-18" : null,
+    installed_dwproton_display_name: mockDwProtonInstalled ? "dwproton-11.0-18" : null,
+    proton_logs_file_count: mockProtonLogsFiles,
+    proton_logs_total_bytes: mockProtonLogsBytes,
     sniper_runtime_installed: true,
     sniper_entry_point:
       "/home/deck/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point",
@@ -769,6 +874,12 @@ export async function registerNonSteamGame(
     needs_auto_repair: false,
     launch_issues: [],
     tags: req.recipe_id === "genshin-impact" ? ["LinDeck", "原神"] : ["LinDeck"],
+    wine_borderless_applied: false,
+    has_borderless_window_args: launchOpts.includes("-popupwindow"),
+    needs_dwproton_for_cn_genshin:
+      req.recipe_id === "genshin-impact" &&
+      req.edition_id === "cn-official" &&
+      !req.proton_tool.toLowerCase().includes("dwproton"),
   };
 
   mockManagedShortcuts = [
@@ -1047,6 +1158,9 @@ export async function registerCloudWebShortcut(params: {
     needs_auto_repair: false,
     launch_issues: [],
     tags: ["LinDeck", "CloudGame"],
+    wine_borderless_applied: false,
+    has_borderless_window_args: false,
+    needs_dwproton_for_cn_genshin: false,
   };
   mockManagedShortcuts = [
     ...mockManagedShortcuts.filter((s) => s.appid_u32 !== appid),
@@ -1175,4 +1289,172 @@ export async function pickGameExePath(startInDownloads = true): Promise<string |
   return startInDownloads
     ? "/home/deck/Downloads/yuanshen_setup_20261027.exe"
     : "/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe";
+}
+
+let mockProtonInstallProgress: CommunityProtonInstallProgress = {
+  active: false,
+  runtime_id: "",
+  version: "",
+  source_used: "",
+  part_index: 0,
+  part_count: 0,
+  downloaded_bytes: 0,
+  total_bytes: 0,
+  percent: 0,
+  speed_bps: 0,
+  stage: "idle",
+  message: "",
+  error: null,
+};
+
+export async function getCommunityProtonInstallProgress(): Promise<CommunityProtonInstallProgress> {
+  if (isTauriRuntime()) {
+    return invoke<CommunityProtonInstallProgress>("get_community_proton_install_progress");
+  }
+  return { ...mockProtonInstallProgress };
+}
+
+export async function installCommunityProtonRuntime(params: {
+  runtimeId: string;
+  bindAppidU32: number | null;
+  restartSteam: boolean;
+}): Promise<InstallCommunityProtonResult> {
+  if (isTauriRuntime()) {
+    return invoke<InstallCommunityProtonResult>("install_community_proton_runtime", {
+      runtimeId: params.runtimeId,
+      bindAppidU32: params.bindAppidU32,
+      restartSteam: params.restartSteam,
+    });
+  }
+  const totalBytes = 342_163_436;
+  mockProtonInstallProgress = {
+    active: true,
+    runtime_id: params.runtimeId,
+    version: "11.0-18",
+    source_used: "gitcode",
+    part_index: 2,
+    part_count: 5,
+    downloaded_bytes: Math.round(totalBytes * 0.45),
+    total_bytes: totalBytes,
+    percent: 45,
+    speed_bps: 16_800_000,
+    stage: "downloading",
+    message: "正在从 GitCode 国内源下载 DW-Proton 11.0-18（分片 2/5）…",
+    error: null,
+  };
+  await delay(420);
+  mockDwProtonInstalled = true;
+  if (params.bindAppidU32 !== null) {
+    mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+      s.appid_u32 === params.bindAppidU32
+        ? {
+            ...s,
+            proton_tool: "dwproton-11.0-18",
+            needs_dwproton_for_cn_genshin: false,
+          }
+        : s,
+    );
+  }
+  mockProtonInstallProgress = {
+    ...mockProtonInstallProgress,
+    active: false,
+    part_index: 5,
+    downloaded_bytes: totalBytes,
+    percent: 100,
+    speed_bps: 0,
+    stage: "done",
+    message: "已通过 GitCode 国内源安装开源 dwproton-11.0-18 并自动绑定到《原神》！（预览模式）",
+  };
+  return {
+    runtime_id: params.runtimeId,
+    tool_id: "dwproton-11.0-18",
+    display_name: "dwproton-11.0-18",
+    version: "11.0-18",
+    install_dir: "/home/deck/.local/share/Steam/compatibilitytools.d/dwproton-11.0-18",
+    source_used: "gitcode",
+    sha256_verified: true,
+    bound_appid_u32: params.bindAppidU32,
+    steam_restarted: params.restartSteam,
+    message: mockProtonInstallProgress.message,
+  };
+}
+
+export async function diagnoseGenshinCrashLogs(appidU32: number): Promise<GameCrashDiagnosis> {
+  if (isTauriRuntime()) {
+    return invoke<GameCrashDiagnosis>("diagnose_genshin_crash_logs", { appidU32 });
+  }
+  await delay(180);
+  return {
+    appid_u32: appidU32,
+    found_logs: true,
+    detected_issue_code: "genshin_cn_mhypbase_crypt32",
+    summary:
+      "命中《原神》国服专属 Wine crypt32.dll 证书属性排序缺陷（崩溃栈停在 mhypbase.dll，通常在启动约 1 分钟时触发闪退）",
+    recommendation:
+      "Valve 原版 Proton（含 Proton 11 / Experimental / Hotfix）当前均未合入此修复。请直接点击「一键国内直连安装并绑定开源 DW-Proton」，无需任何反作弊绕过即可彻底根治！",
+    recommend_install_dwproton: !mockDwProtonInstalled,
+    log_files_checked: [
+      `/home/deck/.local/share/Steam/steamapps/compatdata/${appidU32}/pfx/drive_c/users/steamuser/AppData/LocalLow/miHoYo/原神/output_log.txt`,
+    ],
+    excerpt:
+      "0x00006FFFFC520E03 (mhypbase) (function-name not available)\n0x00006FFFFACD5714 (mhypbase) (function-name not available)\n========== END OF STACKTRACE ===========",
+  };
+}
+
+export async function cleanProtonLogs(): Promise<CleanProtonLogsResult> {
+  if (isTauriRuntime()) {
+    return invoke<CleanProtonLogsResult>("clean_proton_logs");
+  }
+  await delay(140);
+  const removed = mockProtonLogsFiles;
+  const freed = mockProtonLogsBytes;
+  mockProtonLogsFiles = 0;
+  mockProtonLogsBytes = 0;
+  return {
+    removed_files: removed,
+    freed_bytes: freed,
+    message: `已清理 ${removed} 个 Proton 调试日志文件，释放 ${(freed / (1024 * 1024)).toFixed(1)} MB 空间（预览模式）`,
+  };
+}
+
+export async function applyGameDisplayFix(params: {
+  appidU32: number;
+  disableWineWindowDecorations: boolean;
+  enableUnityBorderless1280x800: boolean | null;
+  accountId: string | null;
+  restartSteam: boolean;
+}): Promise<ApplyGameDisplayFixResult> {
+  if (isTauriRuntime()) {
+    return invoke<ApplyGameDisplayFixResult>("apply_game_display_fix", {
+      appidU32: params.appidU32,
+      disableWineWindowDecorations: params.disableWineWindowDecorations,
+      enableUnityBorderless1280x800: params.enableUnityBorderless1280x800,
+      accountId: params.accountId,
+      restartSteam: params.restartSteam,
+    });
+  }
+  await delay(200);
+  mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+    s.appid_u32 === params.appidU32
+      ? {
+          ...s,
+          wine_borderless_applied:
+            params.disableWineWindowDecorations || s.wine_borderless_applied,
+          has_borderless_window_args:
+            params.enableUnityBorderless1280x800 ?? s.has_borderless_window_args,
+        }
+      : s,
+  );
+  return {
+    appid_u32: params.appidU32,
+    wine_borderless_written: params.disableWineWindowDecorations,
+    borderless_launch_options:
+      params.enableUnityBorderless1280x800 === true
+        ? "-popupwindow -screen-fullscreen 0 -screen-width 1280 -screen-height 800"
+        : params.enableUnityBorderless1280x800 === false
+          ? ""
+          : null,
+    steam_restarted: params.restartSteam,
+    message: "已应用 Wine 无边框防裁切与显示配置（预览模式）",
+  };
 }

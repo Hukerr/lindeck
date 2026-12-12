@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { portal } from "../portal";
   import {
     AlertTriangle,
     Archive,
@@ -1501,6 +1502,7 @@
 <!-- Uninstall Confirmation Liquid Glass Modal -->
 {#if uninstallTarget}
   <div
+    use:portal
     class="fixed inset-0 z-50 flex items-center justify-center p-4"
     role="dialog"
     aria-modal="true"
