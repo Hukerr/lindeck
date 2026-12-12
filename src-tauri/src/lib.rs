@@ -156,6 +156,10 @@ pub fn run() {
             commands::reveal_in_file_manager,
             commands::open_file_default,
             commands::chmod_appimage_executable,
+            commands::check_for_updates,
+            commands::snooze_update,
+            commands::skip_update_version,
+            commands::apply_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");

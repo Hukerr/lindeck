@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
+  ApplyUpdateResult,
   AuditEntry,
   BentoShortcut,
   CleanupResult,
@@ -20,6 +21,7 @@ import type {
   SshStatus,
   StorageOverviewPayload,
   TraceHop,
+  UpdateCheckReport,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -35,6 +37,9 @@ let mockSettings: AppSettings = {
   overview_refresh_ms: 2000,
   preferred_speedtest_node: "cloudflare",
   ping_target: "1.1.1.1",
+  update_source_pref: "auto",
+  gitcode_repo: "alltogether/lindeck",
+  gitcode_token: "",
 };
 
 let mockSsh: SshStatus = {
@@ -357,7 +362,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.2.0",
+    app_version: "0.3.0",
   };
 }
 
@@ -1023,4 +1028,124 @@ export async function chmodAppimageExecutable(path: string, launch: boolean): Pr
     launch ? "Granted u+x and launched AppImage" : "Granted u+x permission",
   );
   return launch ? `预览模式：已赋予执行权限并启动 ${path}` : `预览模式：已赋予执行权限 (u+x)`;
+}
+
+let mockSkippedVer: string | null = null;
+let mockSnoozeUntil: number = 0;
+
+export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
+  if (isTauriRuntime()) return invoke("check_for_updates", { force });
+  await new Promise((r) => setTimeout(r, 220));
+  const latest = "0.3.1";
+  const pref = mockSettings.update_source_pref;
+  const pickGitCode = pref === "gitcode" || pref === "auto";
+  const suppressed =
+    mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
+
+  return {
+    current_version: "0.3.0",
+    latest_version: latest,
+    has_update: true,
+    suppressed_by_user: suppressed,
+    checked_at: new Date().toISOString(),
+    overlay: {
+      split_active: true,
+      tunnel_interfaces: ["tun0"],
+      proxy_processes: ["mihomo"],
+      env_proxies: [],
+      summary: "TUN 分流活跃 (tun0 · mihomo)",
+    },
+    source_pref: pref,
+    selected_source: pickGitCode ? "gitcode" : "github",
+    selected_label: pickGitCode ? "GitCode 国内源" : "GitHub 国际源",
+    decision_reason: pickGitCode
+      ? "检测到代理/TUN 分流，但国内直连 GitCode 延迟更低（38 ms vs GitHub 74 ms），智能择优选用 GitCode"
+      : "已按偏好选用 GitHub 国际源（74 ms vs GitCode 38 ms）",
+    release_notes:
+      "• 智能双源校验自更新（GitCode 国内直连 vs GitHub 代理并行测速择优）\n• 强制 SHA-256 常量时间与 ELF 魔数校验，原子替换 AppImage 一键重启",
+    html_url: pickGitCode
+      ? "https://gitcode.com/alltogether/lindeck/releases"
+      : "https://github.com/Hukerr/lindeck/releases/latest",
+    appimage_name: "LinDeck-0.3.1-x86_64.AppImage",
+    appimage_url: pickGitCode
+      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage"
+      : "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage",
+    checksum_url: pickGitCode
+      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/SHA256SUMS.txt"
+      : "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/SHA256SUMS.txt",
+    probes: [
+      {
+        source: "gitcode",
+        label: "GitCode 国内源",
+        ok: true,
+        latency_ms: 38,
+        version: latest,
+        tag_name: `v${latest}`,
+        release_notes: "",
+        published_at: new Date().toISOString(),
+        html_url: "https://gitcode.com/alltogether/lindeck/releases",
+        appimage_name: "LinDeck-0.3.1-x86_64.AppImage",
+        appimage_url:
+          "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage",
+        checksum_url:
+          "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/SHA256SUMS.txt",
+        error: null,
+      },
+      {
+        source: "github",
+        label: "GitHub 国际源",
+        ok: true,
+        latency_ms: 74,
+        version: latest,
+        tag_name: `v${latest}`,
+        release_notes: "",
+        published_at: new Date().toISOString(),
+        html_url: "https://github.com/Hukerr/lindeck/releases/latest",
+        appimage_name: "LinDeck-0.3.1-x86_64.AppImage",
+        appimage_url:
+          "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage",
+        checksum_url:
+          "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/SHA256SUMS.txt",
+        error: null,
+      },
+    ],
+    running_as_appimage: true,
+    appimage_path: "/home/deck/Applications/LinDeck.AppImage",
+  };
+}
+
+export async function snoozeUpdate(days = 3): Promise<string> {
+  if (isTauriRuntime()) return invoke("snooze_update", { days });
+  mockSnoozeUntil = Date.now() + days * 86400_000;
+  return new Date(mockSnoozeUntil).toISOString();
+}
+
+export async function skipUpdateVersion(version: string): Promise<boolean> {
+  if (isTauriRuntime()) return invoke("skip_update_version", { version });
+  mockSkippedVer = version.replace(/^v/i, "");
+  return true;
+}
+
+export async function applyUpdate(params: {
+  source: string;
+  newVersion: string;
+  appimageName: string;
+  appimageUrl: string;
+  checksumUrl: string;
+  restartNow: boolean;
+}): Promise<ApplyUpdateResult> {
+  if (isTauriRuntime()) return invoke("apply_update", params);
+  await new Promise((r) => setTimeout(r, 500));
+  const res: ApplyUpdateResult = {
+    replaced_in_place: true,
+    will_restart: params.restartNow,
+    target_path: "/home/deck/Applications/LinDeck.AppImage",
+    new_version: params.newVersion,
+    source_used: params.source === "gitcode" ? "GitCode 国内源" : "GitHub 国际源",
+    sha256_hex: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    size_bytes: 82_100_000,
+    message: `预览模式：已通过 ${params.source === "gitcode" ? "GitCode 国内源" : "GitHub 国际源"} 完成 SHA-256 与 ELF 校验`,
+  };
+  pushMockAudit("update", "self_update_replace", `v${res.new_version} (${res.source_used})`, res.message);
+  return res;
 }

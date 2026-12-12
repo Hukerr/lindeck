@@ -1,0 +1,1212 @@
+use crate::core::env::resolve_data_dir;
+use crate::core::error::{CoreError, CoreResult};
+use crate::core::network::{collect_proxy_overlay_status, ProxyOverlayStatus};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use subtle::ConstantTimeEq;
+
+pub const GITHUB_OWNER_REPO: &str = "Hukerr/lindeck";
+pub const DEFAULT_GITCODE_OWNER_REPO: &str = "alltogether/lindeck";
+
+/// Minimum realistic size for a Tauri WebKitGTK AppImage in production (5 MiB).
+#[cfg(target_os = "linux")]
+const MIN_APPIMAGE_BYTES: u64 = 5 * 1024 * 1024;
+const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateSourceKind {
+    GitCode,
+    GitHub,
+}
+
+impl UpdateSourceKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::GitCode => "gitcode",
+            Self::GitHub => "github",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::GitCode => "GitCode 国内源",
+            Self::GitHub => "GitHub 国际源",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceProbeResult {
+    pub source: String, // "gitcode" | "github"
+    pub label: String,
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub version: Option<String>,
+    pub tag_name: Option<String>,
+    pub release_notes: String,
+    pub published_at: Option<String>,
+    pub html_url: Option<String>,
+    pub appimage_name: Option<String>,
+    pub appimage_url: Option<String>,
+    pub checksum_url: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Default for SourceProbeResult {
+    fn default() -> Self {
+        Self {
+            source: "github".into(),
+            label: "GitHub 国际源".into(),
+            ok: false,
+            latency_ms: 0,
+            version: None,
+            tag_name: None,
+            release_notes: String::new(),
+            published_at: None,
+            html_url: None,
+            appimage_name: None,
+            appimage_url: None,
+            checksum_url: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateCheckReport {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub has_update: bool,
+    pub suppressed_by_user: bool,
+    pub checked_at: String,
+    pub overlay: ProxyOverlayStatus,
+    pub source_pref: String,
+    pub selected_source: Option<String>,
+    pub selected_label: Option<String>,
+    pub decision_reason: String,
+    pub release_notes: String,
+    pub html_url: Option<String>,
+    pub appimage_name: Option<String>,
+    pub appimage_url: Option<String>,
+    pub checksum_url: Option<String>,
+    pub probes: Vec<SourceProbeResult>,
+    pub running_as_appimage: bool,
+    pub appimage_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdatePrefsState {
+    pub last_checked_at: Option<String>,
+    pub skipped_version: Option<String>,
+    pub snooze_until: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ApplyUpdateResult {
+    pub replaced_in_place: bool,
+    pub will_restart: bool,
+    pub target_path: String,
+    pub new_version: String,
+    pub source_used: String,
+    pub sha256_hex: String,
+    pub size_bytes: u64,
+    pub message: String,
+}
+
+/// Parse SemVer string like `"v0.3.0"` or `"0.3.0"` into `(major, minor, patch)`.
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let cleaned = raw.trim().trim_start_matches(['v', 'V']);
+    let core = cleaned.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    match (parse_semver(current), parse_semver(candidate)) {
+        (Some(c), Some(n)) => n > c,
+        _ => false,
+    }
+}
+
+/// Validate a GitCode `owner/repo` slug safely (prevents path injection).
+pub fn sanitize_owner_repo(raw: &str, fallback: &str) -> String {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("https://gitcode.com/")
+        .trim_start_matches("http://gitcode.com/")
+        .trim_end_matches(".git")
+        .trim_matches('/');
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() == 2
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 80
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        })
+    {
+        return format!("{}/{}", parts[0], parts[1]);
+    }
+    fallback.to_string()
+}
+
+/// Strict HTTPS-443 & host allowlist check applied to initial request AND every redirect hop.
+pub fn validate_update_url(url: &str, source: UpdateSourceKind) -> CoreResult<String> {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err(CoreError::SecurityViolation(format!(
+            "Update URL must use HTTPS-443: {}",
+            trimmed
+        )));
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(CoreError::SecurityViolation(
+            "Invalid URL authority or embedded credentials rejected".into(),
+        ));
+    }
+
+    // Disallow any non-443 explicit port
+    let host = if let Some((h, port)) = authority.split_once(':') {
+        if port != "443" {
+            return Err(CoreError::SecurityViolation(format!(
+                "Non-443 port '{}' rejected in update URL",
+                port
+            )));
+        }
+        h.to_lowercase()
+    } else {
+        authority.to_lowercase()
+    };
+
+    let allowed = match source {
+        UpdateSourceKind::GitHub => {
+            host == "api.github.com"
+                || host == "github.com"
+                || host == "objects.githubusercontent.com"
+                || host == "release-assets.githubusercontent.com"
+                || host == "github-releases.githubusercontent.com"
+                || host.ends_with(".githubusercontent.com")
+        }
+        UpdateSourceKind::GitCode => {
+            host == "api.gitcode.com"
+                || host == "gitcode.com"
+                || host == "raw.gitcode.com"
+                || host.ends_with(".gitcode.com")
+                || host.ends_with(".myhuaweicloud.com")
+                || host.ends_with(".aliyuncs.com")
+        }
+    };
+
+    if !allowed {
+        return Err(CoreError::SecurityViolation(format!(
+            "Host '{}' is not in the {:?} HTTPS-443 allowlist",
+            host, source
+        )));
+    }
+    Ok(host)
+}
+
+/// Parse GitHub / GitCode v5 Release JSON payload into a normalized `SourceProbeResult`.
+pub fn parse_release_json(
+    source: UpdateSourceKind,
+    body: &str,
+    latency_ms: u64,
+) -> SourceProbeResult {
+    let mut out = SourceProbeResult {
+        source: source.as_str().into(),
+        label: source.display_name().into(),
+        latency_ms,
+        ..Default::default()
+    };
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        out.error = Some("发行版 JSON 无法解析".into());
+        return out;
+    };
+
+    // Detect API error payloads (e.g. 401/404 message on private or empty release repo)
+    if val.get("tag_name").is_none() {
+        let msg = val
+            .get("message")
+            .or_else(|| val.get("error_message"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("该源暂无已发布的 Release（私有库需配置访问令牌或设为公开）");
+        out.error = Some(msg.to_string());
+        return out;
+    }
+
+    let tag_name = val
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let version = tag_name.trim_start_matches(['v', 'V']).to_string();
+    if parse_semver(&version).is_none() {
+        out.error = Some(format!("无效版本号标签：{}", tag_name));
+        return out;
+    }
+
+    let release_notes = val
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let published_at = val
+        .get("published_at")
+        .or_else(|| val.get("created_at"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let html_url = val
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let mut appimage_name = None;
+    let mut appimage_url = None;
+    let mut checksum_url = None;
+
+    if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
+        for asset in assets {
+            let name = asset
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let dl = asset
+                .get("browser_download_url")
+                .or_else(|| asset.get("download_url"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() || dl.is_empty() {
+                continue;
+            }
+            let lower = name.to_lowercase();
+            if lower.ends_with(".appimage") && lower.contains("x86_64") {
+                appimage_name = Some(name.to_string());
+                appimage_url = Some(dl.to_string());
+            } else if name == "SHA256SUMS.txt" || lower == "sha256sums.txt" {
+                checksum_url = Some(dl.to_string());
+            }
+        }
+    }
+
+    out.ok = true;
+    out.tag_name = Some(tag_name);
+    out.version = Some(version);
+    out.release_notes = release_notes;
+    out.published_at = published_at;
+    out.html_url = html_url;
+    out.appimage_name = appimage_name;
+    out.appimage_url = appimage_url;
+    out.checksum_url = checksum_url;
+    out
+}
+
+/// Core smart dual-source selection algorithm:
+/// - Compares GitCode (CN direct) and GitHub (proxy/global) probes.
+/// - Respects user preference (`auto` | `gitcode` | `github`), falls back cleanly if preferred source fails or lags behind.
+/// - In `auto` mode ("哪个快用哪个"): picks whichever source offers the latest version with lower measured latency!
+pub fn select_best_source(
+    current_version: &str,
+    source_pref: &str,
+    overlay: ProxyOverlayStatus,
+    gitcode: SourceProbeResult,
+    github: SourceProbeResult,
+    prefs_state: &UpdatePrefsState,
+    now: DateTime<Utc>,
+) -> UpdateCheckReport {
+    let usable = |p: &SourceProbeResult| -> bool {
+        p.ok && p.version.is_some() && p.appimage_url.is_some() && p.checksum_url.is_some()
+    };
+
+    let gc_ok = usable(&gitcode);
+    let gh_ok = usable(&github);
+
+    let (chosen, reason): (Option<&SourceProbeResult>, String) = match (gc_ok, gh_ok) {
+        (true, true) => {
+            let gc_ver = parse_semver(gitcode.version.as_deref().unwrap_or("")).unwrap();
+            let gh_ver = parse_semver(github.version.as_deref().unwrap_or("")).unwrap();
+
+            if gc_ver > gh_ver {
+                (
+                    Some(&gitcode),
+                    format!(
+                        "GitCode 国内源版本更新（v{} > v{}），自动选用 GitCode",
+                        gitcode.version.as_deref().unwrap_or(""),
+                        github.version.as_deref().unwrap_or("")
+                    ),
+                )
+            } else if gh_ver > gc_ver {
+                (
+                    Some(&github),
+                    format!(
+                        "GitHub 国际源版本更新（v{} > v{}），GitCode 尚未同步此版",
+                        github.version.as_deref().unwrap_or(""),
+                        gitcode.version.as_deref().unwrap_or("")
+                    ),
+                )
+            } else if source_pref == "gitcode" {
+                (
+                    Some(&gitcode),
+                    format!(
+                        "已按偏好固定选用 GitCode 国内源（{} ms vs GitHub {} ms）",
+                        gitcode.latency_ms, github.latency_ms
+                    ),
+                )
+            } else if source_pref == "github" {
+                (
+                    Some(&github),
+                    format!(
+                        "已按偏好固定选用 GitHub 国际源（{} ms vs GitCode {} ms）",
+                        github.latency_ms, gitcode.latency_ms
+                    ),
+                )
+            } else if gitcode.latency_ms <= github.latency_ms {
+                let env_hint = if overlay.split_active {
+                    "检测到代理/TUN 分流，但国内直连 GitCode 延迟更低"
+                } else {
+                    "当前为国内直连环境，GitCode 响应更快"
+                };
+                (
+                    Some(&gitcode),
+                    format!(
+                        "{}（{} ms vs GitHub {} ms），智能择优选用 GitCode",
+                        env_hint, gitcode.latency_ms, github.latency_ms
+                    ),
+                )
+            } else {
+                let env_hint = if overlay.split_active {
+                    "检测到代理/TUN 分流，GitHub 响应更快"
+                } else {
+                    "实测 GitHub 延迟更低"
+                };
+                (
+                    Some(&github),
+                    format!(
+                        "{}（{} ms vs GitCode {} ms），智能择优选用 GitHub",
+                        env_hint, github.latency_ms, gitcode.latency_ms
+                    ),
+                )
+            }
+        }
+        (true, false) => (
+            Some(&gitcode),
+            format!(
+                "GitHub 暂不可达或未就绪，自动走 GitCode 国内直连源（{} ms）",
+                gitcode.latency_ms
+            ),
+        ),
+        (false, true) => {
+            let gc_note = if gitcode.ok && gitcode.appimage_url.is_none() {
+                "GitCode 仓库暂无 AppImage Release 附件"
+            } else {
+                "GitCode 源未就绪（私有库未配置令牌或未发版）"
+            };
+            (
+                Some(&github),
+                format!("{}，已自动选用 GitHub 国际源（{} ms）", gc_note, github.latency_ms),
+            )
+        }
+        (false, false) => {
+            // Even if assets are missing, check if either returned a tag so user sees diagnostics
+            (
+                None,
+                "GitCode 与 GitHub 均未返回完整的 AppImage + SHA256SUMS.txt 发行包，请检查网络或令牌配置"
+                    .into(),
+            )
+        }
+    };
+
+    let latest_version = chosen.and_then(|c| c.version.clone());
+    let has_update = latest_version
+        .as_deref()
+        .map(|v| is_newer_version(current_version, v))
+        .unwrap_or(false);
+
+    let skipped = match (&prefs_state.skipped_version, &latest_version) {
+        (Some(skip), Some(lat)) => skip.trim_start_matches('v') == lat.trim_start_matches('v'),
+        _ => false,
+    };
+    let snoozed = prefs_state
+        .snooze_until
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.with_timezone(&Utc) > now)
+        .unwrap_or(false);
+
+    let appimage_path = std::env::var("APPIMAGE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    UpdateCheckReport {
+        current_version: current_version.to_string(),
+        latest_version,
+        has_update,
+        suppressed_by_user: has_update && (skipped || snoozed),
+        checked_at: now.to_rfc3339(),
+        overlay,
+        source_pref: source_pref.to_string(),
+        selected_source: chosen.map(|c| c.source.clone()),
+        selected_label: chosen.map(|c| c.label.clone()),
+        decision_reason: reason,
+        release_notes: chosen.map(|c| c.release_notes.clone()).unwrap_or_default(),
+        html_url: chosen.and_then(|c| c.html_url.clone()),
+        appimage_name: chosen.and_then(|c| c.appimage_name.clone()),
+        appimage_url: chosen.and_then(|c| c.appimage_url.clone()),
+        checksum_url: chosen.and_then(|c| c.checksum_url.clone()),
+        probes: vec![gitcode, github],
+        running_as_appimage: appimage_path.is_some(),
+        appimage_path,
+    }
+}
+
+/// Check whether the 24-hour background cooling period has elapsed.
+pub fn should_auto_check(prefs: &UpdatePrefsState, now: DateTime<Utc>) -> bool {
+    let Some(last_str) = prefs.last_checked_at.as_deref() else {
+        return true;
+    };
+    let Ok(last) = DateTime::parse_from_rfc3339(last_str) else {
+        return true;
+    };
+    now.signed_duration_since(last.with_timezone(&Utc)) >= Duration::hours(24)
+}
+
+/// Parse `SHA256SUMS.txt` and extract the 32-byte digest matching `expected_filename`.
+pub fn parse_sha256sums_for_file(content: &str, expected_filename: &str) -> Option<[u8; 32]> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let hex_str = parts.next()?;
+        let fname = parts.next()?.trim_start_matches('*');
+        let leaf = Path::new(fname)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(fname);
+        if leaf == expected_filename || fname == expected_filename {
+            return decode_hex_32(hex_str);
+        }
+    }
+    None
+}
+
+pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.trim().as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let hi = hex_nibble(bytes[i * 2])?;
+        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
+/// Stream-hash a file with SHA-256 and validate both constant-time digest AND ELF magic (`7f454c46`).
+pub fn verify_staged_appimage(
+    file_path: &Path,
+    expected_sha256: &[u8; 32],
+    min_bytes: u64,
+) -> CoreResult<(String, u64)> {
+    let meta = std::fs::metadata(file_path)?;
+    if meta.len() < min_bytes {
+        return Err(CoreError::SecurityViolation(format!(
+            "Downloaded AppImage size ({} bytes) is unexpectedly small",
+            meta.len()
+        )));
+    }
+
+    let mut file = File::open(file_path)?;
+    let mut header = [0u8; 4];
+    file.read_exact(&mut header)?;
+    if header != ELF_MAGIC {
+        return Err(CoreError::SecurityViolation(
+            "ELF magic verification failed (downloaded file is not a valid Linux x86_64 AppImage)"
+                .into(),
+        ));
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(&header);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+
+    if !bool::from(digest.ct_eq(expected_sha256)) {
+        return Err(CoreError::SecurityViolation(format!(
+            "SHA-256 mismatch! expected={}, actual={}",
+            encode_hex(expected_sha256),
+            encode_hex(&digest)
+        )));
+    }
+
+    Ok((encode_hex(&digest), meta.len()))
+}
+
+/// Ensure we never attempt to write to SteamOS read-only system directories.
+pub fn validate_appimage_replace_target(path: &Path) -> CoreResult<()> {
+    let s = path.to_string_lossy();
+    for forbidden in ["/usr/", "/bin/", "/sbin/", "/lib/", "/etc/", "/boot/"] {
+        if s.starts_with(forbidden) {
+            return Err(CoreError::SecurityViolation(format!(
+                "Refusing to modify read-only system path: {}",
+                s
+            )));
+        }
+    }
+    if !path.is_file() {
+        return Err(CoreError::NotFound(format!(
+            "Current AppImage file not found: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Parse HTTP status code and `Location` header from curl `--dump-header` output.
+pub fn parse_http_redirect_header(headers: &str) -> (u16, Option<String>) {
+    let mut status = 0u16;
+    let mut location = None;
+    for line in headers.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("HTTP/") {
+            if let Some(code_str) = trimmed.split_whitespace().nth(1) {
+                if let Ok(code) = code_str.parse::<u16>() {
+                    status = code;
+                    location = None;
+                }
+            }
+        } else if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("location") {
+                location = Some(v.trim().to_string());
+            }
+        }
+    }
+    (status, location)
+}
+
+/// Probe both GitCode (CN direct `--noproxy '*'`) and GitHub (system proxy/TUN) in parallel.
+pub fn check_updates_dual_source(
+    current_version: &str,
+    source_pref: &str,
+    gitcode_repo_raw: &str,
+    gitcode_token: &str,
+    prefs_state: &UpdatePrefsState,
+) -> UpdateCheckReport {
+    let overlay = collect_proxy_overlay_status();
+    let gitcode_repo = sanitize_owner_repo(gitcode_repo_raw, DEFAULT_GITCODE_OWNER_REPO);
+    let now = Utc::now();
+
+    #[cfg(target_os = "linux")]
+    {
+        let (gc_probe, gh_probe) = std::thread::scope(|s| {
+            let gc_h = s.spawn(|| probe_gitcode_linux(&gitcode_repo, gitcode_token));
+            let gh_h = s.spawn(probe_github_linux);
+            (
+                gc_h.join().unwrap_or_default(),
+                gh_h.join().unwrap_or_default(),
+            )
+        });
+        select_best_source(
+            current_version,
+            source_pref,
+            overlay,
+            gc_probe,
+            gh_probe,
+            prefs_state,
+            now,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (gitcode_repo, gitcode_token);
+        let gc = SourceProbeResult {
+            source: "gitcode".into(),
+            label: "GitCode 国内源".into(),
+            ok: false,
+            error: Some("Linux runtime required".into()),
+            ..Default::default()
+        };
+        let gh = SourceProbeResult {
+            source: "github".into(),
+            label: "GitHub 国际源".into(),
+            ok: false,
+            error: Some("Linux runtime required".into()),
+            ..Default::default()
+        };
+        select_best_source(current_version, source_pref, overlay, gc, gh, prefs_state, now)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
+    let url = format!(
+        "https://api.gitcode.com/api/v5/repos/{}/releases/latest",
+        owner_repo
+    );
+    if let Err(e) = validate_update_url(&url, UpdateSourceKind::GitCode) {
+        return SourceProbeResult {
+            source: "gitcode".into(),
+            label: "GitCode 国内源".into(),
+            ok: false,
+            error: Some(e.to_string()),
+            ..Default::default()
+        };
+    }
+
+    let start = std::time::Instant::now();
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args([
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "5",
+        "--connect-timeout",
+        "3",
+        "--proto",
+        "=https",
+        "--tlsv1.2",
+        "--noproxy",
+        "*",
+        "-H",
+        "Accept: application/json",
+        "-H",
+        "User-Agent: LinDeck-Updater/0.3",
+    ]);
+    let tok = token.trim();
+    if !tok.is_empty() {
+        cmd.args(["-H", &format!("Authorization: Bearer {}", tok)]);
+    }
+    cmd.arg(&url);
+
+    match cmd.output() {
+        Ok(out) => {
+            let latency_ms = start.elapsed().as_millis() as u64;
+            let body = String::from_utf8_lossy(&out.stdout);
+            if !out.status.success() && body.trim().is_empty() {
+                return SourceProbeResult {
+                    source: "gitcode".into(),
+                    label: "GitCode 国内源".into(),
+                    ok: false,
+                    latency_ms,
+                    error: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+                    ..Default::default()
+                };
+            }
+            parse_release_json(UpdateSourceKind::GitCode, &body, latency_ms)
+        }
+        Err(e) => SourceProbeResult {
+            source: "gitcode".into(),
+            label: "GitCode 国内源".into(),
+            ok: false,
+            error: Some(format!("curl failed: {}", e)),
+            ..Default::default()
+        },
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_github_linux() -> SourceProbeResult {
+    let url = format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        GITHUB_OWNER_REPO
+    );
+    if let Err(e) = validate_update_url(&url, UpdateSourceKind::GitHub) {
+        return SourceProbeResult {
+            source: "github".into(),
+            label: "GitHub 国际源".into(),
+            ok: false,
+            error: Some(e.to_string()),
+            ..Default::default()
+        };
+    }
+
+    let start = std::time::Instant::now();
+    let out = std::process::Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "6",
+            "--connect-timeout",
+            "4",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: LinDeck-Updater/0.3",
+            &url,
+        ])
+        .output();
+
+    match out {
+        Ok(o) => {
+            let latency_ms = start.elapsed().as_millis() as u64;
+            let body = String::from_utf8_lossy(&o.stdout);
+            if !o.status.success() && body.trim().is_empty() {
+                return SourceProbeResult {
+                    source: "github".into(),
+                    label: "GitHub 国际源".into(),
+                    ok: false,
+                    latency_ms,
+                    error: Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                    ..Default::default()
+                };
+            }
+            parse_release_json(UpdateSourceKind::GitHub, &body, latency_ms)
+        }
+        Err(e) => SourceProbeResult {
+            source: "github".into(),
+            label: "GitHub 国际源".into(),
+            ok: false,
+            error: Some(format!("curl failed: {}", e)),
+            ..Default::default()
+        },
+    }
+}
+
+/// Download a file over HTTPS-443 validating EVERY redirect hop against the source host allowlist.
+/// Strips Authorization header immediately upon any cross-host redirect.
+#[cfg(target_os = "linux")]
+fn download_with_hop_validation(
+    initial_url: &str,
+    source: UpdateSourceKind,
+    dest_path: &Path,
+    gitcode_token: &str,
+    max_time_secs: u32,
+) -> CoreResult<()> {
+    let mut current_url = initial_url.to_string();
+    let initial_host = validate_update_url(&current_url, source)?;
+    let header_path = dest_path.with_extension("hdr");
+
+    for _hop in 0..=5 {
+        let cur_host = validate_update_url(&current_url, source)?;
+        let _ = std::fs::remove_file(&header_path);
+
+        let mut cmd = std::process::Command::new("curl");
+        cmd.args([
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            &max_time_secs.to_string(),
+            "--dump-header",
+        ]);
+        cmd.arg(&header_path);
+        cmd.arg("-o");
+        cmd.arg(dest_path);
+        cmd.args(["-H", "User-Agent: LinDeck-Updater/0.3"]);
+
+        if source == UpdateSourceKind::GitCode {
+            cmd.args(["--noproxy", "*"]);
+            let tok = gitcode_token.trim();
+            // Send token ONLY to original GitCode origin host, NEVER to third-party CDN redirects!
+            if !tok.is_empty() && cur_host == initial_host {
+                cmd.args(["-H", &format!("Authorization: Bearer {}", tok)]);
+            }
+        }
+        cmd.arg(&current_url);
+
+        let out = cmd
+            .output()
+            .map_err(|e| CoreError::CommandFailed(format!("curl failed: {}", e)))?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&header_path);
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(CoreError::CommandFailed(format!(
+                "Download failed from {}: {}",
+                cur_host, err
+            )));
+        }
+
+        let headers = std::fs::read_to_string(&header_path).unwrap_or_default();
+        let _ = std::fs::remove_file(&header_path);
+        let (status, location) = parse_http_redirect_header(&headers);
+
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let Some(loc) = location else {
+                return Err(CoreError::CommandFailed(
+                    "HTTP redirect missing Location header".into(),
+                ));
+            };
+            current_url = if loc.starts_with("https://") {
+                loc
+            } else if loc.starts_with('/') {
+                format!("https://{}{}", cur_host, loc)
+            } else {
+                return Err(CoreError::SecurityViolation(format!(
+                    "Rejected non-HTTPS redirect target: {}",
+                    loc
+                )));
+            };
+            continue;
+        }
+
+        if status == 200 {
+            return Ok(());
+        }
+
+        return Err(CoreError::CommandFailed(format!(
+            "Unexpected HTTP {} while downloading from {}",
+            status, cur_host
+        )));
+    }
+
+    Err(CoreError::SecurityViolation(
+        "Exceeded maximum HTTPS redirect hops (5)".into(),
+    ))
+}
+
+/// Download, SHA-256 + ELF verify, and atomically replace the running `$APPIMAGE` (if running as AppImage).
+pub fn download_and_apply_update(
+    source_str: &str,
+    new_version: &str,
+    appimage_name: &str,
+    appimage_url: &str,
+    checksum_url: &str,
+    gitcode_token: &str,
+) -> CoreResult<ApplyUpdateResult> {
+    let source = match source_str {
+        "gitcode" => UpdateSourceKind::GitCode,
+        "github" => UpdateSourceKind::GitHub,
+        _ => {
+            return Err(CoreError::InvalidInput(format!(
+                "Unknown update source: {}",
+                source_str
+            )))
+        }
+    };
+
+    validate_update_url(appimage_url, source)?;
+    validate_update_url(checksum_url, source)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let updates_dir = resolve_data_dir().join("updates");
+        std::fs::create_dir_all(&updates_dir)?;
+
+        let safe_leaf = Path::new(appimage_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| s.ends_with(".AppImage"))
+            .ok_or_else(|| CoreError::InvalidInput("Invalid AppImage filename".into()))?;
+
+        let sums_path = updates_dir.join("SHA256SUMS.txt");
+        let staged_path = updates_dir.join(format!("{}.part", safe_leaf));
+
+        download_with_hop_validation(checksum_url, source, &sums_path, gitcode_token, 20)?;
+        let sums_content = std::fs::read_to_string(&sums_path)?;
+        let expected_digest = parse_sha256sums_for_file(&sums_content, safe_leaf).ok_or_else(|| {
+            CoreError::SecurityViolation(format!(
+                "SHA256SUMS.txt does not contain checksum for {}",
+                safe_leaf
+            ))
+        })?;
+
+        download_with_hop_validation(appimage_url, source, &staged_path, gitcode_token, 300)?;
+
+        let (sha256_hex, size_bytes) =
+            match verify_staged_appimage(&staged_path, &expected_digest, MIN_APPIMAGE_BYTES) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&staged_path);
+                    return Err(e);
+                }
+            };
+
+        let mut perms = std::fs::metadata(&staged_path)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&staged_path, perms)?;
+
+        // Check if running as an AppImage -> perform atomic sibling rename replacement!
+        if let Ok(running_appimage) = std::env::var("APPIMAGE") {
+            let target = PathBuf::from(running_appimage.trim());
+            if validate_appimage_replace_target(&target).is_ok() {
+                if let Some(parent) = target.parent() {
+                    let sibling_tmp =
+                        parent.join(format!(".LinDeck.update.{}.tmp", std::process::id()));
+                    // Try direct rename first; if cross-filesystem (/home vs /run/media), copy + sync + atomic rename.
+                    if std::fs::rename(&staged_path, &sibling_tmp).is_err() {
+                        std::fs::copy(&staged_path, &sibling_tmp)?;
+                        let _ = std::fs::remove_file(&staged_path);
+                    }
+                    let mut sp = std::fs::metadata(&sibling_tmp)?.permissions();
+                    sp.set_mode(0o755);
+                    std::fs::set_permissions(&sibling_tmp, sp)?;
+                    if let Ok(f) = File::open(&sibling_tmp) {
+                        let _ = f.sync_all();
+                    }
+                    std::fs::rename(&sibling_tmp, &target)?;
+
+                    return Ok(ApplyUpdateResult {
+                        replaced_in_place: true,
+                        will_restart: true,
+                        target_path: target.to_string_lossy().into_owned(),
+                        new_version: new_version.into(),
+                        source_used: source.display_name().into(),
+                        sha256_hex,
+                        size_bytes,
+                        message: format!(
+                            "已通过 {} 下载并完成 SHA-256 与 ELF 校验，已原子替换 AppImage，正在重启至 v{}",
+                            source.display_name(),
+                            new_version
+                        ),
+                    });
+                }
+            }
+        }
+
+        // Not running as AppImage (dev build or read-only mount): save verified AppImage into updates_dir
+        let final_path = updates_dir.join(safe_leaf);
+        std::fs::rename(&staged_path, &final_path)?;
+        Ok(ApplyUpdateResult {
+            replaced_in_place: false,
+            will_restart: false,
+            target_path: final_path.to_string_lossy().into_owned(),
+            new_version: new_version.into(),
+            source_used: source.display_name().into(),
+            sha256_hex,
+            size_bytes,
+            message: format!(
+                "已通过 {} 完成 SHA-256 与 ELF 校验，文件已保存至 {}",
+                source.display_name(),
+                final_path.display()
+            ),
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (new_version, appimage_name, gitcode_token, resolve_data_dir());
+        Err(CoreError::UnsupportedPlatform(
+            "AppImage self-update is only supported on Linux".into(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn compares_semver_cleanly() {
+        assert_eq!(parse_semver("v0.3.0"), Some((0, 3, 0)));
+        assert_eq!(parse_semver("0.10.2-beta.1"), Some((0, 10, 2)));
+        assert!(is_newer_version("0.2.0", "v0.3.0"));
+        assert!(is_newer_version("0.2.0", "0.10.0"));
+        assert!(!is_newer_version("0.3.0", "v0.3.0"));
+        assert!(!is_newer_version("0.3.0", "v0.2.9"));
+    }
+
+    #[test]
+    fn enforces_https_443_allowlist_and_blocks_rogue_redirects() {
+        assert!(validate_update_url(
+            "https://api.github.com/repos/Hukerr/lindeck/releases/latest",
+            UpdateSourceKind::GitHub
+        )
+        .is_ok());
+        assert!(validate_update_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/123",
+            UpdateSourceKind::GitHub
+        )
+        .is_ok());
+        assert!(validate_update_url(
+            "https://api.gitcode.com/api/v5/repos/alltogether/lindeck/releases/latest",
+            UpdateSourceKind::GitCode
+        )
+        .is_ok());
+        // Cross-host / downgrade / port / credential attacks rejected
+        assert!(validate_update_url("http://github.com/a", UpdateSourceKind::GitHub).is_err());
+        assert!(validate_update_url("https://evil.example.com/a", UpdateSourceKind::GitHub).is_err());
+        assert!(validate_update_url("https://github.com:8443/a", UpdateSourceKind::GitHub).is_err());
+        assert!(validate_update_url("https://user@gitcode.com/a", UpdateSourceKind::GitCode).is_err());
+        assert!(validate_update_url("https://gitcode.com/a", UpdateSourceKind::GitHub).is_err());
+    }
+
+    #[test]
+    fn selects_fastest_reachable_source_and_handles_proxy_vs_cn_direct() {
+        let mk_ok = |src: UpdateSourceKind, ver: &str, ms: u64| SourceProbeResult {
+            source: src.as_str().into(),
+            label: src.display_name().into(),
+            ok: true,
+            latency_ms: ms,
+            version: Some(ver.into()),
+            tag_name: Some(format!("v{}", ver)),
+            appimage_name: Some(format!("LinDeck-{}-x86_64.AppImage", ver)),
+            appimage_url: Some(format!("https://{}.com/app.AppImage", src.as_str())),
+            checksum_url: Some(format!("https://{}.com/SHA256SUMS.txt", src.as_str())),
+            ..Default::default()
+        };
+
+        let now = Utc::now();
+        let prefs = UpdatePrefsState::default();
+
+        // Case 1: CN direct (no proxy), GitCode is faster (38ms vs 420ms) -> picks GitCode
+        let r1 = select_best_source(
+            "0.2.0",
+            "auto",
+            ProxyOverlayStatus {
+                split_active: false,
+                ..Default::default()
+            },
+            mk_ok(UpdateSourceKind::GitCode, "0.3.0", 38),
+            mk_ok(UpdateSourceKind::GitHub, "0.3.0", 420),
+            &prefs,
+            now,
+        );
+        assert!(r1.has_update);
+        assert_eq!(r1.selected_source.as_deref(), Some("gitcode"));
+
+        // Case 2: Proxy/TUN active, GitHub is faster (65ms vs 140ms) -> picks GitHub
+        let r2 = select_best_source(
+            "0.2.0",
+            "auto",
+            ProxyOverlayStatus {
+                split_active: true,
+                tunnel_interfaces: vec!["tun0".into()],
+                ..Default::default()
+            },
+            mk_ok(UpdateSourceKind::GitCode, "0.3.0", 140),
+            mk_ok(UpdateSourceKind::GitHub, "0.3.0", 65),
+            &prefs,
+            now,
+        );
+        assert_eq!(r2.selected_source.as_deref(), Some("github"));
+
+        // Case 3: GitCode is private/unavailable -> seamlessly picks GitHub
+        let r3 = select_best_source(
+            "0.2.0",
+            "auto",
+            ProxyOverlayStatus::default(),
+            SourceProbeResult {
+                source: "gitcode".into(),
+                label: "GitCode 国内源".into(),
+                ok: false,
+                error: Some("401 Unauthorized".into()),
+                ..Default::default()
+            },
+            mk_ok(UpdateSourceKind::GitHub, "0.3.0", 90),
+            &prefs,
+            now,
+        );
+        assert_eq!(r3.selected_source.as_deref(), Some("github"));
+
+        // Case 4: GitHub has newer version than GitCode -> picks GitHub
+        let r4 = select_best_source(
+            "0.2.0",
+            "auto",
+            ProxyOverlayStatus::default(),
+            mk_ok(UpdateSourceKind::GitCode, "0.2.0", 25),
+            mk_ok(UpdateSourceKind::GitHub, "0.3.0", 180),
+            &prefs,
+            now,
+        );
+        assert_eq!(r4.selected_source.as_deref(), Some("github"));
+        assert_eq!(r4.latest_version.as_deref(), Some("0.3.0"));
+    }
+
+    #[test]
+    fn verifies_elf_magic_and_constant_time_sha256() {
+        let tmp = std::env::temp_dir().join(format!("lindeck_upd_{}.AppImage", Uuid::new_v4()));
+        let mut payload = vec![0x7f, b'E', b'L', b'F'];
+        payload.extend_from_slice(&vec![0xABu8; 4096]);
+        std::fs::write(&tmp, &payload).unwrap();
+
+        let digest: [u8; 32] = Sha256::digest(&payload).into();
+        let hex = encode_hex(&digest);
+        let sums = format!("{}  LinDeck-0.3.0-x86_64.AppImage\n", hex);
+        let parsed = parse_sha256sums_for_file(&sums, "LinDeck-0.3.0-x86_64.AppImage").unwrap();
+        assert_eq!(parsed, digest);
+
+        let (verified_hex, sz) = verify_staged_appimage(&tmp, &parsed, 1024).unwrap();
+        assert_eq!(verified_hex, hex);
+        assert_eq!(sz, payload.len() as u64);
+
+        // Tampered digest fails
+        let mut bad = parsed;
+        bad[0] ^= 0xff;
+        assert!(verify_staged_appimage(&tmp, &bad, 1024).is_err());
+
+        // Non-ELF file fails even with matching SHA-256
+        let non_elf = b"<html>404 not found</html>";
+        std::fs::write(&tmp, non_elf).unwrap();
+        let non_elf_digest: [u8; 32] = Sha256::digest(non_elf).into();
+        assert!(verify_staged_appimage(&tmp, &non_elf_digest, 10).is_err());
+
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn parses_redirect_headers_and_sanitizes_gitcode_slug() {
+        let hdr = "HTTP/2 302 \r\nlocation: https://objects.githubusercontent.com/dl/app.AppImage\r\n\r\n";
+        let (code, loc) = parse_http_redirect_header(hdr);
+        assert_eq!(code, 302);
+        assert_eq!(
+            loc.as_deref(),
+            Some("https://objects.githubusercontent.com/dl/app.AppImage")
+        );
+
+        assert_eq!(
+            sanitize_owner_repo("https://gitcode.com/alltogether/lindeck.git", "x/y"),
+            "alltogether/lindeck"
+        );
+        assert_eq!(sanitize_owner_repo("../bad/path/inject", "alltogether/lindeck"), "alltogether/lindeck");
+    }
+}

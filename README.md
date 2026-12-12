@@ -4,11 +4,11 @@
 
 - **分发形态**：单文件便携 `x86_64.AppImage`（在 `ubuntu-22.04` / glibc 2.35 环境下构建，兼容 SteamOS 3.5+ 与主流桌面 Linux）。
 - **持久化策略**：配置、Bento 快捷卡片与操作审计日志均写入 `$XDG_DATA_HOME/lindeck/lindeck.db`（SQLite WAL），**绝不写入 SteamOS 只读根分区 `/usr`**，免疫系统更新。
-- **当前版本**：`v0.2.0`（SteamOS / 桌面模式控制中心 + Windows 习惯文件速找，非桌面/游戏模式插件暂缓于后续规划）。
+- **当前版本**：`v0.3.0`（SteamOS / 桌面模式控制中心 + Windows 习惯文件速找 + 智能双源校验自更新，非桌面/游戏模式插件暂缓于后续规划）。
 
 ---
 
-## v0.2.0 核心能力（桌面模式）
+## v0.3.0 核心能力（桌面模式）
 
 1. **系统总览与桌面快捷控制**
    - `/proc` + `/sys` 实时 CPU / 内存 / 内置盘与 `/run/media/*` microSD 容量遥测。
@@ -30,21 +30,29 @@
    - **双通道隔离公网 IP 监控**：国内直连（`--noproxy '*'` 仅查国内 HTTPS-443 白名单）与海外/代理出口（仅查海外白名单），**严禁跨区回退**。
    - 自动识别 `tun0` / `wg` / `tailscale` 接口与 `mihomo` / `sing-box` 等代理核心分流状态。
    - 免 root 连续 Ping 实时 SVG 抖动图、逐跳 TTL 路由追踪（`ping -4 -n -c 1 -t <ttl>`）、4 流并发零写盘 HTTPS 测速（`-o /dev/null`）、`nmcli` 网卡/DNS 与 `ss -tulpnH` 监听端口视图。
-5. **本地操作审计与 Liquid Glass 外观**
-   - 所有清理、开关切换、`.AppImage` 赋权、测速与配置修改全量落盘 SQLite WAL 审计日志，支持分类筛选与 JSON 导出。
-   - 支持深色 / 浅色 / 跟随系统与 3 套暗色玻璃底调（`Dusk` / `Titanium` / `Warm`），支持 KDE SNI 系统托盘（无托盘或 Gamescope 环境下自动优雅降级为关窗退出）。
+5. **智能双源校验自更新 & 本地审计与 Liquid Glass 外观**
+   - **环境感知 + 双源并行测速择优**：自动检测本机是否开启代理/TUN 分流，同时探测 **GitCode 国内直连源（`--noproxy '*'`）** 与 **GitHub 国际源**，哪个有最新版且延迟更低就用哪个（支持手动固定选源与可选本机私有 GitCode 令牌）。
+   - **端到端完整性校验**：强制 HTTPS-443 + 逐跳重定向域名白名单（跨域名自动剥离鉴权头）+ `SHA256SUMS.txt` 常量时间 SHA-256（`subtle`）+ ELF 魔数 `7f454c46` 校验，通过后原子替换当前 `$APPIMAGE` 并自动重启。
+   - **低打扰体验**：默认 24 小时冷却静默检测，发现新版时顶部温和提示条支持「立即更新 / 3 天后提醒 / 跳过此版」，侧栏与设置页随时可一键手动测速检查更新。
+   - 所有清理、开关切换、`.AppImage` 赋权、测速、更新与配置修改全量落盘 SQLite WAL 审计日志；支持深/浅/跟随系统与 3 套暗色玻璃底调（`Dusk` / `Titanium` / `Warm`）及 KDE SNI 托盘优雅降级。
 
 ---
 
 ## Steam Deck 桌面模式快速上手
 
-1. 从 [Releases](https://github.com/Hukerr/lindeck/releases) 下载最新 `LinDeck-0.2.0-x86_64.AppImage` 与 `SHA256SUMS.txt`。
-2. 校验完整性并赋予执行权限：
-   ```bash
-   sha256sum -c SHA256SUMS.txt
-   chmod +x LinDeck-0.2.0-x86_64.AppImage
-   ./LinDeck-0.2.0-x86_64.AppImage
-   ```
+### 方式一：浏览器直接下载（零命令行）
+1. 在 Steam Deck 桌面模式打开浏览器，访问 [GitHub Releases 最新版](https://github.com/Hukerr/lindeck/releases/latest) 下载 `LinDeck-0.3.0-x86_64.AppImage`。
+2. 打开 Dolphin 文件管理器进入 `Downloads`，右键该文件 → **属性 (Properties) → 权限 (Permissions) → 勾选「可执行 (Is executable)」** → 确定后双击即可运行。
+
+### 方式二：Konsole 终端一键安装并启动
+```bash
+mkdir -p ~/Applications && cd ~/Applications
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/latest/download/LinDeck-0.3.0-x86_64.AppImage"
+chmod +x LinDeck.AppImage
+./LinDeck.AppImage
+```
+
+首次运行后，后续升级直接点击 LinDeck 左下角 **「检查更新」** 即可自动择优下载、校验并原子重启更新。
 3. 也可直接将 AppImage 放入 `~/Applications/` 并在 Dolphin 中双击运行。
 
 ---

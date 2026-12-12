@@ -1,6 +1,7 @@
 export type SessionMode = "desktop" | "gamescope" | "unknown";
 export type ThemeMode = "dark" | "light" | "system";
 export type DarkTint = "dusk" | "titanium" | "warm";
+export type UpdateSourcePref = "auto" | "gitcode" | "github";
 export type NavTab = "overview" | "files" | "storage" | "network" | "audit" | "settings";
 
 export interface EnvironmentInfo {
@@ -25,6 +26,9 @@ export interface AppSettings {
   overview_refresh_ms: number;
   preferred_speedtest_node: string;
   ping_target: string;
+  update_source_pref: UpdateSourcePref;
+  gitcode_repo: string;
+  gitcode_token: string;
 }
 
 export interface RuntimeBootstrap {
@@ -368,4 +372,52 @@ export interface FileSearchResponse {
   scanned_entries: number;
   truncated: boolean;
   elapsed_ms: number;
+}
+
+export interface SourceProbeResult {
+  source: "gitcode" | "github" | string;
+  label: string;
+  ok: boolean;
+  latency_ms: number;
+  version: string | null;
+  tag_name: string | null;
+  release_notes: string;
+  published_at: string | null;
+  html_url: string | null;
+  appimage_name: string | null;
+  appimage_url: string | null;
+  checksum_url: string | null;
+  error: string | null;
+}
+
+export interface UpdateCheckReport {
+  current_version: string;
+  latest_version: string | null;
+  has_update: boolean;
+  suppressed_by_user: boolean;
+  checked_at: string;
+  overlay: ProxyOverlayStatus;
+  source_pref: UpdateSourcePref | string;
+  selected_source: "gitcode" | "github" | string | null;
+  selected_label: string | null;
+  decision_reason: string;
+  release_notes: string;
+  html_url: string | null;
+  appimage_name: string | null;
+  appimage_url: string | null;
+  checksum_url: string | null;
+  probes: SourceProbeResult[];
+  running_as_appimage: boolean;
+  appimage_path: string | null;
+}
+
+export interface ApplyUpdateResult {
+  replaced_in_place: boolean;
+  will_restart: boolean;
+  target_path: string;
+  new_version: string;
+  source_used: string;
+  sha256_hex: string;
+  size_bytes: number;
+  message: string;
 }

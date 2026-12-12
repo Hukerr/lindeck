@@ -1,13 +1,20 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    ArrowUpCircle,
     Check,
+    CheckCircle2,
     Database,
     Download,
+    Globe,
+    KeyRound,
     Monitor,
     Palette,
+    Radio,
+    RefreshCw,
     ShieldCheck,
     Upload,
+    XCircle,
   } from "lucide-svelte";
   import {
     exportConfigJson,
@@ -24,6 +31,8 @@
     DbStats,
     EnvironmentInfo,
     ThemeMode,
+    UpdateCheckReport,
+    UpdateSourcePref,
   } from "../types";
 
   let {
@@ -31,19 +40,37 @@
     settings,
     trayAvailable,
     appVersion,
+    updateReport,
+    checkingUpdate,
+    applyingUpdate,
     onSettingsChange,
+    onCheckUpdate,
+    onApplyUpdate,
   }: {
     env: EnvironmentInfo;
     settings: AppSettings;
     trayAvailable: boolean;
     appVersion: string;
+    updateReport: UpdateCheckReport | null;
+    checkingUpdate: boolean;
+    applyingUpdate: boolean;
     onSettingsChange: (next: AppSettings) => void;
+    onCheckUpdate: (force: boolean) => Promise<void>;
+    onApplyUpdate: () => Promise<void>;
   } = $props();
 
   let dbStats = $state<DbStats | null>(null);
   let configText = $state("");
   let showConfigEditor = $state(false);
+  let showGitCodeAdvanced = $state(false);
+  let gitcodeRepoInput = $state("alltogether/lindeck");
+  let gitcodeTokenInput = $state("");
   let saving = $state(false);
+
+  $effect(() => {
+    gitcodeRepoInput = settings.gitcode_repo || "alltogether/lindeck";
+    gitcodeTokenInput = settings.gitcode_token || "";
+  });
 
   onMount(async () => {
     try {
@@ -53,14 +80,14 @@
     }
   });
 
-  async function applySettings(patch: Partial<AppSettings>) {
+  async function applySettings(patch: Partial<AppSettings>, silentToast = false) {
     saving = true;
     const next: AppSettings = { ...settings, ...patch };
     themeStore.set(next.theme, next.dark_tint);
     try {
       const saved = await saveSettings(next);
       onSettingsChange(saved);
-      toast.ok("偏好设置已保存至本地 SQLite");
+      if (!silentToast) toast.ok("偏好设置已保存至本地 SQLite");
     } catch (e) {
       toast.error(`保存设置失败：${String(e)}`);
     } finally {
@@ -68,11 +95,25 @@
     }
   }
 
+  async function handleSourcePref(pref: UpdateSourcePref) {
+    await applySettings({ update_source_pref: pref }, true);
+    toast.info("已更新选源策略，正在重新测速探测...");
+    await onCheckUpdate(true);
+  }
+
+  async function handleSaveGitCodeMirror() {
+    await applySettings({
+      gitcode_repo: gitcodeRepoInput.trim() || "alltogether/lindeck",
+      gitcode_token: gitcodeTokenInput.trim(),
+    });
+    await onCheckUpdate(true);
+  }
+
   async function handleExport() {
     try {
       configText = await exportConfigJson();
       showConfigEditor = true;
-      toast.ok("已生成当前配置 JSON，可复制备份");
+      toast.ok("已生成当前配置 JSON（已自动脱敏私有令牌）");
     } catch (e) {
       toast.error(`导出配置失败：${String(e)}`);
     }
@@ -103,11 +144,187 @@
 
 <div class="space-y-4">
   <div>
-    <h1 class="text-lg font-semibold tracking-tight text-ink">偏好设置与运行环境</h1>
+    <h1 class="text-lg font-semibold tracking-tight text-ink">偏好设置、智能更新与环境</h1>
     <p class="text-xs text-ink-muted">
       所有配置存入 <code class="font-mono">$XDG_DATA_HOME/lindeck/</code>，免疫 SteamOS 只读根分区大版本更新
     </p>
   </div>
+
+  <!-- Smart Dual-Source Self-Updater -->
+  <section class="ld-glass-card p-4 space-y-3.5">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2">
+        <ArrowUpCircle class="h-4 w-4 text-accent" />
+        <div>
+          <h2 class="text-sm font-semibold text-ink">智能双源校验自更新（哪个快用哪个）</h2>
+          <p class="text-[11px] text-ink-muted">
+            当前版本 <code class="font-mono text-ink">v{appVersion}</code> · 自动识别国内直连与代理/TUN 环境，并行测速 GitCode 与 GitHub 并强制校验 SHA-256 与 ELF 魔数
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={checkingUpdate || applyingUpdate}
+          onclick={() => onCheckUpdate(true)}
+          class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw class="h-3.5 w-3.5 {checkingUpdate ? 'animate-spin' : ''}" />
+          {checkingUpdate ? "双源测速中..." : "检查更新"}
+        </button>
+
+        {#if updateReport?.has_update && updateReport.appimage_url && updateReport.checksum_url}
+          <button
+            type="button"
+            disabled={applyingUpdate}
+            onclick={onApplyUpdate}
+            class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+          >
+            <Download class="h-3.5 w-3.5" />
+            {applyingUpdate ? "下载校验中..." : `更新至 v${updateReport.latest_version}`}
+          </button>
+        {/if}
+      </div>
+    </div>
+
+    <!-- Source Preference Switch -->
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div class="text-xs text-ink-muted">下载选源策略</div>
+      <div class="ld-seg inline-flex items-center gap-1">
+        {#each [
+          { id: "auto", label: "智能择优（哪个快用哪个）" },
+          { id: "gitcode", label: "优先 GitCode 国内" },
+          { id: "github", label: "优先 GitHub 国际" },
+        ] as opt}
+          <button
+            type="button"
+            disabled={saving || checkingUpdate}
+            onclick={() => handleSourcePref(opt.id as UpdateSourcePref)}
+            class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {settings.update_source_pref === opt.id ? 'ld-seg-active text-ink' : 'text-ink-muted hover:text-ink'}"
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <!-- Dual-Source Live Probe Cards -->
+    {#if updateReport}
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {#each updateReport.probes as probe (probe.source)}
+          {@const isSelected = updateReport.selected_source === probe.source}
+          <div
+            class="ld-sub-tile p-3 space-y-1.5 {isSelected ? 'border-accent ring-1 ring-accent/35' : ''}"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                {#if probe.source === "gitcode"}
+                  <Radio class="h-3.5 w-3.5 text-ok shrink-0" />
+                {:else}
+                  <Globe class="h-3.5 w-3.5 text-accent shrink-0" />
+                {/if}
+                <span class="text-xs font-semibold text-ink truncate">{probe.label}</span>
+                {#if isSelected}
+                  <span class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent shrink-0">
+                    当前选用
+                  </span>
+                {/if}
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
+                {#if probe.ok}
+                  <CheckCircle2 class="h-3.5 w-3.5 text-ok" />
+                  <span class="text-ok">{probe.latency_ms} ms</span>
+                {:else}
+                  <XCircle class="h-3.5 w-3.5 text-danger" />
+                  <span class="text-ink-subtle">不可用</span>
+                {/if}
+              </div>
+            </div>
+
+            <div class="text-[11px] text-ink-muted">
+              {#if probe.ok}
+                <span>
+                  最新版本 <strong class="font-mono text-ink">v{probe.version}</strong>
+                  · {probe.appimage_url ? "含 AppImage 与 SHA256 校验" : "缺少 Release 附件"}
+                </span>
+              {:else}
+                <span class="text-ink-subtle break-all">{probe.error || "连接超时或无发行版"}</span>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+
+      <div class="ld-sub-tile px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span class="text-ink-muted">{updateReport.decision_reason}</span>
+        <span class="font-mono text-[10px] text-ink-subtle">
+          {updateReport.overlay.summary}
+        </span>
+      </div>
+    {:else}
+      <div class="ld-sub-tile px-3 py-2.5 text-xs text-ink-subtle">
+        点击右上角「检查更新」，将并行探测 GitCode（<code class="font-mono">--noproxy '*'</code> 国内直连）与 GitHub 响应速度并自动选择更快的源。
+      </div>
+    {/if}
+
+    <!-- Optional GitCode Repo / Private Token Config -->
+    <div class="pt-0.5">
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 text-[11px] text-accent hover:underline cursor-pointer"
+        onclick={() => (showGitCodeAdvanced = !showGitCodeAdvanced)}
+      >
+        <KeyRound class="h-3 w-3" />
+        {showGitCodeAdvanced ? "收起 GitCode 国内源仓库与私有令牌配置" : "配置 GitCode 国内源仓库 / 私有库访问令牌（可选）"}
+      </button>
+
+      {#if showGitCodeAdvanced}
+        <div class="mt-2.5 ld-sub-tile p-3 space-y-2.5">
+          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div>
+              <label for="gc-repo" class="block text-[11px] font-medium text-ink-muted mb-1">
+                GitCode 仓库路径（组织/仓库名）
+              </label>
+              <input
+                id="gc-repo"
+                type="text"
+                bind:value={gitcodeRepoInput}
+                placeholder="alltogether/lindeck"
+                class="w-full rounded-xl border border-border bg-panel-alt px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
+              />
+            </div>
+            <div>
+              <label for="gc-token" class="block text-[11px] font-medium text-ink-muted mb-1">
+                GitCode 访问令牌（仅私有仓库需要，公开库留空）
+              </label>
+              <input
+                id="gc-token"
+                type="password"
+                bind:value={gitcodeTokenInput}
+                placeholder="留空则免登录公开拉取"
+                class="w-full rounded-xl border border-border bg-panel-alt px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
+              />
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[10px] text-ink-subtle">
+              令牌仅保存在本机 SQLite，导出配置 JSON 时自动脱敏，跨域名跳转下载时自动剥离鉴权头。
+            </span>
+            <button
+              type="button"
+              disabled={saving || checkingUpdate}
+              onclick={handleSaveGitCodeMirror}
+              class="ld-btn-pri rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer shrink-0"
+            >
+              保存并测速
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
+  </section>
 
   <!-- Appearance -->
   <section class="ld-glass-card p-4 space-y-4">
@@ -177,7 +394,7 @@
           {#if env.session_mode === "gamescope" || !trayAvailable}
             当前环境未检测到可用托盘（或处于 Gamescope），已自动降级为关闭窗口即正常退出。
           {:else}
-            当前 KDE SNI 系统托盘可用；关闭后点左上/右下托盘图标即可秒开。
+            当前 KDE SNI 系统托盘可用；关闭后点系统托盘图标即可秒开。
           {/if}
         </div>
       </div>
@@ -323,7 +540,7 @@
     </div>
 
     <p class="text-[11px] text-ink-muted leading-relaxed">
-      LinDeck 严守 SteamOS 工程边界：绝不修改 <code class="font-mono">/usr</code> 只读根分区，所有清理动作强制通过路径白名单与符号链接防逃逸校验，提权操作仅限用户主动点击并经 <code class="font-mono">pkexec</code> 固定参数授权，全量行为可在本机 SQLite 审计页追溯。
+      LinDeck 严守 SteamOS 工程边界：绝不修改 <code class="font-mono">/usr</code> 只读根分区，所有清理与自更新动作强制通过路径/域名白名单、SHA-256 常量时间与 ELF 魔数校验，提权操作仅限用户主动点击并经 <code class="font-mono">pkexec</code> 固定参数授权，全量行为可在本机 SQLite 审计页追溯。
     </p>
   </section>
 </div>

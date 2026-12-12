@@ -1,4 +1,5 @@
 use crate::core::error::{CoreError, CoreResult};
+use crate::core::updater::{sanitize_owner_repo, UpdatePrefsState, DEFAULT_GITCODE_OWNER_REPO};
 use chrono::Utc;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const SETTINGS_KV_KEY: &str = "app_settings_v1";
+const UPDATE_STATE_KV_KEY: &str = "update_state_v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -17,6 +19,11 @@ pub struct AppSettings {
     pub overview_refresh_ms: u64,
     pub preferred_speedtest_node: String,
     pub ping_target: String,
+    /// "auto" | "gitcode" | "github"
+    pub update_source_pref: String,
+    pub gitcode_repo: String,
+    /// Stored only in local SQLite; cleared during config JSON export to prevent accidental leakage.
+    pub gitcode_token: String,
 }
 
 impl Default for AppSettings {
@@ -28,6 +35,9 @@ impl Default for AppSettings {
             overview_refresh_ms: 2000,
             preferred_speedtest_node: "cloudflare".into(),
             ping_target: "1.1.1.1".into(),
+            update_source_pref: "auto".into(),
+            gitcode_repo: DEFAULT_GITCODE_OWNER_REPO.into(),
+            gitcode_token: String::new(),
         }
     }
 }
@@ -304,8 +314,25 @@ impl Database {
         if sanitized.ping_target.trim().is_empty() {
             sanitized.ping_target = "1.1.1.1".into();
         }
+        if !matches!(
+            sanitized.update_source_pref.as_str(),
+            "auto" | "gitcode" | "github"
+        ) {
+            sanitized.update_source_pref = "auto".into();
+        }
+        sanitized.gitcode_repo =
+            sanitize_owner_repo(&sanitized.gitcode_repo, DEFAULT_GITCODE_OWNER_REPO);
+        sanitized.gitcode_token = sanitized.gitcode_token.trim().to_string();
         self.set_kv(SETTINGS_KV_KEY, &sanitized)?;
         Ok(sanitized)
+    }
+
+    pub fn get_update_prefs_state(&self) -> CoreResult<UpdatePrefsState> {
+        self.get_kv::<UpdatePrefsState>(UPDATE_STATE_KV_KEY)
+    }
+
+    pub fn save_update_prefs_state(&self, state: &UpdatePrefsState) -> CoreResult<()> {
+        self.set_kv(UPDATE_STATE_KV_KEY, state)
     }
 
     pub fn record_audit(
@@ -461,10 +488,13 @@ impl Database {
     }
 
     pub fn export_config(&self) -> CoreResult<String> {
+        let mut settings = self.get_settings()?;
+        // Never leak local private access tokens into exported JSON backups.
+        settings.gitcode_token.clear();
         let export = ConfigExport {
             schema_version: 1,
             exported_at: Utc::now().to_rfc3339(),
-            settings: self.get_settings()?,
+            settings,
             bento_shortcuts: self.list_shortcuts()?,
         };
         Ok(serde_json::to_string_pretty(&export)?)

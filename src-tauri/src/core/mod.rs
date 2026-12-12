@@ -11,3 +11,4 @@ pub mod network;
 pub mod proc_sys;
 pub mod steam;
 pub mod system_ops;
+pub mod updater;

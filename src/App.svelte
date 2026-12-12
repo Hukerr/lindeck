@@ -1,20 +1,36 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    ArrowUpCircle,
+    Download,
     FileClock,
     FolderSearch,
     Globe,
     HardDrive,
     LayoutDashboard,
     Moon,
+    RefreshCw,
     Settings,
     Sun,
     X,
   } from "lucide-svelte";
-  import { getBootstrap, isTauriRuntime, saveSettings } from "./lib/api";
+  import {
+    applyUpdate,
+    checkForUpdates,
+    getBootstrap,
+    isTauriRuntime,
+    saveSettings,
+    skipUpdateVersion,
+    snoozeUpdate,
+  } from "./lib/api";
   import { themeStore } from "./lib/theme.svelte";
   import { toast } from "./lib/toast.svelte";
-  import type { AppSettings, EnvironmentInfo, NavTab } from "./lib/types";
+  import type {
+    AppSettings,
+    EnvironmentInfo,
+    NavTab,
+    UpdateCheckReport,
+  } from "./lib/types";
   import AuditView from "./lib/views/AuditView.svelte";
   import FilesView from "./lib/views/FilesView.svelte";
   import NetworkView from "./lib/views/NetworkView.svelte";
@@ -23,9 +39,15 @@
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.2.0");
+  let appVersion = $state("0.3.0");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
+
+  // Dual-source low-disruption updater state
+  let updateReport = $state<UpdateCheckReport | null>(null);
+  let checkingUpdate = $state(false);
+  let applyingUpdate = $state(false);
+  let bannerDismissed = $state(false);
 
   let env = $state<EnvironmentInfo>({
     os_name: "SteamOS",
@@ -49,6 +71,9 @@
     overview_refresh_ms: 2000,
     preferred_speedtest_node: "cloudflare",
     ping_target: "1.1.1.1",
+    update_source_pref: "auto",
+    gitcode_repo: "alltogether/lindeck",
+    gitcode_token: "",
   });
 
   const NAV_ITEMS: { id: NavTab; label: string; desc: string }[] = [
@@ -57,8 +82,88 @@
     { id: "storage", label: "存储与 Steam", desc: "孤立前缀与缓存" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },
-    { id: "settings", label: "偏好设置", desc: "外观与环境信息" },
+    { id: "settings", label: "偏好设置", desc: "更新、外观与环境" },
   ];
+
+  async function runCheckUpdate(force: boolean) {
+    if (checkingUpdate) return;
+    checkingUpdate = true;
+    try {
+      const report = await checkForUpdates(force);
+      if (report) {
+        updateReport = report;
+        if (force) {
+          bannerDismissed = false;
+          if (report.has_update && report.latest_version) {
+            toast.ok(
+              `发现新版本 v${report.latest_version}（已择优：${report.selected_label ?? "自动"}）`,
+            );
+          } else if (report.selected_source) {
+            toast.info(`当前已是最新版 v${appVersion}（${report.selected_label}）`);
+          } else {
+            toast.warn(report.decision_reason);
+          }
+        }
+      }
+    } catch (e) {
+      if (force) toast.error(`检查更新失败：${String(e)}`);
+    } finally {
+      checkingUpdate = false;
+    }
+  }
+
+  async function handleApplyUpdate() {
+    if (
+      applyingUpdate ||
+      !updateReport ||
+      !updateReport.selected_source ||
+      !updateReport.latest_version ||
+      !updateReport.appimage_name ||
+      !updateReport.appimage_url ||
+      !updateReport.checksum_url
+    ) {
+      return;
+    }
+    applyingUpdate = true;
+    toast.info(`正在通过 ${updateReport.selected_label} 下载并校验 SHA-256 / ELF...`);
+    try {
+      const res = await applyUpdate({
+        source: updateReport.selected_source,
+        newVersion: updateReport.latest_version,
+        appimageName: updateReport.appimage_name,
+        appimageUrl: updateReport.appimage_url,
+        checksumUrl: updateReport.checksum_url,
+        restartNow: true,
+      });
+      toast.ok(res.message);
+      bannerDismissed = true;
+    } catch (e) {
+      toast.error(`更新失败（已保护当前版本未改动）：${String(e)}`);
+    } finally {
+      applyingUpdate = false;
+    }
+  }
+
+  async function handleSnooze() {
+    try {
+      await snoozeUpdate(3);
+      bannerDismissed = true;
+      toast.info("已推迟 3 天后再提醒（随时可在左下角手动点检查更新）");
+    } catch {
+      bannerDismissed = true;
+    }
+  }
+
+  async function handleSkipVersion() {
+    if (!updateReport?.latest_version) return;
+    try {
+      await skipUpdateVersion(updateReport.latest_version);
+      bannerDismissed = true;
+      toast.info(`已跳过 v${updateReport.latest_version}，后续有更新版本会再提醒`);
+    } catch {
+      bannerDismissed = true;
+    }
+  }
 
   onMount(async () => {
     try {
@@ -68,6 +173,8 @@
       trayAvailable = boot.tray_available;
       appVersion = boot.app_version;
       themeStore.init(settings.theme, settings.dark_tint);
+      // Quiet low-frequency startup check (respects 24h SQLite cooldown)
+      runCheckUpdate(false);
     } catch (e) {
       themeStore.init("dark", "dusk");
       toast.error(`初始化环境失败：${String(e)}`);
@@ -85,11 +192,22 @@
       // Keep local theme applied
     }
   }
+
+  let showUpdateBanner = $derived(
+    Boolean(
+      updateReport &&
+        updateReport.has_update &&
+        !updateReport.suppressed_by_user &&
+        !bannerDismissed &&
+        updateReport.appimage_url &&
+        updateReport.checksum_url,
+    ),
+  );
 </script>
 
 <div class="ld-shell h-full w-full p-2.5 sm:p-3 flex gap-2.5 sm:gap-3 select-none">
   <!-- Floating Liquid Glass Sidebar -->
-  <aside class="ld-sidebar-glass w-[212px] shrink-0 rounded-2xl p-3 flex flex-col justify-between">
+  <aside class="ld-sidebar-glass w-[214px] shrink-0 rounded-2xl p-3 flex flex-col justify-between">
     <div class="space-y-4">
       <!-- Brand header -->
       <div class="flex items-center gap-2.5 px-1.5 pt-0.5">
@@ -154,8 +272,13 @@
                 <Settings class="h-4 w-4" />
               {/if}
             </span>
-            <div class="min-w-0">
-              <div class="text-xs font-semibold leading-tight truncate">{item.label}</div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-semibold leading-tight truncate">{item.label}</span>
+                {#if item.id === "settings" && updateReport?.has_update}
+                  <span class="h-2 w-2 rounded-full bg-ok shrink-0" title="有新版本可更新"></span>
+                {/if}
+              </div>
               <div class="text-[10px] text-ink-subtle truncate mt-0.5">{item.desc}</div>
             </div>
           </button>
@@ -163,13 +286,38 @@
       </nav>
     </div>
 
-    <!-- Sidebar Footer -->
+    <!-- Sidebar Footer: Quick Update Button + Theme Toggle -->
     <div class="space-y-2 border-t border-border pt-3">
+      <button
+        type="button"
+        disabled={checkingUpdate}
+        onclick={() => {
+          activeTab = "settings";
+          runCheckUpdate(true);
+        }}
+        class="ld-btn-ghost w-full rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer disabled:opacity-60"
+      >
+        <span class="inline-flex items-center gap-1.5 truncate">
+          {#if checkingUpdate}
+            <RefreshCw class="h-3.5 w-3.5 text-accent animate-spin shrink-0" />
+            <span>正在双源测速...</span>
+          {:else if updateReport?.has_update}
+            <ArrowUpCircle class="h-3.5 w-3.5 text-ok shrink-0" />
+            <span class="text-ok">发现 v{updateReport.latest_version}</span>
+          {:else}
+            <ArrowUpCircle class="h-3.5 w-3.5 text-accent shrink-0" />
+            <span>检查更新</span>
+          {/if}
+        </span>
+        <span class="font-mono text-[10px] text-ink-subtle shrink-0">双源</span>
+      </button>
+
       {#if previewMode}
         <div class="rounded-lg bg-amber-500/12 border border-amber-500/25 px-2.5 py-1.5 text-[10px] text-warn leading-snug">
           浏览器预览模式 · 使用 SteamOS 示例数据
         </div>
       {/if}
+
       <div class="flex items-center justify-between px-1">
         <div class="min-w-0">
           <div class="text-[11px] font-medium text-ink truncate">{env.desktop_env}</div>
@@ -196,6 +344,52 @@
 
   <!-- Main Content Surface -->
   <main class="ld-main-glass flex-1 min-w-0 rounded-2xl overflow-y-auto p-4 sm:p-5 select-text">
+    <!-- Gentle Non-Blocking Top Update Banner -->
+    {#if showUpdateBanner && updateReport}
+      <div class="mb-4 ld-glass-card border-accent/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1 text-xs">
+          <ArrowUpCircle class="h-4 w-4 text-ok shrink-0" />
+          <span class="font-semibold text-ink">
+            发现新版本 v{updateReport.latest_version}
+          </span>
+          {#if updateReport.selected_label}
+            <span class="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-medium text-accent">
+              已择优：{updateReport.selected_label}
+            </span>
+          {/if}
+          <span class="text-[11px] text-ink-muted truncate max-w-[420px]">
+            {updateReport.decision_reason}
+          </span>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={applyingUpdate}
+            onclick={handleApplyUpdate}
+            class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-60"
+          >
+            <Download class="h-3 w-3" />
+            {applyingUpdate ? "更新中..." : "立即更新"}
+          </button>
+          <button
+            type="button"
+            onclick={handleSnooze}
+            class="ld-btn-ghost rounded-lg px-2.5 py-1 text-[11px] text-ink-muted cursor-pointer"
+          >
+            3 天后提醒
+          </button>
+          <button
+            type="button"
+            onclick={handleSkipVersion}
+            class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-subtle cursor-pointer"
+          >
+            跳过此版
+          </button>
+        </div>
+      </div>
+    {/if}
+
     {#if activeTab === "overview"}
       <OverviewView refreshMs={settings.overview_refresh_ms} />
     {:else if activeTab === "files"}
@@ -215,7 +409,12 @@
         {settings}
         {trayAvailable}
         {appVersion}
+        {updateReport}
+        {checkingUpdate}
+        {applyingUpdate}
         onSettingsChange={(next) => (settings = next)}
+        onCheckUpdate={runCheckUpdate}
+        onApplyUpdate={handleApplyUpdate}
       />
     {/if}
   </main>

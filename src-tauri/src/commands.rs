@@ -17,10 +17,15 @@ use crate::core::system_ops::{
     launch_bento_shortcut, query_ssh_status, set_ssh_enabled, validate_bento_target,
     InhibitManager, InhibitStatus, SshStatus,
 };
+use crate::core::updater::{
+    check_updates_dual_source, download_and_apply_update, should_auto_check, ApplyUpdateResult,
+    UpdateCheckReport,
+};
+use chrono::{Duration, Utc};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 pub struct AppState {
     pub db: Arc<Database>,
@@ -533,4 +538,136 @@ pub async fn chmod_appimage_executable(
     })
     .await
     .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    state: State<'_, AppState>,
+    force: bool,
+) -> Result<Option<UpdateCheckReport>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut prefs = db.get_update_prefs_state().map_err(map_err)?;
+        let now = Utc::now();
+        if !force && !should_auto_check(&prefs, now) {
+            return Ok(None);
+        }
+
+        let settings = db.get_settings().map_err(map_err)?;
+        let report = check_updates_dual_source(
+            env!("CARGO_PKG_VERSION"),
+            &settings.update_source_pref,
+            &settings.gitcode_repo,
+            &settings.gitcode_token,
+            &prefs,
+        );
+
+        prefs.last_checked_at = Some(now.to_rfc3339());
+        let _ = db.save_update_prefs_state(&prefs);
+        Ok(Some(report))
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn snooze_update(state: State<'_, AppState>, days: i64) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut prefs = db.get_update_prefs_state().map_err(map_err)?;
+        let until = (Utc::now() + Duration::days(days.clamp(1, 30))).to_rfc3339();
+        prefs.snooze_until = Some(until.clone());
+        db.save_update_prefs_state(&prefs).map_err(map_err)?;
+        Ok(until)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn skip_update_version(
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut prefs = db.get_update_prefs_state().map_err(map_err)?;
+        prefs.skipped_version = Some(version.trim().trim_start_matches(['v', 'V']).to_string());
+        db.save_update_prefs_state(&prefs).map_err(map_err)?;
+        Ok(true)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn apply_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source: String,
+    new_version: String,
+    appimage_name: String,
+    appimage_url: String,
+    checksum_url: String,
+    restart_now: bool,
+) -> Result<ApplyUpdateResult, String> {
+    let db = Arc::clone(&state.db);
+    let inhibit = Arc::clone(&state.inhibit);
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let settings = db.get_settings().map_err(map_err)?;
+        let res = download_and_apply_update(
+            &source,
+            &new_version,
+            &appimage_name,
+            &appimage_url,
+            &checksum_url,
+            &settings.gitcode_token,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "update",
+                    if done.replaced_in_place {
+                        "self_update_replace"
+                    } else {
+                        "self_update_download"
+                    },
+                    &format!("v{} ({})", done.new_version, done.source_used),
+                    &format!("sha256={} path={}", done.sha256_hex, done.target_path),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "update",
+                    "self_update_failed",
+                    &format!("v{} ({})", new_version, source),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)??;
+
+    if result.replaced_in_place && restart_now {
+        let target_path = result.target_path.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            inhibit.release();
+            let _ = std::process::Command::new(&target_path)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            app.exit(0);
+        });
+    }
+
+    Ok(result)
 }

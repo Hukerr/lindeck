@@ -14,6 +14,7 @@
 
   const CATEGORIES = [
     { id: "all", label: "全部" },
+    { id: "update", label: "版本更新" },
     { id: "files", label: "文件速找" },
     { id: "steam", label: "Steam 清理" },
     { id: "cache", label: "系统缓存" },
