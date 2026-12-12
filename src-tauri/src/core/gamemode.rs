@@ -3190,7 +3190,7 @@ pub fn toggle_decky_plugin(dir_name: &str, enable: bool) -> CoreResult<Installed
         Ok(InstalledDeckyPlugin {
             dir_name: safe_dir.clone(),
             name: safe_dir,
-            enabled,
+            enabled: enable,
             path: target_dir.to_string_lossy().into_owned(),
             ..Default::default()
         })
