@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import io
 import json
@@ -49,6 +50,7 @@ DEFAULT_MIN_PLUGINS = 15
 MAX_ZIPS_PER_SHARD = 40
 MAX_ZIP_BYTES = 200 * 1024 * 1024  # 200 MiB safety ceiling
 MAX_RELEASE_BODY_BYTES = 28_000  # Strict ceiling under GitCode/GitHub 30 KiB truncation limit
+GITCODE_UPLOAD_PACING_SECS = 0.35  # Polite pacing between GitCode attachment uploads
 
 DECKY_STORE_CATALOG_URL = "https://plugins.deckbrew.xyz/plugins"
 DECKY_STORE_CDN_TEMPLATE = (
@@ -4074,12 +4076,35 @@ def sync_directory_to_github(
 # ---------------------------------------------------------------------------
 
 
+def _parse_retry_after_seconds(raw_value: str | None) -> float | None:
+    """Parse HTTP Retry-After header (delta-seconds or HTTP-date), clamped to [1, 60]s."""
+    if not raw_value:
+        return None
+    text = str(raw_value).strip()
+    if not text:
+        return None
+    try:
+        return max(1.0, min(60.0, float(text)))
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = (dt - datetime.now(timezone.utc)).total_seconds()
+            return max(1.0, min(60.0, delta))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
 def gitcode_api_request(
     method: str,
     url: str,
     token: str,
     payload: dict | None = None,
-    retries: int = 2,
+    retries: int = 5,
 ) -> tuple[int, str]:
     ensure_https_url(url)
     headers = {
@@ -4096,18 +4121,32 @@ def gitcode_api_request(
     last_body = ""
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        delay: float | None = None
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return resp.status, resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")
             last_status, last_body = e.code, body
-            if e.code not in (429, 500, 502, 503, 504):
+            if e.code == 429:
+                retry_after_hdr = e.headers.get("Retry-After") if e.headers else None
+                delay = _parse_retry_after_seconds(retry_after_hdr)
+                if delay is None:
+                    delay = min(60.0, 5.0 * (2**attempt))
+            elif e.code in (500, 502, 503, 504):
+                delay = min(30.0, 2.0 * (2**attempt))
+            else:
                 return e.code, body
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last_status, last_body = 0, str(e)
-        if attempt < retries:
-            time.sleep(1.5 * (attempt + 1))
+            delay = min(30.0, 2.0 * (2**attempt))
+        if attempt < retries and delay is not None:
+            print(
+                f"[warn] GitCode API {method} returned HTTP {last_status} "
+                f"(attempt {attempt + 1}/{retries + 1}); retrying in {delay:.1f}s...",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
 
     return last_status, last_body
 
@@ -4355,22 +4394,41 @@ def request_gitcode_upload_url(
     encoded_tag = urllib.parse.quote(tag, safe="")
     encoded_name = urllib.parse.quote(filename, safe="")
 
-    last_err = ""
-    for param_key in ("file_name", "name"):
-        url = (
+    primary_url = (
+        f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}/upload_url"
+        f"?file_name={encoded_name}"
+    )
+    status, body = gitcode_api_request("GET", primary_url, token)
+    if status == 200:
+        parsed = json.loads(body)
+        upload_url = parsed.get("url") or parsed.get("upload_url")
+        headers = parsed.get("headers") or {}
+        if upload_url:
+            return upload_url, headers
+
+    primary_err = f"HTTP {status} (file_name): {body[:300]}"
+
+    # Only fall back to legacy `name=` query param on HTTP 400 so rate-limit (429),
+    # server (5xx), auth (401/403), or network errors from `file_name` are never masked.
+    if status == 400:
+        fallback_url = (
             f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}/upload_url"
-            f"?{param_key}={encoded_name}"
+            f"?name={encoded_name}"
         )
-        status, body = gitcode_api_request("GET", url, token)
-        if status == 200:
-            parsed = json.loads(body)
+        fb_status, fb_body = gitcode_api_request("GET", fallback_url, token)
+        if fb_status == 200:
+            parsed = json.loads(fb_body)
             upload_url = parsed.get("url") or parsed.get("upload_url")
             headers = parsed.get("headers") or {}
             if upload_url:
                 return upload_url, headers
-        last_err = f"HTTP {status} ({param_key}): {body[:300]}"
+        fallback_err = f"HTTP {fb_status} (name): {fb_body[:300]}"
+        raise RuntimeError(
+            f"Could not obtain GitCode upload_url for {filename}: "
+            f"{primary_err}; legacy fallback: {fallback_err}"
+        )
 
-    raise RuntimeError(f"Could not obtain GitCode upload_url for {filename}: {last_err}")
+    raise RuntimeError(f"Could not obtain GitCode upload_url for {filename}: {primary_err}")
 
 
 def upload_file_via_curl(upload_url: str, headers: dict, file_path: Path) -> None:
@@ -4426,108 +4484,123 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
 
     catalog_doc, ordered_shards, index_files = plan_sharded_release_uploads(asset_dir, tag)
 
-    # Step 1: Publish/update all shard releases FIRST (<= 40 .zips per shard)
-    total_uploaded = 0
-    total_files = 0
-    for shard_tag, shard_zips in ordered_shards.items():
-        shard_body = render_release_notes_summary(
-            catalog_doc, shard_tag=shard_tag, shard_zip_count=len(shard_zips)
-        )
-        shard_rel = ensure_gitcode_prerelease(
-            cleaned_repo,
-            shard_tag,
-            token,
-            shard_body,
-            release_name=f"LinDeck Decky Plugin Mirror Shard ({shard_tag})",
-        )
-        shard_to_upload = reconcile_gitcode_attachments(
-            cleaned_repo,
-            shard_tag,
-            shard_rel,
-            shard_zips,
-            token,
-            prune_extra_zips=True,
-        )
-        for f in shard_to_upload:
-            upload_url, headers = request_gitcode_upload_url(cleaned_repo, shard_tag, f.name, token)
-            upload_file_via_curl(upload_url, headers, f)
-            time.sleep(0.15)
-        total_uploaded += len(shard_to_upload)
-        total_files += len(shard_zips)
-        print(
-            f"Synced GitCode shard {cleaned_repo}@{shard_tag}: "
-            f"uploaded={len(shard_to_upload)}/{len(shard_zips)} "
-            f"(skipped {len(shard_zips) - len(shard_to_upload)} unchanged)."
-        )
-
-    # Step 2: Publish/update index release (`plugins-catalog`) with concise body (<30 KiB),
-    # uploading i18n-packs.json BEFORE plugins-catalog.json and plugins-catalog.json LAST.
-    index_body = render_release_notes_summary(catalog_doc)
-    index_rel = ensure_gitcode_prerelease(
-        cleaned_repo,
-        tag,
-        token,
-        index_body,
-        release_name="LinDeck Decky Plugin Catalog Mirror",
-    )
-    index_to_upload = reconcile_gitcode_attachments(
-        cleaned_repo,
-        tag,
-        index_rel,
-        index_files,
-        token,
-        prune_extra_zips=False,  # Defer pruning legacy index .zips until plugins-catalog.json is verified!
-    )
-    for f in index_to_upload:
-        upload_url, headers = request_gitcode_upload_url(cleaned_repo, tag, f.name, token)
-        upload_file_via_curl(upload_url, headers, f)
-        time.sleep(0.15)
-    total_uploaded += len(index_to_upload)
-    total_files += len(index_files)
-
-    # Verify plugins-catalog.json on GitCode updated to the freshly generated SHA-256
-    catalog_file = asset_dir / "plugins-catalog.json"
-    expected_catalog_sha = sha256_file(catalog_file).lower()
-    expected_catalog_size = catalog_file.stat().st_size
-    encoded_tag = urllib.parse.quote(tag, safe="")
-    verify_url = f"{GITCODE_API_BASE}/repos/{cleaned_repo}/releases/tags/{encoded_tag}"
-    v_status, v_body = gitcode_api_request("GET", verify_url, token)
-    if v_status == 200:
-        try:
-            v_obj = json.loads(v_body)
-            remote_assets = _extract_gitcode_attachments(cleaned_repo, tag, v_obj, token)
-            cat_assets = [
-                a
-                for a in remote_assets
-                if str(a.get("file_name") or a.get("name") or "").strip() == "plugins-catalog.json"
-            ]
-            if not cat_assets:
-                raise RuntimeError("GitCode verification failed: plugins-catalog.json missing after sync")
-            cat_digest = str(cat_assets[-1].get("digest") or "").strip().lower().removeprefix("sha256:")
-            cat_size = cat_assets[-1].get("size")
-            if cat_digest and cat_digest != expected_catalog_sha:
-                raise RuntimeError(
-                    "GitCode verification failed: remote plugins-catalog.json digest mismatch "
-                    f"(remote={cat_digest}, expected={expected_catalog_sha}, remote_size={cat_size}, "
-                    f"expected_size={expected_catalog_size})"
-                )
-            print(
-                f"Verified GitCode plugins-catalog.json digest={expected_catalog_sha[:12]}... "
-                f"({expected_catalog_size} bytes)."
+    sync_failed = False
+    try:
+        # Step 1: Publish/update all shard releases FIRST (<= 40 .zips per shard)
+        total_uploaded = 0
+        total_files = 0
+        for shard_tag, shard_zips in ordered_shards.items():
+            shard_body = render_release_notes_summary(
+                catalog_doc, shard_tag=shard_tag, shard_zip_count=len(shard_zips)
             )
-        except json.JSONDecodeError:
-            pass
+            shard_rel = ensure_gitcode_prerelease(
+                cleaned_repo,
+                shard_tag,
+                token,
+                shard_body,
+                release_name=f"LinDeck Decky Plugin Mirror Shard ({shard_tag})",
+            )
+            shard_to_upload = reconcile_gitcode_attachments(
+                cleaned_repo,
+                shard_tag,
+                shard_rel,
+                shard_zips,
+                token,
+                prune_extra_zips=True,
+            )
+            for f in shard_to_upload:
+                upload_url, headers = request_gitcode_upload_url(cleaned_repo, shard_tag, f.name, token)
+                upload_file_via_curl(upload_url, headers, f)
+                time.sleep(GITCODE_UPLOAD_PACING_SECS)
+            total_uploaded += len(shard_to_upload)
+            total_files += len(shard_zips)
+            print(
+                f"Synced GitCode shard {cleaned_repo}@{shard_tag}: "
+                f"uploaded={len(shard_to_upload)}/{len(shard_zips)} "
+                f"(skipped {len(shard_zips) - len(shard_to_upload)} unchanged)."
+            )
 
-    # Step 3: Now that plugins-catalog.json points clients to shard tags, prune legacy .zips from index tag
-    prune_gitcode_legacy_zips(cleaned_repo, tag, token, keep_names={f.name for f in index_files})
+        # Step 2: Publish/update index release (`plugins-catalog`) with concise body (<30 KiB),
+        # uploading i18n-packs.json BEFORE plugins-catalog.json and plugins-catalog.json LAST.
+        index_body = render_release_notes_summary(catalog_doc)
+        index_rel = ensure_gitcode_prerelease(
+            cleaned_repo,
+            tag,
+            token,
+            index_body,
+            release_name="LinDeck Decky Plugin Catalog Mirror",
+        )
+        index_to_upload = reconcile_gitcode_attachments(
+            cleaned_repo,
+            tag,
+            index_rel,
+            index_files,
+            token,
+            prune_extra_zips=False,  # Defer pruning legacy index .zips until plugins-catalog.json is verified!
+        )
+        for f in index_to_upload:
+            upload_url, headers = request_gitcode_upload_url(cleaned_repo, tag, f.name, token)
+            upload_file_via_curl(upload_url, headers, f)
+            time.sleep(GITCODE_UPLOAD_PACING_SECS)
+        total_uploaded += len(index_to_upload)
+        total_files += len(index_files)
 
-    print(
-        f"Successfully synced {total_uploaded}/{total_files} file(s) across "
-        f"{len(ordered_shards)} shard(s) + index tag '{tag}' on GitCode {cleaned_repo}."
-    )
+        # Verify plugins-catalog.json on GitCode updated to the freshly generated SHA-256
+        catalog_file = asset_dir / "plugins-catalog.json"
+        expected_catalog_sha = sha256_file(catalog_file).lower()
+        expected_catalog_size = catalog_file.stat().st_size
+        encoded_tag = urllib.parse.quote(tag, safe="")
+        verify_url = f"{GITCODE_API_BASE}/repos/{cleaned_repo}/releases/tags/{encoded_tag}"
+        v_status, v_body = gitcode_api_request("GET", verify_url, token)
+        if v_status == 200:
+            try:
+                v_obj = json.loads(v_body)
+                remote_assets = _extract_gitcode_attachments(cleaned_repo, tag, v_obj, token)
+                cat_assets = [
+                    a
+                    for a in remote_assets
+                    if str(a.get("file_name") or a.get("name") or "").strip() == "plugins-catalog.json"
+                ]
+                if not cat_assets:
+                    raise RuntimeError("GitCode verification failed: plugins-catalog.json missing after sync")
+                cat_digest = str(cat_assets[-1].get("digest") or "").strip().lower().removeprefix("sha256:")
+                cat_size = cat_assets[-1].get("size")
+                if cat_digest and cat_digest != expected_catalog_sha:
+                    raise RuntimeError(
+                        "GitCode verification failed: remote plugins-catalog.json digest mismatch "
+                        f"(remote={cat_digest}, expected={expected_catalog_sha}, remote_size={cat_size}, "
+                        f"expected_size={expected_catalog_size})"
+                    )
+                print(
+                    f"Verified GitCode plugins-catalog.json digest={expected_catalog_sha[:12]}... "
+                    f"({expected_catalog_size} bytes)."
+                )
+            except json.JSONDecodeError:
+                pass
 
-    # Step 4: Restore GitCode /releases/latest ONCE at the very end after all shards + index are published
-    restore_gitcode_latest_semver_release(cleaned_repo, token)
+        # Step 3: Now that plugins-catalog.json points clients to shard tags, prune legacy .zips from index tag
+        prune_gitcode_legacy_zips(cleaned_repo, tag, token, keep_names={f.name for f in index_files})
+
+        print(
+            f"Successfully synced {total_uploaded}/{total_files} file(s) across "
+            f"{len(ordered_shards)} shard(s) + index tag '{tag}' on GitCode {cleaned_repo}."
+        )
+    except BaseException:
+        sync_failed = True
+        raise
+    finally:
+        # Step 4: Always restore GitCode /releases/latest to the highest stable vX.Y.Z release,
+        # even if a shard or index upload aborted partway through.
+        try:
+            restore_gitcode_latest_semver_release(cleaned_repo, token)
+        except Exception as restore_err:
+            if sync_failed:
+                print(
+                    f"[warn] Failed to restore GitCode /releases/latest during error cleanup: {restore_err}",
+                    file=sys.stderr,
+                )
+            else:
+                raise
 
 
 def restore_gitcode_latest_semver_release(owner_repo: str, token: str) -> None:

@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
+import urllib.request
 import zipfile
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -1004,6 +1006,134 @@ class WorkflowInvariantsTests(unittest.TestCase):
         self.assertIn("--local-companion-zip", text)
         self.assertIn("--sync-github", text)
         self.assertIn("--sync-gitcode", text)
+
+
+class GitCodeResilienceTests(unittest.TestCase):
+    def test_request_gitcode_upload_url_preserves_non_400_error_without_legacy_fallback(self) -> None:
+        calls: list[str] = []
+
+        def fake_req(method: str, url: str, token: str, payload=None, retries: int = 5):
+            calls.append(url)
+            return 429, '{"error_message":"rate limit exceeded"}'
+
+        with mock.patch.object(sdp, "gitcode_api_request", side_effect=fake_req):
+            with self.assertRaises(RuntimeError) as ctx:
+                sdp.request_gitcode_upload_url(
+                    "alltogether/lindeck", "plugins-catalog-s3", "speed-test-1.0.2.zip", "tok"
+                )
+
+        # Must NOT have called legacy ?name= fallback on HTTP 429
+        self.assertEqual(len(calls), 1)
+        self.assertIn("file_name=speed-test-1.0.2.zip", calls[0])
+        msg = str(ctx.exception)
+        self.assertIn("HTTP 429 (file_name)", msg)
+        self.assertIn("rate limit exceeded", msg)
+        self.assertNotIn("(name)", msg)
+
+    def test_request_gitcode_upload_url_falls_back_only_on_400_and_preserves_both_errors(self) -> None:
+        calls: list[str] = []
+
+        def fake_req(method: str, url: str, token: str, payload=None, retries: int = 5):
+            calls.append(url)
+            if "file_name=" in url:
+                return 400, '{"error_message":"unknown param file_name"}'
+            return 400, '{"error_message":"missing file_name"}'
+
+        with mock.patch.object(sdp, "gitcode_api_request", side_effect=fake_req):
+            with self.assertRaises(RuntimeError) as ctx:
+                sdp.request_gitcode_upload_url(
+                    "alltogether/lindeck", "plugins-catalog-s3", "demo-1.0.0.zip", "tok"
+                )
+
+        self.assertEqual(len(calls), 2)
+        self.assertIn("file_name=", calls[0])
+        self.assertIn("name=", calls[1])
+        msg = str(ctx.exception)
+        self.assertIn("HTTP 400 (file_name)", msg)
+        self.assertIn("legacy fallback: HTTP 400 (name)", msg)
+
+    def test_gitcode_api_request_retries_429_with_retry_after(self) -> None:
+        class FakeResp:
+            status = 200
+
+            def read(self) -> bytes:
+                return b'{"ok":true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        err_429 = urllib.error.HTTPError(
+            url="https://api.gitcode.com/api/v5/test",
+            code=429,
+            msg="Too Many Requests",
+            hdrs={"Retry-After": "7"},
+            fp=io.BytesIO(b'{"error":"slow down"}'),
+        )
+        sleep_calls: list[float] = []
+
+        with (
+            mock.patch.object(urllib.request, "urlopen", side_effect=[err_429, FakeResp()]),
+            mock.patch.object(sdp.time, "sleep", side_effect=lambda s: sleep_calls.append(s)),
+        ):
+            status, body = sdp.gitcode_api_request(
+                "GET", "https://api.gitcode.com/api/v5/test", "tok", retries=3
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, '{"ok":true}')
+        self.assertEqual(sleep_calls, [7.0])
+
+    def test_sync_directory_to_gitcode_restores_latest_release_on_mid_sync_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            asset_dir = Path(td)
+            z1 = asset_dir / "alpha-1.0.0.zip"
+            z1.write_bytes(b"PK\x03\x04dummy")
+            cat = {
+                "schema_version": 1,
+                "tag": "plugins-catalog",
+                "shard_tags": ["plugins-catalog-s1"],
+                "plugins": [
+                    {
+                        "id": "alpha",
+                        "name": "Alpha",
+                        "version": "1.0.0",
+                        "zip_name": "alpha-1.0.0.zip",
+                        "shard_tag": "plugins-catalog-s1",
+                        "sha256": sdp.sha256_file(z1),
+                    }
+                ],
+            }
+            (asset_dir / "plugins-catalog.json").write_text(json.dumps(cat), encoding="utf-8")
+            (asset_dir / "PLUGINS_SHA256SUMS.txt").write_text(
+                f"{sdp.sha256_file(z1)}  alpha-1.0.0.zip\n", encoding="utf-8"
+            )
+            (asset_dir / "ATTRIBUTION.md").write_text("# Attribution\n", encoding="utf-8")
+
+            restored: list[tuple[str, str]] = []
+
+            with (
+                mock.patch.dict("os.environ", {"GITCODE_TOKEN": "dummy-token"}),
+                mock.patch.object(sdp, "ensure_gitcode_prerelease", return_value={"id": 1}),
+                mock.patch.object(sdp, "reconcile_gitcode_attachments", return_value=[z1]),
+                mock.patch.object(
+                    sdp,
+                    "request_gitcode_upload_url",
+                    side_effect=RuntimeError("simulated mid-shard 429 failure"),
+                ),
+                mock.patch.object(
+                    sdp,
+                    "restore_gitcode_latest_semver_release",
+                    side_effect=lambda repo, tok: restored.append((repo, tok)),
+                ),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    sdp.sync_directory_to_gitcode(asset_dir, "alltogether/lindeck", "plugins-catalog")
+
+            self.assertIn("simulated mid-shard 429 failure", str(ctx.exception))
+            self.assertEqual(restored, [("alltogether/lindeck", "dummy-token")])
 
 
 if __name__ == "__main__":
