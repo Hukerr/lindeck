@@ -1306,6 +1306,314 @@ pub fn compress_entries_windows_style(
     }
 }
 
+// ==================== Mod Inspection Helpers (Untruncated Listing & Bounded Member Read) ====================
+
+const DEFAULT_MAX_UNTRUNCATED_ENTRIES: usize = 20_000;
+const HARD_MAX_UNTRUNCATED_ENTRIES: usize = 100_000;
+const DEFAULT_MAX_MEMBER_BYTES: usize = 128 * 1024;
+const HARD_MAX_MEMBER_BYTES: usize = 4 * 1024 * 1024;
+
+#[cfg(target_os = "linux")]
+fn read_bounded_child_stdout(
+    mut cmd: std::process::Command,
+    max_bytes: usize,
+) -> CoreResult<Vec<u8>> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let mut buf = Vec::with_capacity(max_bytes.min(16 * 1024));
+    let mut reached_limit = false;
+
+    if let Some(mut stdout) = child.stdout.take() {
+        let mut limited = stdout.by_ref().take((max_bytes as u64).saturating_add(1));
+        limited.read_to_end(&mut buf)?;
+        if buf.len() > max_bytes {
+            buf.truncate(max_bytes);
+            reached_limit = true;
+        }
+        drop(stdout);
+    }
+
+    if reached_limit {
+        // Stop streaming remaining megabytes of large binary members (e.g., .pak magic checks)
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(buf);
+    }
+
+    let status = child.wait()?;
+    if !status.success() && buf.is_empty() {
+        let mut err_str = String::new();
+        if let Some(stderr) = child.stderr.take() {
+            let _ = stderr.take(1024).read_to_string(&mut err_str);
+        }
+        let err_trim = err_str.trim();
+        return Err(CoreError::CommandFailed(if err_trim.is_empty() {
+            "无法从压缩包读取指定条目内容".into()
+        } else {
+            err_trim.to_string()
+        }));
+    }
+
+    Ok(buf)
+}
+
+#[cfg(target_os = "linux")]
+fn read_member_with_bsdtar(
+    archive_path: &Path,
+    member: &str,
+    limit: usize,
+) -> CoreResult<Vec<u8>> {
+    let mut cmd = host_command("bsdtar");
+    cmd.args(["-xOf"])
+        .arg(archive_path)
+        .arg("--")
+        .arg(member);
+    let res = read_bounded_child_stdout(cmd, limit);
+    if res.as_ref().map(|b| !b.is_empty()).unwrap_or(false) {
+        return res;
+    }
+    // Retry with `./` prefix in case tar archive stored entries relative to `.`
+    if !member.starts_with("./") {
+        let mut cmd2 = host_command("bsdtar");
+        cmd2.args(["-xOf"])
+            .arg(archive_path)
+            .arg("--")
+            .arg(format!("./{}", member));
+        if let Ok(bytes) = read_bounded_child_stdout(cmd2, limit) {
+            if !bytes.is_empty() {
+                return Ok(bytes);
+            }
+        }
+    }
+    res
+}
+
+#[cfg(target_os = "linux")]
+fn read_member_with_tar(
+    archive_path: &Path,
+    member: &str,
+    limit: usize,
+) -> CoreResult<Vec<u8>> {
+    let mut cmd = host_command("tar");
+    cmd.args(["-xOf"])
+        .arg(archive_path)
+        .arg("--")
+        .arg(member);
+    let res = read_bounded_child_stdout(cmd, limit);
+    if res.as_ref().map(|b| !b.is_empty()).unwrap_or(false) {
+        return res;
+    }
+    if !member.starts_with("./") {
+        let mut cmd2 = host_command("tar");
+        cmd2.args(["-xOf"])
+            .arg(archive_path)
+            .arg("--")
+            .arg(format!("./{}", member));
+        if let Ok(bytes) = read_bounded_child_stdout(cmd2, limit) {
+            if !bytes.is_empty() {
+                return Ok(bytes);
+            }
+        }
+    }
+    res
+}
+
+/// List archive entry paths without the 500-entry UI truncation limit, bounded by `max_entries`
+/// (default 20,000, hard cap 100,000). Every entry is strictly validated against Zip-Slip and
+/// escaping symlinks via [`validate_archive_entry_path`].
+pub fn list_archive_entry_paths_untruncated(
+    path: &Path,
+    max_entries: usize,
+) -> CoreResult<Vec<String>> {
+    let meta = std::fs::metadata(path)
+        .map_err(|_| CoreError::NotFound(format!("找不到压缩包：{}", path.display())))?;
+    if !meta.is_file() {
+        return Err(CoreError::InvalidInput("目标不是普通压缩文件".into()));
+    }
+
+    let archive_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archive".into());
+    let format = detect_archive_format(&archive_name).ok_or_else(|| {
+        CoreError::InvalidInput(format!("暂不支持该压缩格式：{}", archive_name))
+    })?;
+
+    let limit = if max_entries == 0 {
+        DEFAULT_MAX_UNTRUNCATED_ENTRIES
+    } else {
+        max_entries.min(HARD_MAX_UNTRUNCATED_ENTRIES)
+    };
+
+    #[cfg(target_os = "linux")]
+    {
+        let (entries, _tool) = list_archive_entries_linux(path, format)?;
+        let mut out = Vec::with_capacity(entries.len().min(limit));
+        for entry in entries.into_iter().take(limit) {
+            let safe = validate_archive_entry_path(&entry.path, None)?;
+            out.push(safe);
+        }
+        Ok(out)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (format, limit);
+        Err(CoreError::UnsupportedPlatform(
+            "读取压缩包完整条目列表仅在 SteamOS / Linux 环境下支持".into(),
+        ))
+    }
+}
+
+/// Read up to `max_bytes` (default 128 KiB, hard cap 4 MiB) of a single validated member inside
+/// an archive without extracting the entire archive to disk.
+pub fn read_archive_member_bytes(
+    archive_path: &Path,
+    member_path: &str,
+    max_bytes: usize,
+) -> CoreResult<Vec<u8>> {
+    let clean_member = validate_archive_entry_path(member_path, None)?;
+    if clean_member.is_empty() || clean_member.ends_with('/') {
+        return Err(CoreError::InvalidInput("压缩包成员路径不能为空或为目录".into()));
+    }
+
+    let meta = std::fs::metadata(archive_path)
+        .map_err(|_| CoreError::NotFound(format!("找不到压缩包：{}", archive_path.display())))?;
+    if !meta.is_file() {
+        return Err(CoreError::InvalidInput("目标不是普通压缩文件".into()));
+    }
+
+    let archive_name = archive_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archive".into());
+    let format = detect_archive_format(&archive_name).ok_or_else(|| {
+        CoreError::InvalidInput(format!("暂不支持该压缩格式：{}", archive_name))
+    })?;
+
+    let limit = if max_bytes == 0 {
+        DEFAULT_MAX_MEMBER_BYTES
+    } else {
+        max_bytes.min(HARD_MAX_MEMBER_BYTES)
+    };
+
+    #[cfg(target_os = "linux")]
+    {
+        let run_unzip = || -> CoreResult<Vec<u8>> {
+            if clean_member.starts_with('-') {
+                return Err(CoreError::SecurityViolation(
+                    "拒绝以 '-' 开头的压缩包条目传递给 unzip".into(),
+                ));
+            }
+            let mut cmd = host_command("unzip");
+            cmd.arg("-p").arg(archive_path).arg(&clean_member);
+            read_bounded_child_stdout(cmd, limit)
+        };
+
+        let run_7z = |bin: &str| -> CoreResult<Vec<u8>> {
+            let mut cmd = host_command(bin);
+            cmd.args(["e", "-so", "-y", "--"])
+                .arg(archive_path)
+                .arg(&clean_member);
+            read_bounded_child_stdout(cmd, limit)
+        };
+
+        let run_unrar = || -> CoreResult<Vec<u8>> {
+            let mut cmd = host_command("unrar");
+            cmd.args(["p", "-inul", "--"])
+                .arg(archive_path)
+                .arg(&clean_member);
+            read_bounded_child_stdout(cmd, limit)
+        };
+
+        match format {
+            ArchiveFormat::Zip => {
+                if tool_exists("bsdtar") {
+                    if let Ok(bytes) = read_member_with_bsdtar(archive_path, &clean_member, limit) {
+                        if !bytes.is_empty() {
+                            return Ok(bytes);
+                        }
+                    }
+                }
+                if tool_exists("unzip") {
+                    if let Ok(bytes) = run_unzip() {
+                        return Ok(bytes);
+                    }
+                }
+                if let Some(bin) = pick_7z_bin() {
+                    return run_7z(bin);
+                }
+                Err(CoreError::UnsupportedPlatform(
+                    "系统缺少 bsdtar / unzip / 7z，无法读取 ZIP 成员".into(),
+                ))
+            }
+            ArchiveFormat::Tar
+            | ArchiveFormat::TarGz
+            | ArchiveFormat::TarXz
+            | ArchiveFormat::TarBz2
+            | ArchiveFormat::TarZst => {
+                if tool_exists("bsdtar") {
+                    if let Ok(bytes) = read_member_with_bsdtar(archive_path, &clean_member, limit) {
+                        return Ok(bytes);
+                    }
+                }
+                if tool_exists("tar") {
+                    return read_member_with_tar(archive_path, &clean_member, limit);
+                }
+                Err(CoreError::UnsupportedPlatform(
+                    "系统缺少 bsdtar / tar，无法读取 TAR 成员".into(),
+                ))
+            }
+            ArchiveFormat::SevenZ => {
+                if let Some(bin) = pick_7z_bin() {
+                    if let Ok(bytes) = run_7z(bin) {
+                        return Ok(bytes);
+                    }
+                }
+                if tool_exists("bsdtar") {
+                    return read_member_with_bsdtar(archive_path, &clean_member, limit);
+                }
+                Err(CoreError::UnsupportedPlatform(
+                    "系统缺少 7z / bsdtar，无法读取 7Z 成员".into(),
+                ))
+            }
+            ArchiveFormat::Rar => {
+                if tool_exists("unrar") {
+                    if let Ok(bytes) = run_unrar() {
+                        return Ok(bytes);
+                    }
+                }
+                if tool_exists("bsdtar") {
+                    if let Ok(bytes) = read_member_with_bsdtar(archive_path, &clean_member, limit) {
+                        return Ok(bytes);
+                    }
+                }
+                if let Some(bin) = pick_7z_bin() {
+                    return run_7z(bin);
+                }
+                Err(CoreError::UnsupportedPlatform(
+                    "系统缺少 unrar / bsdtar / 7z，无法读取 RAR 成员".into(),
+                ))
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (format, limit);
+        Err(CoreError::UnsupportedPlatform(
+            "读取压缩包成员字节仅在 SteamOS / Linux 环境下支持".into(),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1447,5 +1755,26 @@ Size = 777
     fn tar_parser_rejects_malicious_zip_slip_entry() {
         let bad = "-rw-r--r-- deck/deck 12 2026-04-01 12:00 ../../etc/cron.d/pwn\n";
         assert!(parse_tar_verbose_listing(bad).is_err());
+    }
+
+    #[test]
+    fn mod_helpers_reject_traversal_and_invalid_members() {
+        let dummy = Path::new("/nonexistent_lindeck_test.zip");
+        assert!(matches!(
+            read_archive_member_bytes(dummy, "../etc/passwd", 1024),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            read_archive_member_bytes(dummy, "/etc/shadow", 1024),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            read_archive_member_bytes(dummy, "folder/", 1024),
+            Err(CoreError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            list_archive_entry_paths_untruncated(dummy, 1000),
+            Err(CoreError::NotFound(_))
+        ));
     }
 }

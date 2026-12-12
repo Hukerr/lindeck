@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "free-loader",
+  "match_dirs": ["Free Loader", "free-loader", "FreeLoader"],
+  "match_names": ["Free Loader"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Free Games", "zh": "当前喜加一免费游戏" },
+    { "ctx": "prop", "key": "label", "en": "Check Now", "zh": "立即刷新喜加一" },
+    { "ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "发现新免费游戏时提醒" },
+    { "ctx": "prop", "key": "label", "en": "Enable Notifications", "zh": "开启免费游戏通知" },
+    { "ctx": "prop", "key": "label", "en": "Check Interval", "zh": "自动检查间隔" },
+    { "ctx": "prop", "key": "label", "en": "Stores", "zh": "订阅游戏平台" },
+    { "ctx": "prop", "key": "label", "en": "Claim Game", "zh": "前往领取游戏" },
+    { "ctx": "prop", "key": "label", "en": "Open Store Page", "zh": "打开商店领取页" },
+    { "ctx": "prop", "key": "label", "en": "Hide Claimed", "zh": "隐藏已领取游戏" },
+    { "ctx": "prop", "key": "label", "en": "Mark as Claimed", "zh": "标记为已领取" },
+    { "ctx": "prop", "key": "title", "en": "Free Games", "zh": "喜加一免费游戏" },
+    { "ctx": "prop", "key": "title", "en": "Upcoming", "zh": "即将免费" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "订阅设置" },
+    { "ctx": "text", "en": "Free Games", "zh": "当前限免游戏" },
+    { "ctx": "text", "en": "Free Now", "zh": "现在免费领取" },
+    { "ctx": "text", "en": "Coming Soon", "zh": "即将限免" },
+    { "ctx": "text", "en": "Claim", "zh": "立即领取" },
+    { "ctx": "text", "en": "Claimed", "zh": "已领取" },
+    { "ctx": "text", "en": "No free games available", "zh": "当前暂无可领取的限免游戏" },
+    { "ctx": "text", "en": "Refresh", "zh": "刷新列表" },
+    { "ctx": "text", "en": "Loading...", "zh": "加载中..." }
+  ]
+}

@@ -21,7 +21,7 @@ pub const DEFAULT_GITCODE_OWNER_REPO: &str = "alltogether/lindeck";
 #[cfg(target_os = "linux")]
 const MIN_APPIMAGE_BYTES: u64 = 5 * 1024 * 1024;
 #[cfg(target_os = "linux")]
-const UPDATER_USER_AGENT: &str = "LinDeck/0.7";
+const UPDATER_USER_AGENT: &str = "LinDeck/0.8";
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

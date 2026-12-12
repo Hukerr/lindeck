@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "volume-mixer",
+  "match_dirs": ["Volume Mixer", "VolumeMixer-decky", "volume-mixer"],
+  "match_names": ["Volume Mixer"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Master Volume", "zh": "系统主音量" },
+    { "ctx": "prop", "key": "label", "en": "System Sounds", "zh": "系统界面音效" },
+    { "ctx": "prop", "key": "label", "en": "Mute", "zh": "静音" },
+    { "ctx": "prop", "key": "label", "en": "Unmute", "zh": "取消静音" },
+    { "ctx": "prop", "key": "label", "en": "Show Hidden Apps", "zh": "显示隐藏的音频应用" },
+    { "ctx": "prop", "key": "label", "en": "Hide App", "zh": "隐藏此应用" },
+    { "ctx": "prop", "key": "label", "en": "Unhide App", "zh": "恢复显示此应用" },
+    { "ctx": "prop", "key": "label", "en": "Output Device", "zh": "音频输出设备" },
+    { "ctx": "prop", "key": "label", "en": "Input Device", "zh": "麦克风输入设备" },
+    { "ctx": "prop", "key": "label", "en": "Refresh", "zh": "刷新音轨列表" },
+    { "ctx": "prop", "key": "label", "en": "Reset Volumes", "zh": "重置全部音量" },
+    { "ctx": "prop", "key": "title", "en": "Applications", "zh": "应用独立音量" },
+    { "ctx": "prop", "key": "title", "en": "Devices", "zh": "音频设备" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "混音器设置" },
+    { "ctx": "prop", "key": "title", "en": "Hidden Applications", "zh": "已隐藏应用" },
+    { "ctx": "text", "en": "Applications", "zh": "应用独立音量" },
+    { "ctx": "text", "en": "No active audio applications", "zh": "当前没有正在播放声音的应用" },
+    { "ctx": "text", "en": "No applications playing audio", "zh": "当前没有正在播放声音的应用" },
+    { "ctx": "text", "en": "Master Volume", "zh": "系统主音量" },
+    { "ctx": "text", "en": "Muted", "zh": "已静音" },
+    { "ctx": "text", "en": "Settings", "zh": "设置" },
+    { "ctx": "text", "en": "Refresh", "zh": "刷新" }
+  ]
+}

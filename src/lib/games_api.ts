@@ -1,0 +1,883 @@
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "./api";
+import type { DesktopShortcutResult } from "./types";
+
+// ==================== Exact Tauri IPC Types (1:1 with core/steam_vdf.rs & core/games.rs) ====================
+
+export type CompatTier =
+  | "stock_proton_playable"
+  | "stock_proton_caveats"
+  | "native_steam_available"
+  | "cloud_web_alternative"
+  | "anti_cheat_blocked_on_stock_proton";
+
+export interface SteamAccountInfo {
+  account_id: string;
+  persona_name: string;
+  most_recent: boolean;
+  timestamp: number;
+  shortcuts_vdf_path: string;
+  shortcuts_exists: boolean;
+}
+
+export interface ProtonToolOption {
+  tool_id: string;
+  display_name: string;
+  source: "valve_builtin" | "custom_compat_tool" | string;
+  installed: boolean;
+  recommended: boolean;
+  install_path: string | null;
+  notes: string;
+}
+
+export interface GameEdition {
+  id: string;
+  label: string;
+  badge: string;
+  recommended: boolean;
+  compat_tier: CompatTier | string;
+  official_url: string;
+  expected_exe_names: string[];
+  recommended_shortcut_name: string;
+  disk_required_gb: number;
+  network_note: string;
+  summary: string;
+  caveats: string[];
+  supports_proton_install: boolean;
+  supports_cloud_shortcut: boolean;
+}
+
+export interface GameRecipe {
+  id: string;
+  name: string;
+  subtitle: string;
+  featured: boolean;
+  roadmap_only: boolean;
+  compat_tier: CompatTier | string;
+  compat_label: string;
+  disk_required_gb: number;
+  default_edition_id: string;
+  recommended_proton_order: string[];
+  recommended_install_subpath: string;
+  editions: GameEdition[];
+  first_boot_checklist: string[];
+  gamepad_checklist: string[];
+  caveats: string[];
+}
+
+export interface StorageVolumeCheck {
+  letter: string;
+  label: string;
+  mount_path: string;
+  kind: "ssd" | "microsd" | "usb" | string;
+  is_removable: boolean;
+  total_bytes: number;
+  available_bytes: number;
+  meets_genshin_req: boolean;
+  recommended_linux_install_path: string;
+  recommended_wine_install_path: string;
+}
+
+export interface DetectedGameBinary {
+  kind: "installer" | "launcher" | "game_exe" | string;
+  edition_hint: "cn-official" | "global" | "generic" | string;
+  label: string;
+  file_name: string;
+  path: string;
+  parent_dir: string;
+  size_bytes: number;
+  inside_compatdata: boolean;
+  recommended_shortcut_name: string;
+}
+
+export interface ManagedGameShortcut {
+  appid_u32: number;
+  rungameid: number;
+  steam_uri: string;
+  app_name: string;
+  exe_path: string;
+  start_dir: string;
+  launch_options: string;
+  proton_tool: string | null;
+  has_microsd_mount: boolean;
+  allow_desktop_config: boolean;
+  allow_overlay: boolean;
+  recipe_id: string | null;
+  edition_id: string | null;
+  is_installer_target: boolean;
+  is_cloud_shortcut: boolean;
+  desktop_shortcut_exists: boolean;
+  compatdata_exists: boolean;
+  compatdata_path: string | null;
+  tags: string[];
+}
+
+export interface CloudBrowserOption {
+  app_id: string;
+  display_name: string;
+  installed: boolean;
+}
+
+export interface GameHubOverview {
+  checked_at: string;
+  steam_root: string | null;
+  steam_running: boolean;
+  accounts: SteamAccountInfo[];
+  active_account_id: string | null;
+  proton_tools: ProtonToolOption[];
+  recommended_proton_tool: string;
+  storage_volumes: StorageVolumeCheck[];
+  any_volume_meets_genshin_req: boolean;
+  recommended_install_volume: string | null;
+  detected_installers: DetectedGameBinary[];
+  detected_installations: DetectedGameBinary[];
+  managed_shortcuts: ManagedGameShortcut[];
+  cloud_browsers: CloudBrowserOption[];
+  recipes: GameRecipe[];
+}
+
+export interface RegisterNonSteamGameRequest {
+  exe_path: string;
+  app_name: string;
+  proton_tool: string;
+  account_id: string | null;
+  recipe_id: string | null;
+  edition_id: string | null;
+  enable_microsd_mount: boolean;
+  extra_launch_options: string | null;
+  create_desktop_shortcut: boolean;
+  restart_steam: boolean;
+}
+
+export interface RegisterNonSteamGameResult {
+  appid_u32: number;
+  rungameid: number;
+  app_name: string;
+  exe_path: string;
+  proton_tool: string;
+  launch_options: string;
+  account_id: string;
+  shortcuts_vdf_path: string;
+  config_vdf_path: string;
+  steam_was_running: boolean;
+  steam_restarted: boolean;
+  needs_steam_restart: boolean;
+  desktop_shortcut_path: string | null;
+  message: string;
+}
+
+export interface UpdateProtonToolResult {
+  appid_u32: number;
+  proton_tool: string;
+  config_vdf_path: string;
+  steam_was_running: boolean;
+  steam_restarted: boolean;
+  needs_steam_restart: boolean;
+  message: string;
+}
+
+export interface LaunchGameResult {
+  appid_u32: number;
+  rungameid: number;
+  steam_uri: string;
+  message: string;
+}
+
+export interface CloudShortcutResult {
+  mode: "steam_shortcut" | "opened_browser" | string;
+  browser_app_id: string | null;
+  appid_u32: number | null;
+  rungameid: number | null;
+  url: string;
+  steam_restarted: boolean;
+  needs_steam_restart: boolean;
+  desktop_shortcut_path: string | null;
+  message: string;
+}
+
+export interface OpenOfficialUrlResult {
+  recipe_id: string;
+  edition_id: string;
+  url: string;
+  message: string;
+}
+
+// ==================== Stateful Preview-Mode Fixtures (!isTauriRuntime) ====================
+
+const MOCK_RECIPES: GameRecipe[] = [
+  {
+    id: "genshin-impact",
+    name: "《原神》",
+    subtitle: "官方米哈游启动器 (HoYoPlay) + 原生 Proton 合规游玩引导 · 国服官服首选",
+    featured: true,
+    roadmap_only: false,
+    compat_tier: "stock_proton_playable",
+    compat_label: "原生 Proton 可玩（零破解）",
+    disk_required_gb: 140,
+    default_edition_id: "cn-official",
+    recommended_proton_order: [
+      "proton_experimental",
+      "proton_10",
+      "proton_11",
+      "proton_9",
+      "GE-Proton",
+    ],
+    recommended_install_subpath: "Games/GenshinImpact",
+    editions: [
+      {
+        id: "cn-official",
+        label: "国服官服 · 天空岛",
+        badge: "推荐 · 国内直连满速",
+        recommended: true,
+        compat_tier: "stock_proton_playable",
+        official_url: "https://ys.mihoyo.com/",
+        expected_exe_names: ["launcher.exe", "YuanShen.exe"],
+        recommended_shortcut_name: "原神 (国服官服)",
+        disk_required_gb: 140,
+        network_note: "国内 Wi-Fi 直连满速下载与登录（官方国内 CDN）",
+        summary:
+          "使用官方米哈游启动器（HoYoPlay 国服版）配合 Steam 原生 Proton / GE-Proton 直接运行，无需任何反作弊绕过或补丁；Steam Deck 1280×800 中画质约 40–55 FPS，低画质可稳 60 FPS。",
+        caveats: [
+          "游戏本体约 100–130 GB，安装与解压需预留至少 140 GB 可用空间。",
+          "安装时务必改到外置路径（如 Z:\\home\\deck\\Games\\GenshinImpact 或 TF 卡 Z:\\run\\media\\mmcblk0p1\\Games\\GenshinImpact），切勿装在默认 C 盘（compatdata 内）！",
+          "大版本更新后若遇 c0000355 或启动器白屏，在下方快捷方式一键切换 Proton Experimental / Proton 10 / GE-Proton 即可。",
+        ],
+        supports_proton_install: true,
+        supports_cloud_shortcut: false,
+      },
+      {
+        id: "cn-cloud",
+        label: "《云·原神》 · 免 120 GB",
+        badge: "官方云游戏 · 官服通行证",
+        recommended: false,
+        compat_tier: "cloud_web_alternative",
+        official_url: "https://ys.mihoyo.com/cloud/",
+        expected_exe_names: [],
+        recommended_shortcut_name: "云·原神 (官方云游戏)",
+        disk_required_gb: 1,
+        network_note: "仅支持官服米哈游通行证（不支持 B 服），建议 5GHz Wi-Fi 稳定网络",
+        summary:
+          "内置硬盘与 TF 卡不足 140 GB 时的官方零空间方案：一键将官方《云·原神》网页版注册为 Steam 非 Steam 快捷方式（自动调用 Chrome/Edge Flatpak 应用窗口模式）。",
+        caveats: [
+          "官方免费时长规则：首次登录赠 5 小时（300 分钟），每日登录赠 15 分钟（累计上限 600 分钟）；大月卡「珍珠之歌」亦赠 30 天畅玩卡。",
+          "Linux 浏览器原生手柄接口兼容性较弱，建议在 Steam 控制器模板选择键鼠映射；若需原生 XInput 手柄体验，可用下方「通用 Windows 导入」通过 Proton 运行约 100 MB 的官方 Windows 版《云·原神》客户端。",
+        ],
+        supports_proton_install: false,
+        supports_cloud_shortcut: true,
+      },
+      {
+        id: "global",
+        label: "国际服 (Global)",
+        badge: "HoYoPlay Global",
+        recommended: false,
+        compat_tier: "stock_proton_playable",
+        official_url: "https://genshin.hoyoverse.com/",
+        expected_exe_names: ["launcher.exe", "GenshinImpact.exe"],
+        recommended_shortcut_name: "Genshin Impact (国际服)",
+        disk_required_gb: 140,
+        network_note: "国内直连海外节点下载与登录可能较慢，需依赖用户自有合规网络环境",
+        summary:
+          "使用官方 HoYoPlay 国际服启动器与原生 Proton / GE-Proton 运行，同样推荐将游戏安装至外置目录（~/Games 或 microSD 卡）防止前缀删除丢数据。",
+        caveats: [
+          "与国服官服账号不互通；安装解压同样需预留 140 GB 空间。",
+          "安装完成后可一键将快捷方式切换为 launcher.exe 或直启 GenshinImpact.exe。",
+        ],
+        supports_proton_install: true,
+        supports_cloud_shortcut: false,
+      },
+      {
+        id: "cn-bilibili",
+        label: "国服 B 服 · 世界树",
+        badge: "原生 Proton 兼容受限",
+        recommended: false,
+        compat_tier: "stock_proton_caveats",
+        official_url: "https://www.biligame.com/detail/?id=105667",
+        expected_exe_names: [],
+        recommended_shortcut_name: "原神 (B 服)",
+        disk_required_gb: 140,
+        network_note: "独立服务器与 B 站账号体系，与官服（天空岛）不互通",
+        summary:
+          "诚实提醒：官方米哈游启动器（国服版）不包含 B 服。B 站官方 PC 客户端依赖 B 站登录 SDK（PCGameSDK.dll）与图形验证码弹窗，在 SteamOS 原生 Proton 下极易登录失败或崩溃。",
+        caveats: [
+          "LinDeck 严格遵守官方合规红线，绝不提供、不集成任何 DLL 替换、反作弊绕过或非官方第三方启动器。",
+          "如需稳定游玩 B 服，建议使用官方 Windows 双系统，或在 Windows 电脑运行 B 服客户端并通过 Steam Remote Play / Moonlight 局域网串流到 Steam Deck。",
+        ],
+        supports_proton_install: false,
+        supports_cloud_shortcut: false,
+      },
+    ],
+    first_boot_checklist: [
+      "首次启动或大版本更新后，Mesa 会自动编译 Vulkan 着色器，出现 1–3 分钟黑屏或白屏属正常现象，请耐心等待不要强制关闭。",
+      "切勿将 120 GB 游戏本体装在 Proton 默认 C:\\Program Files（即 compatdata 前缀内），务必改到外置路径 Z:\\home\\deck\\Games\\GenshinImpact 或 TF 卡 Z:\\run\\media\\<卡名>\\Games\\GenshinImpact！",
+      "若更新后遇到 c0000355 报错或启动器白屏，直接在「已托管快捷方式」中一键切换 Proton Experimental / Proton 10 / GE-Proton 即可恢复。",
+    ],
+    gamepad_checklist: [
+      "点击 LinDeck「直接启动」或生成的桌面图标，会通过 steam://rungameid/... 拉起 Steam Input 自动激活手柄（已自动写入 AllowDesktopConfig=0）。",
+      "在米哈游启动器界面，可直接用触屏点击「开始游戏」，或按住 STEAM 键 + 右触控板临时移动鼠标。",
+      "首次进入提瓦特必做：用触屏打开派蒙菜单（或按 STEAM + 左方向键 = Esc）→ 设置 → 控制 → 控制设备 → 切换为「手柄」，并正常退出设置菜单使其持久化保存。",
+      "桌面模式应急热键：若进入游戏后仍停留在键鼠模式，长按右侧菜单键 ≡（Start）约 2–3 秒即可在桌面键鼠与手柄模式间瞬间切换。",
+    ],
+    caveats: [
+      "米哈游尚未提供官方 Linux 原生版本，重大版本更新偶尔会出现短暂 Proton 回归，可通过一键切换 Proton 版本干净解决。",
+    ],
+  },
+  {
+    id: "custom-windows-game",
+    name: "通用 Windows 游戏 / 启动器导入",
+    subtitle: "任意正版 Windows .exe 安装包或已安装游戏一键接入 Steam + Proton + TF 卡挂载 + 手柄映射",
+    featured: false,
+    roadmap_only: false,
+    compat_tier: "stock_proton_playable",
+    compat_label: "通用非 Steam 自动化",
+    disk_required_gb: 10,
+    default_edition_id: "generic-exe",
+    recommended_proton_order: ["proton_experimental", "proton_10", "proton_9", "GE-Proton"],
+    recommended_install_subpath: "Games",
+    editions: [],
+    first_boot_checklist: [
+      "支持两阶段无缝切换：先导入安装器 .exe 安装到外置目录，再一键切换目标为实际游戏/启动器 .exe，完整保留原 Proton 前缀。",
+    ],
+    gamepad_checklist: [
+      "自动写入 AllowDesktopConfig=0 与 AllowOverlay=1，通过 Steam 启动即可在桌面模式与游戏模式均完整启用 Steam Input 手柄。",
+    ],
+    caveats: ["带内核级反作弊且未开启 Proton 支持的在线游戏无法通过原生 Proton 运行。"],
+  },
+  {
+    id: "zzz",
+    name: "《绝区零》",
+    subtitle: "Zenless Zone Zero · 官方 Steam 版已上线 + 官服可玩",
+    featured: false,
+    roadmap_only: true,
+    compat_tier: "native_steam_available",
+    compat_label: "Steam 原生已上线",
+    disk_required_gb: 110,
+    default_edition_id: "steam-native",
+    recommended_proton_order: ["proton_experimental", "proton_10"],
+    recommended_install_subpath: "Games/ZenlessZoneZero",
+    editions: [],
+    first_boot_checklist: [],
+    gamepad_checklist: [],
+    caveats: [
+      "已于 2026 年 6 月随 v3.0 正式登陆 Steam 商店（Steam Deck Playable 认证且支持跨平台存档）；国服官服也可沿用米哈游启动器 + 原生 Proton 方案，后续版本将接入专属引导。",
+    ],
+  },
+  {
+    id: "hsr",
+    name: "《崩坏：星穹铁道》",
+    subtitle: "Honkai: Star Rail · 如实标注原生 Proton 限制",
+    featured: false,
+    roadmap_only: true,
+    compat_tier: "anti_cheat_blocked_on_stock_proton",
+    compat_label: "暂不兼容原生 Proton",
+    disk_required_gb: 90,
+    default_edition_id: "cloud-or-stream",
+    recommended_proton_order: [],
+    recommended_install_subpath: "Games/StarRail",
+    editions: [],
+    first_boot_checklist: [],
+    gamepad_checklist: [],
+    caveats: [
+      "官方反作弊机制当前会阻断 SteamOS 原生 Proton 运行；LinDeck 绝不提供任何反作弊绕过手段。建议通过官方《云·星穹铁道》、Windows 双系统或局域网串流（Steam Remote Play / Moonlight）游玩。",
+    ],
+  },
+  {
+    id: "wuthering-waves",
+    name: "《鸣潮》",
+    subtitle: "Wuthering Waves · ACE 反作弊兼容波动提示",
+    featured: false,
+    roadmap_only: true,
+    compat_tier: "stock_proton_caveats",
+    compat_label: "ACE 反作弊易波动",
+    disk_required_gb: 80,
+    default_edition_id: "caveats",
+    recommended_proton_order: ["proton_experimental", "proton_10"],
+    recommended_install_subpath: "Games/WutheringWaves",
+    editions: [],
+    first_boot_checklist: [],
+    gamepad_checklist: [],
+    caveats: [
+      "游戏采用 Anti-Cheat Expert (ACE) 反作弊；即便登陆 Steam，原生 Proton 在版本大更新后仍容易出现兼容中断，特此如实标注以免浪费时间与流量。",
+    ],
+  },
+];
+
+function mockSteamUri(appidU32: number): string {
+  const id64 = (BigInt(appidU32 >>> 0) << 32n) | 0x02000000n;
+  return `steam://rungameid/${id64.toString()}`;
+}
+
+let mockManagedShortcuts: ManagedGameShortcut[] = [
+  {
+    appid_u32: 2847912345,
+    rungameid: 12231687314700075008,
+    steam_uri: mockSteamUri(2847912345),
+    app_name: "原神 (国服官服)",
+    exe_path: "/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe",
+    start_dir: "/run/media/mmcblk0p1/Games/GenshinImpact",
+    launch_options: "STEAM_COMPAT_MOUNTS=/run/media/ %command%",
+    proton_tool: "proton_experimental",
+    has_microsd_mount: true,
+    allow_desktop_config: false,
+    allow_overlay: true,
+    recipe_id: "genshin-impact",
+    edition_id: "cn-official",
+    is_installer_target: false,
+    is_cloud_shortcut: false,
+    desktop_shortcut_exists: true,
+    compatdata_exists: true,
+    compatdata_path: "/home/deck/.local/share/Steam/steamapps/compatdata/2847912345",
+    tags: ["LinDeck", "原神"],
+  },
+];
+
+function buildMockOverview(): GameHubOverview {
+  return {
+    checked_at: new Date().toISOString(),
+    steam_root: "/home/deck/.local/share/Steam",
+    steam_running: true,
+    accounts: [
+      {
+        account_id: "102938475",
+        persona_name: "DeckPlayer",
+        most_recent: true,
+        timestamp: Math.floor(Date.now() / 1000) - 600,
+        shortcuts_vdf_path: "/home/deck/.local/share/Steam/userdata/102938475/config/shortcuts.vdf",
+        shortcuts_exists: true,
+      },
+    ],
+    active_account_id: "102938475",
+    proton_tools: [
+      {
+        tool_id: "proton_experimental",
+        display_name: "Proton Experimental",
+        source: "valve_builtin",
+        installed: true,
+        recommended: true,
+        install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton - Experimental",
+        notes: "Valve 官方滚动测试分支，对米哈游启动器 WebView2 与新版补丁适配最快",
+      },
+      {
+        tool_id: "proton_10",
+        display_name: "Proton 10.0",
+        source: "valve_builtin",
+        installed: true,
+        recommended: false,
+        install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton 10.0",
+        notes: "Valve 官方 Proton 10 稳定分支，适合作为 Experimental 回归时的首选回退",
+      },
+      {
+        tool_id: "proton_11",
+        display_name: "Proton 11.0",
+        source: "valve_builtin",
+        installed: true,
+        recommended: false,
+        install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton 11.0",
+        notes: "Valve 官方 Proton 11 新一代分支",
+      },
+      {
+        tool_id: "proton_9",
+        display_name: "Proton 9.0",
+        source: "valve_builtin",
+        installed: true,
+        recommended: false,
+        install_path: "/home/deck/.local/share/Steam/steamapps/common/Proton 9.0",
+        notes: "Valve 官方经典长期稳定分支",
+      },
+      {
+        tool_id: "GE-Proton9-27",
+        display_name: "GE-Proton9-27",
+        source: "custom_compat_tool",
+        installed: true,
+        recommended: false,
+        install_path: "/home/deck/.local/share/Steam/compatibilitytools.d/GE-Proton9-27",
+        notes: "社区维护 GE-Proton，内置丰富视频解码与 WebView2 补丁，适合作为官方 Proton 的高兼容备选",
+      },
+    ],
+    recommended_proton_tool: "proton_experimental",
+    storage_volumes: [
+      {
+        letter: "C:",
+        label: "用户主盘 (内置 SSD)",
+        mount_path: "/home/deck",
+        kind: "ssd",
+        is_removable: false,
+        total_bytes: 472_000_000_000,
+        available_bytes: 164_926_744_166,
+        meets_genshin_req: true,
+        recommended_linux_install_path: "/home/deck/Games/GenshinImpact",
+        recommended_wine_install_path: "Z:\\home\\deck\\Games\\GenshinImpact",
+      },
+      {
+        letter: "D:",
+        label: "microSD 卡 (mmcblk0p1)",
+        mount_path: "/run/media/mmcblk0p1",
+        kind: "microsd",
+        is_removable: true,
+        total_bytes: 511_000_000_000,
+        available_bytes: 266_717_469_081,
+        meets_genshin_req: true,
+        recommended_linux_install_path: "/run/media/mmcblk0p1/Games/GenshinImpact",
+        recommended_wine_install_path: "Z:\\run\\media\\mmcblk0p1\\Games\\GenshinImpact",
+      },
+    ],
+    any_volume_meets_genshin_req: true,
+    recommended_install_volume: "Z:\\run\\media\\mmcblk0p1\\Games\\GenshinImpact",
+    detected_installers: [
+      {
+        kind: "installer",
+        edition_hint: "cn-official",
+        label: "检测到官方安装包 · miHoYoLauncher_install_1.4.0.exe",
+        file_name: "miHoYoLauncher_install_1.4.0.exe",
+        path: "/home/deck/Downloads/miHoYoLauncher_install_1.4.0.exe",
+        parent_dir: "/home/deck/Downloads",
+        size_bytes: 94_371_840,
+        inside_compatdata: false,
+        recommended_shortcut_name: "原神 (国服官服)",
+      },
+    ],
+    detected_installations: [
+      {
+        kind: "launcher",
+        edition_hint: "cn-official",
+        label: "官方启动器 (launcher.exe)",
+        file_name: "launcher.exe",
+        path: "/run/media/mmcblk0p1/Games/GenshinImpact/launcher.exe",
+        parent_dir: "/run/media/mmcblk0p1/Games/GenshinImpact",
+        size_bytes: 18_432_000,
+        inside_compatdata: false,
+        recommended_shortcut_name: "原神 (国服官服)",
+      },
+      {
+        kind: "game_exe",
+        edition_hint: "cn-official",
+        label: "国服官服本体直启 (YuanShen.exe)",
+        file_name: "YuanShen.exe",
+        path: "/run/media/mmcblk0p1/Games/GenshinImpact/Genshin Impact Game/YuanShen.exe",
+        parent_dir: "/run/media/mmcblk0p1/Games/GenshinImpact/Genshin Impact Game",
+        size_bytes: 34_603_008,
+        inside_compatdata: false,
+        recommended_shortcut_name: "原神 (国服官服)",
+      },
+    ],
+    managed_shortcuts: mockManagedShortcuts.map((s) => ({ ...s, tags: [...s.tags] })),
+    cloud_browsers: [
+      {
+        app_id: "com.google.Chrome",
+        display_name: "Google Chrome (Flatpak)",
+        installed: true,
+      },
+      {
+        app_id: "com.microsoft.Edge",
+        display_name: "Microsoft Edge (Flatpak)",
+        installed: false,
+      },
+      {
+        app_id: "org.chromium.Chromium",
+        display_name: "Chromium (Flatpak)",
+        installed: false,
+      },
+    ],
+    recipes: MOCK_RECIPES,
+  };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function mockHashAppId(seed: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return ((h >>> 0) | 0x80000000) >>> 0;
+}
+
+// ==================== Public IPC Wrappers ====================
+
+export async function inspectGameHub(): Promise<GameHubOverview> {
+  if (isTauriRuntime()) {
+    return invoke<GameHubOverview>("inspect_game_hub");
+  }
+  await delay(140);
+  return buildMockOverview();
+}
+
+export async function openGameOfficialUrl(params: {
+  recipeId: string;
+  editionId: string;
+}): Promise<OpenOfficialUrlResult> {
+  if (isTauriRuntime()) {
+    return invoke<OpenOfficialUrlResult>("open_game_official_url", {
+      recipeId: params.recipeId,
+      editionId: params.editionId,
+    });
+  }
+  await delay(120);
+  const recipe = MOCK_RECIPES.find((r) => r.id === params.recipeId);
+  const edition = recipe?.editions.find((e) => e.id === params.editionId);
+  const url = edition?.official_url ?? "https://ys.mihoyo.com/";
+  if (typeof window !== "undefined") {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+  return {
+    recipe_id: params.recipeId,
+    edition_id: params.editionId,
+    url,
+    message: `已在浏览器打开官方页面：${url}`,
+  };
+}
+
+export async function registerNonSteamGame(
+  req: RegisterNonSteamGameRequest,
+): Promise<RegisterNonSteamGameResult> {
+  if (isTauriRuntime()) {
+    return invoke<RegisterNonSteamGameResult>("register_non_steam_game", { req });
+  }
+  await delay(240);
+  const appid = mockHashAppId(`${req.exe_path}:${req.app_name}`);
+  const launchOpts = req.enable_microsd_mount
+    ? req.extra_launch_options?.trim()
+      ? `STEAM_COMPAT_MOUNTS=/run/media/ ${req.extra_launch_options.trim()}`
+      : "STEAM_COMPAT_MOUNTS=/run/media/ %command%"
+    : (req.extra_launch_options?.trim() ?? "");
+  const startDir = req.exe_path.includes("/")
+    ? req.exe_path.slice(0, req.exe_path.lastIndexOf("/")) || "/home/deck"
+    : "/home/deck";
+  const lower = req.exe_path.toLowerCase();
+  const isInstaller = lower.includes("install") || lower.includes("setup");
+
+  const next: ManagedGameShortcut = {
+    appid_u32: appid,
+    rungameid: appid * 4294967296 + 33554432,
+    steam_uri: mockSteamUri(appid),
+    app_name: req.app_name,
+    exe_path: req.exe_path,
+    start_dir: startDir,
+    launch_options: launchOpts,
+    proton_tool: req.proton_tool,
+    has_microsd_mount: req.enable_microsd_mount,
+    allow_desktop_config: false,
+    allow_overlay: true,
+    recipe_id: req.recipe_id,
+    edition_id: req.edition_id,
+    is_installer_target: isInstaller,
+    is_cloud_shortcut: false,
+    desktop_shortcut_exists: req.create_desktop_shortcut,
+    compatdata_exists: false,
+    compatdata_path: null,
+    tags: req.recipe_id === "genshin-impact" ? ["LinDeck", "原神"] : ["LinDeck"],
+  };
+
+  mockManagedShortcuts = [
+    next,
+    ...mockManagedShortcuts.filter((s) => s.appid_u32 !== appid),
+  ];
+
+  return {
+    appid_u32: next.appid_u32,
+    rungameid: next.rungameid,
+    app_name: next.app_name,
+    exe_path: next.exe_path,
+    proton_tool: req.proton_tool,
+    launch_options: launchOpts,
+    account_id: req.account_id ?? "102938475",
+    shortcuts_vdf_path: "/home/deck/.local/share/Steam/userdata/102938475/config/shortcuts.vdf",
+    config_vdf_path: "/home/deck/.local/share/Steam/config/config.vdf",
+    steam_was_running: true,
+    steam_restarted: req.restart_steam,
+    needs_steam_restart: !req.restart_steam,
+    desktop_shortcut_path: req.create_desktop_shortcut
+      ? `/home/deck/Desktop/${req.app_name}.desktop`
+      : null,
+    message: `已将「${req.app_name}」写入 Steam 并绑定 ${req.proton_tool}（预览模式模拟）`,
+  };
+}
+
+export async function retargetNonSteamShortcut(params: {
+  appidU32: number;
+  newExePath: string;
+  newName: string | null;
+  accountId: string | null;
+  restartSteam: boolean;
+}): Promise<RegisterNonSteamGameResult> {
+  if (isTauriRuntime()) {
+    return invoke<RegisterNonSteamGameResult>("retarget_non_steam_shortcut", {
+      appidU32: params.appidU32,
+      newExePath: params.newExePath,
+      newName: params.newName,
+      accountId: params.accountId,
+      restartSteam: params.restartSteam,
+    });
+  }
+  await delay(200);
+  const existing = mockManagedShortcuts.find((s) => s.appid_u32 === params.appidU32);
+  if (!existing) {
+    throw new Error(`未找到 AppID ${params.appidU32} 对应的快捷方式`);
+  }
+  const finalName = params.newName?.trim() || existing.app_name;
+  const startDir = params.newExePath.includes("/")
+    ? params.newExePath.slice(0, params.newExePath.lastIndexOf("/")) || existing.start_dir
+    : existing.start_dir;
+  const lower = params.newExePath.toLowerCase();
+  const isInstaller = lower.includes("install") || lower.includes("setup");
+
+  mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+    s.appid_u32 === params.appidU32
+      ? {
+          ...s,
+          app_name: finalName,
+          exe_path: params.newExePath,
+          start_dir: startDir,
+          is_installer_target: isInstaller,
+        }
+      : s,
+  );
+
+  return {
+    appid_u32: existing.appid_u32,
+    rungameid: existing.rungameid,
+    app_name: finalName,
+    exe_path: params.newExePath,
+    proton_tool: existing.proton_tool ?? "proton_experimental",
+    launch_options: existing.launch_options,
+    account_id: params.accountId ?? "102938475",
+    shortcuts_vdf_path: "/home/deck/.local/share/Steam/userdata/102938475/config/shortcuts.vdf",
+    config_vdf_path: "/home/deck/.local/share/Steam/config/config.vdf",
+    steam_was_running: true,
+    steam_restarted: params.restartSteam,
+    needs_steam_restart: !params.restartSteam,
+    desktop_shortcut_path: null,
+    message: `已无损切换「${finalName}」启动目标（保留原 AppID ${existing.appid_u32} 与 Proton 前缀）`,
+  };
+}
+
+export async function updateGameProtonTool(params: {
+  appidU32: number;
+  protonToolName: string;
+  restartSteam: boolean;
+}): Promise<UpdateProtonToolResult> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateProtonToolResult>("update_game_proton_tool", {
+      appidU32: params.appidU32,
+      protonToolName: params.protonToolName,
+      restartSteam: params.restartSteam,
+    });
+  }
+  await delay(180);
+  mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+    s.appid_u32 === params.appidU32 ? { ...s, proton_tool: params.protonToolName } : s,
+  );
+  return {
+    appid_u32: params.appidU32,
+    proton_tool: params.protonToolName,
+    config_vdf_path: "/home/deck/.local/share/Steam/config/config.vdf",
+    steam_was_running: true,
+    steam_restarted: params.restartSteam,
+    needs_steam_restart: !params.restartSteam,
+    message: `已将 AppID ${params.appidU32} 的 Proton 兼容层切换为 ${params.protonToolName}`,
+  };
+}
+
+export async function launchManagedGame(appidU32: number): Promise<LaunchGameResult> {
+  if (isTauriRuntime()) {
+    return invoke<LaunchGameResult>("launch_managed_game", { appidU32 });
+  }
+  await delay(150);
+  const entry = mockManagedShortcuts.find((s) => s.appid_u32 === appidU32);
+  const rungameid = entry?.rungameid ?? appidU32 * 4294967296 + 33554432;
+  const uri = entry?.steam_uri ?? mockSteamUri(appidU32);
+  return {
+    appid_u32: appidU32,
+    rungameid,
+    steam_uri: uri,
+    message: `已通过 Steam Input 启动游戏（${uri}），手柄映射已激活（预览模式）`,
+  };
+}
+
+export async function registerCloudWebShortcut(params: {
+  recipeId: string;
+  displayName: string;
+  accountId: string | null;
+  restartSteam: boolean;
+  createDesktopShortcut: boolean;
+}): Promise<CloudShortcutResult> {
+  if (isTauriRuntime()) {
+    return invoke<CloudShortcutResult>("register_cloud_web_shortcut", {
+      recipeId: params.recipeId,
+      displayName: params.displayName,
+      accountId: params.accountId,
+      restartSteam: params.restartSteam,
+      createDesktopShortcut: params.createDesktopShortcut,
+    });
+  }
+  await delay(220);
+  const name = params.displayName.trim() || "云·原神 (官方云游戏)";
+  const appid = mockHashAppId(`cloud:${params.recipeId}:${name}`);
+  const rungameid = appid * 4294967296 + 33554432;
+  const entry: ManagedGameShortcut = {
+    appid_u32: appid,
+    rungameid,
+    steam_uri: mockSteamUri(appid),
+    app_name: name,
+    exe_path: "/usr/bin/flatpak",
+    start_dir: "/usr/bin",
+    launch_options: "run com.google.Chrome --app=https://ys.mihoyo.com/cloud/",
+    proton_tool: null,
+    has_microsd_mount: false,
+    allow_desktop_config: false,
+    allow_overlay: true,
+    recipe_id: "genshin-impact",
+    edition_id: "cn-cloud",
+    is_installer_target: false,
+    is_cloud_shortcut: true,
+    desktop_shortcut_exists: params.createDesktopShortcut,
+    compatdata_exists: false,
+    compatdata_path: null,
+    tags: ["LinDeck", "CloudGame"],
+  };
+  mockManagedShortcuts = [
+    ...mockManagedShortcuts.filter((s) => s.appid_u32 !== appid),
+    entry,
+  ];
+  return {
+    mode: "steam_shortcut",
+    browser_app_id: "com.google.Chrome",
+    appid_u32: appid,
+    rungameid,
+    url: "https://ys.mihoyo.com/cloud/",
+    steam_restarted: params.restartSteam,
+    needs_steam_restart: !params.restartSteam,
+    desktop_shortcut_path: params.createDesktopShortcut
+      ? `/home/deck/Desktop/${name}.desktop`
+      : null,
+    message: `已通过 Google Chrome (Flatpak) 将「${name}」注册为 Steam 云游戏快捷方式`,
+  };
+}
+
+export async function createGameDesktopShortcut(params: {
+  appidU32: number;
+  displayName: string;
+}): Promise<DesktopShortcutResult> {
+  if (isTauriRuntime()) {
+    return invoke<DesktopShortcutResult>("create_game_desktop_shortcut", {
+      appidU32: params.appidU32,
+      displayName: params.displayName,
+    });
+  }
+  await delay(160);
+  const entry = mockManagedShortcuts.find((s) => s.appid_u32 === params.appidU32);
+  const uri = entry?.steam_uri ?? mockSteamUri(params.appidU32);
+  mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+    s.appid_u32 === params.appidU32 ? { ...s, desktop_shortcut_exists: true } : s,
+  );
+  return {
+    desktop_path: `/home/deck/Desktop/${params.displayName}.desktop`,
+    menu_path: `/home/deck/.local/share/applications/lindeck-game-${params.appidU32}.desktop`,
+    icon_path: null,
+    exec_target: `steam ${uri}`,
+    trusted_applied: true,
+    message: `已为「${params.displayName}」生成桌面图标与开始菜单快捷方式（Steam Input 手柄已启用）`,
+  };
+}

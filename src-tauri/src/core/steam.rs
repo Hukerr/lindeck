@@ -25,6 +25,8 @@ const PROTECTED_STEAM_APPIDS: &[u64] = &[
     2180100, // Proton Hotfix
     2348590, // Proton 8.0
     2805730, // Proton 9.0
+    3658110, // Proton 10.0
+    4628710, // Proton 11.0
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1125,6 +1127,8 @@ mod tests {
         assert!(scan.entries[0].is_orphaned_compatdata);
 
         // Protected Proton runtime MUST NOT be flagged orphaned or allowed to delete
+        assert!(is_protected_steam_appid(3658110, None)); // Proton 10.0
+        assert!(is_protected_steam_appid(4628710, None)); // Proton 11.0
         let proton = scan.entries.iter().find(|e| e.appid == 1493710).unwrap();
         assert!(proton.protected_runtime);
         assert!(!proton.is_orphaned_compatdata);

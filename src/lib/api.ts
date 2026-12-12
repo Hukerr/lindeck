@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.7.1",
+    app_version: "0.8.0",
   };
 }
 
@@ -1239,23 +1239,24 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.7.2";
+  const latest = "0.8.0";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    "### 新增与优化",
-    "• 插件免密管理（Polkit 最小权限白名单）：支持在插件商店与已装管理页一键开启免密授权（仅需输入最后 1 次密码），安装商店插件、导入本地 .zip、启停/卸载插件与重启 Decky Loader 服务均不再重复弹出密码框",
-    "• 原生 SteamOS 更新自动保留：免密脚本与 Polkit 规则写入可写 /etc 分区并自动注册 /etc/atomic-update.conf.d 保留清单，绝不触碰只读根分区 /usr",
-    "• 随时一键关闭撤销：点击「关闭免密」即可免密撤销 Polkit 规则并彻底清理受限脚本，恢复每次弹窗输密码",
+    "### LinDeck v0.8.0 重磅更新",
+    "• 游戏模式 Decky 插件生态全面升级：全量分片国内镜像（含红酒杯别名检索与热榜排序）、安装英文插件自动汉化与一键还原、SteamOS / Steam 更新后 Decky 7 项深度体检与国内镜像无损恢复",
+    "• 自研官方插件「LinDeck 助手」：在游戏模式侧边栏直接一键切换直连 Wi-Fi 优化与管理各游戏 Mod 开关",
+    "• 新增「游戏专区」：支持《原神》（国服官服首选）官方 Proton / 手柄映射一键配置与通用 Windows 非 Steam 游戏导入",
+    "• 新增傻瓜式「模组管理」：自动识别本地 Steam 游戏与下载区压缩包、无损开关、原版备份还原与 WINEDLLOVERRIDES 启动项指引",
   ].join("\n");
 
   return {
-    current_version: "0.7.1",
+    current_version: "0.8.0",
     latest_version: latest,
-    has_update: true,
+    has_update: false,
     suppressed_by_user: suppressed,
     checked_at: new Date().toISOString(),
     overlay: {

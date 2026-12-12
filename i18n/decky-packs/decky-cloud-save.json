@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "decky-cloud-save",
+  "match_dirs": ["Decky Cloud Save", "decky-cloud-save"],
+  "match_names": ["Decky Cloud Save"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Sync Now", "zh": "立即云同步" },
+    { "ctx": "prop", "key": "label", "en": "Sync on Game Exit", "zh": "退出游戏后自动同步" },
+    { "ctx": "prop", "key": "label", "en": "Sync on Game Start", "zh": "启动游戏前自动同步" },
+    { "ctx": "prop", "key": "label", "en": "Cloud Provider", "zh": "云盘服务商" },
+    { "ctx": "prop", "key": "label", "en": "Destination Directory", "zh": "云端存放目录" },
+    { "ctx": "prop", "key": "label", "en": "Sync Paths", "zh": "自定义同步路径" },
+    { "ctx": "prop", "key": "label", "en": "Add Path", "zh": "添加存档路径" },
+    { "ctx": "prop", "key": "label", "en": "Bi-directional Sync", "zh": "双向增量同步" },
+    { "ctx": "prop", "key": "label", "en": "Configure Cloud", "zh": "配置云盘账号 (rclone)" },
+    { "ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示同步结果通知" },
+    { "ctx": "prop", "key": "label", "en": "View Logs", "zh": "查看同步日志" },
+    { "ctx": "prop", "key": "title", "en": "Cloud Save", "zh": "云存档同步" },
+    { "ctx": "prop", "key": "title", "en": "Sync Paths", "zh": "同步路径列表" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "同步设置" },
+    { "ctx": "text", "en": "Sync Now", "zh": "立即同步" },
+    { "ctx": "text", "en": "Syncing...", "zh": "正在云同步..." },
+    { "ctx": "text", "en": "Sync Successful", "zh": "同步成功" },
+    { "ctx": "text", "en": "Sync Failed", "zh": "同步失败" },
+    { "ctx": "text", "en": "Configure Cloud", "zh": "配置云盘" },
+    { "ctx": "text", "en": "Add Path", "zh": "添加路径" },
+    { "ctx": "text", "en": "Remove", "zh": "移除" },
+    { "ctx": "text", "en": "Settings", "zh": "设置" }
+  ]
+}

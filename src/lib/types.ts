@@ -2,7 +2,16 @@ export type SessionMode = "desktop" | "gamescope" | "unknown";
 export type ThemeMode = "dark" | "light" | "system";
 export type DarkTint = "dusk" | "titanium" | "warm";
 export type UpdateSourcePref = "auto" | "gitcode" | "github";
-export type NavTab = "overview" | "files" | "storage" | "gamemode" | "network" | "audit" | "settings";
+export type NavTab =
+  | "overview"
+  | "files"
+  | "storage"
+  | "gamemode"
+  | "games"
+  | "mods"
+  | "network"
+  | "audit"
+  | "settings";
 
 export interface EnvironmentInfo {
   os_name: string;

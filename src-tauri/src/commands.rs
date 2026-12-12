@@ -21,25 +21,58 @@ use crate::core::files::{
 };
 use crate::core::gamemode::{
     backup_decky_settings as core_backup_decky_settings,
+    batch_update_installed_plugins as core_batch_update_installed_plugins,
     deploy_lsfg_vk_v2 as core_deploy_lsfg_vk_v2,
+    diagnose_decky_recovery as core_diagnose_decky_recovery,
     diagnose_steam_login as core_diagnose_steam_login,
     fetch_plugin_catalog as core_fetch_plugin_catalog,
     inspect_decky_environment as core_inspect_decky_environment,
     install_catalog_plugin as core_install_catalog_plugin,
     install_local_plugin_zip as core_install_local_plugin_zip,
+    install_or_switch_decky_loader as core_install_or_switch_decky_loader,
+    localize_installed_plugins as core_localize_installed_plugins,
     optimize_wifi_for_steam as core_optimize_wifi_for_steam,
+    repair_decky_service_and_cef as core_repair_decky_service_and_cef,
     repair_steam_login_cache as core_repair_steam_login_cache,
+    restore_installed_plugin_i18n as core_restore_installed_plugin_i18n,
     set_decky_passwordless_mode as core_set_decky_passwordless_mode,
+    set_decky_safe_mode as core_set_decky_safe_mode,
     set_decky_service_state as core_set_decky_service_state,
     toggle_cef_debugging as core_toggle_cef_debugging,
     toggle_decky_plugin as core_toggle_decky_plugin,
-    uninstall_decky_plugin as core_uninstall_decky_plugin, DeckyBackupResult,
-    DeckyEnvironmentStatus, DeckyPasswordlessResult, DeckyServiceResult, InstalledDeckyPlugin,
-    LsfgDeployResult, PluginCatalogReport, PluginInstallResult, SteamCacheRepairResult,
-    SteamLoginDiagnostics, WifiOptimizeResult,
+    uninstall_decky_plugin as core_uninstall_decky_plugin, BatchI18nResult,
+    BatchPluginUpdateResult, DeckyActionResult, DeckyBackupResult, DeckyEnvironmentStatus,
+    DeckyPasswordlessResult, DeckyRecoveryActionResult, DeckyRecoveryReport, DeckySafeModeResult,
+    DeckyServiceResult, InstalledDeckyPlugin, LsfgDeployResult, PluginCatalogReport,
+    PluginInstallResult, SteamCacheRepairResult, SteamLoginDiagnostics, WifiOptimizeResult,
+};
+use crate::core::games::{
+    create_game_desktop_shortcut as core_create_game_desktop_shortcut,
+    inspect_game_hub as core_inspect_game_hub, launch_managed_game as core_launch_managed_game,
+    open_game_official_url as core_open_game_official_url,
+    register_cloud_web_shortcut as core_register_cloud_web_shortcut,
+    register_non_steam_game as core_register_non_steam_game,
+    retarget_non_steam_shortcut as core_retarget_non_steam_shortcut,
+    update_game_proton_tool as core_update_game_proton_tool, CloudShortcutResult, GameHubOverview,
+    LaunchGameResult, OpenOfficialUrlResult, RegisterNonSteamGameRequest,
+    RegisterNonSteamGameResult, UpdateProtonToolResult,
 };
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
+};
+use crate::core::mods::{
+    get_legitimate_mod_sources as core_get_legitimate_mod_sources,
+    get_recommended_launch_options as core_get_recommended_launch_options,
+    inspect_mod_source as core_inspect_mod_source,
+    install_mod_from_source as core_install_mod_from_source,
+    open_mod_external_url as core_open_mod_external_url,
+    pick_mod_source_path as core_pick_mod_source_path,
+    scan_download_mod_candidates as core_scan_download_mod_candidates,
+    scan_moddable_games as core_scan_moddable_games, set_mod_enabled as core_set_mod_enabled,
+    set_mod_priority as core_set_mod_priority, uninstall_mod as core_uninstall_mod,
+    DownloadModCandidate, InstallModRequest, LaunchOptionRecommendation,
+    LegitimateModSourcesReport, ModInstallResult, ModManagerOverview, ModSourceInspection,
+    ModToggleResult, ModUninstallResult,
 };
 use crate::core::network::{
     collect_network_snapshot, probe_dual_channel_ip, run_https_speedtest, run_ping_once,
@@ -1405,8 +1438,10 @@ pub async fn install_catalog_plugin(
     source: String,
     download_url: String,
     expected_sha256: String,
+    auto_localize: Option<bool>,
 ) -> Result<PluginInstallResult, String> {
     let db = Arc::clone(&state.db);
+    let do_localize = auto_localize.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
         let settings = db.get_settings().map_err(map_err)?;
         let res = core_install_catalog_plugin(
@@ -1415,6 +1450,7 @@ pub async fn install_catalog_plugin(
             &download_url,
             &expected_sha256,
             &settings.gitcode_token,
+            do_localize,
         );
         match &res {
             Ok(done) => {
@@ -1423,13 +1459,15 @@ pub async fn install_catalog_plugin(
                     "plugin_install_catalog",
                     &done.plugin_name,
                     &format!(
-                        "dir={} ver={} source={} sha256={} root={} restarted={}",
+                        "dir={} ver={} source={} sha256={} root={} restarted={} localized={} i18n_entries={}",
                         done.plugin_dir,
                         done.version,
                         done.source_used,
                         done.sha256_hex.as_deref().unwrap_or(""),
                         done.requires_root,
-                        done.restarted_decky
+                        done.restarted_decky,
+                        done.localized,
+                        done.i18n_entries
                     ),
                     0,
                     "ok",
@@ -1456,10 +1494,12 @@ pub async fn install_catalog_plugin(
 pub async fn install_local_plugin_zip(
     state: State<'_, AppState>,
     zip_path: String,
+    auto_localize: Option<bool>,
 ) -> Result<PluginInstallResult, String> {
     let db = Arc::clone(&state.db);
+    let do_localize = auto_localize.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_install_local_plugin_zip(&zip_path);
+        let res = core_install_local_plugin_zip(&zip_path, do_localize);
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(
@@ -1467,12 +1507,14 @@ pub async fn install_local_plugin_zip(
                     "plugin_install_local_zip",
                     &done.plugin_name,
                     &format!(
-                        "dir={} ver={} sha256={} root={} restarted={} zip={}",
+                        "dir={} ver={} sha256={} root={} restarted={} localized={} i18n_entries={} zip={}",
                         done.plugin_dir,
                         done.version,
                         done.sha256_hex.as_deref().unwrap_or(""),
                         done.requires_root,
                         done.restarted_decky,
+                        done.localized,
+                        done.i18n_entries,
                         zip_path
                     ),
                     0,
@@ -1818,6 +1860,871 @@ pub async fn set_decky_passwordless_mode(
                     "gamemode",
                     action,
                     "/etc/polkit-1/rules.d/49-lindeck-decky.rules",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Decky Plugin Localization & Post-Update Recovery (v0.8.0) ====================
+
+#[tauri::command]
+pub async fn localize_installed_plugins(
+    state: State<'_, AppState>,
+    dir_names: Vec<String>,
+) -> Result<BatchI18nResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_label = if dir_names.is_empty() {
+            "全部可汉化插件".to_string()
+        } else if dir_names.len() == 1 {
+            dir_names[0].clone()
+        } else {
+            format!("{} 款插件", dir_names.len())
+        };
+        let res = core_localize_installed_plugins(dir_names);
+        match &res {
+            Ok(done) => {
+                let status = if done.failed_count == 0 { "ok" } else { "error" };
+                let _ = db.record_audit(
+                    "gamemode",
+                    "plugin_i18n_apply",
+                    &target_label,
+                    &format!(
+                        "patched={} skipped={} failed={} restarted={} ({})",
+                        done.patched_count,
+                        done.skipped_count,
+                        done.failed_count,
+                        done.restarted_decky,
+                        done.message
+                    ),
+                    0,
+                    status,
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "plugin_i18n_apply",
+                    &target_label,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn restore_installed_plugin_i18n(
+    state: State<'_, AppState>,
+    dir_name: String,
+) -> Result<DeckyActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_restore_installed_plugin_i18n(&dir_name);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "plugin_i18n_restore",
+                    &done.dir_name,
+                    &format!("restarted={} ({})", done.restarted_decky, done.message),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "plugin_i18n_restore",
+                    &dir_name,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn diagnose_decky_recovery(
+    state: State<'_, AppState>,
+) -> Result<DeckyRecoveryReport, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = db.get_settings().map_err(map_err)?;
+        Ok(core_diagnose_decky_recovery(
+            &settings.gitcode_repo,
+            &settings.gitcode_token,
+        ))
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn repair_decky_service_and_cef(
+    state: State<'_, AppState>,
+) -> Result<DeckyRecoveryActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_repair_decky_service_and_cef();
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "decky_repair_service_cef",
+                    "plugin_loader.service",
+                    &format!(
+                        "active={} enabled={} cef={} keep={} ({})",
+                        done.service_active,
+                        done.service_enabled,
+                        done.cef_enabled,
+                        done.atomic_keep_written,
+                        done.message
+                    ),
+                    0,
+                    if done.ok { "ok" } else { "error" },
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "decky_repair_service_cef",
+                    "plugin_loader.service",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn install_or_switch_decky_loader(
+    state: State<'_, AppState>,
+    channel: String,
+) -> Result<DeckyRecoveryActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = db.get_settings().map_err(map_err)?;
+        let action = format!("decky_loader_install_{}", channel.trim().to_ascii_lowercase());
+        let res = core_install_or_switch_decky_loader(
+            &channel,
+            &settings.gitcode_repo,
+            &settings.gitcode_token,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    &action,
+                    done.version.as_deref().unwrap_or("PluginLoader"),
+                    &format!(
+                        "channel={} source={} sha256={} active={} keep={} ({})",
+                        done.channel.as_deref().unwrap_or(&channel),
+                        done.source_used.as_deref().unwrap_or(""),
+                        done.sha256_hex.as_deref().unwrap_or(""),
+                        done.service_active,
+                        done.atomic_keep_written,
+                        done.message
+                    ),
+                    0,
+                    if done.ok { "ok" } else { "error" },
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    &action,
+                    "PluginLoader",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn batch_update_installed_plugins(
+    state: State<'_, AppState>,
+    plugin_ids: Vec<String>,
+    auto_localize: Option<bool>,
+) -> Result<BatchPluginUpdateResult, String> {
+    let db = Arc::clone(&state.db);
+    let do_localize = auto_localize.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = db.get_settings().map_err(map_err)?;
+        let target_label = if plugin_ids.is_empty() {
+            "全部可更新插件".to_string()
+        } else {
+            format!("{} 款指定插件", plugin_ids.len())
+        };
+        let res = core_batch_update_installed_plugins(
+            plugin_ids,
+            do_localize,
+            &settings.gitcode_repo,
+            &settings.gitcode_token,
+        );
+        match &res {
+            Ok(done) => {
+                let status = if done.failed_count == 0 { "ok" } else { "error" };
+                let _ = db.record_audit(
+                    "gamemode",
+                    "plugin_batch_update",
+                    &target_label,
+                    &format!(
+                        "updated={} failed={} localized={} restarted={} ({})",
+                        done.updated_count,
+                        done.failed_count,
+                        done.localized_count,
+                        done.restarted_decky,
+                        done.message
+                    ),
+                    0,
+                    status,
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "plugin_batch_update",
+                    &target_label,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn set_decky_safe_mode(
+    state: State<'_, AppState>,
+    enable: bool,
+    target_dirs: Option<Vec<String>>,
+) -> Result<DeckySafeModeResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let action = if enable {
+            "decky_safe_mode_enable"
+        } else {
+            "decky_safe_mode_restore"
+        };
+        let target_label = match &target_dirs {
+            Some(dirs) if !dirs.is_empty() => dirs.join(", "),
+            _ => "Decky 安全模式快照".to_string(),
+        };
+        let res = core_set_decky_safe_mode(enable, target_dirs);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    action,
+                    &target_label,
+                    &format!(
+                        "safe_mode_active={} affected={} restarted={} ({})",
+                        done.safe_mode_active,
+                        done.affected_dirs.len(),
+                        done.restarted_decky,
+                        done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    action,
+                    &target_label,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Game Hub (游戏专区 · 原神与非 Steam 游戏) ====================
+
+#[tauri::command]
+pub async fn inspect_game_hub() -> Result<GameHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(core_inspect_game_hub)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn open_game_official_url(
+    state: State<'_, AppState>,
+    recipe_id: String,
+    edition_id: String,
+) -> Result<OpenOfficialUrlResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_open_game_official_url(&recipe_id, &edition_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "open_official_url",
+                    &format!("{}:{}", done.recipe_id, done.edition_id),
+                    &done.url,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "open_official_url",
+                    &format!("{}:{}", recipe_id, edition_id),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn register_non_steam_game(
+    state: State<'_, AppState>,
+    req: RegisterNonSteamGameRequest,
+) -> Result<RegisterNonSteamGameResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_name = req.app_name.clone();
+        let res = core_register_non_steam_game(req);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "register_non_steam_game",
+                    &done.app_name,
+                    &format!(
+                        "appid={} proton={} exe={} restarted={}",
+                        done.appid_u32, done.proton_tool, done.exe_path, done.steam_restarted
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "register_non_steam_game",
+                    &target_name,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn retarget_non_steam_shortcut(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    new_exe_path: String,
+    new_name: Option<String>,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<RegisterNonSteamGameResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_retarget_non_steam_shortcut(
+            appid_u32,
+            &new_exe_path,
+            new_name.as_deref(),
+            account_id.as_deref(),
+            restart_steam,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "retarget_non_steam_shortcut",
+                    &done.app_name,
+                    &format!(
+                        "appid={} exe={} restarted={}",
+                        done.appid_u32, done.exe_path, done.steam_restarted
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "retarget_non_steam_shortcut",
+                    &format!("appid:{}", appid_u32),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn update_game_proton_tool(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    proton_tool_name: String,
+    restart_steam: bool,
+) -> Result<UpdateProtonToolResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_update_game_proton_tool(appid_u32, &proton_tool_name, restart_steam);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "update_game_proton_tool",
+                    &format!("appid:{}", done.appid_u32),
+                    &format!(
+                        "proton={} restarted={} ({})",
+                        done.proton_tool, done.steam_restarted, done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "update_game_proton_tool",
+                    &format!("appid:{}", appid_u32),
+                    &format!("proton={} err={}", proton_tool_name, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_managed_game(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+) -> Result<LaunchGameResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_managed_game(appid_u32);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "launch_managed_game",
+                    &format!("appid:{}", done.appid_u32),
+                    &done.steam_uri,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "launch_managed_game",
+                    &format!("appid:{}", appid_u32),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn register_cloud_web_shortcut(
+    state: State<'_, AppState>,
+    recipe_id: String,
+    display_name: String,
+    account_id: Option<String>,
+    restart_steam: bool,
+    create_desktop_shortcut: bool,
+) -> Result<CloudShortcutResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_register_cloud_web_shortcut(
+            &recipe_id,
+            &display_name,
+            account_id.as_deref(),
+            restart_steam,
+            create_desktop_shortcut,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "register_cloud_web_shortcut",
+                    &display_name,
+                    &format!(
+                        "mode={} browser={} url={} restarted={}",
+                        done.mode,
+                        done.browser_app_id.as_deref().unwrap_or("default"),
+                        done.url,
+                        done.steam_restarted
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "register_cloud_web_shortcut",
+                    &display_name,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn create_game_desktop_shortcut(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    display_name: String,
+) -> Result<DesktopShortcutResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_create_game_desktop_shortcut(appid_u32, &display_name);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "create_game_desktop_shortcut",
+                    &display_name,
+                    &format!(
+                        "appid={} desktop={} exec={} trusted={}",
+                        appid_u32, done.desktop_path, done.exec_target, done.trusted_applied
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "create_game_desktop_shortcut",
+                    &display_name,
+                    &format!("appid={} err={}", appid_u32, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Desktop Foolproof Mod Manager (模组管理) ====================
+
+#[tauri::command]
+pub async fn scan_moddable_games() -> Result<ModManagerOverview, String> {
+    tauri::async_runtime::spawn_blocking(|| core_scan_moddable_games().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn scan_download_mod_candidates() -> Result<Vec<DownloadModCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(|| core_scan_download_mod_candidates().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn inspect_mod_source(source_path: String) -> Result<ModSourceInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_mod_source(&source_path).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn install_mod_from_source(
+    state: State<'_, AppState>,
+    req: InstallModRequest,
+) -> Result<ModInstallResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_label = if req.mod_name.trim().is_empty() {
+            req.source_path.clone()
+        } else {
+            req.mod_name.clone()
+        };
+        let appid_log = req.appid.clone();
+        let res = core_install_mod_from_source(req);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "mod_install",
+                    &done.mod_entry.name,
+                    &format!(
+                        "appid={} id={} deployed={} hardlink={} copy={} backup={} staged_only={}",
+                        done.appid,
+                        done.mod_entry.id,
+                        done.deployed_count,
+                        done.hardlink_count,
+                        done.copy_count,
+                        done.backup_count,
+                        done.staged_only_game_running
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "mod_install",
+                    &target_label,
+                    &format!("appid={} err={}", appid_log, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn set_mod_enabled(
+    state: State<'_, AppState>,
+    appid: String,
+    mod_id: String,
+    enabled: bool,
+) -> Result<ModToggleResult, String> {
+    let db = Arc::clone(&state.db);
+    let action = if enabled { "mod_enable" } else { "mod_disable" };
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_set_mod_enabled(&appid, &mod_id, enabled);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "mods",
+                    action,
+                    &format!("{}:{}", done.appid, done.mod_id),
+                    &format!(
+                        "enabled={} deployed={} restored={} ({})",
+                        done.enabled, done.deployed_count, done.restored_backup_count, done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "mods",
+                    action,
+                    &format!("{}:{}", appid, mod_id),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn set_mod_priority(
+    state: State<'_, AppState>,
+    appid: String,
+    mod_id: String,
+    priority: i32,
+) -> Result<ModToggleResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_set_mod_priority(&appid, &mod_id, priority);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "mod_set_priority",
+                    &format!("{}:{}", done.appid, done.mod_id),
+                    &format!(
+                        "priority={} deployed={} ({})",
+                        done.priority, done.deployed_count, done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "mod_set_priority",
+                    &format!("{}:{}", appid, mod_id),
+                    &format!("priority={} err={}", priority, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn uninstall_mod(
+    state: State<'_, AppState>,
+    appid: String,
+    mod_id: String,
+) -> Result<ModUninstallResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_uninstall_mod(&appid, &mod_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "mod_uninstall",
+                    &done.mod_name,
+                    &format!(
+                        "appid={} id={} restored_backups={} ({})",
+                        done.appid, done.mod_id, done.restored_backup_count, done.message
+                    ),
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "mod_uninstall",
+                    &format!("{}:{}", appid, mod_id),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_recommended_launch_options(
+    appid: String,
+) -> Result<LaunchOptionRecommendation, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_get_recommended_launch_options(&appid).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_legitimate_mod_sources() -> Result<LegitimateModSourcesReport, String> {
+    tauri::async_runtime::spawn_blocking(|| core_get_legitimate_mod_sources().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn pick_mod_source_path(pick_folder: bool) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_pick_mod_source_path(pick_folder).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_mod_external_url(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_open_mod_external_url(&url);
+        match &res {
+            Ok(msg) => {
+                let _ = db.record_audit("mods", "open_external_url", &url, msg, 0, "ok");
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "mods",
+                    "open_external_url",
+                    &url,
                     &e.to_string(),
                     0,
                     "error",

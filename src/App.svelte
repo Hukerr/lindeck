@@ -11,8 +11,10 @@
     HardDrive,
     LayoutDashboard,
     Moon,
+    Puzzle,
     RefreshCw,
     Settings,
+    Sparkles,
     Sun,
     X,
   } from "lucide-svelte";
@@ -36,13 +38,15 @@
   import AuditView from "./lib/views/AuditView.svelte";
   import FilesView from "./lib/views/FilesView.svelte";
   import GameModeView from "./lib/views/GameModeView.svelte";
+  import GamesView from "./lib/views/GamesView.svelte";
+  import ModsView from "./lib/views/ModsView.svelte";
   import NetworkView from "./lib/views/NetworkView.svelte";
   import OverviewView from "./lib/views/OverviewView.svelte";
   import SettingsView from "./lib/views/SettingsView.svelte";
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.7.0");
+  let appVersion = $state("0.8.0");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -84,7 +88,9 @@
     { id: "overview", label: "系统总览", desc: "遥测与硬件配置单" },
     { id: "files", label: "文件管理", desc: "Windows 管理与解压" },
     { id: "storage", label: "存储与 Steam", desc: "存储感知与一键清理" },
-    { id: "gamemode", label: "游戏模式与插件", desc: "Decky 商店与卡登录急救" },
+    { id: "gamemode", label: "游戏模式与插件", desc: "Decky 商店、汉化与恢复" },
+    { id: "games", label: "游戏专区", desc: "原神与非 Steam 游戏" },
+    { id: "mods", label: "模组管理", desc: "自动识游戏 · 一键开关" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },
     { id: "settings", label: "偏好设置", desc: "更新、外观与环境" },
@@ -221,10 +227,10 @@
 
 <div class="ld-shell h-full w-full p-2.5 sm:p-3 flex gap-2.5 sm:gap-3 select-none">
   <!-- Floating Liquid Glass Sidebar -->
-  <aside class="ld-sidebar-glass w-[214px] shrink-0 rounded-2xl p-3 flex flex-col justify-between">
-    <div class="space-y-4">
+  <aside class="ld-sidebar-glass w-[214px] shrink-0 rounded-2xl p-2.5 flex flex-col justify-between gap-2.5 min-h-0">
+    <div class="flex flex-col gap-3 min-h-0 flex-1">
       <!-- Brand header -->
-      <div class="flex items-center gap-2.5 px-1.5 pt-0.5">
+      <div class="flex items-center gap-2.5 px-1.5 pt-0.5 shrink-0">
         <div
           class="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border border-white/20 shadow-sm"
           style="background: linear-gradient(145deg, #1b3460, #0d1629);"
@@ -261,13 +267,13 @@
       </div>
 
       <!-- Navigation -->
-      <nav class="space-y-1" aria-label="主导航">
+      <nav class="space-y-0.5 overflow-y-auto min-h-0 flex-1 pr-0.5" aria-label="主导航">
         {#each NAV_ITEMS as item}
           {@const active = activeTab === item.id}
           <button
             type="button"
             onclick={() => (activeTab = item.id)}
-            class="ld-sidebar-item w-full rounded-xl px-2.5 py-2 flex items-center gap-2.5 text-left cursor-pointer {active ? 'ld-sidebar-item-active text-ink' : 'text-ink-muted'}"
+            class="ld-sidebar-item w-full rounded-xl px-2.5 py-1.5 flex items-center gap-2.5 text-left cursor-pointer {active ? 'ld-sidebar-item-active text-ink' : 'text-ink-muted'}"
           >
             <span
               class="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 {active ? 'bg-accent-soft text-accent' : 'bg-panel-alt text-ink-subtle'}"
@@ -280,6 +286,10 @@
                 <HardDrive class="h-4 w-4" />
               {:else if item.id === "gamemode"}
                 <Gamepad2 class="h-4 w-4" />
+              {:else if item.id === "games"}
+                <Sparkles class="h-4 w-4" />
+              {:else if item.id === "mods"}
+                <Puzzle class="h-4 w-4" />
               {:else if item.id === "network"}
                 <Globe class="h-4 w-4" />
               {:else if item.id === "audit"}
@@ -295,7 +305,7 @@
                   <span class="h-2 w-2 rounded-full bg-ok shrink-0" title="有新版本可更新"></span>
                 {/if}
               </div>
-              <div class="text-[10px] text-ink-subtle truncate mt-0.5">{item.desc}</div>
+              <div class="text-[10px] text-ink-subtle truncate mt-0.5 leading-tight">{item.desc}</div>
             </div>
           </button>
         {/each}
@@ -303,7 +313,7 @@
     </div>
 
     <!-- Sidebar Footer: Quick Update Button + Theme Toggle -->
-    <div class="space-y-2 border-t border-border pt-3">
+    <div class="space-y-2 border-t border-border pt-2.5 shrink-0">
       <button
         type="button"
         disabled={checkingUpdate}
@@ -422,6 +432,10 @@
       <StorageView />
     {:else if activeTab === "gamemode"}
       <GameModeView />
+    {:else if activeTab === "games"}
+      <GamesView />
+    {:else if activeTab === "mods"}
+      <ModsView onNavigateGameMode={() => (activeTab = "gamemode")} />
     {:else if activeTab === "network"}
       <NetworkView
         defaultPingTarget={settings.ping_target}

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "themedeck",
+  "match_dirs": ["ThemeDeck", "themedeck"],
+  "match_names": ["ThemeDeck"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Volume", "zh": "背景音乐音量" },
+    { "ctx": "prop", "key": "label", "en": "Music Volume", "zh": "音乐音量" },
+    { "ctx": "prop", "key": "label", "en": "Enable Music", "zh": "启用游戏页主题曲" },
+    { "ctx": "prop", "key": "label", "en": "Loop Music", "zh": "循环播放音乐" },
+    { "ctx": "prop", "key": "label", "en": "Fade In/Out", "zh": "淡入淡出过渡" },
+    { "ctx": "prop", "key": "label", "en": "Music Directory", "zh": "本地音乐文件夹" },
+    { "ctx": "prop", "key": "label", "en": "Select Audio File", "zh": "选择本地音频文件" },
+    { "ctx": "prop", "key": "label", "en": "Remove Theme", "zh": "移除当前主题曲" },
+    { "ctx": "prop", "key": "label", "en": "Play on Game Page", "zh": "进入游戏详情页自动播放" },
+    { "ctx": "prop", "key": "label", "en": "Stop When Launching Game", "zh": "启动游戏时自动停止" },
+    { "ctx": "prop", "key": "label", "en": "Rescan Library", "zh": "重新扫描本地曲库" },
+    { "ctx": "prop", "key": "title", "en": "ThemeDeck", "zh": "本地游戏主题曲" },
+    { "ctx": "prop", "key": "title", "en": "Playback", "zh": "播放设置" },
+    { "ctx": "prop", "key": "title", "en": "Library", "zh": "本地曲库" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "text", "en": "Select Audio File", "zh": "选择音频文件" },
+    { "ctx": "text", "en": "Remove Theme", "zh": "移除主题曲" },
+    { "ctx": "text", "en": "Now Playing", "zh": "正在播放" },
+    { "ctx": "text", "en": "No theme assigned", "zh": "尚未设置主题曲" },
+    { "ctx": "text", "en": "Play", "zh": "播放" },
+    { "ctx": "text", "en": "Stop", "zh": "停止" },
+    { "ctx": "text", "en": "Settings", "zh": "设置" }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "autosuspend",
+  "match_dirs": ["AutoSuspend", "decky-autosuspend", "autosuspend"],
+  "match_names": ["AutoSuspend"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Enable AutoSuspend", "zh": "启用低电量自动休眠" },
+    { "ctx": "prop", "key": "label", "en": "Auto Suspend", "zh": "低电量自动休眠" },
+    { "ctx": "prop", "key": "label", "en": "Suspend Percentage", "zh": "触发休眠电量阈值" },
+    { "ctx": "prop", "key": "label", "en": "Suspend Threshold", "zh": "自动休眠电量阈值" },
+    { "ctx": "prop", "key": "label", "en": "Warning Percentage", "zh": "低电量预警阈值" },
+    { "ctx": "prop", "key": "label", "en": "Suspend Mode", "zh": "休眠执行模式" },
+    { "ctx": "prop", "key": "label", "en": "Suspend Delay", "zh": "休眠倒计时延迟" },
+    { "ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示电量提醒通知" },
+    { "ctx": "prop", "key": "label", "en": "Charging Notification", "zh": "充满电提醒通知" },
+    { "ctx": "prop", "key": "label", "en": "Charge Limit Alert", "zh": "高电量充电提醒" },
+    { "ctx": "prop", "key": "label", "en": "High Battery Warning", "zh": "高电量提醒" },
+    { "ctx": "prop", "key": "label", "en": "Reset Settings", "zh": "恢复默认设置" },
+    { "ctx": "prop", "key": "title", "en": "AutoSuspend", "zh": "低电量自动休眠" },
+    { "ctx": "prop", "key": "title", "en": "Suspend Settings", "zh": "休眠触发设置" },
+    { "ctx": "prop", "key": "title", "en": "Charging Settings", "zh": "充电提醒设置" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "prop", "key": "description", "en": "Automatically suspend the Deck when battery reaches threshold", "zh": "电量低于设定阈值时自动休眠以防断电丢档" },
+    { "ctx": "text", "en": "Suspend", "zh": "休眠" },
+    { "ctx": "text", "en": "Shutdown", "zh": "关机" },
+    { "ctx": "text", "en": "Notification Only", "zh": "仅弹出提醒" },
+    { "ctx": "text", "en": "Low Battery", "zh": "电量过低" },
+    { "ctx": "text", "en": "Battery Charged", "zh": "充电已达目标电量" },
+    { "ctx": "text", "en": "Settings", "zh": "设置" }
+  ]
+}

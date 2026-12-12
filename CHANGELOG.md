@@ -4,6 +4,40 @@
 
 ---
 
+## [v0.8.0] - 2026-12-12
+
+### 重大新增与核心升级
+- **全量分片 Decky 插件国内镜像商店（110+ 款热门与官方商店插件）**：
+  - 全量同步并分片镜像 **110+ 款** Decky Loader 热门插件至 GitCode 国内直连源（GitHub 自动兜底），全量附带 `SHA-256` 校验与来源归属清单，**全部插件安装包均支持国内 Wi-Fi 直连高速下载安装**。
+  - 新增 **中文外号/别名检索**（搜索「红酒杯」秒出 `Wine Cellar`、搜「WiFi」直达 `LinDeck 助手`、搜「小黄鸭」「风灵月影」精准命中），支持 **「推荐排序 / 热门下载」** 榜单切换，并清晰区分 **「安装直连」与「运行时网络需求」** 标识。
+  - 新增 **一键全量更新已装插件**，批量校验部署并仅统一重启 1 次 Decky Loader。
+- **英文 Decky 插件一键安全汉化与无损还原**：
+  - 内置 **30 套精选简体中文界面词典包**（覆盖 CSS Loader、Audio Loader、TabMaster、Storage Cleaner、Wine Cellar 红酒杯、Decky LSFG-VK、HLTB、PlayTime、MoonDeck、Junk-Store、Fantastic 等热门插件），同时支持随插件商店热更新 `i18n-packs.json`。
+  - 采用 **5 路启发式实测自动识别**（准确区分原生中文、Steam 原生词条、已汉化、插件更新后需重新汉化、可一键汉化与纯英文，绝不误覆盖原生中文插件），内置 **JS 词法安全补丁引擎**（严守 RPC 调用、键名、正则与括号平衡校验）。
+  - 支持 **「安装英文插件时自动汉化」**（默认开启）、已装列表 **「一键汉化全部英文插件」** 及随时 **「一键无损还原英文原版」**。
+- **SteamOS / Steam 更新后 Decky 一键体检与国内镜像无损恢复**：
+  - 新增 **7 项免密码（0-root）Decky 深度体检与崩溃取证**：自动排查 `plugin_loader.service` 服务/屏蔽状态、`.cef-enable-remote-debugging` 注入开关、8080/1337 端口冲突、Decky 核心版本与 Steam Beta 频道匹配度、SteamOS 更新防丢失规则、目录权限漂移，以及从 `journalctl` / `webhelper.txt` / 插件日志中自动定位疑似故障插件。
+  - 提供 **4 项无损急救操作**（完整保留 `~/homebrew/plugins/`、`settings/`、`data/` 与配置）：
+    1. **一键修复服务与 CEF**：免下载 1 秒重建服务单元、补齐 SteamOS 更新保留规则（`/etc/atomic-update.conf.d/lindeck-decky-loader.conf`）并修复权限。
+    2. **国内镜像无损修复/升级 Decky（正式版 · 推荐）** 与 **切换抢先测试版（Pre-Release）**：通过 GitCode 国内镜像高速拉取，强制 ELF64 x86_64 魔数 + 常量时间 SHA-256 双重校验，独立显式 `pkexec` 授权（绝不纳入免密白名单）。
+    3. **精准停用疑似故障插件** 与 **一键安全模式**：自动快照已启用插件列表至 `.lindeck-safemode.json`，排障完成后一键精确恢复。
+- **自研官方「LinDeck 助手」(`LinDeckCompanion`) 游戏模式伴侣插件**：
+  - 随本版本上线 LinDeck 官方原生中文 Decky 插件，在游戏模式按下 **`...`** 键即可：
+    - **Wi-Fi 热点快切**：秒扫并一键切换已保存/周边 Wi-Fi 热点（含信号强度与当前连接状态），无需切出游戏或层层翻找系统设置。
+    - **游戏模组一键开关**：通过统一共享注册表与文件锁（`registry.json` + `registry.lock`）实时同步桌面端已安装的游戏模组，按游戏直接启用/停用模组（内置运行中游戏保护）。
+- **傻瓜式桌面「模组管理」（Mod Manager）**：
+  - 左侧导航新增 **「模组管理」**，内置 **46 款热门 Steam Deck 游戏画像**（黑神话：悟空、赛博朋克 2077、星露谷物语、博德之门 3、艾尔登法环、怪猎荒野/崛起/世界、生化危机系列、幻兽帕鲁、剑星、老滚/辐射、小丑牌、空洞骑士等）及未知游戏动态引擎探测（UE4/5、Unity/BepInEx、RE 引擎、Creation、SMAPI、LSPK 等）。
+  - 自动扫描 `~/Downloads` 候选模组包，支持免解压快速识别（`.zip` / `.7z` / `.rar` / `.tar.*` / 散装文件与文件夹）、智能剥离套娃目录与重复 `~mods`/`Data` 嵌套、危险 `.exe` 与 FOMOD 风险预警。
+  - 采用 **隔离暂存 + 同盘硬链接 / 跨盘原子复制 + 原版游戏文件不可变自动备份** 机制，支持多模组覆盖冲突优先级上下调整、运行中进程防写保护、停用/卸载自动无损还原原版文件。
+  - 自动检测 `dinput8` / `winhttp` / `version` / `dwmapi` 等 Proxy DLL，一键生成并复制 `WINEDLLOVERRIDES` 与 `-fileopenlog` 启动项，只读核验 Steam `localconfig.vdf` 配置状态；内置 **「去哪找模组」** 专栏（已装游戏 Steam 创意工坊一键直达 + 合规社区指引）。
+- **可扩展「游戏专区」+《原神》国服官服一键合规配置与手柄映射**：
+  - 左侧导航新增 **「游戏专区」**，首期重点打造 **《原神》（国服官服首选）** 官方合规游玩引导，同时支持 **《云·原神》零空间快捷方式**、国际服引导、B 服原生兼容现状如实说明，以及《绝区零》/《崩坏：星穹铁道》/《鸣潮》兼容状态矩阵（严格坚持官方方案，零反作弊绕过/零第三方破解）。
+  - 内置内置 SSD / microSD 卡 **140 GB 空间自动核验**、Proton `compatdata` 误删陷阱红字预警与外置 Wine `Z:\` 安装路径一键复制。
+  - 无损读写二进制 `shortcuts.vdf` 与文本 `config.vdf`（写入前自动 `.lindeck.bak` 备份与安全退出/重启 Steam），一键完成非 Steam 游戏注册、自动绑定 Proton / GE-Proton、自动注入 `STEAM_COMPAT_MOUNTS=/run/media/ %command%` TF 卡挂载与 `AllowDesktopConfig=0` 手柄模式，支持 **安装器 `.exe` → `launcher.exe` / `YuanShen.exe` 两阶段无缝切换目标（保留原 AppID 与 Proton 前缀）**、一键生成桌面与开始菜单 `steam://rungameid/` 图标，并附带通用 Windows `.exe` 一键导入入口。
+  - 同步将 `Proton 10.0`（`3658110`）与 `Proton 11.0`（`4628710`）纳入存储清理受保护运行时白名单。
+
+---
+
 ## [v0.7.1] - 2026-12-12
 
 ### 新增与优化

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "autoflatpaks",
+  "match_dirs": ["AutoFlatpaks", "decky-autoflatpaks", "autoflatpaks"],
+  "match_names": ["AutoFlatpaks"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Check for Updates", "zh": "检查软件更新" },
+    { "ctx": "prop", "key": "label", "en": "Update All", "zh": "一键全部更新" },
+    { "ctx": "prop", "key": "label", "en": "Auto Update", "zh": "自动后台更新" },
+    { "ctx": "prop", "key": "label", "en": "Auto-Update", "zh": "自动后台更新" },
+    { "ctx": "prop", "key": "label", "en": "Check on Startup", "zh": "开机时自动检查更新" },
+    { "ctx": "prop", "key": "label", "en": "Check Frequency", "zh": "检查更新频率" },
+    { "ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示更新通知" },
+    { "ctx": "prop", "key": "label", "en": "Update Notifications", "zh": "有更新时弹窗提醒" },
+    { "ctx": "prop", "key": "label", "en": "Uninstall Unused Runtimes", "zh": "清理未使用的运行库" },
+    { "ctx": "prop", "key": "label", "en": "Ignore List", "zh": "忽略更新列表" },
+    { "ctx": "prop", "key": "label", "en": "Installed Flatpaks", "zh": "已安装的 Flatpak 软件" },
+    { "ctx": "prop", "key": "title", "en": "Updates", "zh": "可用更新" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "更新设置" },
+    { "ctx": "prop", "key": "title", "en": "Installed", "zh": "已装软件" },
+    { "ctx": "prop", "key": "description", "en": "Automatically update Flatpak apps when updates are found", "zh": "检测到 Flatpak 更新时自动下载安装" },
+    { "ctx": "text", "en": "Check for Updates", "zh": "检查软件更新" },
+    { "ctx": "text", "en": "Update All", "zh": "全部更新" },
+    { "ctx": "text", "en": "Up to date", "zh": "全部已是最新版本" },
+    { "ctx": "text", "en": "All Flatpaks are up to date", "zh": "所有 Flatpak 软件均为最新版本" },
+    { "ctx": "text", "en": "Checking for updates...", "zh": "正在检查更新..." },
+    { "ctx": "text", "en": "Updating...", "zh": "正在更新..." },
+    { "ctx": "text", "en": "Update", "zh": "更新" },
+    { "ctx": "text", "en": "Updates Available", "zh": "发现可用更新" }
+  ]
+}

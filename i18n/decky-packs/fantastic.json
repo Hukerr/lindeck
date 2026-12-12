@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "fantastic",
+  "match_dirs": ["Fantastic", "fantastic"],
+  "match_names": ["Fantastic"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Custom Fan Curve", "zh": "启用自定义风扇曲线" },
+    { "ctx": "prop", "key": "label", "en": "Interpolate", "zh": "平滑曲线插值" },
+    { "ctx": "prop", "key": "label", "en": "Fan Curve", "zh": "温控风扇曲线" },
+    { "ctx": "prop", "key": "label", "en": "Fan Speed", "zh": "当前风扇转速" },
+    { "ctx": "prop", "key": "label", "en": "Temperature", "zh": "当前芯片温度" },
+    { "ctx": "prop", "key": "label", "en": "Add Point", "zh": "添加温控节点" },
+    { "ctx": "prop", "key": "label", "en": "Remove Point", "zh": "移除温控节点" },
+    { "ctx": "prop", "key": "label", "en": "Reset Curve", "zh": "重置默认风扇曲线" },
+    { "ctx": "prop", "key": "label", "en": "Show Graph", "zh": "显示曲线图表" },
+    { "ctx": "prop", "key": "label", "en": "Per-Game Profile", "zh": "按游戏独立配置" },
+    { "ctx": "prop", "key": "title", "en": "Fan Control", "zh": "风扇温控" },
+    { "ctx": "prop", "key": "title", "en": "Custom Fan Curve", "zh": "自定义风扇曲线" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "prop", "key": "description", "en": "Overrides SteamOS default fan control with your custom temperature curve", "zh": "使用自定义温度-转速曲线接管 SteamOS 默认风扇调速" },
+    { "ctx": "text", "en": "Custom Fan Curve", "zh": "自定义风扇曲线" },
+    { "ctx": "text", "en": "Interpolate", "zh": "平滑插值" },
+    { "ctx": "text", "en": "Fan Speed", "zh": "风扇转速" },
+    { "ctx": "text", "en": "Temperature", "zh": "温度" },
+    { "ctx": "text", "en": "Default", "zh": "系统默认" },
+    { "ctx": "text", "en": "Quiet", "zh": "静音模式" },
+    { "ctx": "text", "en": "Aggressive", "zh": "强冷模式" },
+    { "ctx": "text", "en": "Reset", "zh": "重置" }
+  ]
+}

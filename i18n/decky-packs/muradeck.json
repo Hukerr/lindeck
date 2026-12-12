@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "muradeck",
+  "match_dirs": ["MuraDeck", "muradeck"],
+  "match_names": ["MuraDeck"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Enable Calibration", "zh": "启用 OLED 屏幕校准" },
+    { "ctx": "prop", "key": "label", "en": "Mura Compensation", "zh": "抹布屏 Mura 补偿" },
+    { "ctx": "prop", "key": "label", "en": "Gamma Correction", "zh": "Gamma 伽马校正" },
+    { "ctx": "prop", "key": "label", "en": "Gamma", "zh": "Gamma 伽马值" },
+    { "ctx": "prop", "key": "label", "en": "Black Level", "zh": "暗部黑位校准" },
+    { "ctx": "prop", "key": "label", "en": "Dithering", "zh": "低亮度色彩抖动" },
+    { "ctx": "prop", "key": "label", "en": "Brightness Threshold", "zh": "低亮度触发阈值" },
+    { "ctx": "prop", "key": "label", "en": "Color Temperature", "zh": "屏幕色温" },
+    { "ctx": "prop", "key": "label", "en": "Saturation", "zh": "色彩饱和度" },
+    { "ctx": "prop", "key": "label", "en": "Auto Apply on Boot", "zh": "开机自动应用校准" },
+    { "ctx": "prop", "key": "label", "en": "Reset to Default", "zh": "恢复屏幕默认参数" },
+    { "ctx": "prop", "key": "label", "en": "Apply", "zh": "立即应用" },
+    { "ctx": "prop", "key": "title", "en": "Calibration", "zh": "OLED 校准设置" },
+    { "ctx": "prop", "key": "title", "en": "Presets", "zh": "校准预设" },
+    { "ctx": "prop", "key": "title", "en": "Advanced", "zh": "高级色彩参数" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "text", "en": "Mura Compensation", "zh": "抹布屏 Mura 补偿" },
+    { "ctx": "text", "en": "Reset to Default", "zh": "恢复默认" },
+    { "ctx": "text", "en": "Apply", "zh": "应用校准" },
+    { "ctx": "text", "en": "OLED Panel Detected", "zh": "已识别到 OLED 屏幕" },
+    { "ctx": "text", "en": "Settings", "zh": "设置" }
+  ]
+}

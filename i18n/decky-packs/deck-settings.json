@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "deck-settings",
+  "match_dirs": ["Deck Settings", "decky-game-settings", "deck-settings"],
+  "match_names": ["Deck Settings"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Game Reports", "zh": "画质与帧率调优报告" },
+    { "ctx": "prop", "key": "label", "en": "Community Settings", "zh": "社区推荐画质配置" },
+    { "ctx": "prop", "key": "label", "en": "Target Framerate", "zh": "目标帧率" },
+    { "ctx": "prop", "key": "label", "en": "Battery Life", "zh": "预估续航时间" },
+    { "ctx": "prop", "key": "label", "en": "TDP Limit", "zh": "TDP 功耗限制" },
+    { "ctx": "prop", "key": "label", "en": "Refresh Rate", "zh": "屏幕刷新率" },
+    { "ctx": "prop", "key": "label", "en": "Proton Version", "zh": "推荐 Proton 版本" },
+    { "ctx": "prop", "key": "label", "en": "Launch Options", "zh": "推荐启动项" },
+    { "ctx": "prop", "key": "label", "en": "Show on Game Page", "zh": "在游戏详情页显示入口" },
+    { "ctx": "prop", "key": "label", "en": "Device Model", "zh": "掌机型号筛选" },
+    { "ctx": "prop", "key": "label", "en": "Clear Cache", "zh": "清除本地缓存" },
+    { "ctx": "prop", "key": "title", "en": "Deck Settings", "zh": "社区最佳画质设置" },
+    { "ctx": "prop", "key": "title", "en": "Reports", "zh": "玩家实测报告" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "text", "en": "Game Reports", "zh": "玩家实测报告" },
+    { "ctx": "text", "en": "No reports found", "zh": "暂未找到该游戏的社区报告" },
+    { "ctx": "text", "en": "View Report", "zh": "查看详细配置" },
+    { "ctx": "text", "en": "Graphics Settings", "zh": "游戏内画质参数" },
+    { "ctx": "text", "en": "Performance Settings", "zh": "掌机性能参数" },
+    { "ctx": "text", "en": "Loading...", "zh": "加载中..." },
+    { "ctx": "text", "en": "Refresh", "zh": "刷新" }
+  ]
+}

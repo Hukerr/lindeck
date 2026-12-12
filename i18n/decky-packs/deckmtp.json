@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "deckmtp",
+  "match_dirs": ["DeckMTP", "deckmtp"],
+  "match_names": ["DeckMTP"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Enable MTP", "zh": "开启 USB 传文件 (MTP)" },
+    { "ctx": "prop", "key": "label", "en": "Enabled", "zh": "已启用 MTP 模式" },
+    { "ctx": "prop", "key": "label", "en": "USB Mode", "zh": "USB 端口工作模式" },
+    { "ctx": "prop", "key": "label", "en": "Auto-enable on startup", "zh": "开机自动开启 MTP" },
+    { "ctx": "prop", "key": "label", "en": "Show SD Card", "zh": "共享 TF 存储卡目录" },
+    { "ctx": "prop", "key": "label", "en": "Show Internal Storage", "zh": "共享内置存储目录" },
+    { "ctx": "prop", "key": "label", "en": "Shared Drives", "zh": "共享磁盘列表" },
+    { "ctx": "prop", "key": "label", "en": "Add Directory", "zh": "添加共享文件夹" },
+    { "ctx": "prop", "key": "label", "en": "Remove Directory", "zh": "移除共享文件夹" },
+    { "ctx": "prop", "key": "label", "en": "Reset to Defaults", "zh": "恢复默认共享设置" },
+    { "ctx": "prop", "key": "title", "en": "Status", "zh": "连接状态" },
+    { "ctx": "prop", "key": "title", "en": "Drives", "zh": "共享存储位置" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "传输设置" },
+    { "ctx": "prop", "key": "description", "en": "Toggle MTP file transfer over USB", "zh": "通过 USB 数据线将 Steam Deck 作为媒体设备连接电脑传输文件" },
+    { "ctx": "text", "en": "Enable MTP", "zh": "开启 USB 传文件" },
+    { "ctx": "text", "en": "Connected", "zh": "已连接电脑" },
+    { "ctx": "text", "en": "Disconnected", "zh": "未连接" },
+    { "ctx": "text", "en": "Internal Storage", "zh": "内置存储" },
+    { "ctx": "text", "en": "SD Card", "zh": "TF 存储卡" },
+    { "ctx": "text", "en": "Add Directory", "zh": "添加共享目录" },
+    { "ctx": "text", "en": "BIOS USB DRD required", "zh": "需在 BIOS 中启用 USB DRD 模式" }
+  ]
+}

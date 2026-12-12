@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "wifi-locker",
+  "match_dirs": ["WiFi Locker", "decky-wifi-locker", "wifi-locker"],
+  "match_names": ["WiFi Locker"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Lock WiFi", "zh": "锁定当前 Wi-Fi 频段" },
+    { "ctx": "prop", "key": "label", "en": "Unlock WiFi", "zh": "解除 Wi-Fi 锁定" },
+    { "ctx": "prop", "key": "label", "en": "Lock BSSID", "zh": "锁定当前路由器 BSSID" },
+    { "ctx": "prop", "key": "label", "en": "Auto Lock", "zh": "连接后自动锁定" },
+    { "ctx": "prop", "key": "label", "en": "Lock Current Connection", "zh": "锁定当前无线连接" },
+    { "ctx": "prop", "key": "label", "en": "Disable Power Management", "zh": "禁用网卡省电模式" },
+    { "ctx": "prop", "key": "label", "en": "Current Connection", "zh": "当前无线网络" },
+    { "ctx": "prop", "key": "label", "en": "Status", "zh": "锁定状态" },
+    { "ctx": "prop", "key": "label", "en": "Refresh", "zh": "刷新状态" },
+    { "ctx": "prop", "key": "title", "en": "WiFi Locker", "zh": "Wi-Fi 锁频防抖动" },
+    { "ctx": "prop", "key": "title", "en": "Connection Info", "zh": "当前连接信息" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "锁频设置" },
+    { "ctx": "prop", "key": "description", "en": "Locks WiFi to the current access point to prevent background scanning lag", "zh": "锁定当前路由器热点，防止系统后台扫描 Wi-Fi 导致串流与联机掉帧卡顿" },
+    { "ctx": "text", "en": "Locked", "zh": "已锁定" },
+    { "ctx": "text", "en": "Unlocked", "zh": "未锁定" },
+    { "ctx": "text", "en": "Lock WiFi", "zh": "锁定当前 Wi-Fi" },
+    { "ctx": "text", "en": "Unlock WiFi", "zh": "解除锁定" },
+    { "ctx": "text", "en": "Not connected to WiFi", "zh": "当前未连接 Wi-Fi" },
+    { "ctx": "text", "en": "Not Connected", "zh": "未连接" },
+    { "ctx": "text", "en": "Refresh", "zh": "刷新" }
+  ]
+}

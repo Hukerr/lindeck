@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "pause-games",
+  "match_dirs": ["Pause Games", "SDH-PauseGames", "pause-games"],
+  "match_names": ["Pause Games"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Pause", "zh": "暂停游戏" },
+    { "ctx": "prop", "key": "label", "en": "Resume", "zh": "恢复运行" },
+    { "ctx": "prop", "key": "label", "en": "Pause Before Suspend", "zh": "休眠前自动暂停游戏" },
+    { "ctx": "prop", "key": "label", "en": "Pause On Focus Loss", "zh": "切出后台时自动暂停" },
+    { "ctx": "prop", "key": "label", "en": "Sticky Pause", "zh": "切换窗口后保持暂停" },
+    { "ctx": "prop", "key": "label", "en": "Overlay Pause", "zh": "呼出菜单时自动暂停" },
+    { "ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示暂停/恢复提示" },
+    { "ctx": "prop", "key": "label", "en": "Running Apps", "zh": "正在运行的游戏" },
+    { "ctx": "prop", "key": "label", "en": "Pause All", "zh": "暂停全部进程" },
+    { "ctx": "prop", "key": "label", "en": "Resume All", "zh": "恢复全部进程" },
+    { "ctx": "prop", "key": "title", "en": "Running Applications", "zh": "运行中的游戏" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "自动暂停设置" },
+    { "ctx": "prop", "key": "description", "en": "Automatically pause games before the Deck goes to sleep", "zh": "在掌机进入休眠前自动冻结游戏进程，防止音频爆音或崩溃" },
+    { "ctx": "prop", "key": "description", "en": "Automatically pause games when switching away from them", "zh": "切换离开当前游戏窗口时自动暂停进程以省电" },
+    { "ctx": "text", "en": "Pause", "zh": "暂停" },
+    { "ctx": "text", "en": "Resume", "zh": "恢复" },
+    { "ctx": "text", "en": "Paused", "zh": "已暂停" },
+    { "ctx": "text", "en": "Running", "zh": "运行中" },
+    { "ctx": "text", "en": "No running apps", "zh": "当前没有运行中的游戏" },
+    { "ctx": "text", "en": "No running games", "zh": "当前没有运行中的游戏" },
+    { "ctx": "text", "en": "Pause Before Suspend", "zh": "休眠前自动暂停" },
+    { "ctx": "text", "en": "Pause On Focus Loss", "zh": "切后台自动暂停" },
+    { "ctx": "text", "en": "Settings", "zh": "设置" }
+  ]
+}

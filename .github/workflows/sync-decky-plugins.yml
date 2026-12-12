@@ -19,59 +19,70 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build curated OSI-licensed Decky plugin catalog
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: decky-companion/pnpm-lock.yaml
+
+      - name: Run mirror pipeline and Decky Companion unit tests
         run: |
           set -euo pipefail
-          python3 scripts/sync_decky_plugins.py --output-dir dist-plugins
+          python3 -m py_compile scripts/sync_decky_plugins.py
+          python3 -m unittest scripts/test_sync_decky_plugins.py -v
+          python3 -m unittest discover -s decky-companion/tests -v
+
+      - name: Build and verify first-party LinDeck Companion plugin
+        run: |
+          set -euo pipefail
+          pushd decky-companion >/dev/null
+          pnpm install --frozen-lockfile
+          pnpm run build
+          npx tsc --noEmit
+          python3 package_plugin.py --verify
+          popd >/dev/null
+
+          COMPANION_ZIP=$(find decky-companion -maxdepth 3 -name 'LinDeckCompanion-*.zip' -type f | sort | tail -n 1)
+          if [ -z "$COMPANION_ZIP" ]; then
+            echo "ERROR: LinDeckCompanion-*.zip not found after package_plugin.py --verify" >&2
+            exit 1
+          fi
+          echo "COMPANION_ZIP=${COMPANION_ZIP}" >> "${GITHUB_ENV}"
+          ls -lh "${COMPANION_ZIP}"
+
+      - name: Build sharded Decky plugin catalog, i18n packs, and Decky Loader mirror
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_decky_plugins.py \
+            --output-dir dist-plugins \
+            --local-companion-zip "${COMPANION_ZIP}" \
+            --i18n-packs-dir i18n/decky-packs \
+            --github-repo "${GITHUB_REPOSITORY}" \
+            --gitcode-repo "${GITCODE_REPO}"
           ls -lh dist-plugins/
           cat dist-plugins/PLUGINS_SHA256SUMS.txt
 
-      - name: Publish or update GitHub prerelease (plugins-catalog)
+      - name: Publish or update sharded GitHub prereleases
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="plugins-catalog"
-          REPO="${GITHUB_REPOSITORY}"
+          python3 scripts/sync_decky_plugins.py \
+            --upload-only-dir dist-plugins \
+            --sync-github "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}"
 
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Updating existing GitHub prerelease '${TAG}'..."
-            gh release upload "$TAG" dist-plugins/*.zip --repo "$REPO" --clobber
-            gh release upload "$TAG" \
-              dist-plugins/ATTRIBUTION.md \
-              dist-plugins/PLUGINS_SHA256SUMS.txt \
-              dist-plugins/plugins-catalog.json \
-              --repo "$REPO" --clobber
-            gh release edit "$TAG" \
-              --repo "$REPO" \
-              --prerelease \
-              --title "LinDeck Decky Plugin Catalog Mirror" \
-              --notes-file dist-plugins/ATTRIBUTION.md
-
-            gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name | select(endswith(".zip"))' | while IFS= read -r asset; do
-              [ -z "$asset" ] && continue
-              if [ ! -f "dist-plugins/${asset}" ]; then
-                echo "Pruning obsolete plugin archive: ${asset}"
-                gh release delete-asset "$TAG" "$asset" --repo "$REPO" --yes || true
-              fi
-            done
-          else
-            echo "Creating GitHub prerelease '${TAG}'..."
-            gh release create "$TAG" \
-              dist-plugins/*.zip \
-              dist-plugins/ATTRIBUTION.md \
-              dist-plugins/PLUGINS_SHA256SUMS.txt \
-              dist-plugins/plugins-catalog.json \
-              --repo "$REPO" \
-              --prerelease \
-              --title "LinDeck Decky Plugin Catalog Mirror" \
-              --notes-file dist-plugins/ATTRIBUTION.md \
-              --target "${GITHUB_SHA}"
-          fi
-
-      - name: Sync plugins-catalog prerelease to GitCode
+      - name: Sync sharded plugins-catalog prereleases to GitCode
         env:
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
           GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}

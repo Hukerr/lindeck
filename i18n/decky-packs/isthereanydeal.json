@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "isthereanydeal",
+  "match_dirs": ["IsThereAnyDeal for Deck", "IsThereAnyDeal-DeckyPlugin", "isthereanydeal"],
+  "match_names": ["IsThereAnyDeal for Deck", "IsThereAnyDeal"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Historical Low", "zh": "历史最低价 (史低)" },
+    { "ctx": "prop", "key": "label", "en": "Current Best", "zh": "当前全平台最低价" },
+    { "ctx": "prop", "key": "label", "en": "Country / Region", "zh": "价格查询地区" },
+    { "ctx": "prop", "key": "label", "en": "Region", "zh": "商店地区" },
+    { "ctx": "prop", "key": "label", "en": "Currency", "zh": "显示货币" },
+    { "ctx": "prop", "key": "label", "en": "Shops", "zh": "比价商店列表" },
+    { "ctx": "prop", "key": "label", "en": "Steam Only", "zh": "仅查询 Steam 史低价" },
+    { "ctx": "prop", "key": "label", "en": "Show on Store Page", "zh": "在商店页显示史低条" },
+    { "ctx": "prop", "key": "label", "en": "Show Bundles", "zh": "显示慈善包收录记录" },
+    { "ctx": "prop", "key": "label", "en": "Clear Cache", "zh": "清除价格缓存" },
+    { "ctx": "prop", "key": "title", "en": "Price History", "zh": "史低比价信息" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "比价设置" },
+    { "ctx": "text", "en": "Historical Low", "zh": "历史最低价" },
+    { "ctx": "text", "en": "Current Best", "zh": "当前最低价" },
+    { "ctx": "text", "en": "Current Lowest", "zh": "当前最低价" },
+    { "ctx": "text", "en": "Regular Price", "zh": "日常原价" },
+    { "ctx": "text", "en": "View on IsThereAnyDeal", "zh": "查看详细价格走势" },
+    { "ctx": "text", "en": "Bundled", "zh": "曾进包" },
+    { "ctx": "text", "en": "Loading...", "zh": "查询史低中..." },
+    { "ctx": "text", "en": "No price data", "zh": "暂无历史价格数据" }
+  ]
+}

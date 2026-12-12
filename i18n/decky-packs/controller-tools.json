@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "controller-tools",
+  "match_dirs": ["Controller Tools", "ControllerTools", "controller-tools"],
+  "match_names": ["Controller Tools"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Controllers", "zh": "已连接外接手柄" },
+    { "ctx": "prop", "key": "label", "en": "Battery Level", "zh": "手柄剩余电量" },
+    { "ctx": "prop", "key": "label", "en": "LED Color", "zh": "手柄灯条颜色" },
+    { "ctx": "prop", "key": "label", "en": "LED Brightness", "zh": "灯条亮度" },
+    { "ctx": "prop", "key": "label", "en": "Player LED", "zh": "玩家编号指示灯" },
+    { "ctx": "prop", "key": "label", "en": "Adaptive Triggers", "zh": "DualSense 自适应扳机" },
+    { "ctx": "prop", "key": "label", "en": "Rumble", "zh": "手柄震动反馈" },
+    { "ctx": "prop", "key": "label", "en": "Disconnect", "zh": "断开此手柄" },
+    { "ctx": "prop", "key": "label", "en": "Low Battery Notification", "zh": "手柄低电量弹窗提醒" },
+    { "ctx": "prop", "key": "label", "en": "Battery Threshold", "zh": "低电量提醒阈值" },
+    { "ctx": "prop", "key": "label", "en": "Refresh", "zh": "刷新手柄列表" },
+    { "ctx": "prop", "key": "title", "en": "Connected Controllers", "zh": "已连接外接手柄" },
+    { "ctx": "prop", "key": "title", "en": "Controller Settings", "zh": "手柄灯效与设置" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "text", "en": "Connected Controllers", "zh": "已连接手柄" },
+    { "ctx": "text", "en": "No controllers connected", "zh": "暂未检测到外接蓝牙/USB 手柄" },
+    { "ctx": "text", "en": "Charging", "zh": "充电中" },
+    { "ctx": "text", "en": "Discharging", "zh": "使用电池中" },
+    { "ctx": "text", "en": "Full", "zh": "已充满" },
+    { "ctx": "text", "en": "Disconnect", "zh": "断开连接" },
+    { "ctx": "text", "en": "Refresh", "zh": "刷新" }
+  ]
+}

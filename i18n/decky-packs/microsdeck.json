@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "microsdeck",
+  "match_dirs": ["MicroSDeck", "microsdeck"],
+  "match_names": ["MicroSDeck"],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    { "ctx": "prop", "key": "label", "en": "Current Card", "zh": "当前插入的 TF 卡" },
+    { "ctx": "prop", "key": "label", "en": "MicroSD Cards", "zh": "已登记的 TF 卡列表" },
+    { "ctx": "prop", "key": "label", "en": "Card Name", "zh": "TF 卡备注名称" },
+    { "ctx": "prop", "key": "label", "en": "Rename Card", "zh": "重命名 TF 卡" },
+    { "ctx": "prop", "key": "label", "en": "Delete Card", "zh": "移除 TF 卡记录" },
+    { "ctx": "prop", "key": "label", "en": "Scan Card", "zh": "扫描当前 TF 卡游戏" },
+    { "ctx": "prop", "key": "label", "en": "Rescan", "zh": "重新扫描" },
+    { "ctx": "prop", "key": "label", "en": "Show Badges", "zh": "在游戏封面显示所属卡徽章" },
+    { "ctx": "prop", "key": "label", "en": "Show Card on Game Page", "zh": "在游戏详情页显示所属 TF 卡" },
+    { "ctx": "prop", "key": "label", "en": "Auto Scan on Insert", "zh": "插卡后自动扫描游戏库" },
+    { "ctx": "prop", "key": "label", "en": "Manage Cards", "zh": "管理多张 TF 卡" },
+    { "ctx": "prop", "key": "title", "en": "MicroSDeck", "zh": "多张 TF 卡游戏管理" },
+    { "ctx": "prop", "key": "title", "en": "Cards", "zh": "已登记 TF 卡" },
+    { "ctx": "prop", "key": "title", "en": "Settings", "zh": "设置" },
+    { "ctx": "text", "en": "Manage Cards", "zh": "管理 TF 卡" },
+    { "ctx": "text", "en": "No MicroSD Card Inserted", "zh": "当前未插入 TF 存储卡" },
+    { "ctx": "text", "en": "No card inserted", "zh": "当前未插入 TF 卡" },
+    { "ctx": "text", "en": "Scan Card", "zh": "扫描卡片" },
+    { "ctx": "text", "en": "Inserted", "zh": "已插入" },
+    { "ctx": "text", "en": "Ejected", "zh": "未插入" },
+    { "ctx": "text", "en": "Games", "zh": "款游戏" }
+  ]
+}
