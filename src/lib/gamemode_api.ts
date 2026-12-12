@@ -103,6 +103,23 @@ export interface LsfgDeployResult {
   message: string;
 }
 
+export interface DeckyPasswordlessStatus {
+  enabled: boolean;
+  needs_refresh: boolean;
+  configured_user: string | null;
+  steamos_persist: boolean;
+  helper_path: string;
+  rule_path: string;
+  summary: string;
+}
+
+export interface DeckyPasswordlessResult {
+  enabled: boolean;
+  steamos_persist: boolean;
+  message: string;
+  status: DeckyPasswordlessStatus;
+}
+
 export interface DeckyEnvironmentStatus {
   decky_installed: boolean;
   loader_binary_path: string | null;
@@ -115,6 +132,7 @@ export interface DeckyEnvironmentStatus {
   port_8080_conflict: string | null;
   installed_plugins: InstalledDeckyPlugin[];
   framegen: FramegenEnvStatus;
+  passwordless: DeckyPasswordlessStatus;
 }
 
 export type DeckyServiceAction = "restart" | "stop" | "start";
@@ -720,7 +738,32 @@ let mockDeckyState = {
   plugins_dir_writable: false,
   user_password_set: true as boolean | null,
   port_8080_conflict: null as string | null,
+  passwordless_enabled: false,
 };
+
+function buildMockPasswordlessStatus(): DeckyPasswordlessStatus {
+  if (mockDeckyState.passwordless_enabled) {
+    return {
+      enabled: true,
+      needs_refresh: false,
+      configured_user: "deck",
+      steamos_persist: true,
+      helper_path: "/etc/lindeck/decky-plugin-op.sh",
+      rule_path: "/etc/polkit-1/rules.d/49-lindeck-decky.rules",
+      summary:
+        "已开启免密管理（root 只读受限脚本 + SteamOS 更新自动保留），装卸/启停插件与重启 Decky 均不再弹密码框。",
+    };
+  }
+  return {
+    enabled: false,
+    needs_refresh: false,
+    configured_user: null,
+    steamos_persist: false,
+    helper_path: "/etc/lindeck/decky-plugin-op.sh",
+    rule_path: "/etc/polkit-1/rules.d/49-lindeck-decky.rules",
+    summary: "未开启免密：每次安装、卸载或启停插件需输入系统密码；开启后只需输最后 1 次密码。",
+  };
+}
 
 let mockInstalledPlugins: InstalledDeckyPlugin[] = [
   {
@@ -1122,9 +1165,39 @@ export async function inspectDeckyEnvironment(): Promise<DeckyEnvironmentStatus>
   if (isTauriRuntime()) return invoke<DeckyEnvironmentStatus>("inspect_decky_environment");
   await delay(110);
   return {
-    ...mockDeckyState,
+    decky_installed: mockDeckyState.decky_installed,
+    loader_binary_path: mockDeckyState.loader_binary_path,
+    service_active: mockDeckyState.service_active,
+    service_enabled: mockDeckyState.service_enabled,
+    cef_enabled: mockDeckyState.cef_enabled,
+    homebrew_dir: mockDeckyState.homebrew_dir,
+    plugins_dir_writable: mockDeckyState.plugins_dir_writable,
+    user_password_set: mockDeckyState.user_password_set,
+    port_8080_conflict: mockDeckyState.port_8080_conflict,
     installed_plugins: mockInstalledPlugins.map((p) => ({ ...p, flags: [...p.flags] })),
     framegen: buildMockFramegenStatus(),
+    passwordless: buildMockPasswordlessStatus(),
+  };
+}
+
+export async function setDeckyPasswordlessMode(params: {
+  enable: boolean;
+}): Promise<DeckyPasswordlessResult> {
+  if (isTauriRuntime()) {
+    return invoke<DeckyPasswordlessResult>("set_decky_passwordless_mode", {
+      enable: params.enable,
+    });
+  }
+  await delay(240);
+  mockDeckyState.passwordless_enabled = params.enable;
+  const status = buildMockPasswordlessStatus();
+  return {
+    enabled: status.enabled,
+    steamos_persist: status.steamos_persist,
+    message: params.enable
+      ? "已开启插件免密管理（并写入 SteamOS 更新保留清单），此后装卸/启停插件与重启 Decky 均无需再输密码！"
+      : "已关闭插件免密管理并彻底清理 Polkit 规则与受限脚本，已恢复为每次弹窗输密码。",
+    status,
   };
 }
 

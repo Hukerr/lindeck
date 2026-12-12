@@ -29,13 +29,14 @@ use crate::core::gamemode::{
     install_local_plugin_zip as core_install_local_plugin_zip,
     optimize_wifi_for_steam as core_optimize_wifi_for_steam,
     repair_steam_login_cache as core_repair_steam_login_cache,
+    set_decky_passwordless_mode as core_set_decky_passwordless_mode,
     set_decky_service_state as core_set_decky_service_state,
     toggle_cef_debugging as core_toggle_cef_debugging,
     toggle_decky_plugin as core_toggle_decky_plugin,
     uninstall_decky_plugin as core_uninstall_decky_plugin, DeckyBackupResult,
-    DeckyEnvironmentStatus, DeckyServiceResult, InstalledDeckyPlugin, LsfgDeployResult,
-    PluginCatalogReport, PluginInstallResult, SteamCacheRepairResult, SteamLoginDiagnostics,
-    WifiOptimizeResult,
+    DeckyEnvironmentStatus, DeckyPasswordlessResult, DeckyServiceResult, InstalledDeckyPlugin,
+    LsfgDeployResult, PluginCatalogReport, PluginInstallResult, SteamCacheRepairResult,
+    SteamLoginDiagnostics, WifiOptimizeResult,
 };
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
@@ -1770,6 +1771,53 @@ pub async fn deploy_lsfg_vk_v2(
                     "gamemode",
                     "deploy_lsfg_vk_v2",
                     "lsfg-vk v2.0",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn set_decky_passwordless_mode(
+    state: State<'_, AppState>,
+    enable: bool,
+) -> Result<DeckyPasswordlessResult, String> {
+    let db = Arc::clone(&state.db);
+    let action = if enable {
+        "decky_passwordless_enable"
+    } else {
+        "decky_passwordless_disable"
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_set_decky_passwordless_mode(enable);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    action,
+                    "/etc/polkit-1/rules.d/49-lindeck-decky.rules",
+                    &format!(
+                        "enabled={} steamos_persist={} helper={} msg={}",
+                        done.enabled,
+                        done.steamos_persist,
+                        done.status.helper_path,
+                        done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    action,
+                    "/etc/polkit-1/rules.d/49-lindeck-decky.rules",
                     &e.to_string(),
                     0,
                     "error",

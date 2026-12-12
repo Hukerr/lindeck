@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.7.0",
+    app_version: "0.7.1",
   };
 }
 
@@ -1239,23 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.7.1";
+  const latest = "0.7.2";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    "### 新增与重磅升级",
-    "• 桌面快捷方式与开始菜单图标：在偏好设置一键创建/刷新 LinDeck 高清桌面图标，自更新后自动保活；文件管理右键 .AppImage / .sh 支持「发送到桌面快捷方式」",
-    "• 正式中文更新日志体系：支持在软件顶部更新横幅与偏好设置直接阅读完整中文更新日志",
-    "• 小黄鸭补帧助手 (LSFG-VK v2.0)：自动检测 Steam lsfg-vk 测试分支与本机正版 lsfg-vk.dll，清理旧版 v1 残留并一键离线部署内置 v2.0 底层",
-    "• 国内插件镜像库大扩充至 30+ 款精选开源插件：新增 CheatDeck 风灵月影、游民中文攻略、QQ/网易云音乐、大模型截屏翻译、TabMaster、DeckMTP、Friendeck、MoonDeck 等，并诚实标注国内直连可用性角标与「仅看国内直连满血」一键筛选",
-    "• 卡登录急救新增「已卡 Steam 转圈 3 步脱困指南与 SSH 隔空逃生提示」",
+    "### 新增与优化",
+    "• 插件免密管理（Polkit 最小权限白名单）：支持在插件商店与已装管理页一键开启免密授权（仅需输入最后 1 次密码），安装商店插件、导入本地 .zip、启停/卸载插件与重启 Decky Loader 服务均不再重复弹出密码框",
+    "• 原生 SteamOS 更新自动保留：免密脚本与 Polkit 规则写入可写 /etc 分区并自动注册 /etc/atomic-update.conf.d 保留清单，绝不触碰只读根分区 /usr",
+    "• 随时一键关闭撤销：点击「关闭免密」即可免密撤销 Polkit 规则并彻底清理受限脚本，恢复每次弹窗输密码",
   ].join("\n");
 
   return {
-    current_version: "0.7.0",
+    current_version: "0.7.1",
     latest_version: latest,
     has_update: true,
     suppressed_by_user: suppressed,

@@ -44,6 +44,7 @@
     installLocalPluginZip,
     optimizeWifiForSteam,
     repairSteamLoginCache,
+    setDeckyPasswordlessMode,
     setDeckyServiceState,
     toggleCefDebugging,
     toggleDeckyPlugin,
@@ -91,6 +92,7 @@
   let busyCacheRepair = $state(false);
   let busyDeckyAction = $state<DeckyServiceAction | null>(null);
   let busyCef = $state(false);
+  let busyPasswordless = $state(false);
   let busyBackup = $state(false);
   let togglingPluginDir = $state<string | null>(null);
 
@@ -419,6 +421,23 @@
     }
   }
 
+  async function handleSetPasswordlessMode(enable: boolean) {
+    if (busyPasswordless) return;
+    busyPasswordless = true;
+    try {
+      const res = await setDeckyPasswordlessMode({ enable });
+      if (deckyEnv) {
+        deckyEnv = { ...deckyEnv, passwordless: res.status };
+      }
+      toast.ok(res.message);
+      await refreshDeckyEnv(true);
+    } catch (e) {
+      toast.error(`${enable ? "开启" : "关闭"}插件免密管理失败：${String(e)}`);
+    } finally {
+      busyPasswordless = false;
+    }
+  }
+
   async function handleBackupSettings() {
     if (busyBackup) return;
     busyBackup = true;
@@ -725,6 +744,50 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2 shrink-0">
+          {#if deckyEnv?.passwordless.enabled && !deckyEnv.passwordless.needs_refresh}
+            <button
+              type="button"
+              onclick={() => switchSubTab("installed")}
+              title={deckyEnv.passwordless.summary}
+              class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-medium text-ok hover:bg-emerald-500/18 transition-colors cursor-pointer"
+            >
+              <ShieldCheck class="h-3.5 w-3.5 shrink-0" />
+              免密已开启
+            </button>
+          {:else if deckyEnv?.passwordless.needs_refresh}
+            <button
+              type="button"
+              disabled={busyPasswordless}
+              onclick={() => handleSetPasswordlessMode(true)}
+              title={deckyEnv.passwordless.summary}
+              class="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-xs font-medium text-warn hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-55"
+            >
+              {#if busyPasswordless}
+                <RefreshCw class="h-3.5 w-3.5 animate-spin shrink-0" />
+                刷新中...
+              {:else}
+                <KeyRound class="h-3.5 w-3.5 shrink-0" />
+                刷新免密授权
+              {/if}
+            </button>
+          {:else}
+            <button
+              type="button"
+              disabled={busyPasswordless}
+              onclick={() => handleSetPasswordlessMode(true)}
+              title="只需输最后 1 次密码，开启后安装/卸载/启停插件与重启 Decky 全程免输密码"
+              class="inline-flex items-center gap-1.5 rounded-xl border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent hover:brightness-110 transition-all cursor-pointer disabled:opacity-55"
+            >
+              {#if busyPasswordless}
+                <RefreshCw class="h-3.5 w-3.5 animate-spin shrink-0" />
+                正在授权...
+              {:else}
+                <KeyRound class="h-3.5 w-3.5 shrink-0" />
+                开启免密安装
+              {/if}
+            </button>
+          {/if}
+
           <button
             type="button"
             onclick={() => (showZipModal = true)}
@@ -1469,6 +1532,114 @@
               <Archive class="h-3.5 w-3.5" />
               {busyBackup ? "正在备份..." : "备份配置 (.zip)"}
             </button>
+          </div>
+        </div>
+
+        <!-- Passwordless Plugin Management (Polkit Least-Privilege Allowlist) -->
+        <div class="ld-sub-tile px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-start gap-2.5 min-w-0 flex-1">
+            <span
+              class="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 {deckyEnv?.passwordless.enabled
+                ? 'bg-emerald-500/15 text-ok'
+                : deckyEnv?.passwordless.needs_refresh
+                  ? 'bg-amber-500/15 text-warn'
+                  : 'bg-accent-soft text-accent'}"
+            >
+              {#if deckyEnv?.passwordless.enabled}
+                <ShieldCheck class="h-4 w-4" />
+              {:else}
+                <KeyRound class="h-4 w-4" />
+              {/if}
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs font-semibold text-ink">插件免密管理</span>
+                {#if deckyEnv?.passwordless.enabled && !deckyEnv.passwordless.needs_refresh}
+                  <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                    已开启 · 免输密码
+                  </span>
+                  {#if deckyEnv.passwordless.steamos_persist}
+                    <span class="rounded-md bg-panel border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                      SteamOS 更新自动保留
+                    </span>
+                  {/if}
+                {:else if deckyEnv?.passwordless.needs_refresh}
+                  <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                    需刷新授权
+                  </span>
+                {:else}
+                  <span class="rounded-md bg-panel border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                    未开启 · 每次输密码
+                  </span>
+                {/if}
+              </div>
+              <p class="text-[11px] text-ink-muted leading-relaxed mt-0.5">
+                {deckyEnv?.passwordless.summary ??
+                  "开启后仅需输最后 1 次密码，写入 root 只读受限脚本与 Polkit 白名单，此后装卸/启停插件与重启 Decky 均不再弹窗。"}
+              </p>
+              {#if deckyEnv?.passwordless.enabled}
+                <div class="font-mono text-[10px] text-ink-subtle mt-0.5 break-all">
+                  {deckyEnv.passwordless.helper_path} · {deckyEnv.passwordless.rule_path}
+                </div>
+              {/if}
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            {#if deckyEnv?.passwordless.enabled && !deckyEnv.passwordless.needs_refresh}
+              <button
+                type="button"
+                disabled={busyPasswordless}
+                onclick={() => handleSetPasswordlessMode(false)}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-55"
+              >
+                {#if busyPasswordless}
+                  <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                  关闭中...
+                {:else}
+                  <XCircle class="h-3.5 w-3.5" />
+                  关闭免密
+                {/if}
+              </button>
+            {:else if deckyEnv?.passwordless.needs_refresh}
+              <button
+                type="button"
+                disabled={busyPasswordless}
+                onclick={() => handleSetPasswordlessMode(true)}
+                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
+              >
+                {#if busyPasswordless}
+                  <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                  刷新中...
+                {:else}
+                  <KeyRound class="h-3.5 w-3.5" />
+                  刷新免密授权
+                {/if}
+              </button>
+              <button
+                type="button"
+                disabled={busyPasswordless}
+                onclick={() => handleSetPasswordlessMode(false)}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-55"
+              >
+                关闭清理
+              </button>
+            {:else}
+              <button
+                type="button"
+                disabled={busyPasswordless}
+                onclick={() => handleSetPasswordlessMode(true)}
+                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
+              >
+                {#if busyPasswordless}
+                  <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                  正在授权...
+                {:else}
+                  <KeyRound class="h-3.5 w-3.5" />
+                  开启免密（仅输 1 次密码）
+                {/if}
+              </button>
+            {/if}
           </div>
         </div>
 

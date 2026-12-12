@@ -193,6 +193,7 @@ pub fn run() {
             commands::remove_lindeck_desktop_shortcut,
             commands::create_app_desktop_shortcut,
             commands::deploy_lsfg_vk_v2,
+            commands::set_decky_passwordless_mode,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");

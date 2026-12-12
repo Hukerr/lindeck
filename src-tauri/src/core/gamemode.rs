@@ -35,10 +35,19 @@ const LOSSLESS_SCALING_APPID: u64 = 993090;
 #[cfg(target_os = "linux")]
 const GAMEMODE_USER_AGENT: &str = "LinDeck/0.7";
 
-/// Compile-time constant privileged helper script for Decky plugin operations.
+#[cfg(any(target_os = "linux", test))]
+pub const ROOT_DECKY_HELPER_DIR: &str = "/etc/lindeck";
+pub const ROOT_DECKY_HELPER_PATH: &str = "/etc/lindeck/decky-plugin-op.sh";
+#[cfg(any(target_os = "linux", test))]
+pub const ROOT_DECKY_MARKER_PATH: &str = "/etc/lindeck/polkit-enabled.json";
+pub const DECKY_POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-lindeck-decky.rules";
+#[cfg(any(target_os = "linux", test))]
+pub const STEAMOS_ATOMIC_KEEP_PATH: &str = "/etc/atomic-update.conf.d/lindeck-polkit.conf";
+
+/// Compile-time constant privileged helper script for Decky plugin & service operations.
 /// ZERO dynamic string interpolation: all user-provided arguments are validated
-/// both in Rust and inside this static script before any filesystem mutation.
-#[cfg(target_os = "linux")]
+/// both in Rust and inside this static script before any filesystem or systemd mutation.
+#[cfg(any(target_os = "linux", test))]
 const DECKY_PLUGIN_HELPER_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
 
@@ -54,35 +63,39 @@ if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" ]]; then
 fi
 
 ACTION="${1:-}"
-DIR_NAME="${2:-}"
 
-if [[ -z "${DIR_NAME}" || "${#DIR_NAME}" -gt 96 ]]; then
-  echo "Invalid plugin directory name length" >&2
-  exit 1
-fi
-if [[ "${DIR_NAME}" != "${DIR_NAME## }" || "${DIR_NAME}" != "${DIR_NAME%% }" ]]; then
-  echo "Leading or trailing whitespace rejected in plugin directory name" >&2
-  exit 1
-fi
-if [[ "${DIR_NAME}" == */* || "${DIR_NAME}" == *".."* || "${DIR_NAME}" == -* || "${DIR_NAME}" == .* ]]; then
-  echo "Unsafe plugin directory name rejected" >&2
-  exit 1
-fi
-if ! [[ "${DIR_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9._\ -]*$ ]]; then
-  echo "Plugin directory name contains disallowed characters" >&2
-  exit 1
-fi
+validate_dir_name() {
+  local name="${1:-}"
+  if [[ -z "${name}" || "${#name}" -gt 96 ]]; then
+    echo "Invalid plugin directory name length" >&2
+    exit 1
+  fi
+  if [[ "${name}" != "${name## }" || "${name}" != "${name%% }" ]]; then
+    echo "Leading or trailing whitespace rejected in plugin directory name" >&2
+    exit 1
+  fi
+  if [[ "${name}" == */* || "${name}" == *".."* || "${name}" == -* || "${name}" == .* ]]; then
+    echo "Unsafe plugin directory name rejected" >&2
+    exit 1
+  fi
+  if ! [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9._\ -]*$ ]]; then
+    echo "Plugin directory name contains disallowed characters" >&2
+    exit 1
+  fi
+}
 
 HOMEBREW_DIR="${USER_HOME}/homebrew"
 PLUGINS_DIR="${HOMEBREW_DIR}/plugins"
 DISABLED_DIR="${HOMEBREW_DIR}/plugins_disabled"
 
-for d in "${HOMEBREW_DIR}" "${PLUGINS_DIR}" "${DISABLED_DIR}"; do
-  if [[ -L "${d}" ]]; then
-    echo "Refusing to operate on symlink directory: ${d}" >&2
-    exit 1
-  fi
-done
+check_homebrew_dirs() {
+  for d in "${HOMEBREW_DIR}" "${PLUGINS_DIR}" "${DISABLED_DIR}"; do
+    if [[ -L "${d}" ]]; then
+      echo "Refusing to operate on symlink directory: ${d}" >&2
+      exit 1
+    fi
+  done
+}
 
 restart_decky() {
   if systemctl list-unit-files plugin_loader.service --no-legend 2>/dev/null | grep -q "plugin_loader.service"; then
@@ -91,7 +104,37 @@ restart_decky() {
 }
 
 case "${ACTION}" in
+  ping)
+    echo "lindeck-polkit-ok"
+    ;;
+
+  service)
+    SVC_ACT="${2:-}"
+    case "${SVC_ACT}" in
+      start|stop|restart)
+        systemctl "${SVC_ACT}" plugin_loader.service
+        ;;
+      *)
+        echo "Unsupported Decky service action: ${SVC_ACT}" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+
+  revoke-polkit)
+    rm -f -- \
+      /etc/polkit-1/rules.d/49-lindeck-decky.rules \
+      /etc/atomic-update.conf.d/lindeck-polkit.conf \
+      /etc/lindeck/polkit-enabled.json \
+      /etc/lindeck/decky-plugin-op.sh
+    rmdir -- /etc/lindeck 2>/dev/null || true
+    sleep 0.3
+    ;;
+
   install)
+    DIR_NAME="${2:-}"
+    validate_dir_name "${DIR_NAME}"
+    check_homebrew_dirs
     STAGING_SRC="${3:-}"
     if [[ -z "${STAGING_SRC}" || ! -d "${STAGING_SRC}" || -L "${STAGING_SRC}" ]]; then
       echo "Invalid staging directory" >&2
@@ -142,6 +185,9 @@ case "${ACTION}" in
     ;;
 
   disable)
+    DIR_NAME="${2:-}"
+    validate_dir_name "${DIR_NAME}"
+    check_homebrew_dirs
     mkdir -p -- "${DISABLED_DIR}"
     SRC="${PLUGINS_DIR}/${DIR_NAME}"
     DST="${DISABLED_DIR}/${DIR_NAME}"
@@ -159,6 +205,9 @@ case "${ACTION}" in
     ;;
 
   enable)
+    DIR_NAME="${2:-}"
+    validate_dir_name "${DIR_NAME}"
+    check_homebrew_dirs
     mkdir -p -- "${PLUGINS_DIR}"
     SRC="${DISABLED_DIR}/${DIR_NAME}"
     DST="${PLUGINS_DIR}/${DIR_NAME}"
@@ -178,6 +227,9 @@ case "${ACTION}" in
     ;;
 
   uninstall)
+    DIR_NAME="${2:-}"
+    validate_dir_name "${DIR_NAME}"
+    check_homebrew_dirs
     REMOVED=0
     if [[ -d "${PLUGINS_DIR}/${DIR_NAME}" && ! -L "${PLUGINS_DIR}/${DIR_NAME}" ]]; then
       rm -rf -- "${PLUGINS_DIR}/${DIR_NAME}"
@@ -196,6 +248,160 @@ case "${ACTION}" in
 
   *)
     echo "Unsupported action: ${ACTION}" >&2
+    exit 1
+    ;;
+esac
+"#;
+
+/// Compile-time constant setup script invoked via ONE user-approved `pkexec` prompt
+/// to install or cleanly remove the root-owned helper (`/etc/lindeck/decky-plugin-op.sh`),
+/// least-privilege Polkit rule (`/etc/polkit-1/rules.d/49-lindeck-decky.rules`),
+/// and SteamOS atomic-update persistence drop-in (`/etc/atomic-update.conf.d/lindeck-polkit.conf`).
+/// Never writes to SteamOS read-only root (`/usr`).
+#[cfg(any(target_os = "linux", test))]
+const DECKY_POLKIT_SETUP_SCRIPT: &str = r#"#!/usr/bin/bash
+set -euo pipefail
+
+if [[ -z "${PKEXEC_UID:-}" ]] || ! [[ "${PKEXEC_UID}" =~ ^[0-9]+$ ]] || [[ "${PKEXEC_UID}" -eq 0 ]]; then
+  echo "Must be invoked via pkexec by a non-root user" >&2
+  exit 1
+fi
+
+PASSWD_LINE="$(getent passwd "${PKEXEC_UID}")"
+USER_NAME="$(printf '%s' "${PASSWD_LINE}" | cut -d: -f1)"
+USER_HOME="$(printf '%s' "${PASSWD_LINE}" | cut -d: -f6)"
+
+if ! [[ "${USER_NAME}" =~ ^[a-zA-Z_][a-zA-Z0-9._-]{0,31}$ ]]; then
+  echo "Unsafe username rejected: ${USER_NAME}" >&2
+  exit 1
+fi
+if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" ]]; then
+  echo "Failed to resolve valid user home directory" >&2
+  exit 1
+fi
+
+ACTION="${1:-}"
+HELPER_DIR="/etc/lindeck"
+HELPER_DST="${HELPER_DIR}/decky-plugin-op.sh"
+MARKER_DST="${HELPER_DIR}/polkit-enabled.json"
+POLKIT_DIR="/etc/polkit-1/rules.d"
+RULE_DST="${POLKIT_DIR}/49-lindeck-decky.rules"
+ATOMIC_DIR="/etc/atomic-update.conf.d"
+ATOMIC_DST="${ATOMIC_DIR}/lindeck-polkit.conf"
+
+for p in "${HELPER_DIR}" "${HELPER_DST}" "${MARKER_DST}" "${POLKIT_DIR}" "${RULE_DST}" "${ATOMIC_DST}"; do
+  if [[ -L "${p}" ]]; then
+    echo "Refusing to operate on symlink path: ${p}" >&2
+    exit 1
+  fi
+done
+
+case "${ACTION}" in
+  enable)
+    HELPER_SRC="${2:-}"
+    EXPECTED_SHA="${3:-}"
+    if [[ -z "${HELPER_SRC}" || ! -f "${HELPER_SRC}" || -L "${HELPER_SRC}" ]]; then
+      echo "Invalid helper source file" >&2
+      exit 1
+    fi
+    if ! [[ "${EXPECTED_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "Invalid expected SHA-256 hex" >&2
+      exit 1
+    fi
+
+    REAL_SRC="$(realpath -e -- "${HELPER_SRC}")"
+    REAL_HOME="$(realpath -e -- "${USER_HOME}")"
+    case "${REAL_SRC}" in
+      "${REAL_HOME}/"*"/lindeck/bin/decky-plugin-op.sh")
+        ;;
+      *)
+        echo "Helper source outside allowed lindeck bin directory" >&2
+        exit 1
+        ;;
+    esac
+
+    ACTUAL_SHA="$(sha256sum -- "${REAL_SRC}" | awk '{print $1}')"
+    if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
+      echo "Helper script SHA-256 verification failed" >&2
+      exit 1
+    fi
+
+    if [[ ! -d "${POLKIT_DIR}" ]]; then
+      echo "当前系统未找到 /etc/polkit-1/rules.d 目录（可能为旧版 Polkit），无法启用免密规则" >&2
+      exit 1
+    fi
+
+    mkdir -p -- "${HELPER_DIR}"
+    chown root:root -- "${HELPER_DIR}"
+    chmod 0755 -- "${HELPER_DIR}"
+
+    TMP_HELPER="${HELPER_DIR}/.decky-plugin-op.tmp.$$"
+    cp -- "${REAL_SRC}" "${TMP_HELPER}"
+    chown root:root -- "${TMP_HELPER}"
+    chmod 0755 -- "${TMP_HELPER}"
+    mv -f -- "${TMP_HELPER}" "${HELPER_DST}"
+
+    if ! "${HELPER_DST}" ping >/dev/null 2>&1; then
+      rm -f -- "${HELPER_DST}"
+      rmdir -- "${HELPER_DIR}" 2>/dev/null || true
+      echo "无法直接执行 ${HELPER_DST}（/etc 分区可能带有 noexec 挂载限制），已自动回滚" >&2
+      exit 1
+    fi
+
+    TMP_RULE="${POLKIT_DIR}/.49-lindeck-decky.rules.tmp.$$"
+    cat > "${TMP_RULE}" <<EOF
+/* Managed by LinDeck: allow local active desktop user to run root-owned Decky plugin helper without repeated password prompts */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec" &&
+        action.lookup("user") === "root" &&
+        action.lookup("program") === "/etc/lindeck/decky-plugin-op.sh" &&
+        subject.local &&
+        subject.active &&
+        subject.user === "${USER_NAME}") {
+        return polkit.Result.YES;
+    }
+});
+EOF
+    chown root:root -- "${TMP_RULE}"
+    chmod 0644 -- "${TMP_RULE}"
+    mv -f -- "${TMP_RULE}" "${RULE_DST}"
+
+    STEAMOS_PERSIST="false"
+    if [[ -d "${ATOMIC_DIR}" || -d "/usr/lib/atomic-update.conf.d" ]] || grep -qi '^ID=steamos' /etc/os-release 2>/dev/null; then
+      mkdir -p -- "${ATOMIC_DIR}"
+      chown root:root -- "${ATOMIC_DIR}"
+      chmod 0755 -- "${ATOMIC_DIR}"
+      TMP_ATOMIC="${ATOMIC_DIR}/.lindeck-polkit.conf.tmp.$$"
+      cat > "${TMP_ATOMIC}" <<'EOF'
+# Preserve LinDeck passwordless Decky plugin helper and Polkit rule across SteamOS atomic updates
+/etc/lindeck
+/etc/polkit-1/rules.d/49-lindeck-decky.rules
+EOF
+      chown root:root -- "${TMP_ATOMIC}"
+      chmod 0644 -- "${TMP_ATOMIC}"
+      mv -f -- "${TMP_ATOMIC}" "${ATOMIC_DST}"
+      STEAMOS_PERSIST="true"
+    fi
+
+    TMP_MARKER="${HELPER_DIR}/.polkit-enabled.json.tmp.$$"
+    cat > "${TMP_MARKER}" <<EOF
+{"schema_version":1,"user":"${USER_NAME}","helper_sha256":"${ACTUAL_SHA}","rule_path":"${RULE_DST}","steamos_persist":${STEAMOS_PERSIST}}
+EOF
+    chown root:root -- "${TMP_MARKER}"
+    chmod 0644 -- "${TMP_MARKER}"
+    mv -f -- "${TMP_MARKER}" "${MARKER_DST}"
+
+    sleep 0.4
+    ;;
+
+  disable)
+    rm -f -- "${RULE_DST}" "${ATOMIC_DST}" "${MARKER_DST}" "${HELPER_DST}"
+    rmdir -- "${HELPER_DIR}" 2>/dev/null || true
+    sleep 0.3
+    ;;
+
+  *)
+    echo "Unsupported setup action: ${ACTION}" >&2
     exit 1
     ;;
 esac
@@ -318,6 +524,27 @@ pub struct LsfgDeployResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct DeckyPasswordlessStatus {
+    pub enabled: bool,
+    pub needs_refresh: bool,
+    pub configured_user: Option<String>,
+    pub steamos_persist: bool,
+    pub helper_path: String,
+    pub rule_path: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DeckyPasswordlessResult {
+    pub enabled: bool,
+    pub steamos_persist: bool,
+    pub message: String,
+    pub status: DeckyPasswordlessStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct DeckyEnvironmentStatus {
     pub decky_installed: bool,
     pub loader_binary_path: Option<String>,
@@ -330,6 +557,7 @@ pub struct DeckyEnvironmentStatus {
     pub port_8080_conflict: Option<String>,
     pub installed_plugins: Vec<InstalledDeckyPlugin>,
     pub framegen: FramegenEnvStatus,
+    pub passwordless: DeckyPasswordlessStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -3638,6 +3866,8 @@ pub fn inspect_decky_environment() -> DeckyEnvironmentStatus {
     let (service_active, service_enabled, user_password_set, port_8080_conflict) =
         (false, false, None, None);
 
+    let passwordless = inspect_decky_passwordless_status();
+
     DeckyEnvironmentStatus {
         decky_installed,
         loader_binary_path,
@@ -3650,28 +3880,35 @@ pub fn inspect_decky_environment() -> DeckyEnvironmentStatus {
         port_8080_conflict,
         installed_plugins,
         framegen,
+        passwordless,
     }
 }
 
-/// Start, stop, or restart `plugin_loader.service` via strictly allowlisted `pkexec systemctl`.
+/// Start, stop, or restart `plugin_loader.service` via strictly allowlisted `pkexec systemctl`
+/// (or via the root-owned Polkit passwordless helper when enabled).
 pub fn set_decky_service_state(action: &str) -> CoreResult<DeckyServiceResult> {
     let args = validate_pkexec_systemctl_action_args(action, "plugin_loader.service")?;
     let clean_action = action.trim().to_string();
 
     #[cfg(target_os = "linux")]
     {
-        let out = host_command("pkexec")
-            .args(&args)
-            .output()
-            .map_err(|e| CoreError::CommandFailed(format!("无法调用 pkexec: {}", e)))?;
+        let pw_status = inspect_decky_passwordless_status();
+        if pw_status.enabled && !pw_status.needs_refresh {
+            run_static_decky_helper(&["service", &clean_action])?;
+        } else {
+            let out = host_command("pkexec")
+                .args(&args)
+                .output()
+                .map_err(|e| CoreError::CommandFailed(format!("无法调用 pkexec: {}", e)))?;
 
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(CoreError::CommandFailed(if stderr.is_empty() {
-                "管理员授权已取消或执行失败（如未设置 deck 密码，请先在终端运行 passwd）".into()
-            } else {
-                stderr
-            }));
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(CoreError::CommandFailed(if stderr.is_empty() {
+                    "管理员授权已取消或执行失败（如未设置 deck 密码，请先在终端运行 passwd）".into()
+                } else {
+                    stderr
+                }));
+            }
         }
 
         let service_active = is_systemd_unit_active("plugin_loader.service");
@@ -4054,42 +4291,460 @@ impl Drop for TempDirGuard {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+struct PolkitEnabledMarker {
+    schema_version: u32,
+    user: String,
+    helper_sha256: String,
+    rule_path: String,
+    steamos_persist: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Default)]
+struct RootHelperFileFacts {
+    dir_ok: bool,
+    helper_exists: bool,
+    helper_is_regular_root_nonwritable_exec: bool,
+    helper_sha256: Option<String>,
+    marker_exists: bool,
+    marker_is_regular_root: bool,
+    marker_json: Option<String>,
+    atomic_keep_exists: bool,
+}
+
+/// Normalize embedded static bash scripts to strict LF (`\n`) so shebang execution on Linux
+/// never breaks even if checked out on Windows with CRLF.
+#[cfg(any(target_os = "linux", test))]
+pub fn normalized_decky_helper_script() -> String {
+    DECKY_PLUGIN_HELPER_SCRIPT.replace("\r\n", "\n")
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn normalized_polkit_setup_script() -> String {
+    DECKY_POLKIT_SETUP_SCRIPT.replace("\r\n", "\n")
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn decky_helper_script_sha256() -> String {
+    let script = normalized_decky_helper_script();
+    let digest: [u8; 32] = Sha256::digest(script.as_bytes()).into();
+    encode_hex(&digest)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn evaluate_passwordless_status(
+    facts: &RootHelperFileFacts,
+    current_user: Option<&str>,
+    expected_helper_sha256: &str,
+) -> DeckyPasswordlessStatus {
+    let helper_path = ROOT_DECKY_HELPER_PATH.to_string();
+    let rule_path = DECKY_POLKIT_RULE_PATH.to_string();
+
+    if !facts.helper_exists && !facts.marker_exists {
+        return DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: false,
+            configured_user: None,
+            steamos_persist: facts.atomic_keep_exists,
+            helper_path,
+            rule_path,
+            summary: "未开启免密：每次安装、卸载或启停插件需输入系统密码；开启后只需输最后 1 次密码。"
+                .into(),
+        };
+    }
+
+    if !facts.dir_ok
+        || !facts.helper_exists
+        || !facts.helper_is_regular_root_nonwritable_exec
+        || !facts.marker_exists
+        || !facts.marker_is_regular_root
+    {
+        return DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: true,
+            configured_user: None,
+            steamos_persist: facts.atomic_keep_exists,
+            helper_path,
+            rule_path,
+            summary: "检测到 /etc/lindeck 免密配置不完整或权限异常，已自动回退为弹窗授权，建议重新开启或关闭清理。"
+                .into(),
+        };
+    }
+
+    let marker = facts
+        .marker_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<PolkitEnabledMarker>(raw).ok());
+
+    let Some(marker) = marker else {
+        return DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: true,
+            configured_user: None,
+            steamos_persist: facts.atomic_keep_exists,
+            helper_path,
+            rule_path,
+            summary: "免密状态标记损坏，已回退为弹窗授权，请点击「刷新免密授权」修复。".into(),
+        };
+    };
+
+    if marker.schema_version != 1 || marker.rule_path.trim() != DECKY_POLKIT_RULE_PATH {
+        return DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: true,
+            configured_user: (!marker.user.trim().is_empty())
+                .then(|| marker.user.trim().to_string()),
+            steamos_persist: facts.atomic_keep_exists || marker.steamos_persist,
+            helper_path,
+            rule_path,
+            summary: "免密规则版本或路径已更新，请点击「刷新免密授权」（输 1 次密码）同步。".into(),
+        };
+    }
+
+    let configured_user = (!marker.user.trim().is_empty()).then(|| marker.user.trim().to_string());
+    let steamos_persist = facts.atomic_keep_exists || marker.steamos_persist;
+
+    let user_matches = match (configured_user.as_deref(), current_user.map(str::trim)) {
+        (Some(cfg_u), Some(cur_u)) if !cur_u.is_empty() => cfg_u == cur_u,
+        _ => false,
+    };
+    if !user_matches {
+        return DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: true,
+            configured_user,
+            steamos_persist,
+            helper_path,
+            rule_path,
+            summary: "当前免密规则绑定了其他系统账号，请点击「重新开启」为当前用户授权。".into(),
+        };
+    }
+
+    let actual_sha = facts.helper_sha256.as_deref().unwrap_or("");
+    let sha_matches = actual_sha.eq_ignore_ascii_case(expected_helper_sha256)
+        && marker
+            .helper_sha256
+            .trim()
+            .eq_ignore_ascii_case(expected_helper_sha256);
+
+    if !sha_matches {
+        return DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: true,
+            configured_user,
+            steamos_persist,
+            helper_path,
+            rule_path,
+            summary: "LinDeck 已升级插件助手脚本，请点击「刷新免密授权」（输 1 次密码）同步至最新版本。"
+                .into(),
+        };
+    }
+
+    let summary = if steamos_persist {
+        "已开启免密管理（root 只读受限脚本 + SteamOS 更新自动保留），装卸/启停插件与重启 Decky 均不再弹密码框。"
+            .into()
+    } else {
+        "已开启免密管理（root 只读受限脚本），装卸/启停插件与重启 Decky 均不再弹密码框。".into()
+    };
+
+    DeckyPasswordlessStatus {
+        enabled: true,
+        needs_refresh: false,
+        configured_user,
+        steamos_persist,
+        helper_path,
+        rule_path,
+        summary,
+    }
+}
+
 #[cfg(target_os = "linux")]
-fn ensure_static_decky_helper_script() -> CoreResult<PathBuf> {
+fn resolve_current_username() -> Option<String> {
+    if let Ok(out) = host_command("id").args(["-un"]).output() {
+        if out.status.success() {
+            let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    std::env::var("USER")
+        .ok()
+        .or_else(|| std::env::var("LOGNAME").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Inspect whether LinDeck's root-owned Polkit passwordless Decky helper is active and verified.
+/// Pure read-only filesystem check; NEVER triggers `pkexec` or any password prompt.
+pub fn inspect_decky_passwordless_status() -> DeckyPasswordlessStatus {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir_path = Path::new(ROOT_DECKY_HELPER_DIR);
+        let helper_path = Path::new(ROOT_DECKY_HELPER_PATH);
+        let marker_path = Path::new(ROOT_DECKY_MARKER_PATH);
+        let atomic_path = Path::new(STEAMOS_ATOMIC_KEEP_PATH);
+
+        let dir_ok = std::fs::symlink_metadata(dir_path)
+            .map(|m| {
+                !m.file_type().is_symlink()
+                    && m.is_dir()
+                    && m.uid() == 0
+                    && (m.mode() & 0o022 == 0)
+            })
+            .unwrap_or(false);
+
+        let helper_meta = std::fs::symlink_metadata(helper_path).ok();
+        let helper_exists = helper_meta.is_some();
+        let helper_is_regular_root_nonwritable_exec = helper_meta
+            .as_ref()
+            .map(|m| {
+                !m.file_type().is_symlink()
+                    && m.is_file()
+                    && m.uid() == 0
+                    && (m.mode() & 0o022 == 0)
+                    && (m.mode() & 0o100 != 0)
+            })
+            .unwrap_or(false);
+
+        let helper_sha256 = if helper_is_regular_root_nonwritable_exec {
+            std::fs::read(helper_path).ok().map(|bytes| {
+                let digest: [u8; 32] = Sha256::digest(&bytes).into();
+                encode_hex(&digest)
+            })
+        } else {
+            None
+        };
+
+        let marker_meta = std::fs::symlink_metadata(marker_path).ok();
+        let marker_exists = marker_meta.is_some();
+        let marker_is_regular_root = marker_meta
+            .as_ref()
+            .map(|m| {
+                !m.file_type().is_symlink()
+                    && m.is_file()
+                    && m.uid() == 0
+                    && (m.mode() & 0o022 == 0)
+            })
+            .unwrap_or(false);
+        let marker_json = if marker_is_regular_root {
+            std::fs::read_to_string(marker_path).ok()
+        } else {
+            None
+        };
+
+        let atomic_keep_exists = std::fs::symlink_metadata(atomic_path)
+            .map(|m| !m.file_type().is_symlink() && m.is_file())
+            .unwrap_or(false);
+
+        let facts = RootHelperFileFacts {
+            dir_ok,
+            helper_exists,
+            helper_is_regular_root_nonwritable_exec,
+            helper_sha256,
+            marker_exists,
+            marker_is_regular_root,
+            marker_json,
+            atomic_keep_exists,
+        };
+        let current_user = resolve_current_username();
+        let expected_sha = decky_helper_script_sha256();
+        evaluate_passwordless_status(&facts, current_user.as_deref(), &expected_sha)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        DeckyPasswordlessStatus {
+            enabled: false,
+            needs_refresh: false,
+            configured_user: None,
+            steamos_persist: false,
+            helper_path: ROOT_DECKY_HELPER_PATH.into(),
+            rule_path: DECKY_POLKIT_RULE_PATH.into(),
+            summary: "插件免密授权仅在 SteamOS / Linux 环境下可用。".into(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_plugin_bin_dir(home: &Path) -> PathBuf {
+    let data_dir = resolve_data_dir();
+    if data_dir.starts_with(home) {
+        data_dir.join("bin")
+    } else {
+        home.join(".local/share/lindeck/bin")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn write_static_script_to_bin(filename: &str, content: &str) -> CoreResult<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    let bin_dir = resolve_data_dir().join("bin");
+    let home = resolve_home_dir();
+    let bin_dir = resolve_plugin_bin_dir(&home);
     std::fs::create_dir_all(&bin_dir)?;
-    let helper_path = bin_dir.join("decky-plugin-op.sh");
+    let script_path = bin_dir.join(filename);
 
-    let needs_write = match std::fs::read_to_string(&helper_path) {
-        Ok(existing) => existing != DECKY_PLUGIN_HELPER_SCRIPT,
+    let needs_write = match std::fs::read_to_string(&script_path) {
+        Ok(existing) => existing != content,
         Err(_) => true,
     };
 
     if needs_write {
-        let tmp_path = bin_dir.join(format!(".decky-plugin-op.{}.tmp", uuid::Uuid::new_v4()));
-        std::fs::write(&tmp_path, DECKY_PLUGIN_HELPER_SCRIPT.as_bytes())?;
+        let tmp_path = bin_dir.join(format!(".{}.{}.tmp", filename, uuid::Uuid::new_v4()));
+        std::fs::write(&tmp_path, content.as_bytes())?;
         let mut perms = std::fs::metadata(&tmp_path)?.permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&tmp_path, perms)?;
-        std::fs::rename(&tmp_path, &helper_path)?;
+        std::fs::rename(&tmp_path, &script_path)?;
     } else {
-        let mut perms = std::fs::metadata(&helper_path)?.permissions();
+        let mut perms = std::fs::metadata(&script_path)?.permissions();
         if perms.mode() & 0o111 == 0 {
             perms.set_mode(0o755);
-            std::fs::set_permissions(&helper_path, perms)?;
+            std::fs::set_permissions(&script_path, perms)?;
         }
     }
 
-    Ok(helper_path)
+    Ok(script_path)
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_static_decky_helper_script() -> CoreResult<PathBuf> {
+    let script = normalized_decky_helper_script();
+    write_static_script_to_bin("decky-plugin-op.sh", &script)
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_static_polkit_setup_script() -> CoreResult<PathBuf> {
+    let script = normalized_polkit_setup_script();
+    write_static_script_to_bin("decky-polkit-setup.sh", &script)
+}
+
+/// Enable (or refresh) or cleanly disable Polkit passwordless management for Decky plugins & service.
+///
+/// - Enable: prompts `pkexec` ONCE to install `/etc/lindeck/decky-plugin-op.sh` (`root:root 0755`),
+///   `/etc/polkit-1/rules.d/49-lindeck-decky.rules` (local active desktop session + exact user + exact program),
+///   and SteamOS atomic-update persistence drop-in. Never touches `/usr`.
+/// - Disable: revokes cleanly (zero-password via `revoke-polkit` when active, else via setup script)
+///   and deletes all installed files in `/etc`.
+pub fn set_decky_passwordless_mode(enable: bool) -> CoreResult<DeckyPasswordlessResult> {
+    #[cfg(target_os = "linux")]
+    {
+        if enable {
+            let helper_src = ensure_static_decky_helper_script()?;
+            let setup_src = ensure_static_polkit_setup_script()?;
+            let expected_sha = decky_helper_script_sha256();
+            let helper_src_str = helper_src.to_string_lossy().into_owned();
+
+            let out = host_command("pkexec")
+                .arg("/usr/bin/bash")
+                .arg(&setup_src)
+                .args(["enable", &helper_src_str, &expected_sha])
+                .output()
+                .map_err(|e| {
+                    CoreError::CommandFailed(format!("无法调用 pkexec 开启免密管理: {}", e))
+                })?;
+
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(CoreError::CommandFailed(if stderr.is_empty() {
+                    "管理员授权已取消或开启免密失败（如未设置 deck 用户密码，请先在终端执行 passwd）"
+                        .into()
+                } else {
+                    stderr
+                }));
+            }
+
+            let status = inspect_decky_passwordless_status();
+            if !status.enabled {
+                return Err(CoreError::CommandFailed(
+                    "已执行授权脚本，但免密校验未通过，请确认 /etc/lindeck 与 Polkit 目录可正常读写"
+                        .into(),
+                ));
+            }
+
+            let message = if status.steamos_persist {
+                "已开启插件免密管理（并写入 SteamOS 更新保留清单），此后装卸/启停插件与重启 Decky 均无需再输密码！"
+                    .into()
+            } else {
+                "已开启插件免密管理，此后装卸/启停插件与重启 Decky 均无需再输密码！".into()
+            };
+
+            Ok(DeckyPasswordlessResult {
+                enabled: true,
+                steamos_persist: status.steamos_persist,
+                message,
+                status,
+            })
+        } else {
+            let before = inspect_decky_passwordless_status();
+            let mut revoked_via_self = false;
+            if before.enabled && !before.needs_refresh {
+                if let Ok(out) = host_command("pkexec")
+                    .args([ROOT_DECKY_HELPER_PATH, "revoke-polkit"])
+                    .output()
+                {
+                    if out.status.success() {
+                        revoked_via_self = true;
+                    }
+                }
+            }
+
+            if !revoked_via_self {
+                let setup_src = ensure_static_polkit_setup_script()?;
+                let out = host_command("pkexec")
+                    .arg("/usr/bin/bash")
+                    .arg(&setup_src)
+                    .arg("disable")
+                    .output()
+                    .map_err(|e| {
+                        CoreError::CommandFailed(format!("无法调用 pkexec 关闭免密管理: {}", e))
+                    })?;
+                if !out.status.success() {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return Err(CoreError::CommandFailed(if stderr.is_empty() {
+                        "管理员授权已取消或关闭免密失败".into()
+                    } else {
+                        stderr
+                    }));
+                }
+            }
+
+            let status = inspect_decky_passwordless_status();
+            Ok(DeckyPasswordlessResult {
+                enabled: status.enabled,
+                steamos_persist: status.steamos_persist,
+                message: "已关闭插件免密管理并彻底清理 Polkit 规则与受限脚本，已恢复为每次弹窗输密码。"
+                    .into(),
+                status,
+            })
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = enable;
+        Err(CoreError::UnsupportedPlatform(
+            "插件免密管理仅在 SteamOS / Linux 环境下可用".into(),
+        ))
+    }
 }
 
 #[cfg(target_os = "linux")]
 fn run_static_decky_helper(args: &[&str]) -> CoreResult<()> {
-    let helper_path = ensure_static_decky_helper_script()?;
+    let pw_status = inspect_decky_passwordless_status();
     let mut cmd = host_command("pkexec");
-    cmd.arg("/usr/bin/bash").arg(&helper_path);
+    if pw_status.enabled && !pw_status.needs_refresh {
+        cmd.arg(ROOT_DECKY_HELPER_PATH);
+    } else {
+        let helper_path = ensure_static_decky_helper_script()?;
+        cmd.arg("/usr/bin/bash").arg(&helper_path);
+    }
     for a in args {
         cmd.arg(a);
     }
@@ -4995,5 +5650,95 @@ multiplier = 2
         assert_eq!(status.decky_lsfg_vk_version.as_deref(), Some("0.14.4"));
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn polkit_passwordless_scripts_and_status_evaluation_enforce_security_invariants() {
+        let helper = normalized_decky_helper_script();
+        let setup = normalized_polkit_setup_script();
+
+        // Strict LF line endings so Linux shebang execution never fails with CRLF
+        assert!(helper.starts_with("#!/usr/bin/bash\n"));
+        assert!(setup.starts_with("#!/usr/bin/bash\n"));
+        assert!(!helper.contains('\r'));
+        assert!(!setup.contains('\r'));
+
+        let expected_sha = decky_helper_script_sha256();
+        assert_eq!(expected_sha.len(), 64);
+        assert!(expected_sha.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+
+        // Helper supports scoped Decky operations + self-revoke + ping
+        for required in ["ping)", "service)", "revoke-polkit)", "install)", "disable)", "enable)", "uninstall)", "plugin_loader.service"] {
+            assert!(helper.contains(required), "helper missing {}", required);
+        }
+
+        // Setup script locks Polkit rule strictly to root + exact /etc/lindeck helper + local active user
+        for required in [
+            r#"action.id === "org.freedesktop.policykit.exec""#,
+            r#"action.lookup("user") === "root""#,
+            r#"action.lookup("program") === "/etc/lindeck/decky-plugin-op.sh""#,
+            "subject.local",
+            "subject.active",
+            "subject.user ===",
+            "/etc/polkit-1/rules.d",
+            "/etc/atomic-update.conf.d",
+            "sha256sum",
+        ] {
+            assert!(setup.contains(required), "setup script missing {}", required);
+        }
+
+        // Case 1: not enabled
+        let empty = RootHelperFileFacts::default();
+        let st_empty = evaluate_passwordless_status(&empty, Some("deck"), &expected_sha);
+        assert!(!st_empty.enabled);
+        assert!(!st_empty.needs_refresh);
+
+        // Case 2: valid root-owned helper + matching user + matching SHA + SteamOS persistence
+        let marker_ok = format!(
+            r#"{{"schema_version":1,"user":"deck","helper_sha256":"{}","rule_path":"{}","steamos_persist":true}}"#,
+            expected_sha, DECKY_POLKIT_RULE_PATH
+        );
+        let valid_facts = RootHelperFileFacts {
+            dir_ok: true,
+            helper_exists: true,
+            helper_is_regular_root_nonwritable_exec: true,
+            helper_sha256: Some(expected_sha.clone()),
+            marker_exists: true,
+            marker_is_regular_root: true,
+            marker_json: Some(marker_ok.clone()),
+            atomic_keep_exists: true,
+        };
+        let st_ok = evaluate_passwordless_status(&valid_facts, Some("deck"), &expected_sha);
+        assert!(st_ok.enabled);
+        assert!(!st_ok.needs_refresh);
+        assert!(st_ok.steamos_persist);
+        assert_eq!(st_ok.configured_user.as_deref(), Some("deck"));
+
+        // Case 3: tampered / non-root or group-writable helper MUST be rejected
+        let mut bad_perms = valid_facts.clone();
+        bad_perms.helper_is_regular_root_nonwritable_exec = false;
+        let st_bad_perms = evaluate_passwordless_status(&bad_perms, Some("deck"), &expected_sha);
+        assert!(!st_bad_perms.enabled);
+        assert!(st_bad_perms.needs_refresh);
+
+        // Case 4: different current user MUST NOT reuse rule
+        let st_other_user = evaluate_passwordless_status(&valid_facts, Some("alice"), &expected_sha);
+        assert!(!st_other_user.enabled);
+        assert!(st_other_user.needs_refresh);
+        assert_eq!(st_other_user.configured_user.as_deref(), Some("deck"));
+
+        // Case 5: upgraded LinDeck version (SHA mismatch) triggers needs_refresh
+        let mut outdated = valid_facts.clone();
+        outdated.helper_sha256 = Some("0".repeat(64));
+        let st_outdated = evaluate_passwordless_status(&outdated, Some("deck"), &expected_sha);
+        assert!(!st_outdated.enabled);
+        assert!(st_outdated.needs_refresh);
+
+        // Case 6: corrupt marker JSON falls back safely
+        let mut bad_json = valid_facts;
+        bad_json.marker_json = Some("{not valid json".into());
+        let st_bad_json = evaluate_passwordless_status(&bad_json, Some("deck"), &expected_sha);
+        assert!(!st_bad_json.enabled);
+        assert!(st_bad_json.needs_refresh);
     }
 }
