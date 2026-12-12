@@ -309,6 +309,86 @@ let mockStorage: StorageOverviewPayload = {
         description: "Flatpak 应用运行缓存，不影响用户配置与存档",
       },
     ],
+    installed_games: [
+      {
+        appid: 1086940,
+        game_name: "Baldur's Gate 3",
+        library_path: "/run/media/mmcblk0p1",
+        is_removable_lib: true,
+        install_dir_path: "/run/media/mmcblk0p1/steamapps/common/Baldurs Gate 3",
+        game_bytes: 142_400_000_000,
+        shadercache_bytes: 0,
+        compatdata_bytes: 0,
+        total_bytes: 142_400_000_000,
+      },
+      {
+        appid: 2358720,
+        game_name: "Black Myth: Wukong",
+        library_path: "/home/deck/.local/share/Steam",
+        is_removable_lib: false,
+        install_dir_path: "/home/deck/.local/share/Steam/steamapps/common/BlackMythWukong",
+        game_bytes: 128_500_000_000,
+        shadercache_bytes: 1_960_000_000,
+        compatdata_bytes: 480_000_000,
+        total_bytes: 130_940_000_000,
+      },
+      {
+        appid: 1245620,
+        game_name: "ELDEN RING",
+        library_path: "/run/media/mmcblk0p1",
+        is_removable_lib: true,
+        install_dir_path: "/run/media/mmcblk0p1/steamapps/common/ELDEN RING",
+        game_bytes: 68_543_210_000,
+        shadercache_bytes: 2_150_000_000,
+        compatdata_bytes: 610_000_000,
+        total_bytes: 71_303_210_000,
+      },
+      {
+        appid: 1593500,
+        game_name: "God of War",
+        library_path: "/run/media/mmcblk0p1",
+        is_removable_lib: true,
+        install_dir_path: "/run/media/mmcblk0p1/steamapps/common/GodOfWar",
+        game_bytes: 69_800_000_000,
+        shadercache_bytes: 0,
+        compatdata_bytes: 0,
+        total_bytes: 69_800_000_000,
+      },
+      {
+        appid: 582010,
+        game_name: "Monster Hunter: World",
+        library_path: "/home/deck/.local/share/Steam",
+        is_removable_lib: false,
+        install_dir_path: "/home/deck/.local/share/Steam/steamapps/common/Monster Hunter World",
+        game_bytes: 54_200_000_000,
+        shadercache_bytes: 0,
+        compatdata_bytes: 0,
+        total_bytes: 54_200_000_000,
+      },
+      {
+        appid: 1145350,
+        game_name: "Hades II",
+        library_path: "/home/deck/.local/share/Steam",
+        is_removable_lib: false,
+        install_dir_path: "/home/deck/.local/share/Steam/steamapps/common/Hades II",
+        game_bytes: 12_600_000_000,
+        shadercache_bytes: 0,
+        compatdata_bytes: 0,
+        total_bytes: 12_600_000_000,
+      },
+      {
+        appid: 1868140,
+        game_name: "DAVE THE DIVER",
+        library_path: "/home/deck/.local/share/Steam",
+        is_removable_lib: false,
+        install_dir_path: "/home/deck/.local/share/Steam/steamapps/common/Dave the Diver",
+        game_bytes: 4_900_000_000,
+        shadercache_bytes: 0,
+        compatdata_bytes: 0,
+        total_bytes: 4_900_000_000,
+      },
+    ],
+    total_games_bytes: 480_943_210_000,
     total_shadercache_bytes: 6_240_000_000,
     total_compatdata_bytes: 5_610_000_000,
     orphaned_compatdata_bytes: 4_200_000_000,
@@ -362,7 +442,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.3.0",
+    app_version: "0.4.0",
   };
 }
 
@@ -410,7 +490,7 @@ export async function getOverviewSnapshot(): Promise<OverviewSnapshot> {
       energy_now_wh: 40.9,
       energy_full_wh: 48.7,
       energy_design_wh: 50.0,
-      cycle_count: 34,
+      cycle_count: null,
       charge_limit_pct: 80,
     },
     mounts: mockStorage.mounts,
@@ -520,10 +600,12 @@ export async function cleanSteamEntry(
     });
   }
   let freed = 0;
+  let cleanedAppId: number | null = null;
   mockStorage.steam_scan.entries = mockStorage.steam_scan.entries
     .map((e) => {
       if (kind === "shadercache" && e.shadercache_path === targetPath) {
         freed = e.shadercache_bytes;
+        cleanedAppId = e.appid;
         return {
           ...e,
           shadercache_bytes: 0,
@@ -533,6 +615,7 @@ export async function cleanSteamEntry(
       }
       if (kind === "compatdata" && e.compatdata_path === targetPath) {
         freed = e.compatdata_bytes;
+        cleanedAppId = e.appid;
         return {
           ...e,
           compatdata_bytes: 0,
@@ -544,6 +627,22 @@ export async function cleanSteamEntry(
       return e;
     })
     .filter((e) => e.total_bytes > 0);
+
+  if (cleanedAppId !== null && Array.isArray(mockStorage.steam_scan.installed_games)) {
+    mockStorage.steam_scan.installed_games = mockStorage.steam_scan.installed_games
+      .map((g) => {
+        if (g.appid !== cleanedAppId) return g;
+        const nextShader = kind === "shadercache" ? 0 : g.shadercache_bytes;
+        const nextCompat = kind === "compatdata" ? 0 : g.compatdata_bytes;
+        return {
+          ...g,
+          shadercache_bytes: nextShader,
+          compatdata_bytes: nextCompat,
+          total_bytes: g.game_bytes + nextShader + nextCompat,
+        };
+      })
+      .sort((a, b) => b.total_bytes - a.total_bytes);
+  }
 
   mockStorage.steam_scan.total_shadercache_bytes = mockStorage.steam_scan.entries.reduce(
     (acc, x) => acc + x.shadercache_bytes,
@@ -788,8 +887,8 @@ export async function importConfigJson(jsonStr: string): Promise<ConfigExport> {
 
 let mockFilesCatalog: FileEntry[] = [
   {
-    name: "LinDeck-0.2.0-x86_64.AppImage",
-    path: "/home/deck/Downloads/LinDeck-0.2.0-x86_64.AppImage",
+    name: "LinDeck-0.4.0-x86_64.AppImage",
+    path: "/home/deck/Downloads/LinDeck-0.4.0-x86_64.AppImage",
     parent_dir: "/home/deck/Downloads",
     is_dir: false,
     size_bytes: 82_400_000,
@@ -1036,14 +1135,14 @@ let mockSnoozeUntil: number = 0;
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.3.1";
+  const latest = "0.4.1";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   return {
-    current_version: "0.3.0",
+    current_version: "0.4.0",
     latest_version: latest,
     has_update: true,
     suppressed_by_user: suppressed,
@@ -1062,17 +1161,17 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
       ? "检测到代理/TUN 分流，但国内直连 GitCode 延迟更低（38 ms vs GitHub 74 ms），智能择优选用 GitCode"
       : "已按偏好选用 GitHub 国际源（74 ms vs GitCode 38 ms）",
     release_notes:
-      "• 智能双源校验自更新（GitCode 国内直连 vs GitHub 代理并行测速择优）\n• 强制 SHA-256 常量时间与 ELF 魔数校验，原子替换 AppImage 一键重启",
+      "• 内置类 Windows 资源管理器（C:/D: 盘符、面包屑、新建/重命名/跨盘复制粘贴/回收站/配置文本预览）\n• 存储感知全景条 + 游戏空间排行 + 一键批量清理孤立 Proton 前缀与系统缓存\n• 修复 SteamOS AppImage LD_LIBRARY_PATH 隔离，彻底修复双源更新、双通道 IP 与 lsblk",
     html_url: pickGitCode
       ? "https://gitcode.com/alltogether/lindeck/releases"
       : "https://github.com/Hukerr/lindeck/releases/latest",
-    appimage_name: "LinDeck-0.3.1-x86_64.AppImage",
+    appimage_name: "LinDeck-0.4.1-x86_64.AppImage",
     appimage_url: pickGitCode
-      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage"
-      : "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage",
+      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage"
+      : "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage",
     checksum_url: pickGitCode
-      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/SHA256SUMS.txt"
-      : "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/SHA256SUMS.txt",
+      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/SHA256SUMS.txt"
+      : "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/SHA256SUMS.txt",
     probes: [
       {
         source: "gitcode",
@@ -1084,11 +1183,11 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
         release_notes: "",
         published_at: new Date().toISOString(),
         html_url: "https://gitcode.com/alltogether/lindeck/releases",
-        appimage_name: "LinDeck-0.3.1-x86_64.AppImage",
+        appimage_name: "LinDeck-0.4.1-x86_64.AppImage",
         appimage_url:
-          "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage",
+          "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage",
         checksum_url:
-          "https://gitcode.com/alltogether/lindeck/releases/download/v0.3.1/SHA256SUMS.txt",
+          "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/SHA256SUMS.txt",
         error: null,
       },
       {
@@ -1101,11 +1200,11 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
         release_notes: "",
         published_at: new Date().toISOString(),
         html_url: "https://github.com/Hukerr/lindeck/releases/latest",
-        appimage_name: "LinDeck-0.3.1-x86_64.AppImage",
+        appimage_name: "LinDeck-0.4.1-x86_64.AppImage",
         appimage_url:
-          "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/LinDeck-0.3.1-x86_64.AppImage",
+          "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage",
         checksum_url:
-          "https://github.com/Hukerr/lindeck/releases/download/v0.3.1/SHA256SUMS.txt",
+          "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/SHA256SUMS.txt",
         error: null,
       },
     ],

@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use crate::core::host_cmd::host_command;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -515,7 +517,10 @@ pub fn parse_battery_sysfs(name: &str, files: &BTreeMap<String, String>) -> Batt
             Some((((cur.unsigned_abs() as f64 / 1_000_000.0) * v) * 10.0).round() / 10.0)
         });
 
-    let cycle_count = read_u64("cycle_count").map(|v| v as u32);
+    // Steam Deck EC firmware stubs `cycle_count` to literal 0; treat 0 as unavailable.
+    let cycle_count = read_u64("cycle_count")
+        .filter(|&v| v > 0)
+        .map(|v| v as u32);
     let charge_limit_pct = read_u64("charge_control_end_threshold")
         .filter(|v| *v <= 100)
         .map(|v| v as u8);
@@ -533,6 +538,21 @@ pub fn parse_battery_sysfs(name: &str, files: &BTreeMap<String, String>) -> Batt
         cycle_count,
         charge_limit_pct,
     }
+}
+
+/// Returns true if a `/sys/class/power_supply/*` entry represents a real system battery
+/// (`type == "Battery"` and `scope != "Device"`, filtering out Bluetooth/HID peripherals).
+pub fn is_system_battery_sysfs(supply_type: Option<&str>, scope: Option<&str>) -> bool {
+    let is_battery = supply_type
+        .map(|s| s.trim().eq_ignore_ascii_case("battery"))
+        .unwrap_or(false);
+    if !is_battery {
+        return false;
+    }
+    let is_device_scope = scope
+        .map(|s| s.trim().eq_ignore_ascii_case("device"))
+        .unwrap_or(false);
+    !is_device_scope
 }
 
 /// Unescape octal sequences (`\040` space, etc.) found in `/proc/mounts`.
@@ -752,6 +772,145 @@ pub fn parse_lsblk_json(json_str: &str) -> Vec<BlockDeviceInfo> {
     result
 }
 
+/// Raw snapshot of one `/sys/block/<name>` directory for pure-Rust fallback parsing.
+#[derive(Debug, Clone, Default)]
+pub struct SysBlockRawEntry {
+    pub name: String,
+    pub sectors: u64,
+    pub model: String,
+    pub removable: bool,
+    pub rotational: bool,
+    pub sysfs_path_hint: String,
+}
+
+fn is_partition_of_block_device(disk: &str, dev_leaf: &str) -> bool {
+    if dev_leaf == disk {
+        return true;
+    }
+    let Some(suffix) = dev_leaf.strip_prefix(disk) else {
+        return false;
+    };
+    if suffix.is_empty() {
+        return false;
+    }
+    if disk.chars().last().is_some_and(|c| c.is_ascii_digit()) {
+        suffix
+            .strip_prefix('p')
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+    } else {
+        suffix.chars().all(|c| c.is_ascii_digit())
+    }
+}
+
+/// Pure-Rust `/sys/block` fallback parser converting sysfs block entries + mount table
+/// into `BlockDeviceInfo`, ensuring NVMe & microSD (`mmcblk*`) always appear even if `lsblk` fails.
+pub fn parse_sys_block_entries(
+    entries: &[SysBlockRawEntry],
+    mounts: &[MountUsage],
+) -> Vec<BlockDeviceInfo> {
+    let mut out = Vec::new();
+    for entry in entries {
+        let name = entry.name.trim();
+        let is_mmc_subdev =
+            name.starts_with("mmcblk") && (name.contains("boot") || name.contains("rpmb"));
+        if name.is_empty()
+            || name.starts_with("loop")
+            || name.starts_with("zram")
+            || name.starts_with("ram")
+            || name.starts_with("dm-")
+            || name.starts_with("md")
+            || name.starts_with("sr")
+            || name.starts_with("fd")
+            || is_mmc_subdev
+        {
+            continue;
+        }
+
+        let size_bytes = entry.sectors.saturating_mul(512);
+        if size_bytes == 0 {
+            continue;
+        }
+
+        let path_lower = entry.sysfs_path_hint.to_lowercase();
+        let transport = if name.starts_with("nvme") {
+            "nvme"
+        } else if name.starts_with("mmcblk") {
+            "mmc"
+        } else if path_lower.contains("/usb") {
+            "usb"
+        } else if path_lower.contains("/ata") {
+            "sata"
+        } else {
+            ""
+        }
+        .to_string();
+
+        let media_kind = if name.starts_with("nvme") || transport == "nvme" {
+            "nvme"
+        } else if name.starts_with("mmcblk") || transport == "mmc" {
+            "microsd"
+        } else if transport == "usb" {
+            "usb"
+        } else if entry.rotational {
+            "hdd"
+        } else {
+            "ssd"
+        }
+        .to_string();
+
+        let mut mount_points = Vec::new();
+        for m in mounts {
+            let Some(dev_leaf) = m.device.strip_prefix("/dev/") else {
+                continue;
+            };
+            if is_partition_of_block_device(name, dev_leaf)
+                && !m.mount_point.is_empty()
+                && !mount_points.contains(&m.mount_point)
+            {
+                mount_points.push(m.mount_point.clone());
+            }
+        }
+
+        let model_trimmed = entry.model.trim();
+        let model = if model_trimmed.is_empty() {
+            match media_kind.as_str() {
+                "nvme" => "NVMe SSD".into(),
+                "microsd" => "microSD Card".into(),
+                "usb" => "USB Storage".into(),
+                _ => "Block Device".into(),
+            }
+        } else {
+            model_trimmed.to_string()
+        };
+
+        out.push(BlockDeviceInfo {
+            name: name.to_string(),
+            model,
+            size_bytes,
+            transport,
+            removable: entry.removable || media_kind == "microsd",
+            rotational: entry.rotational,
+            media_kind,
+            mount_points,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        let rank = |k: &str| match k {
+            "nvme" => 0,
+            "microsd" => 1,
+            "ssd" => 2,
+            "usb" => 3,
+            "hdd" => 4,
+            _ => 5,
+        };
+        rank(&a.media_kind)
+            .cmp(&rank(&b.media_kind))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
 pub struct TelemetryCollector {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     prev_cpu: Mutex<Option<CpuTimes>>,
@@ -905,36 +1064,54 @@ fn collect_linux_battery() -> BatteryInfo {
     let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
         return BatteryInfo::default();
     };
+    let mut candidates: Vec<(String, std::path::PathBuf)> = Vec::new();
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("BAT") {
+        let dir = entry.path();
+        let supply_type = std::fs::read_to_string(dir.join("type")).ok();
+        let scope = std::fs::read_to_string(dir.join("scope")).ok();
+        if !is_system_battery_sysfs(supply_type.as_deref(), scope.as_deref()) {
             continue;
         }
-        let dir = entry.path();
-        let keys = [
-            "present",
-            "status",
-            "capacity",
-            "energy_now",
-            "energy_full",
-            "energy_full_design",
-            "charge_now",
-            "charge_full",
-            "charge_full_design",
-            "voltage_now",
-            "voltage_min_design",
-            "power_now",
-            "current_now",
-            "cycle_count",
-            "charge_control_end_threshold",
-        ];
+        let name = entry.file_name().to_string_lossy().into_owned();
+        candidates.push((name, dir));
+    }
+
+    // Prefer standard BAT* entries first, then deterministic alphabetical order
+    candidates.sort_by(|a, b| {
+        let a_bat = a.0.starts_with("BAT");
+        let b_bat = b.0.starts_with("BAT");
+        b_bat.cmp(&a_bat).then_with(|| a.0.cmp(&b.0))
+    });
+
+    let keys = [
+        "present",
+        "status",
+        "capacity",
+        "energy_now",
+        "energy_full",
+        "energy_full_design",
+        "charge_now",
+        "charge_full",
+        "charge_full_design",
+        "voltage_now",
+        "voltage_min_design",
+        "power_now",
+        "current_now",
+        "cycle_count",
+        "charge_control_end_threshold",
+    ];
+
+    for (name, dir) in candidates {
         let mut files = BTreeMap::new();
         for k in keys {
             if let Ok(v) = std::fs::read_to_string(dir.join(k)) {
                 files.insert(k.to_string(), v);
             }
         }
-        return parse_battery_sysfs(&name, &files);
+        let info = parse_battery_sysfs(&name, &files);
+        if info.present {
+            return info;
+        }
     }
     BatteryInfo::default()
 }
@@ -982,7 +1159,7 @@ fn statvfs_bytes(path: &str) -> Option<(u64, u64)> {
 
 #[cfg(target_os = "linux")]
 fn collect_linux_block_devices() -> Vec<BlockDeviceInfo> {
-    let Ok(out) = std::process::Command::new("lsblk")
+    if let Ok(out) = host_command("lsblk")
         .args([
             "-J",
             "-b",
@@ -990,13 +1167,60 @@ fn collect_linux_block_devices() -> Vec<BlockDeviceInfo> {
             "NAME,MODEL,SIZE,TYPE,TRAN,ROTA,MOUNTPOINT,RM",
         ])
         .output()
-    else {
+    {
+        if out.status.success() {
+            let parsed = parse_lsblk_json(&String::from_utf8_lossy(&out.stdout));
+            if !parsed.is_empty() {
+                return parsed;
+            }
+        }
+    }
+    collect_linux_sys_block_fallback()
+}
+
+#[cfg(target_os = "linux")]
+fn collect_linux_sys_block_fallback() -> Vec<BlockDeviceInfo> {
+    let Ok(entries) = std::fs::read_dir("/sys/block") else {
         return Vec::new();
     };
-    if !out.status.success() {
-        return Vec::new();
+    let mounts = std::fs::read_to_string("/proc/mounts")
+        .map(|c| parse_proc_mounts(&c))
+        .unwrap_or_default();
+
+    let mut raw = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let dir = entry.path();
+        let sectors = std::fs::read_to_string(dir.join("size"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let removable = std::fs::read_to_string(dir.join("removable"))
+            .ok()
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        let rotational = std::fs::read_to_string(dir.join("queue/rotational"))
+            .ok()
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        let model = std::fs::read_to_string(dir.join("device/model"))
+            .or_else(|_| std::fs::read_to_string(dir.join("device/name")))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let sysfs_path_hint = std::fs::canonicalize(&dir)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        raw.push(SysBlockRawEntry {
+            name,
+            sectors,
+            model,
+            removable,
+            rotational,
+            sysfs_path_hint,
+        });
     }
-    parse_lsblk_json(&String::from_utf8_lossy(&out.stdout))
+    parse_sys_block_entries(&raw, &mounts)
 }
 
 #[cfg(test)]
@@ -1080,6 +1304,18 @@ SwapFree:         524288 kB
         assert_eq!(b.charge_limit_pct, Some(80));
         assert!(b.health_pct.unwrap() > 95.0 && b.health_pct.unwrap() < 96.5);
         assert!(b.power_now_w.unwrap() > 11.5 && b.power_now_w.unwrap() < 12.2);
+
+        // Steam Deck EC firmware stubs cycle_count=0 -> must be treated as None
+        bat.insert("cycle_count".into(), "0".into());
+        let b_zero = parse_battery_sysfs("BAT1", &bat);
+        assert_eq!(b_zero.cycle_count, None);
+
+        // System battery filter ignores Bluetooth/HID peripheral batteries & AC adapters
+        assert!(is_system_battery_sysfs(Some("Battery\n"), None));
+        assert!(is_system_battery_sysfs(Some("Battery\n"), Some("System\n")));
+        assert!(!is_system_battery_sysfs(Some("Battery\n"), Some("Device\n")));
+        assert!(!is_system_battery_sysfs(Some("Mains\n"), None));
+        assert!(!is_system_battery_sysfs(Some("USB\n"), None));
     }
 
     #[test]
@@ -1130,5 +1366,51 @@ tmpfs /run tmpfs rw,nosuid,nodev 0 0
         assert_eq!(blocks[0].media_kind, "nvme");
         assert_eq!(blocks[1].media_kind, "microsd");
         assert_eq!(blocks[1].mount_points, vec!["/run/media/mmcblk0p1"]);
+
+        // Pure-Rust /sys/block fallback produces accurate NVMe + microSD even when lsblk fails
+        let sys_entries = vec![
+            SysBlockRawEntry {
+                name: "loop0".into(),
+                sectors: 1024,
+                ..Default::default()
+            },
+            SysBlockRawEntry {
+                name: "zram0".into(),
+                sectors: 2048,
+                ..Default::default()
+            },
+            SysBlockRawEntry {
+                name: "mmcblk0boot0".into(),
+                sectors: 8192,
+                ..Default::default()
+            },
+            SysBlockRawEntry {
+                name: "mmcblk0".into(),
+                sectors: 1_000_215_216,
+                model: "SN512".into(),
+                removable: true,
+                rotational: false,
+                sysfs_path_hint: "/sys/devices/pci0000:00/mmc_host/mmc0/block/mmcblk0".into(),
+            },
+            SysBlockRawEntry {
+                name: "nvme0n1".into(),
+                sectors: 1_000_215_216,
+                model: "Kingston OM3PDP3512B-A01".into(),
+                removable: false,
+                rotational: false,
+                sysfs_path_hint: "/sys/devices/pci0000:00/nvme/nvme0/nvme0n1".into(),
+            },
+        ];
+        let fallback = parse_sys_block_entries(&sys_entries, &mounts);
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(fallback[0].name, "nvme0n1");
+        assert_eq!(fallback[0].media_kind, "nvme");
+        assert_eq!(fallback[0].size_bytes, 1_000_215_216u64 * 512);
+        assert!(fallback[0].mount_points.contains(&"/home".to_string()));
+        assert!(fallback[0].mount_points.contains(&"/".to_string()));
+        assert_eq!(fallback[1].name, "mmcblk0");
+        assert_eq!(fallback[1].media_kind, "microsd");
+        assert!(fallback[1].removable);
+        assert_eq!(fallback[1].mount_points, vec!["/run/media/mmcblk0p1"]);
     }
 }

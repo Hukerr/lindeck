@@ -180,10 +180,24 @@ export interface SystemCacheItem {
   description: string;
 }
 
+export interface InstalledGameSize {
+  appid: number;
+  game_name: string;
+  library_path: string;
+  is_removable_lib: boolean;
+  install_dir_path: string | null;
+  game_bytes: number;
+  shadercache_bytes: number;
+  compatdata_bytes: number;
+  total_bytes: number;
+}
+
 export interface StorageSteamScan {
   libraries: SteamLibraryInfo[];
   entries: SteamCleanupEntry[];
   cache_items: SystemCacheItem[];
+  installed_games?: InstalledGameSize[];
+  total_games_bytes?: number;
   total_shadercache_bytes: number;
   total_compatdata_bytes: number;
   orphaned_compatdata_bytes: number;
@@ -202,6 +216,14 @@ export interface CleanupResult {
   freed_bytes: number;
   kind: string;
   label: string;
+}
+
+export interface BatchCleanupResult {
+  cleaned_count: number;
+  failed_count: number;
+  total_freed_bytes: number;
+  cleaned_labels: string[];
+  errors: string[];
 }
 
 export interface ChannelIpResult {

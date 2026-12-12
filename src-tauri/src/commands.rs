@@ -1,9 +1,11 @@
 use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
 use crate::core::env::{collect_environment_info, EnvironmentInfo};
 use crate::core::files::{
+    copy_or_move_entries, create_directory_in, list_directory_contents, list_virtual_drives,
     load_file_finder_bootstrap, make_appimage_executable, open_path_default,
-    reveal_path_in_file_manager, run_file_search, FileFinderBootstrap, FileSearchRequest,
-    FileSearchResponse,
+    read_text_file_preview, rename_entry_safe, reveal_path_in_file_manager, run_file_search,
+    trash_entries_safe, DirectoryListing, FileEntry, FileFinderBootstrap, FileOpResult,
+    FileSearchRequest, FileSearchResponse, TextFilePreview, TrashResult, VirtualDrive,
 };
 use crate::core::network::{
     collect_network_snapshot, probe_dual_channel_ip, run_https_speedtest, run_ping_once,
@@ -11,7 +13,9 @@ use crate::core::network::{
 };
 use crate::core::proc_sys::{BlockDeviceInfo, MountUsage, OverviewSnapshot, TelemetryCollector};
 use crate::core::steam::{
-    clean_cache_target, clean_steam_target, scan_storage_and_steam, CleanupResult, StorageSteamScan,
+    clean_all_allowlisted_caches, clean_all_orphaned_compatdata, clean_cache_target,
+    clean_steam_target, scan_storage_and_steam, BatchCleanupResult, CleanupResult,
+    StorageSteamScan,
 };
 use crate::core::system_ops::{
     launch_bento_shortcut, query_ssh_status, set_ssh_enabled, validate_bento_target,
@@ -340,6 +344,102 @@ pub async fn clean_user_cache_entry(
 }
 
 #[tauri::command]
+pub async fn clean_all_orphaned_steam(
+    state: State<'_, AppState>,
+) -> Result<BatchCleanupResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = clean_all_orphaned_compatdata();
+        match &res {
+            Ok(done) => {
+                let target = format!("{} 个孤立 Proton 前缀", done.cleaned_count);
+                let detail = if done.cleaned_labels.is_empty() && done.errors.is_empty() {
+                    "No orphaned compatdata entries found".to_string()
+                } else if done.errors.is_empty() {
+                    done.cleaned_labels.join(", ")
+                } else {
+                    format!(
+                        "cleaned=[{}]; errors=[{}]",
+                        done.cleaned_labels.join(", "),
+                        done.errors.join("; ")
+                    )
+                };
+                let status = if done.failed_count == 0 { "ok" } else { "error" };
+                let _ = db.record_audit(
+                    "steam",
+                    "clean_all_orphaned_compatdata",
+                    &target,
+                    &detail,
+                    done.total_freed_bytes,
+                    status,
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "steam",
+                    "clean_all_orphaned_compatdata",
+                    "orphaned_compatdata",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn clean_all_user_caches(
+    state: State<'_, AppState>,
+) -> Result<BatchCleanupResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = clean_all_allowlisted_caches();
+        match &res {
+            Ok(done) => {
+                let target = format!("{} 项系统/Flatpak 缓存", done.cleaned_count);
+                let detail = if done.cleaned_labels.is_empty() && done.errors.is_empty() {
+                    "No allowlisted user caches found".to_string()
+                } else if done.errors.is_empty() {
+                    done.cleaned_labels.join(", ")
+                } else {
+                    format!(
+                        "cleaned=[{}]; errors=[{}]",
+                        done.cleaned_labels.join(", "),
+                        done.errors.join("; ")
+                    )
+                };
+                let status = if done.failed_count == 0 { "ok" } else { "error" };
+                let _ = db.record_audit(
+                    "cache",
+                    "clean_all_user_caches",
+                    &target,
+                    &detail,
+                    done.total_freed_bytes,
+                    status,
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "cache",
+                    "clean_all_user_caches",
+                    "allowlisted_user_caches",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn probe_dual_ip() -> Result<DualIpReport, String> {
     tauri::async_runtime::spawn_blocking(probe_dual_channel_ip)
         .await
@@ -541,6 +641,213 @@ pub async fn chmod_appimage_executable(
 }
 
 #[tauri::command]
+pub async fn explorer_virtual_drives() -> Result<Vec<VirtualDrive>, String> {
+    tauri::async_runtime::spawn_blocking(list_virtual_drives)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn explorer_list_dir(
+    path: String,
+    include_hidden: bool,
+    sort_by: String,
+    sort_desc: bool,
+) -> Result<DirectoryListing, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        list_directory_contents(&path, include_hidden, &sort_by, sort_desc).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_mkdir(
+    state: State<'_, AppState>,
+    parent_dir: String,
+    folder_name: String,
+) -> Result<FileEntry, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = create_directory_in(&parent_dir, &folder_name);
+        match &res {
+            Ok(entry) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_mkdir",
+                    &entry.name,
+                    &entry.path,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_mkdir",
+                    &folder_name,
+                    &format!("parent={} err={}", parent_dir, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_rename(
+    state: State<'_, AppState>,
+    target_path: String,
+    new_name: String,
+) -> Result<FileEntry, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = rename_entry_safe(&target_path, &new_name);
+        match &res {
+            Ok(entry) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_rename",
+                    &entry.name,
+                    &format!("{} -> {}", target_path, entry.path),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_rename",
+                    &target_path,
+                    &format!("new_name={} err={}", new_name, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_copy_move(
+    state: State<'_, AppState>,
+    sources: Vec<String>,
+    dest_dir: String,
+    is_move: bool,
+) -> Result<FileOpResult, String> {
+    let db = Arc::clone(&state.db);
+    let action = if is_move {
+        "explorer_move"
+    } else {
+        "explorer_copy"
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = copy_or_move_entries(&sources, &dest_dir, is_move);
+        match &res {
+            Ok(done) => {
+                let status = if done.errors.is_empty() { "ok" } else { "error" };
+                let detail = if done.errors.is_empty() {
+                    format!(
+                        "{} item(s) -> {} (skipped={}, bytes={})",
+                        done.succeeded.len(),
+                        dest_dir,
+                        done.skipped.len(),
+                        done.total_bytes
+                    )
+                } else {
+                    format!(
+                        "succeeded={}, skipped={}, errors=[{}]",
+                        done.succeeded.len(),
+                        done.skipped.len(),
+                        done.errors.join("; ")
+                    )
+                };
+                let _ = db.record_audit("files", action, &dest_dir, &detail, 0, status);
+            }
+            Err(e) => {
+                let _ = db.record_audit("files", action, &dest_dir, &e.to_string(), 0, "error");
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_trash(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<TrashResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_label = if paths.len() == 1 {
+            paths[0].clone()
+        } else {
+            format!("{} 个项目", paths.len())
+        };
+        let res = trash_entries_safe(&paths);
+        match &res {
+            Ok(done) => {
+                let status = if done.errors.is_empty() { "ok" } else { "error" };
+                let detail = if done.errors.is_empty() {
+                    format!(
+                        "trashed={} -> {}",
+                        done.trashed_count, done.trash_dir
+                    )
+                } else {
+                    format!(
+                        "trashed={}, errors=[{}]",
+                        done.trashed_count,
+                        done.errors.join("; ")
+                    )
+                };
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_trash",
+                    &target_label,
+                    &detail,
+                    0,
+                    status,
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_trash",
+                    &target_label,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_preview_text(
+    path: String,
+    max_bytes: Option<usize>,
+) -> Result<TextFilePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_text_file_preview(&path, max_bytes.unwrap_or(65_536)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn check_for_updates(
     state: State<'_, AppState>,
     force: bool,
@@ -660,7 +967,7 @@ pub async fn apply_update(
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(400));
             inhibit.release();
-            let _ = std::process::Command::new(&target_path)
+            let _ = crate::core::host_cmd::host_command(&target_path)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())

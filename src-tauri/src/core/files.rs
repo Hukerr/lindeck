@@ -1,11 +1,66 @@
 use crate::core::env::resolve_home_dir;
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::steam::{discover_steam_libraries, parse_appmanifest_acf};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+const FORBIDDEN_SYSTEM_PREFIXES: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/etc",
+    "/boot",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/var/lib",
+    "/root",
+];
+
+const MAX_PREVIEW_BYTES: usize = 65_536;
+const MAX_COPY_DEPTH: usize = 64;
+
+/// Build a host `Command` stripped of AppImage-injected library/plugin environment variables
+/// (including `QML2_IMPORT_PATH` & `OPENSSL_CONF`) by delegating to `core::host_cmd::host_command`,
+/// so KDE Dolphin, `xdg-open`, and launched `.AppImage`s never crash from mismatched bundled libs.
+#[cfg(any(unix, test))]
+fn clean_host_command(program: &str) -> std::process::Command {
+    crate::core::host_cmd::host_command(program)
+}
+
+#[cfg(target_os = "linux")]
+fn statvfs_path_bytes(path: &Path) -> Option<(u64, u64)> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let cpath = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut buf: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(cpath.as_ptr(), &mut buf) };
+    if rc != 0 {
+        return None;
+    }
+    let frsize = if buf.f_frsize > 0 {
+        buf.f_frsize as u64
+    } else {
+        buf.f_bsize as u64
+    };
+    let total = (buf.f_blocks as u64).saturating_mul(frsize);
+    let avail = (buf.f_bavail as u64).saturating_mul(frsize);
+    Some((total, avail))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn statvfs_path_bytes(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+// ==================== Existing File Finder Models (Preserved for Compatibility) ====================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -144,6 +199,96 @@ pub struct FileSearchResponse {
     pub elapsed_ms: u64,
 }
 
+// ==================== Built-in Windows-Style File Explorer Models ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VirtualDrive {
+    pub letter: String,
+    pub label: String,
+    pub subtitle: String,
+    pub path: String,
+    /// "ssd" | "microsd" | "usb"
+    pub kind: String,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub usage_pct: f64,
+    pub is_removable: bool,
+}
+
+impl Default for VirtualDrive {
+    fn default() -> Self {
+        Self {
+            letter: "C:".into(),
+            label: "用户主盘 (内置 SSD)".into(),
+            subtitle: String::new(),
+            path: String::new(),
+            kind: "ssd".into(),
+            total_bytes: 0,
+            used_bytes: 0,
+            available_bytes: 0,
+            usage_pct: 0.0,
+            is_removable: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct BreadcrumbSegment {
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DirectoryListing {
+    pub current_path: String,
+    pub display_path: String,
+    pub parent_path: Option<String>,
+    pub can_go_up: bool,
+    pub breadcrumbs: Vec<BreadcrumbSegment>,
+    pub entries: Vec<FileEntry>,
+    pub folder_count: usize,
+    pub file_count: usize,
+    pub total_size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FileOpResult {
+    /// "copy" | "move"
+    pub operation: String,
+    pub succeeded: Vec<FileEntry>,
+    pub skipped: Vec<String>,
+    pub errors: Vec<String>,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TrashResult {
+    pub trashed_count: usize,
+    pub trashed_paths: Vec<String>,
+    pub trash_dir: String,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TextFilePreview {
+    pub path: String,
+    pub name: String,
+    pub extension: String,
+    pub content: String,
+    pub size_bytes: u64,
+    pub truncated: bool,
+    pub line_count: usize,
+}
+
+// ==================== Classification, Path Helpers & Safety Guards ====================
+
 /// Classify a file into a Windows-friendly user category by its filename & extension.
 pub fn classify_file_category(name: &str, is_dir: bool) -> (String, String) {
     if is_dir {
@@ -160,11 +305,14 @@ pub fn classify_file_category(name: &str, is_dir: bool) -> (String, String) {
         .to_string();
 
     let cat = match ext.as_str() {
-        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "zst" | "bz2" | "deb" | "rpm" | "flatpakref" => "archive",
-        "sav" | "save" | "sl2" | "dat" | "srm" | "state" | "ini" | "cfg" | "toml" | "json" | "xml" | "vdf" => "save",
+        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "zst" | "bz2" | "deb" | "rpm"
+        | "flatpakref" => "archive",
+        "sav" | "save" | "sl2" | "dat" | "srm" | "state" | "ini" | "cfg" | "conf" | "toml"
+        | "json" | "xml" | "vdf" | "acf" | "yaml" | "yml" => "save",
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" | "avif" => "image",
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "flv" => "video",
-        "pdf" | "txt" | "md" | "doc" | "docx" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" | "epub" => "doc",
+        "pdf" | "txt" | "md" | "log" | "doc" | "docx" | "xls" | "xlsx" | "csv" | "ppt" | "pptx"
+        | "epub" => "doc",
         "sh" | "desktop" | "exe" | "msi" | "bin" => "executable",
         _ => "other",
     };
@@ -189,6 +337,7 @@ pub fn friendly_location_badge(path: &Path, home_dir: &Path) -> String {
             "Documents" => "文档".into(),
             "Pictures" => "图片".into(),
             "Videos" => "视频".into(),
+            "Music" => "音乐".into(),
             "Applications" => "本地应用".into(),
             ".local" => "Steam / 应用数据".into(),
             ".var" => "Flatpak 数据".into(),
@@ -198,8 +347,8 @@ pub fn friendly_location_badge(path: &Path, home_dir: &Path) -> String {
     "系统路径".into()
 }
 
-/// Validate a file path requested for opening / revealing in the desktop file manager.
-pub fn validate_open_path(raw: &str) -> CoreResult<PathBuf> {
+/// Expand leading `~` or `~/` using an explicit home directory without touching filesystem.
+fn expand_tilde_path(raw: &str, home_dir: &Path) -> CoreResult<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CoreError::InvalidInput("Path cannot be empty".into()));
@@ -209,13 +358,189 @@ pub fn validate_open_path(raw: &str) -> CoreResult<PathBuf> {
             "Control characters are forbidden in file paths".into(),
         ));
     }
-    let p = if trimmed == "~" {
-        resolve_home_dir()
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        resolve_home_dir().join(rest)
+    if trimmed == "~" {
+        Ok(home_dir.to_path_buf())
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        Ok(home_dir.join(rest))
     } else {
-        PathBuf::from(trimmed)
-    };
+        Ok(PathBuf::from(trimmed))
+    }
+}
+
+/// Lexically collapse `.` and `..` components so paths like `/usr/../etc/passwd` cannot disguise themselves.
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    // Do not pop past root
+                }
+            }
+            Component::Normal(seg) => out.push(seg),
+        }
+    }
+    out
+}
+
+fn posix_slash_string(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    if raw.len() > 1 {
+        raw.trim_end_matches('/').to_string()
+    } else {
+        raw
+    }
+}
+
+fn is_forbidden_system_path_str(posix: &str) -> bool {
+    if posix.is_empty() || posix == "/" {
+        return true;
+    }
+    for prefix in FORBIDDEN_SYSTEM_PREFIXES {
+        if posix == *prefix || posix.starts_with(&format!("{}/", prefix)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolve canonical path of an existing path, or canonicalize its nearest existing ancestor + trailing components.
+fn canonicalize_best_effort(path: &Path, follow_leaf_symlink: bool) -> PathBuf {
+    if follow_leaf_symlink {
+        if let Ok(c) = std::fs::canonicalize(path) {
+            return c;
+        }
+    } else if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_symlink() {
+            if let Ok(c) = std::fs::canonicalize(path) {
+                return c;
+            }
+        }
+    }
+
+    let mut tail = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            let mut full = canon_parent;
+            for seg in tail.into_iter().rev() {
+                full.push(seg);
+            }
+            return full;
+        }
+        cursor = parent;
+    }
+    normalize_lexical_path(path)
+}
+
+/// Strictly verify a path is safe for user write/rename/move/delete operations.
+///
+/// Blocks `/`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`, `/boot`, `/proc`, `/sys`, `/dev`,
+/// `/var/lib`, `/root`, and refuses deleting/renaming/moving `$HOME` itself or direct root children
+/// when `allow_home_root == false`.
+pub fn ensure_user_writable_path(
+    raw_path: &str,
+    home_dir: &Path,
+    allow_home_root: bool,
+) -> CoreResult<PathBuf> {
+    let expanded = expand_tilde_path(raw_path, home_dir)?;
+    let normalized = normalize_lexical_path(&expanded);
+    let lexical_str = posix_slash_string(&normalized);
+
+    if is_forbidden_system_path_str(&lexical_str) {
+        return Err(CoreError::SecurityViolation(format!(
+            "禁止修改受保护的系统路径：{}",
+            normalized.display()
+        )));
+    }
+
+    // Refuse operations targeting direct children of POSIX root `/` (e.g. deleting `/home` or `/tmp`)
+    if !allow_home_root {
+        if let Some(parent) = normalized.parent() {
+            if posix_slash_string(parent) == "/" {
+                return Err(CoreError::SecurityViolation(format!(
+                    "禁止直接修改根目录下的系统顶层目录：{}",
+                    normalized.display()
+                )));
+            }
+        }
+    }
+
+    let resolved = canonicalize_best_effort(&normalized, allow_home_root);
+    let resolved_str = posix_slash_string(&resolved);
+    if is_forbidden_system_path_str(&resolved_str) {
+        return Err(CoreError::SecurityViolation(format!(
+            "目标指向受保护的系统路径，操作已拦截：{}",
+            resolved.display()
+        )));
+    }
+
+    if !allow_home_root {
+        let home_norm = normalize_lexical_path(home_dir);
+        let home_canon = std::fs::canonicalize(home_dir).unwrap_or_else(|_| home_norm.clone());
+        if normalized == home_norm
+            || resolved == home_canon
+            || lexical_str == posix_slash_string(&home_norm)
+            || resolved_str == posix_slash_string(&home_canon)
+        {
+            return Err(CoreError::SecurityViolation(
+                "禁止删除、移动或重命名用户主目录 ($HOME)".into(),
+            ));
+        }
+
+        // Prevent deleting or renaming mounted removable drive roots (e.g. /run/media/mmcblk0p1)
+        for removable in discover_removable_media_dirs() {
+            if resolved == removable || normalized == removable {
+                return Err(CoreError::SecurityViolation(format!(
+                    "禁止删除或重命名外置存储挂载根目录：{}",
+                    resolved.display()
+                )));
+            }
+        }
+    }
+
+    Ok(resolved)
+}
+
+/// Validate a single file or folder name for mkdir / rename (rejects empty, `/`, `\`, `..`, NUL).
+fn validate_single_entry_name(name: &str) -> CoreResult<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidInput("名称不能为空".into()));
+    }
+    if trimmed == "." || trimmed == ".." || trimmed.contains("..") {
+        return Err(CoreError::InvalidInput("名称不能包含相对路径 '..'".into()));
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+    {
+        return Err(CoreError::InvalidInput(
+            "名称不能包含路径分隔符 (/、\\) 或控制字符".into(),
+        ));
+    }
+    if trimmed.len() > 255 {
+        return Err(CoreError::InvalidInput("名称过长（上限 255 字节）".into()));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validate a file path requested for opening / revealing in the desktop file manager.
+pub fn validate_open_path(raw: &str) -> CoreResult<PathBuf> {
+    let home = resolve_home_dir();
+    let p = expand_tilde_path(raw, &home)?;
     if !p.exists() {
         return Err(CoreError::NotFound(format!(
             "Path does not exist: {}",
@@ -341,6 +666,1004 @@ pub fn find_steam_screenshots_dir(home_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+// ==================== Virtual Drives & Windows Breadcrumbs ====================
+
+/// Pure helper to construct Windows-style virtual drives (`C:` SSD, `D:`/`E:` microSD/USB).
+pub fn build_virtual_drives(home_dir: &Path, removable_dirs: &[PathBuf]) -> Vec<VirtualDrive> {
+    let mut drives = Vec::new();
+
+    let (home_total, home_avail) = statvfs_path_bytes(home_dir).unwrap_or((0, 0));
+    let home_used = home_total.saturating_sub(home_avail);
+    let home_pct = if home_total > 0 {
+        (((home_used as f64 / home_total as f64) * 100.0).clamp(0.0, 100.0) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    drives.push(VirtualDrive {
+        letter: "C:".into(),
+        label: "用户主盘 (内置 SSD)".into(),
+        subtitle: "内置存储 · 相当于 Windows C 盘".into(),
+        path: home_dir.to_string_lossy().into_owned(),
+        kind: "ssd".into(),
+        total_bytes: home_total,
+        used_bytes: home_used,
+        available_bytes: home_avail,
+        usage_pct: home_pct,
+        is_removable: false,
+    });
+
+    for (idx, rdir) in removable_dirs.iter().enumerate() {
+        if idx >= 23 {
+            break;
+        }
+        let letter_char = (b'D' + idx as u8) as char;
+        let vol_name = rdir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("外置卷 {}", idx + 1));
+        let is_microsd = vol_name.starts_with("mmcblk")
+            || vol_name.to_lowercase().contains("sd")
+            || rdir.to_string_lossy().contains("mmcblk");
+
+        let (total, avail) = statvfs_path_bytes(rdir).unwrap_or((0, 0));
+        let used = total.saturating_sub(avail);
+        let pct = if total > 0 {
+            (((used as f64 / total as f64) * 100.0).clamp(0.0, 100.0) * 10.0).round() / 10.0
+        } else {
+            0.0
+        };
+
+        drives.push(VirtualDrive {
+            letter: format!("{}:", letter_char),
+            label: if is_microsd {
+                format!("microSD 卡 ({})", vol_name)
+            } else {
+                format!("外置存储 ({})", vol_name)
+            },
+            subtitle: if is_microsd {
+                "microSD 扩展卡 · 外置盘".into()
+            } else {
+                "外接 U 盘 / 移动硬盘".into()
+            },
+            path: rdir.to_string_lossy().into_owned(),
+            kind: if is_microsd {
+                "microsd".into()
+            } else {
+                "usb".into()
+            },
+            total_bytes: total,
+            used_bytes: used,
+            available_bytes: avail,
+            usage_pct: pct,
+            is_removable: true,
+        });
+    }
+
+    drives
+}
+
+/// List Windows-style virtual drives (`C:` mapped to `$HOME`, `D:`/`E:` mapped to removable media).
+pub fn list_virtual_drives() -> Vec<VirtualDrive> {
+    let home = resolve_home_dir();
+    let removable = discover_removable_media_dirs();
+    build_virtual_drives(&home, &removable)
+}
+
+/// Join a single path segment onto `base` while preserving POSIX `/` style even when tested on Windows.
+fn join_path_preserving_style(base: &str, seg: &str) -> String {
+    if base.starts_with('/') && !base.contains('\\') {
+        if base == "/" {
+            format!("/{}", seg)
+        } else {
+            format!("{}/{}", base.trim_end_matches('/'), seg)
+        }
+    } else {
+        PathBuf::from(base)
+            .join(seg)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn friendly_home_child_label(name: &str) -> String {
+    match name {
+        "Downloads" => "下载".into(),
+        "Desktop" => "桌面".into(),
+        "Documents" => "文档".into(),
+        "Pictures" => "图片".into(),
+        "Videos" => "视频".into(),
+        "Music" => "音乐".into(),
+        "Applications" => "本地软件".into(),
+        _ => name.to_string(),
+    }
+}
+
+/// Translate a Linux path into Windows-style clickable breadcrumb segments.
+///
+/// Examples:
+/// - `/home/deck/Downloads/Mods` -> `[C: 用户主盘, 下载, Mods]`
+/// - `/run/media/mmcblk0p1/Games` -> `[D: mmcblk0p1, Games]`
+pub fn build_windows_breadcrumbs(
+    path: &Path,
+    home_dir: &Path,
+    drives: &[VirtualDrive],
+) -> Vec<BreadcrumbSegment> {
+    let norm_path = normalize_lexical_path(path);
+    let norm_home = normalize_lexical_path(home_dir);
+
+    // 1. Check removable drives first (longest prefix wins)
+    let best_removable = drives
+        .iter()
+        .filter(|d| d.is_removable && !d.path.is_empty())
+        .filter_map(|d| {
+            let dp = normalize_lexical_path(Path::new(&d.path));
+            let dp_len = dp.as_os_str().len();
+            let rel = norm_path.strip_prefix(&dp).ok()?;
+            Some((d, dp_len, rel))
+        })
+        .max_by_key(|(_, dp_len, _)| *dp_len);
+
+    if let Some((drive, _, rel)) = best_removable {
+        let short_name = Path::new(&drive.path)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| drive.label.clone());
+        let mut cur = drive.path.clone();
+        let mut out = vec![BreadcrumbSegment {
+            label: format!("{} {}", drive.letter, short_name),
+            path: cur.clone(),
+        }];
+        for comp in rel.components() {
+            if let Component::Normal(seg) = comp {
+                let s = seg.to_string_lossy().into_owned();
+                cur = join_path_preserving_style(&cur, &s);
+                out.push(BreadcrumbSegment {
+                    label: s,
+                    path: cur.clone(),
+                });
+            }
+        }
+        return out;
+    }
+
+    // 2. Check user home drive (`C:`)
+    if let Ok(rel) = norm_path.strip_prefix(&norm_home) {
+        let home_letter = drives
+            .iter()
+            .find(|d| !d.is_removable)
+            .map(|d| d.letter.as_str())
+            .unwrap_or("C:");
+        let home_str = home_dir.to_string_lossy().into_owned();
+        let mut cur = home_str.clone();
+        let mut out = vec![BreadcrumbSegment {
+            label: format!("{} 用户主盘", home_letter),
+            path: cur.clone(),
+        }];
+        for (idx, comp) in rel.components().enumerate() {
+            if let Component::Normal(seg) = comp {
+                let raw_seg = seg.to_string_lossy().into_owned();
+                cur = join_path_preserving_style(&cur, &raw_seg);
+                let label = if idx == 0 {
+                    friendly_home_child_label(&raw_seg)
+                } else {
+                    raw_seg
+                };
+                out.push(BreadcrumbSegment {
+                    label,
+                    path: cur.clone(),
+                });
+            }
+        }
+        return out;
+    }
+
+    // 3. Fallback for system / external paths (e.g. `/tmp/foo` or `/`)
+    let mut out = Vec::new();
+    let mut acc = PathBuf::new();
+    let is_posix = path.to_string_lossy().starts_with('/') && !path.to_string_lossy().contains('\\');
+    let mut posix_cur = String::new();
+
+    for comp in norm_path.components() {
+        match comp {
+            Component::Prefix(pre) => {
+                acc.push(pre.as_os_str());
+            }
+            Component::RootDir => {
+                if is_posix {
+                    posix_cur = "/".into();
+                    out.push(BreadcrumbSegment {
+                        label: "根目录 (/)".into(),
+                        path: "/".into(),
+                    });
+                } else {
+                    acc.push(comp.as_os_str());
+                    let s = acc.to_string_lossy().into_owned();
+                    out.push(BreadcrumbSegment {
+                        label: s.clone(),
+                        path: s,
+                    });
+                }
+            }
+            Component::Normal(seg) => {
+                let s = seg.to_string_lossy().into_owned();
+                if is_posix {
+                    posix_cur = join_path_preserving_style(&posix_cur, &s);
+                    out.push(BreadcrumbSegment {
+                        label: s,
+                        path: posix_cur.clone(),
+                    });
+                } else {
+                    acc.push(seg);
+                    out.push(BreadcrumbSegment {
+                        label: s,
+                        path: acc.to_string_lossy().into_owned(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if out.is_empty() {
+        let fallback = path.to_string_lossy().into_owned();
+        out.push(BreadcrumbSegment {
+            label: fallback.clone(),
+            path: fallback,
+        });
+    }
+
+    out
+}
+
+// ==================== Built-in Directory Listing & File Operations ====================
+
+/// Testable directory lister accepting explicit `home_dir` and `drives`.
+pub fn list_directory_contents_with_context(
+    raw_path: &str,
+    home_dir: &Path,
+    drives: &[VirtualDrive],
+    include_hidden: bool,
+    sort_by: &str,
+    sort_desc: bool,
+) -> CoreResult<DirectoryListing> {
+    let trimmed = raw_path.trim();
+    let target = if trimmed.is_empty() {
+        home_dir.to_path_buf()
+    } else {
+        expand_tilde_path(trimmed, home_dir)?
+    };
+
+    if !target.exists() {
+        return Err(CoreError::NotFound(format!(
+            "目录不存在：{}",
+            target.display()
+        )));
+    }
+    if !target.is_dir() {
+        return Err(CoreError::InvalidInput(format!(
+            "目标不是文件夹：{}",
+            target.display()
+        )));
+    }
+
+    let dir = std::fs::canonicalize(&target).unwrap_or(target);
+    let home_for_match = std::fs::canonicalize(home_dir).unwrap_or_else(|_| home_dir.to_path_buf());
+    let read_iter = std::fs::read_dir(&dir)?;
+
+    let mut entries = Vec::new();
+    let mut folder_count = 0usize;
+    let mut file_count = 0usize;
+    let mut total_size_bytes = 0u64;
+
+    for item in read_iter.flatten() {
+        let fname = item.file_name().to_string_lossy().into_owned();
+        if !include_hidden && fname.starts_with('.') {
+            continue;
+        }
+        let p = item.path();
+        let Ok(sym_meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+
+        // Follow valid symlinks gracefully while skipping broken links and ancestor symlink loops
+        let meta = if sym_meta.file_type().is_symlink() {
+            let Ok(target_meta) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if target_meta.is_dir() {
+                let Ok(target_canon) = std::fs::canonicalize(&p) else {
+                    continue;
+                };
+                if dir == target_canon || dir.starts_with(&target_canon) {
+                    continue;
+                }
+            }
+            target_meta
+        } else {
+            sym_meta
+        };
+
+        let entry = build_file_entry(&p, &meta, &home_for_match);
+        if entry.is_dir {
+            folder_count += 1;
+        } else {
+            file_count += 1;
+            total_size_bytes = total_size_bytes.saturating_add(entry.size_bytes);
+        }
+        entries.push(entry);
+    }
+
+    let sort_key = sort_by.trim().to_lowercase();
+    entries.sort_by(|a, b| {
+        // Folders always come before files (Windows Explorer convention)
+        let dir_ord = b.is_dir.cmp(&a.is_dir);
+        if dir_ord != std::cmp::Ordering::Equal {
+            return dir_ord;
+        }
+        let inner = match sort_key.as_str() {
+            "size" => a
+                .size_bytes
+                .cmp(&b.size_bytes)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            "modified" => a
+                .modified_ts
+                .cmp(&b.modified_ts)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            "type" => a
+                .extension
+                .to_lowercase()
+                .cmp(&b.extension.to_lowercase())
+                .then_with(|| a.category.cmp(&b.category))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            _ => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.name.cmp(&b.name)),
+        };
+        if sort_desc {
+            inner.reverse()
+        } else {
+            inner
+        }
+    });
+
+    let parent_path = dir
+        .parent()
+        .filter(|p| *p != dir.as_path())
+        .map(|p| p.to_string_lossy().into_owned());
+    let can_go_up = parent_path.is_some();
+
+    let breadcrumbs = build_windows_breadcrumbs(&dir, &home_for_match, drives);
+    let display_path = breadcrumbs
+        .iter()
+        .map(|b| b.label.as_str())
+        .collect::<Vec<_>>()
+        .join(" › ");
+
+    Ok(DirectoryListing {
+        current_path: dir.to_string_lossy().into_owned(),
+        display_path,
+        parent_path,
+        can_go_up,
+        breadcrumbs,
+        entries,
+        folder_count,
+        file_count,
+        total_size_bytes,
+    })
+}
+
+/// List immediate folders and files in a directory with Windows-style breadcrumbs and sorting.
+pub fn list_directory_contents(
+    raw_path: &str,
+    include_hidden: bool,
+    sort_by: &str,
+    sort_desc: bool,
+) -> CoreResult<DirectoryListing> {
+    let home = resolve_home_dir();
+    let removable = discover_removable_media_dirs();
+    let drives = build_virtual_drives(&home, &removable);
+    list_directory_contents_with_context(raw_path, &home, &drives, include_hidden, sort_by, sort_desc)
+}
+
+/// Testable helper for creating a directory inside a validated user-writable parent folder.
+pub fn create_directory_in_with_home(
+    parent_dir: &str,
+    folder_name: &str,
+    home_dir: &Path,
+) -> CoreResult<FileEntry> {
+    let clean_name = validate_single_entry_name(folder_name)?;
+    let parent = ensure_user_writable_path(parent_dir, home_dir, true)?;
+    if !parent.exists() {
+        return Err(CoreError::NotFound(format!(
+            "父目录不存在：{}",
+            parent.display()
+        )));
+    }
+    if !parent.is_dir() {
+        return Err(CoreError::InvalidInput(format!(
+            "父路径不是文件夹：{}",
+            parent.display()
+        )));
+    }
+    let target = parent.join(&clean_name);
+    if target.exists() || std::fs::symlink_metadata(&target).is_ok() {
+        return Err(CoreError::InvalidInput(format!(
+            "同名文件或文件夹已存在：{}",
+            clean_name
+        )));
+    }
+    std::fs::create_dir(&target)?;
+    let meta = std::fs::metadata(&target)?;
+    Ok(build_file_entry(&target, &meta, home_dir))
+}
+
+/// Create a new subfolder inside `parent_dir` with strict name & system-path validation.
+pub fn create_directory_in(parent_dir: &str, folder_name: &str) -> CoreResult<FileEntry> {
+    let home = resolve_home_dir();
+    create_directory_in_with_home(parent_dir, folder_name, &home)
+}
+
+/// Testable helper for safely renaming a file or folder.
+pub fn rename_entry_safe_with_home(
+    target_path: &str,
+    new_name: &str,
+    home_dir: &Path,
+) -> CoreResult<FileEntry> {
+    let clean_name = validate_single_entry_name(new_name)?;
+    let target = ensure_user_writable_path(target_path, home_dir, false)?;
+    if std::fs::symlink_metadata(&target).is_err() {
+        return Err(CoreError::NotFound(format!(
+            "要重命名的目标不存在：{}",
+            target.display()
+        )));
+    }
+    let parent = target.parent().ok_or_else(|| {
+        CoreError::SecurityViolation("无法确定父目录，已拒绝重命名".into())
+    })?;
+    let dest = parent.join(&clean_name);
+    ensure_user_writable_path(&dest.to_string_lossy(), home_dir, false)?;
+
+    if dest == target {
+        let meta = std::fs::symlink_metadata(&target)?;
+        return Ok(build_file_entry(&target, &meta, home_dir));
+    }
+
+    // Allow case-only renames on case-insensitive filesystems, reject collisions with distinct files
+    let same_name_ci = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case(&clean_name))
+        .unwrap_or(false);
+    if !same_name_ci && (dest.exists() || std::fs::symlink_metadata(&dest).is_ok()) {
+        return Err(CoreError::InvalidInput(format!(
+            "目标名称已存在：{}",
+            clean_name
+        )));
+    }
+
+    std::fs::rename(&target, &dest)?;
+    let meta = std::fs::metadata(&dest).or_else(|_| std::fs::symlink_metadata(&dest))?;
+    Ok(build_file_entry(&dest, &meta, home_dir))
+}
+
+/// Rename a file or folder safely within its parent directory.
+pub fn rename_entry_safe(target_path: &str, new_name: &str) -> CoreResult<FileEntry> {
+    let home = resolve_home_dir();
+    rename_entry_safe_with_home(target_path, new_name, &home)
+}
+
+/// Split filename into `(stem, ext_with_dot)` for Windows-style collision naming `file (1).ext`.
+fn split_collision_name(name: &str, is_dir: bool) -> (String, String) {
+    if is_dir {
+        return (name.to_string(), String::new());
+    }
+    // Preserve dotfiles without extension like `.bashrc`
+    if let Some(dot_idx) = name.rfind('.') {
+        if dot_idx > 0 && dot_idx + 1 < name.len() {
+            return (name[..dot_idx].to_string(), name[dot_idx..].to_string());
+        }
+    }
+    (name.to_string(), String::new())
+}
+
+fn resolve_non_colliding_path(dest_dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+    let direct = dest_dir.join(name);
+    if !direct.exists() && std::fs::symlink_metadata(&direct).is_err() {
+        return direct;
+    }
+    let (stem, ext) = split_collision_name(name, is_dir);
+    for n in 1..=9999usize {
+        let candidate = dest_dir.join(format!("{} ({}){}", stem, n, ext));
+        if !candidate.exists() && std::fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+    }
+    dest_dir.join(format!("{} ({}){}", stem, Utc::now().timestamp(), ext))
+}
+
+/// Recursively copy a regular file or directory tree without following symlinks blindly.
+fn copy_entry_recursive(src: &Path, dst: &Path, depth: usize) -> CoreResult<u64> {
+    if depth > MAX_COPY_DEPTH {
+        return Err(CoreError::InvalidInput("目录嵌套层数过深，已中止复制".into()));
+    }
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        // Do not copy symlinks into arbitrary targets to prevent symlink loops/escapes
+        return Ok(0);
+    }
+    if meta.is_file() {
+        let bytes = std::fs::copy(src, dst)?;
+        return Ok(bytes);
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        let mut total = 0u64;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            total = total.saturating_add(copy_entry_recursive(&child_src, &child_dst, depth + 1)?);
+        }
+        return Ok(total);
+    }
+    Ok(0)
+}
+
+fn dir_size_quick(path: &Path, depth: usize) -> u64 {
+    if depth > MAX_COPY_DEPTH {
+        return 0;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if meta.is_dir() {
+        let Ok(rd) = std::fs::read_dir(path) else {
+            return 0;
+        };
+        let mut total = 0u64;
+        for e in rd.flatten() {
+            total = total.saturating_add(dir_size_quick(&e.path(), depth + 1));
+        }
+        return total;
+    }
+    0
+}
+
+/// Testable helper for copy/move with collision renaming, cross-FS fallback, and self-move guard.
+pub fn copy_or_move_entries_with_home(
+    sources: &[String],
+    dest_dir: &str,
+    is_move: bool,
+    home_dir: &Path,
+) -> CoreResult<FileOpResult> {
+    if sources.is_empty() {
+        return Err(CoreError::InvalidInput("未选择任何源文件或文件夹".into()));
+    }
+
+    let dest = ensure_user_writable_path(dest_dir, home_dir, true)?;
+    if !dest.exists() || !dest.is_dir() {
+        return Err(CoreError::NotFound(format!(
+            "目标文件夹不存在：{}",
+            dest.display()
+        )));
+    }
+    let dest_canon = std::fs::canonicalize(&dest).unwrap_or(dest);
+
+    let mut validated_sources = Vec::with_capacity(sources.len());
+    for raw_src in sources {
+        let src_path = if is_move {
+            ensure_user_writable_path(raw_src, home_dir, false)?
+        } else {
+            let expanded = expand_tilde_path(raw_src, home_dir)?;
+            let norm = normalize_lexical_path(&expanded);
+            if !norm.exists() && std::fs::symlink_metadata(&norm).is_err() {
+                return Err(CoreError::NotFound(format!(
+                    "源文件不存在：{}",
+                    norm.display()
+                )));
+            }
+            std::fs::canonicalize(&norm).unwrap_or(norm)
+        };
+
+        let meta = std::fs::symlink_metadata(&src_path).map_err(|_| {
+            CoreError::NotFound(format!("源文件不存在：{}", src_path.display()))
+        })?;
+        let src_canon = std::fs::canonicalize(&src_path).unwrap_or_else(|_| src_path.clone());
+
+        // Block copying or moving a folder into itself or any of its descendants
+        if meta.is_dir() && (dest_canon == src_canon || dest_canon.starts_with(&src_canon)) {
+            return Err(CoreError::InvalidInput(format!(
+                "不能将文件夹「{}」{}到自身或其子目录中",
+                src_canon
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| src_canon.display().to_string()),
+                if is_move { "移动" } else { "复制" }
+            )));
+        }
+
+        validated_sources.push((src_canon, meta));
+    }
+
+    let mut res = FileOpResult {
+        operation: if is_move { "move".into() } else { "copy".into() },
+        succeeded: Vec::new(),
+        skipped: Vec::new(),
+        errors: Vec::new(),
+        total_bytes: 0,
+    };
+
+    for (src, meta) in validated_sources {
+        let Some(fname) = src.file_name().map(|s| s.to_string_lossy().into_owned()) else {
+            res.errors.push(format!("无效路径：{}", src.display()));
+            continue;
+        };
+
+        // Moving into the exact same parent directory is a clean no-op
+        if is_move {
+            if let Some(src_parent) = src.parent() {
+                let src_parent_canon =
+                    std::fs::canonicalize(src_parent).unwrap_or_else(|_| src_parent.to_path_buf());
+                if src_parent_canon == dest_canon {
+                    res.skipped.push(fname);
+                    continue;
+                }
+            }
+        }
+
+        let target = resolve_non_colliding_path(&dest_canon, &fname, meta.is_dir());
+        let op_res: CoreResult<u64> = if is_move {
+            let size_est = if meta.is_dir() {
+                dir_size_quick(&src, 0)
+            } else {
+                meta.len()
+            };
+            match std::fs::rename(&src, &target) {
+                Ok(()) => Ok(size_est),
+                Err(_) => {
+                    // Cross-filesystem move fallback (e.g. SSD <-> microSD): recursive copy + remove
+                    let copied = copy_entry_recursive(&src, &target, 0)?;
+                    if meta.is_dir() {
+                        std::fs::remove_dir_all(&src)?;
+                    } else {
+                        std::fs::remove_file(&src)?;
+                    }
+                    Ok(copied)
+                }
+            }
+        } else {
+            copy_entry_recursive(&src, &target, 0)
+        };
+
+        match op_res {
+            Ok(bytes) => {
+                res.total_bytes = res.total_bytes.saturating_add(bytes);
+                if let Ok(new_meta) = std::fs::metadata(&target) {
+                    res.succeeded.push(build_file_entry(&target, &new_meta, home_dir));
+                }
+            }
+            Err(e) => {
+                res.errors.push(format!("{}：{}", fname, e));
+            }
+        }
+    }
+
+    Ok(res)
+}
+
+/// Copy or move files & directories into `dest_dir`.
+/// Supports recursive folders, cross-filesystem moves (SSD <-> microSD), automatic collision
+/// renaming (`file (1).ext`), and blocks self/descendant moves.
+pub fn copy_or_move_entries(
+    sources: &[String],
+    dest_dir: &str,
+    is_move: bool,
+) -> CoreResult<FileOpResult> {
+    let home = resolve_home_dir();
+    copy_or_move_entries_with_home(sources, dest_dir, is_move, &home)
+}
+
+/// Percent-encode a path string per Freedesktop XDG Trash specification (RFC 3986 unreserved + `/`).
+fn xdg_trash_encode_path(path_str: &str) -> String {
+    let mut out = String::with_capacity(path_str.len() + 16);
+    for &b in path_str.as_bytes() {
+        let is_safe = b.is_ascii_alphanumeric()
+            || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~');
+        if is_safe {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// Allocate a unique filename inside `trash/files` and its matching `.trashinfo` file atomically.
+fn reserve_trash_slot(
+    trash_files: &Path,
+    trash_info: &Path,
+    orig_name: &str,
+    is_dir: bool,
+    info_content: &str,
+) -> CoreResult<(PathBuf, PathBuf)> {
+    let (stem, ext) = split_collision_name(orig_name, is_dir);
+    for attempt in 0..=9999usize {
+        let candidate_name = if attempt == 0 {
+            orig_name.to_string()
+        } else {
+            format!("{} ({}){}", stem, attempt, ext)
+        };
+        let dest_file = trash_files.join(&candidate_name);
+        let info_file = trash_info.join(format!("{}.trashinfo", candidate_name));
+
+        if dest_file.exists() || std::fs::symlink_metadata(&dest_file).is_ok() {
+            continue;
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&info_file)
+        {
+            Ok(mut f) => {
+                f.write_all(info_content.as_bytes())?;
+                return Ok((dest_file, info_file));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(CoreError::Io(e)),
+        }
+    }
+    Err(CoreError::Io(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "无法在回收站中分配唯一文件名",
+    )))
+}
+
+/// Testable helper for moving files/folders safely into a Freedesktop XDG Trash directory.
+pub fn trash_entries_with_roots(
+    paths: &[String],
+    home_dir: &Path,
+    xdg_data_home: Option<&Path>,
+) -> CoreResult<TrashResult> {
+    if paths.is_empty() {
+        return Err(CoreError::InvalidInput("未选择要移入回收站的项目".into()));
+    }
+
+    let trash_root = match xdg_data_home {
+        Some(xdg) if !xdg.as_os_str().is_empty() => xdg.join("Trash"),
+        _ => home_dir.join(".local/share/Trash"),
+    };
+    let trash_files = trash_root.join("files");
+    let trash_info = trash_root.join("info");
+    std::fs::create_dir_all(&trash_files)?;
+    std::fs::create_dir_all(&trash_info)?;
+    let trash_canon = std::fs::canonicalize(&trash_root).unwrap_or_else(|_| trash_root.clone());
+
+    // Validate EVERY requested path upfront before touching disk
+    let mut validated = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let target = ensure_user_writable_path(raw, home_dir, false)?;
+        let meta = std::fs::symlink_metadata(&target).map_err(|_| {
+            CoreError::NotFound(format!("找不到要删除的项目：{}", target.display()))
+        })?;
+        if target == trash_canon || trash_canon.starts_with(&target) {
+            return Err(CoreError::SecurityViolation(
+                "禁止将回收站本身或其上级目录移入回收站".into(),
+            ));
+        }
+        validated.push((target, meta));
+    }
+
+    let mut result = TrashResult {
+        trashed_count: 0,
+        trashed_paths: Vec::new(),
+        trash_dir: trash_root.to_string_lossy().into_owned(),
+        errors: Vec::new(),
+    };
+
+    for (target, meta) in validated {
+        let Some(orig_name) = target.file_name().map(|s| s.to_string_lossy().into_owned()) else {
+            result
+                .errors
+                .push(format!("无效路径：{}", target.display()));
+            continue;
+        };
+
+        let deletion_date = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+        let encoded_path = xdg_trash_encode_path(&target.to_string_lossy());
+        let info_content = format!(
+            "[Trash Info]\nPath={}\nDeletionDate={}\n",
+            encoded_path, deletion_date
+        );
+
+        let (dest_file, info_file) =
+            reserve_trash_slot(&trash_files, &trash_info, &orig_name, meta.is_dir(), &info_content)?;
+
+        let moved = match std::fs::rename(&target, &dest_file) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                // Cross-filesystem fallback (e.g. microSD -> ~/.local/share/Trash)
+                let copy_res = copy_entry_recursive(&target, &dest_file, 0);
+                match copy_res {
+                    Ok(_) => {
+                        if meta.is_dir() {
+                            std::fs::remove_dir_all(&target).map_err(CoreError::Io)
+                        } else {
+                            std::fs::remove_file(&target).map_err(CoreError::Io)
+                        }
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        };
+
+        match moved {
+            Ok(()) => {
+                result.trashed_count += 1;
+                result
+                    .trashed_paths
+                    .push(target.to_string_lossy().into_owned());
+            }
+            Err(e) => {
+                // Clean up orphaned .trashinfo on failure
+                let _ = std::fs::remove_file(&info_file);
+                result.errors.push(format!("{}：{}", orig_name, e));
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+/// Move files or folders safely to the Freedesktop XDG Trash (like Windows Recycle Bin).
+pub fn trash_entries_safe(paths: &[String]) -> CoreResult<TrashResult> {
+    let home = resolve_home_dir();
+    let xdg_owned = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    trash_entries_with_roots(paths, &home, xdg_owned.as_deref())
+}
+
+fn is_previewable_text_filename(name: &str) -> (bool, String) {
+    let lower = name.to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "readme"
+            | "license"
+            | "makefile"
+            | "dockerfile"
+            | ".bashrc"
+            | ".profile"
+            | ".zshrc"
+            | ".bash_profile"
+            | ".gitconfig"
+    ) {
+        return (true, "txt".into());
+    }
+    let ext = Path::new(&lower)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+
+    let allowed = matches!(
+        ext.as_str(),
+        "txt"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "json"
+            | "toml"
+            | "md"
+            | "markdown"
+            | "log"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "desktop"
+            | "vdf"
+            | "acf"
+            | "yaml"
+            | "yml"
+            | "xml"
+            | "csv"
+            | "env"
+            | "properties"
+            | "service"
+            | "rules"
+            | "list"
+            | "rc"
+    );
+    (allowed, ext)
+}
+
+fn looks_like_binary(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    if bytes.contains(&0u8) {
+        return true;
+    }
+    let control_count = bytes
+        .iter()
+        .filter(|&&b| b < 0x09 || (b > 0x0d && b < 0x20))
+        .count();
+    control_count.saturating_mul(100) > bytes.len().saturating_mul(15)
+}
+
+/// Safely read up to 64 KB UTF-8 lossy preview of a text/config file, rejecting binary files cleanly.
+pub fn read_text_file_preview(raw_path: &str, max_bytes: usize) -> CoreResult<TextFilePreview> {
+    let path = validate_open_path(raw_path)?;
+    let meta = std::fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err(CoreError::InvalidInput("仅支持预览普通文本文件，无法预览文件夹".into()));
+    }
+
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let (allowed, extension) = is_previewable_text_filename(&name);
+    if !allowed {
+        return Err(CoreError::InvalidInput(
+            "不支持该文件格式的文本预览（仅支持 .txt/.ini/.cfg/.json/.toml/.md/.log/.sh/.desktop/.vdf/.acf/.yaml/.yml/.xml 等文本与配置文件）"
+                .into(),
+        ));
+    }
+
+    let limit = if max_bytes == 0 {
+        MAX_PREVIEW_BYTES
+    } else {
+        max_bytes.clamp(512, MAX_PREVIEW_BYTES)
+    };
+
+    let file = std::fs::File::open(&path)?;
+    let mut buf = Vec::with_capacity(limit.min(meta.len() as usize) + 1);
+    file.take((limit + 1) as u64).read_to_end(&mut buf)?;
+
+    let truncated = buf.len() > limit;
+    if truncated {
+        buf.truncate(limit);
+    }
+
+    if looks_like_binary(&buf) {
+        return Err(CoreError::InvalidInput(
+            "检测到二进制内容，已拒绝以纯文本预览".into(),
+        ));
+    }
+
+    let content = String::from_utf8_lossy(&buf).into_owned();
+    let line_count = if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    };
+
+    Ok(TextFilePreview {
+        path: path.to_string_lossy().into_owned(),
+        name,
+        extension,
+        content,
+        size_bytes: meta.len(),
+        truncated,
+        line_count,
+    })
+}
+
+// ==================== Quick Places, Steam Game Folders & Search ====================
+
 /// Build the Windows-friendly quick places list for Steam Deck / Linux Desktop Mode.
 pub fn build_quick_places(
     home_dir: &Path,
@@ -381,6 +1704,14 @@ pub fn build_quick_places(
             home_dir.join("Documents"),
             "documents",
             "个人文档与部分原生游戏配置",
+        ),
+        (
+            "pictures",
+            "图片",
+            "相当于 Windows 的「图片」",
+            home_dir.join("Pictures"),
+            "pictures",
+            "屏幕截图与本地图片目录",
         ),
     ];
 
@@ -630,7 +1961,6 @@ fn should_skip_dir_name(name: &str, include_hidden: bool) -> bool {
         return true;
     }
     if !include_hidden && name.starts_with('.') {
-        // Allow browsing into `.local` only when explicitly hidden-enabled or Steam scope
         return true;
     }
     false
@@ -699,7 +2029,6 @@ pub fn search_files_in_roots(
                 if depth < MAX_DEPTH && !should_skip_dir_name(&fname, req.include_hidden) {
                     stack.push((p.clone(), depth + 1));
                 }
-                // Only match directories when user typed a query and category is "all"
                 if query_tokens.is_empty() || req.category != "all" || min_bytes > 0 {
                     continue;
                 }
@@ -725,7 +2054,6 @@ pub fn search_files_in_roots(
 
             matches.push(build_file_entry(&p, &meta, home_dir));
             if matches.len() >= max_results * 3 {
-                // Gather extra candidates before sorting so top results stay accurate
                 truncated = true;
                 break;
             }
@@ -738,7 +2066,6 @@ pub fn search_files_in_roots(
     if req.category == "large" {
         matches.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     } else if !query_tokens.is_empty() {
-        // Exact prefix / shorter filename matches first, then most recently modified
         matches.sort_by(|a, b| {
             let a_prefix = a.name.to_lowercase().starts_with(&query_lower);
             let b_prefix = b.name.to_lowercase().starts_with(&query_lower);
@@ -818,15 +2145,17 @@ pub fn run_file_search(req: &FileSearchRequest) -> FileSearchResponse {
     search_files_in_roots(&roots, &home, req)
 }
 
+// ==================== Host Integration (AppImage-Safe Clean Environment) ====================
+
 /// Open a folder or reveal/highlight a file in KDE Dolphin (like Windows `explorer /select,`).
-/// Falls back cleanly to `xdg-open` on non-KDE desktop Linux.
+/// Uses a cleaned host environment so running inside an AppImage never crashes Dolphin/xdg-open.
 pub fn reveal_path_in_file_manager(raw_path: &str) -> CoreResult<String> {
     let path = validate_open_path(raw_path)?;
 
     #[cfg(target_os = "linux")]
     {
         if path.is_dir() {
-            std::process::Command::new("xdg-open")
+            clean_host_command("xdg-open")
                 .arg(&path)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
@@ -837,7 +2166,7 @@ pub fn reveal_path_in_file_manager(raw_path: &str) -> CoreResult<String> {
         }
 
         // On SteamOS / KDE Plasma, `dolphin --select <file>` highlights the exact file!
-        let dolphin_try = std::process::Command::new("dolphin")
+        let dolphin_try = clean_host_command("dolphin")
             .args(["--select"])
             .arg(&path)
             .stdin(std::process::Stdio::null())
@@ -850,7 +2179,7 @@ pub fn reveal_path_in_file_manager(raw_path: &str) -> CoreResult<String> {
         }
 
         let parent = path.parent().unwrap_or(&path);
-        std::process::Command::new("xdg-open")
+        clean_host_command("xdg-open")
             .arg(parent)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -869,13 +2198,13 @@ pub fn reveal_path_in_file_manager(raw_path: &str) -> CoreResult<String> {
     }
 }
 
-/// Open a file directly using the desktop default application (`xdg-open`).
+/// Open a file directly using the desktop default application (`xdg-open`) with clean host env.
 pub fn open_path_default(raw_path: &str) -> CoreResult<String> {
     let path = validate_open_path(raw_path)?;
 
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
+        clean_host_command("xdg-open")
             .arg(&path)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -895,7 +2224,7 @@ pub fn open_path_default(raw_path: &str) -> CoreResult<String> {
 }
 
 /// Grant owner-only execute bit (`u+x`) to a validated `.AppImage` inside `$HOME` or removable media,
-/// and optionally launch it immediately.
+/// and optionally launch it immediately with a clean host environment.
 pub fn make_appimage_executable(raw_path: &str, launch: bool) -> CoreResult<String> {
     let home = resolve_home_dir();
     let canon = validate_chmod_appimage_path(Path::new(raw_path), &home, &[])?;
@@ -911,12 +2240,14 @@ pub fn make_appimage_executable(raw_path: &str, launch: bool) -> CoreResult<Stri
             std::fs::set_permissions(&canon, perms)?;
         }
         if launch {
-            std::process::Command::new(&canon)
+            clean_host_command(&canon.to_string_lossy())
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
-                .map_err(|e| CoreError::CommandFailed(format!("Failed to launch AppImage: {}", e)))?;
+                .map_err(|e| {
+                    CoreError::CommandFailed(format!("Failed to launch AppImage: {}", e))
+                })?;
             return Ok(format!("已赋予执行权限并启动：{}", canon.display()));
         }
         Ok(format!("已赋予执行权限 (u+x)：{}", canon.display()))
@@ -932,10 +2263,28 @@ pub fn make_appimage_executable(raw_path: &str, launch: bool) -> CoreResult<Stri
     }
 }
 
+// ==================== Comprehensive Unit Tests ====================
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn clean_host_command_strips_appimage_env_vars() {
+        let cmd = clean_host_command("dolphin");
+        let envs: HashMap<_, _> = cmd.get_envs().collect();
+        for key in crate::core::host_cmd::SANITIZED_ENV_VARS {
+            let entry = envs.get(std::ffi::OsStr::new(key));
+            assert!(
+                entry.is_some(),
+                "expected clean_host_command to explicitly handle {}",
+                key
+            );
+        }
+        assert!(envs.contains_key(std::ffi::OsStr::new("QML2_IMPORT_PATH")));
+        assert!(envs.contains_key(std::ffi::OsStr::new("OPENSSL_CONF")));
+    }
 
     #[test]
     fn classifies_file_categories_and_friendly_badges() {
@@ -968,13 +2317,309 @@ mod tests {
     }
 
     #[test]
+    fn builds_virtual_drives_and_windows_breadcrumbs() {
+        let home = PathBuf::from("/home/deck");
+        let removable = vec![
+            PathBuf::from("/run/media/mmcblk0p1"),
+            PathBuf::from("/run/media/deck/USB_BACKUP"),
+        ];
+        let drives = build_virtual_drives(&home, &removable);
+        assert_eq!(drives.len(), 3);
+        assert_eq!(drives[0].letter, "C:");
+        assert!(!drives[0].is_removable);
+        assert_eq!(drives[0].kind, "ssd");
+        assert_eq!(drives[1].letter, "D:");
+        assert!(drives[1].is_removable);
+        assert_eq!(drives[1].kind, "microsd");
+        assert_eq!(drives[2].letter, "E:");
+        assert!(drives[2].is_removable);
+        assert_eq!(drives[2].kind, "usb");
+
+        let home_crumbs = build_windows_breadcrumbs(
+            Path::new("/home/deck/Downloads/Mods"),
+            &home,
+            &drives,
+        );
+        assert_eq!(
+            home_crumbs
+                .iter()
+                .map(|c| c.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["C: 用户主盘", "下载", "Mods"]
+        );
+        assert_eq!(home_crumbs[1].path, "/home/deck/Downloads");
+        assert_eq!(home_crumbs[2].path, "/home/deck/Downloads/Mods");
+
+        let sd_crumbs = build_windows_breadcrumbs(
+            Path::new("/run/media/mmcblk0p1/Games"),
+            &home,
+            &drives,
+        );
+        assert_eq!(
+            sd_crumbs
+                .iter()
+                .map(|c| c.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["D: mmcblk0p1", "Games"]
+        );
+        assert_eq!(sd_crumbs[0].path, "/run/media/mmcblk0p1");
+        assert_eq!(sd_crumbs[1].path, "/run/media/mmcblk0p1/Games");
+    }
+
+    #[test]
+    fn lists_directory_with_folders_first_sorting_and_hidden_filter() {
+        let root = std::env::temp_dir().join(format!("lindeck_list_test_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let work = home.join("Downloads");
+        std::fs::create_dir_all(work.join("ZetaFolder")).unwrap();
+        std::fs::create_dir_all(work.join("AlphaFolder")).unwrap();
+        std::fs::create_dir_all(work.join(".hidden_dir")).unwrap();
+        std::fs::write(work.join("small.txt"), b"hi").unwrap();
+        std::fs::write(work.join("big.zip"), vec![0u8; 4096]).unwrap();
+        std::fs::write(work.join(".secret"), b"hidden").unwrap();
+
+        let drives = build_virtual_drives(&home, &[]);
+
+        // Hidden excluded, sorted by name ascending (folders first)
+        let listing = list_directory_contents_with_context(
+            &work.to_string_lossy(),
+            &home,
+            &drives,
+            false,
+            "name",
+            false,
+        )
+        .unwrap();
+        assert_eq!(listing.folder_count, 2);
+        assert_eq!(listing.file_count, 2);
+        assert_eq!(listing.total_size_bytes, 4098);
+        assert!(listing.can_go_up);
+        let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["AlphaFolder", "ZetaFolder", "big.zip", "small.txt"]);
+
+        // Hidden included, sorted by size descending (folders still first!)
+        let listing_size_desc = list_directory_contents_with_context(
+            &work.to_string_lossy(),
+            &home,
+            &drives,
+            true,
+            "size",
+            true,
+        )
+        .unwrap();
+        assert_eq!(listing_size_desc.folder_count, 3);
+        assert_eq!(listing_size_desc.file_count, 3);
+        assert!(listing_size_desc.entries[0].is_dir);
+        assert!(listing_size_desc.entries[2].is_dir);
+        assert!(!listing_size_desc.entries[3].is_dir);
+        assert_eq!(listing_size_desc.entries[3].name, "big.zip");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mkdir_rename_copy_move_collision_and_self_move_guard() {
+        let root = std::env::temp_dir().join(format!("lindeck_ops_test_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let work = home.join("Downloads");
+        std::fs::create_dir_all(&work).unwrap();
+
+        // mkdir valid + invalid names
+        let created = create_directory_in_with_home(&work.to_string_lossy(), "Mods", &home).unwrap();
+        assert!(created.is_dir);
+        assert_eq!(created.name, "Mods");
+        assert!(create_directory_in_with_home(&work.to_string_lossy(), "", &home).is_err());
+        assert!(create_directory_in_with_home(&work.to_string_lossy(), "a/b", &home).is_err());
+        assert!(create_directory_in_with_home(&work.to_string_lossy(), "a\\b", &home).is_err());
+        assert!(create_directory_in_with_home(&work.to_string_lossy(), "..", &home).is_err());
+        assert!(create_directory_in_with_home(&work.to_string_lossy(), "x\0y", &home).is_err());
+
+        // rename file & reject duplicate / bad names
+        let note = work.join("note.txt");
+        std::fs::write(&note, b"hello deck").unwrap();
+        let renamed =
+            rename_entry_safe_with_home(&note.to_string_lossy(), "guide.txt", &home).unwrap();
+        assert_eq!(renamed.name, "guide.txt");
+        assert!(!note.exists());
+        assert!(Path::new(&renamed.path).exists());
+
+        // copy file twice into Mods -> collision auto-rename `guide (1).txt`
+        let mods_dir = work.join("Mods");
+        let cp1 = copy_or_move_entries_with_home(
+            &[renamed.path.clone()],
+            &mods_dir.to_string_lossy(),
+            false,
+            &home,
+        )
+        .unwrap();
+        assert_eq!(cp1.succeeded.len(), 1);
+        assert_eq!(cp1.succeeded[0].name, "guide.txt");
+
+        let cp2 = copy_or_move_entries_with_home(
+            &[renamed.path.clone()],
+            &mods_dir.to_string_lossy(),
+            false,
+            &home,
+        )
+        .unwrap();
+        assert_eq!(cp2.succeeded.len(), 1);
+        assert_eq!(cp2.succeeded[0].name, "guide (1).txt");
+
+        // Block moving a folder into itself or a child directory
+        let nested = mods_dir.join("Nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(copy_or_move_entries_with_home(
+            &[mods_dir.to_string_lossy().into_owned()],
+            &mods_dir.to_string_lossy(),
+            true,
+            &home,
+        )
+        .is_err());
+        assert!(copy_or_move_entries_with_home(
+            &[mods_dir.to_string_lossy().into_owned()],
+            &nested.to_string_lossy(),
+            true,
+            &home,
+        )
+        .is_err());
+
+        // Move folder cleanly into a sibling target
+        let dest_archive = work.join("Archive");
+        std::fs::create_dir_all(&dest_archive).unwrap();
+        let mv = copy_or_move_entries_with_home(
+            &[mods_dir.to_string_lossy().into_owned()],
+            &dest_archive.to_string_lossy(),
+            true,
+            &home,
+        )
+        .unwrap();
+        assert_eq!(mv.succeeded.len(), 1);
+        assert!(!mods_dir.exists());
+        assert!(dest_archive.join("Mods/guide (1).txt").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trash_writes_compliant_xdg_trashinfo_and_moves_files() {
+        let root = std::env::temp_dir().join(format!("lindeck_trash_test_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let xdg_data = root.join("xdg_data");
+        let downloads = home.join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let target = downloads.join("My Save File.ini");
+        std::fs::write(&target, b"[Game]\nfps=60\n").unwrap();
+
+        let res = trash_entries_with_roots(
+            &[target.to_string_lossy().into_owned()],
+            &home,
+            Some(&xdg_data),
+        )
+        .unwrap();
+
+        assert_eq!(res.trashed_count, 1);
+        assert!(!target.exists());
+
+        let trashed_file = xdg_data.join("Trash/files/My Save File.ini");
+        let trashinfo_file = xdg_data.join("Trash/info/My Save File.ini.trashinfo");
+        assert!(trashed_file.exists());
+        assert!(trashinfo_file.exists());
+
+        let info_txt = std::fs::read_to_string(&trashinfo_file).unwrap();
+        assert!(info_txt.starts_with("[Trash Info]\n"));
+        assert!(info_txt.contains("Path="));
+        assert!(info_txt.contains("My%20Save%20File.ini"));
+        assert!(info_txt.contains("DeletionDate="));
+
+        // Refuse trashing $HOME itself
+        assert!(trash_entries_with_roots(
+            &[home.to_string_lossy().into_owned()],
+            &home,
+            Some(&xdg_data),
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn system_path_guard_blocks_all_protected_roots() {
+        let home = PathBuf::from("/home/deck");
+        for forbidden in [
+            "/",
+            "/usr",
+            "/usr/bin/bash",
+            "/bin/sh",
+            "/sbin/init",
+            "/lib/libc.so",
+            "/etc/fstab",
+            "/boot/efi",
+            "/proc/cpuinfo",
+            "/sys/class/power_supply",
+            "/dev/nvme0n1",
+            "/usr/../etc/passwd",
+        ] {
+            assert!(
+                ensure_user_writable_path(forbidden, &home, true).is_err(),
+                "expected forbidden system path '{}' to be rejected",
+                forbidden
+            );
+            assert!(
+                ensure_user_writable_path(forbidden, &home, false).is_err(),
+                "expected forbidden system path '{}' to be rejected",
+                forbidden
+            );
+        }
+
+        // $HOME allowed as parent/destination dir, rejected as deletion/rename target
+        assert!(ensure_user_writable_path("/home/deck", &home, true).is_ok());
+        assert!(ensure_user_writable_path("/home/deck", &home, false).is_err());
+    }
+
+    #[test]
+    fn text_preview_reads_config_caps_size_and_rejects_binary() {
+        let root = std::env::temp_dir().join(format!("lindeck_preview_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let ini = root.join("Engine.ini");
+        std::fs::write(&ini, "[/Script/Engine.RendererSettings]\nr.VSync=1\n").unwrap();
+        let preview = read_text_file_preview(&ini.to_string_lossy(), 65_536).unwrap();
+        assert_eq!(preview.name, "Engine.ini");
+        assert_eq!(preview.extension, "ini");
+        assert!(!preview.truncated);
+        assert_eq!(preview.line_count, 2);
+        assert!(preview.content.contains("r.VSync=1"));
+
+        // Truncates large log files cleanly
+        let big_log = root.join("steam.log");
+        let long_text = "A".repeat(70_000);
+        std::fs::write(&big_log, &long_text).unwrap();
+        let trunc = read_text_file_preview(&big_log.to_string_lossy(), 100_000).unwrap();
+        assert!(trunc.truncated);
+        assert_eq!(trunc.content.len(), MAX_PREVIEW_BYTES);
+
+        // Rejects binary extension and NUL-byte disguised .txt file
+        let bin_ext = root.join("game.AppImage");
+        std::fs::write(&bin_ext, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        assert!(read_text_file_preview(&bin_ext.to_string_lossy(), 4096).is_err());
+
+        let disguised = root.join("fake.txt");
+        std::fs::write(&disguised, b"hello\x00world\x00binary").unwrap();
+        assert!(read_text_file_preview(&disguised.to_string_lossy(), 4096).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn searches_files_filters_categories_and_discovers_steam_game_saves() {
         let root = std::env::temp_dir().join(format!("lindeck_files_test_{}", Uuid::new_v4()));
         let home = root.join("home");
         let downloads = home.join("Downloads");
         let lib = home.join(".local/share/Steam");
         let common_elden = lib.join("steamapps/common/ELDEN RING");
-        let proton_user = lib.join("steamapps/compatdata/1245620/pfx/drive_c/users/steamuser/Documents");
+        let proton_user =
+            lib.join("steamapps/compatdata/1245620/pfx/drive_c/users/steamuser/Documents");
 
         std::fs::create_dir_all(&downloads).unwrap();
         std::fs::create_dir_all(&common_elden).unwrap();
@@ -1011,13 +2656,27 @@ mod tests {
         let games = discover_steam_game_folders(&[lib.clone()]);
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].game_name, "ELDEN RING");
-        assert!(games[0].install_path.as_deref().unwrap().contains("ELDEN RING"));
-        assert!(games[0].proton_drive_c_path.as_deref().unwrap().contains("drive_c"));
-        assert!(games[0].proton_saves_path.as_deref().unwrap().contains("steamuser"));
+        assert!(games[0]
+            .install_path
+            .as_deref()
+            .unwrap()
+            .contains("ELDEN RING"));
+        assert!(games[0]
+            .proton_drive_c_path
+            .as_deref()
+            .unwrap()
+            .contains("drive_c"));
+        assert!(games[0]
+            .proton_saves_path
+            .as_deref()
+            .unwrap()
+            .contains("steamuser"));
 
         // Chmod allowlist rejects non-AppImage and outside paths
         assert!(validate_chmod_appimage_path(&appimg, &home, &[]).is_ok());
-        assert!(validate_chmod_appimage_path(&downloads.join("savegame.sav"), &home, &[]).is_err());
+        assert!(
+            validate_chmod_appimage_path(&downloads.join("savegame.sav"), &home, &[]).is_err()
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

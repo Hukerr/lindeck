@@ -1,6 +1,8 @@
 use crate::core::env::resolve_home_dir;
 use crate::core::error::{CoreError, CoreResult};
 #[cfg(target_os = "linux")]
+use crate::core::host_cmd::host_command;
+#[cfg(target_os = "linux")]
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -258,7 +260,7 @@ impl InhibitManager {
                 .unwrap_or("LinDeck temporary keep-awake")
                 .to_string();
 
-            let mut child = std::process::Command::new("systemd-inhibit")
+            let mut child = host_command("systemd-inhibit")
                 .args([
                     "--what=idle:sleep",
                     "--who=LinDeck",
@@ -323,10 +325,10 @@ pub fn query_ssh_status() -> SshStatus {
     #[cfg(target_os = "linux")]
     {
         let unit = detect_ssh_unit_name();
-        let active_out = std::process::Command::new("systemctl")
+        let active_out = host_command("systemctl")
             .args(["is-active", &unit])
             .output();
-        let enabled_out = std::process::Command::new("systemctl")
+        let enabled_out = host_command("systemctl")
             .args(["is-enabled", &unit])
             .output();
 
@@ -366,7 +368,7 @@ pub fn query_ssh_status() -> SshStatus {
 
 #[cfg(target_os = "linux")]
 fn detect_ssh_unit_name() -> String {
-    if let Ok(out) = std::process::Command::new("systemctl")
+    if let Ok(out) = host_command("systemctl")
         .args(["list-unit-files", "sshd.service", "ssh.service", "--no-legend"])
         .output()
     {
@@ -386,7 +388,7 @@ pub fn set_ssh_enabled(enable: bool) -> CoreResult<SshStatus> {
     {
         let unit = detect_ssh_unit_name();
         let args = validate_pkexec_systemctl_args(enable, &unit)?;
-        let out = std::process::Command::new("pkexec")
+        let out = host_command("pkexec")
             .args(&args)
             .output()
             .map_err(|e| CoreError::CommandFailed(format!("Failed to invoke pkexec: {}", e)))?;
@@ -425,7 +427,7 @@ pub fn launch_bento_shortcut(kind: &str, target: &str) -> CoreResult<String> {
                         expanded.display()
                     )));
                 }
-                std::process::Command::new("xdg-open")
+                host_command("xdg-open")
                     .arg(&expanded)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
@@ -441,7 +443,7 @@ pub fn launch_bento_shortcut(kind: &str, target: &str) -> CoreResult<String> {
                     let (prog, args) = parse_desktop_exec(&content).ok_or_else(|| {
                         CoreError::InvalidInput("Missing valid Exec= entry in .desktop file".into())
                     })?;
-                    std::process::Command::new(&prog)
+                    host_command(&prog)
                         .args(&args)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
@@ -450,7 +452,7 @@ pub fn launch_bento_shortcut(kind: &str, target: &str) -> CoreResult<String> {
                         .map_err(|e| CoreError::CommandFailed(format!("Failed to launch {}: {}", prog, e)))?;
                     Ok(format!("Launched {}", prog))
                 } else {
-                    std::process::Command::new("gtk-launch")
+                    host_command("gtk-launch")
                         .arg(&validated)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
@@ -468,7 +470,7 @@ pub fn launch_bento_shortcut(kind: &str, target: &str) -> CoreResult<String> {
                         expanded.display()
                     )));
                 }
-                std::process::Command::new(&expanded)
+                host_command(&expanded)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())

@@ -38,6 +38,7 @@
   import { clampPct, formatBytes, formatTemp, formatUptime, formatWatts } from "../format";
   import { toast } from "../toast.svelte";
   import type {
+    BatteryInfo,
     BentoShortcut,
     InhibitStatus,
     OverviewSnapshot,
@@ -226,6 +227,19 @@
         return status || "未知";
     }
   }
+
+  function batterySecondaryLabel(b: BatteryInfo): string {
+    if (b.cycle_count != null && b.cycle_count > 0) {
+      return `${b.cycle_count} 次循环`;
+    }
+    if (b.energy_now_wh != null && b.energy_full_wh != null && b.energy_full_wh > 0) {
+      return `${b.energy_now_wh.toFixed(1)} / ${b.energy_full_wh.toFixed(1)} Wh`;
+    }
+    if (b.power_now_w != null) {
+      return formatWatts(b.power_now_w);
+    }
+    return "—";
+  }
 </script>
 
 <div class="space-y-4">
@@ -235,7 +249,7 @@
       <h1 class="text-lg font-semibold tracking-tight text-ink">系统总览与快捷控制</h1>
       <p class="text-xs text-ink-muted">
         {#if overview}
-          {overview.cpu.model} · {overview.cpu.cores} 逻辑核 · 已运行 {formatUptime(overview.cpu.uptime_secs)}
+          {overview.cpu.model} · {overview.cpu.cores} 逻辑核 · 设备本次开机 {formatUptime(overview.cpu.uptime_secs)}
         {:else}
           正在读取 /proc 与 /sys 硬件遥测...
         {/if}
@@ -380,9 +394,7 @@
           </div>
           <div class="flex items-center justify-between text-[11px] text-ink-muted tabular-nums">
             <span>健康 {overview.battery.health_pct != null ? `${overview.battery.health_pct.toFixed(1)}%` : "—"}</span>
-            <span>
-              {overview.battery.cycle_count != null ? `${overview.battery.cycle_count} 次循环` : formatWatts(overview.battery.power_now_w)}
-            </span>
+            <span>{batterySecondaryLabel(overview.battery)}</span>
           </div>
         </div>
       {:else}

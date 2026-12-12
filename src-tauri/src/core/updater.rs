@@ -1,5 +1,8 @@
+#[cfg(target_os = "linux")]
 use crate::core::env::resolve_data_dir;
 use crate::core::error::{CoreError, CoreResult};
+#[cfg(target_os = "linux")]
+use crate::core::host_cmd::host_command;
 use crate::core::network::{collect_proxy_overlay_status, ProxyOverlayStatus};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -17,6 +20,8 @@ pub const DEFAULT_GITCODE_OWNER_REPO: &str = "alltogether/lindeck";
 /// Minimum realistic size for a Tauri WebKitGTK AppImage in production (5 MiB).
 #[cfg(target_os = "linux")]
 const MIN_APPIMAGE_BYTES: u64 = 5 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const UPDATER_USER_AGENT: &str = "LinDeck/0.4";
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +212,8 @@ pub fn validate_update_url(url: &str, source: UpdateSourceKind) -> CoreResult<St
                 || host == "gitcode.com"
                 || host == "raw.gitcode.com"
                 || host.ends_with(".gitcode.com")
+                || host == "gitcode.net"
+                || host.ends_with(".gitcode.net")
                 || host.ends_with(".myhuaweicloud.com")
                 || host.ends_with(".aliyuncs.com")
         }
@@ -282,58 +289,23 @@ pub fn parse_release_json(
     let mut checksum_url = None;
 
     if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
-        for asset in assets {
-            let name = asset
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            let dl = asset
-                .get("browser_download_url")
-                .or_else(|| asset.get("download_url"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            if name.is_empty() || dl.is_empty() {
-                continue;
-            }
-            let lower = name.to_lowercase();
-            if lower.ends_with(".appimage") && lower.contains("x86_64") {
-                appimage_name = Some(name.to_string());
-                appimage_url = Some(dl.to_string());
-            } else if name == "SHA256SUMS.txt" || lower == "sha256sums.txt" {
-                checksum_url = Some(dl.to_string());
-            }
-        }
+        collect_release_assets(
+            assets,
+            &mut appimage_name,
+            &mut appimage_url,
+            &mut checksum_url,
+        );
     }
 
     // GitCode API v5 fallback when release metadata exposes `attach_files` list
-    if appimage_url.is_none() {
+    if appimage_url.is_none() || checksum_url.is_none() {
         if let Some(files) = val.get("attach_files").and_then(|v| v.as_array()) {
-            for asset in files {
-                let name = asset
-                    .get("name")
-                    .or_else(|| asset.get("file_name"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim();
-                let dl = asset
-                    .get("browser_download_url")
-                    .or_else(|| asset.get("download_url"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim();
-                if name.is_empty() || dl.is_empty() {
-                    continue;
-                }
-                let lower = name.to_lowercase();
-                if lower.ends_with(".appimage") && lower.contains("x86_64") {
-                    appimage_name = Some(name.to_string());
-                    appimage_url = Some(dl.to_string());
-                } else if name == "SHA256SUMS.txt" || lower == "sha256sums.txt" {
-                    checksum_url = Some(dl.to_string());
-                }
-            }
+            collect_release_assets(
+                files,
+                &mut appimage_name,
+                &mut appimage_url,
+                &mut checksum_url,
+            );
         }
     }
 
@@ -347,6 +319,44 @@ pub fn parse_release_json(
     out.appimage_url = appimage_url;
     out.checksum_url = checksum_url;
     out
+}
+
+fn collect_release_assets(
+    items: &[serde_json::Value],
+    appimage_name: &mut Option<String>,
+    appimage_url: &mut Option<String>,
+    checksum_url: &mut Option<String>,
+) {
+    for asset in items {
+        let name = asset
+            .get("name")
+            .or_else(|| asset.get("file_name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let dl = asset
+            .get("browser_download_url")
+            .or_else(|| asset.get("download_url"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if name.is_empty() || dl.is_empty() {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        let is_x86_appimage = lower.ends_with(".appimage")
+            && (lower.contains("x86_64")
+                || lower.contains("amd64")
+                || (!lower.contains("arm") && !lower.contains("aarch64")));
+        if is_x86_appimage && appimage_url.is_none() {
+            *appimage_name = Some(name.to_string());
+            *appimage_url = Some(dl.to_string());
+        } else if (name == "SHA256SUMS.txt" || lower == "sha256sums.txt")
+            && checksum_url.is_none()
+        {
+            *checksum_url = Some(dl.to_string());
+        }
+    }
 }
 
 /// Core smart dual-source selection algorithm:
@@ -455,12 +465,20 @@ pub fn select_best_source(
             )
         }
         (false, false) => {
-            // Even if assets are missing, check if either returned a tag so user sees diagnostics
-            (
-                None,
+            let mut details = Vec::new();
+            if let Some(err) = gitcode.error.as_deref().filter(|s| !s.trim().is_empty()) {
+                details.push(format!("GitCode: {}", err));
+            }
+            if let Some(err) = github.error.as_deref().filter(|s| !s.trim().is_empty()) {
+                details.push(format!("GitHub: {}", err));
+            }
+            let msg = if details.is_empty() {
                 "GitCode 与 GitHub 均未返回完整的 AppImage + SHA256SUMS.txt 发行包，请检查网络或令牌配置"
-                    .into(),
-            )
+                    .to_string()
+            } else {
+                format!("双源更新检查失败（{}）", details.join("；"))
+            };
+            (None, msg)
         }
     };
 
@@ -716,6 +734,181 @@ pub fn check_updates_dual_source(
     }
 }
 
+/// Split stdout produced by `curl -w "\n%{http_code}"` into `(body, http_status)`.
+pub fn split_curl_body_and_http_code(raw: &str) -> (&str, Option<u16>) {
+    let trimmed_end = raw.trim_end_matches(['\r', '\n']);
+    if let Some((body, code_line)) = trimmed_end.rsplit_once('\n') {
+        let code_str = code_line.trim();
+        if code_str.len() == 3 && code_str.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(code) = code_str.parse::<u16>() {
+                return (body, Some(code));
+            }
+        }
+    } else {
+        let code_str = trimmed_end.trim();
+        if code_str.len() == 3 && code_str.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(code) = code_str.parse::<u16>() {
+                return ("", Some(code));
+            }
+        }
+    }
+    (raw, None)
+}
+
+/// Collapse multiline curl stderr into a concise, single-line diagnostic string.
+pub fn concise_curl_stderr(stderr: &str) -> String {
+    let joined = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let trimmed = joined.trim();
+    if trimmed.chars().count() > 180 {
+        let truncated: String = trimmed.chars().take(180).collect();
+        format!("{}…", truncated.trim_end())
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Format an actionable error message combining HTTP status, API JSON message, and curl stderr.
+pub fn format_probe_http_failure(
+    http_code: Option<u16>,
+    body: &str,
+    stderr: &str,
+    exit_code: Option<i32>,
+) -> String {
+    let api_msg = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("message")
+                .or_else(|| v.get("error_message"))
+                .and_then(|m| m.as_str())
+                .map(concise_curl_stderr)
+        })
+        .filter(|s| !s.is_empty());
+    let err_txt = concise_curl_stderr(stderr);
+
+    if let Some(code) = http_code.filter(|&c| c > 0) {
+        let fallback_hint = match code {
+            401 => "未授权（私有库需配置访问令牌）",
+            403 => "访问受限或触发速率限制",
+            404 => "暂无已发布 Release 或仓库不可见",
+            _ => "",
+        };
+        match (api_msg, err_txt.is_empty()) {
+            (Some(msg), true) => format!("HTTP {}: {}", code, msg),
+            (Some(msg), false) => format!("HTTP {}: {} ({})", code, msg, err_txt),
+            (None, false) => format!("HTTP {}: {}", code, err_txt),
+            (None, true) if !fallback_hint.is_empty() => format!("HTTP {}: {}", code, fallback_hint),
+            (None, true) => format!("HTTP {}", code),
+        }
+    } else if !err_txt.is_empty() {
+        match exit_code.filter(|&r| r != 0) {
+            Some(rc) if !err_txt.contains("curl:") => format!("curl (exit {}): {}", rc, err_txt),
+            _ => err_txt,
+        }
+    } else if let Some(rc) = exit_code.filter(|&r| r != 0) {
+        format!("curl 请求失败 (exit {})", rc)
+    } else {
+        "网络请求失败（无 HTTP 响应）".into()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_probe_curl_linux(
+    source: UpdateSourceKind,
+    url: &str,
+    accept_header: &str,
+    noproxy_all: bool,
+    bearer_token: Option<&str>,
+) -> SourceProbeResult {
+    let invoke = |force_ipv4: bool| -> std::io::Result<(std::process::Output, u64)> {
+        let start = std::time::Instant::now();
+        let ua_header = format!("User-Agent: {}", UPDATER_USER_AGENT);
+        let mut cmd = host_command("curl");
+        cmd.args([
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "10",
+            "--connect-timeout",
+            "5",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--http1.1",
+            "-w",
+            "\n%{http_code}",
+            "-H",
+            accept_header,
+            "-H",
+            ua_header.as_str(),
+        ]);
+        if force_ipv4 {
+            cmd.arg("-4");
+        }
+        if noproxy_all {
+            cmd.args(["--noproxy", "*"]);
+        }
+        if let Some(tok) = bearer_token {
+            let auth_header = format!("Authorization: Bearer {}", tok);
+            cmd.args(["-H", auth_header.as_str()]);
+        }
+        cmd.arg(url);
+        let out = cmd.output()?;
+        Ok((out, start.elapsed().as_millis() as u64))
+    };
+
+    let (mut out, mut latency_ms) = match invoke(false) {
+        Ok(res) => res,
+        Err(e) => {
+            return SourceProbeResult {
+                source: source.as_str().into(),
+                label: source.display_name().into(),
+                ok: false,
+                error: Some(format!("curl 调用失败: {}", e)),
+                ..Default::default()
+            };
+        }
+    };
+
+    // Fast IPv4 fallback if initial request failed quickly on broken IPv6 transport (non-timeout)
+    if !out.status.success() && out.status.code() != Some(28) && latency_ms < 2500 {
+        let raw_stdout = String::from_utf8_lossy(&out.stdout);
+        let (_, code) = split_curl_body_and_http_code(&raw_stdout);
+        if code.unwrap_or(0) == 0 {
+            if let Ok((retry_out, retry_ms)) = invoke(true) {
+                out = retry_out;
+                latency_ms = retry_ms;
+            }
+        }
+    }
+
+    let raw_stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let (body, http_code) = split_curl_body_and_http_code(&raw_stdout);
+
+    if out.status.success() && matches!(http_code, Some(200..=299) | None) {
+        return parse_release_json(source, body, latency_ms);
+    }
+
+    SourceProbeResult {
+        source: source.as_str().into(),
+        label: source.display_name().into(),
+        ok: false,
+        latency_ms,
+        error: Some(format_probe_http_failure(
+            http_code,
+            body,
+            &stderr,
+            out.status.code(),
+        )),
+        ..Default::default()
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
     let url = format!(
@@ -732,55 +925,14 @@ fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
         };
     }
 
-    let start = std::time::Instant::now();
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--max-time",
-        "5",
-        "--connect-timeout",
-        "3",
-        "--proto",
-        "=https",
-        "--tlsv1.2",
-        "--noproxy",
-        "*",
-        "-H",
-        "Accept: application/json",
-        "-H",
-        "User-Agent: LinDeck-Updater/0.3",
-    ]);
     let tok = token.trim();
-    if !tok.is_empty() {
-        cmd.args(["-H", &format!("Authorization: Bearer {}", tok)]);
-    }
-    cmd.arg(&url);
-
-    match cmd.output() {
-        Ok(out) => {
-            let latency_ms = start.elapsed().as_millis() as u64;
-            let body = String::from_utf8_lossy(&out.stdout);
-            if !out.status.success() && body.trim().is_empty() {
-                return SourceProbeResult {
-                    source: "gitcode".into(),
-                    label: "GitCode 国内源".into(),
-                    ok: false,
-                    latency_ms,
-                    error: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-                    ..Default::default()
-                };
-            }
-            parse_release_json(UpdateSourceKind::GitCode, &body, latency_ms)
-        }
-        Err(e) => SourceProbeResult {
-            source: "gitcode".into(),
-            label: "GitCode 国内源".into(),
-            ok: false,
-            error: Some(format!("curl failed: {}", e)),
-            ..Default::default()
-        },
-    }
+    run_probe_curl_linux(
+        UpdateSourceKind::GitCode,
+        &url,
+        "Accept: application/json",
+        true,
+        if tok.is_empty() { None } else { Some(tok) },
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -799,50 +951,13 @@ fn probe_github_linux() -> SourceProbeResult {
         };
     }
 
-    let start = std::time::Instant::now();
-    let out = std::process::Command::new("curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--max-time",
-            "6",
-            "--connect-timeout",
-            "4",
-            "--proto",
-            "=https",
-            "--tlsv1.2",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: LinDeck-Updater/0.3",
-            &url,
-        ])
-        .output();
-
-    match out {
-        Ok(o) => {
-            let latency_ms = start.elapsed().as_millis() as u64;
-            let body = String::from_utf8_lossy(&o.stdout);
-            if !o.status.success() && body.trim().is_empty() {
-                return SourceProbeResult {
-                    source: "github".into(),
-                    label: "GitHub 国际源".into(),
-                    ok: false,
-                    latency_ms,
-                    error: Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                    ..Default::default()
-                };
-            }
-            parse_release_json(UpdateSourceKind::GitHub, &body, latency_ms)
-        }
-        Err(e) => SourceProbeResult {
-            source: "github".into(),
-            label: "GitHub 国际源".into(),
-            ok: false,
-            error: Some(format!("curl failed: {}", e)),
-            ..Default::default()
-        },
-    }
+    run_probe_curl_linux(
+        UpdateSourceKind::GitHub,
+        &url,
+        "Accept: application/vnd.github+json",
+        false,
+        None,
+    )
 }
 
 /// Download a file over HTTPS-443 validating EVERY redirect hop against the source host allowlist.
@@ -863,30 +978,34 @@ fn download_with_hop_validation(
         let cur_host = validate_update_url(&current_url, source)?;
         let _ = std::fs::remove_file(&header_path);
 
-        let mut cmd = std::process::Command::new("curl");
+        let max_time_str = max_time_secs.to_string();
+        let ua_header = format!("User-Agent: {}", UPDATER_USER_AGENT);
+        let mut cmd = host_command("curl");
         cmd.args([
             "--silent",
             "--show-error",
             "--proto",
             "=https",
             "--tlsv1.2",
+            "--http1.1",
             "--connect-timeout",
             "10",
             "--max-time",
-            &max_time_secs.to_string(),
+            max_time_str.as_str(),
             "--dump-header",
         ]);
         cmd.arg(&header_path);
         cmd.arg("-o");
         cmd.arg(dest_path);
-        cmd.args(["-H", "User-Agent: LinDeck-Updater/0.3"]);
+        cmd.args(["-H", ua_header.as_str()]);
 
         if source == UpdateSourceKind::GitCode {
             cmd.args(["--noproxy", "*"]);
             let tok = gitcode_token.trim();
             // Send token ONLY to original GitCode origin host, NEVER to third-party CDN redirects!
             if !tok.is_empty() && cur_host == initial_host {
-                cmd.args(["-H", &format!("Authorization: Bearer {}", tok)]);
+                let auth_header = format!("Authorization: Bearer {}", tok);
+                cmd.args(["-H", auth_header.as_str()]);
             }
         }
         cmd.arg(&current_url);
@@ -896,11 +1015,12 @@ fn download_with_hop_validation(
             .map_err(|e| CoreError::CommandFailed(format!("curl failed: {}", e)))?;
         if !out.status.success() {
             let _ = std::fs::remove_file(&header_path);
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(CoreError::CommandFailed(format!(
-                "Download failed from {}: {}",
-                cur_host, err
-            )));
+            let err = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+            return Err(CoreError::CommandFailed(if err.is_empty() {
+                format!("Download failed from {} ({})", cur_host, out.status)
+            } else {
+                format!("Download failed from {}: {}", cur_host, err)
+            }));
         }
 
         let headers = std::fs::read_to_string(&header_path).unwrap_or_default();
@@ -930,10 +1050,15 @@ fn download_with_hop_validation(
             return Ok(());
         }
 
-        return Err(CoreError::CommandFailed(format!(
-            "Unexpected HTTP {} while downloading from {}",
-            status, cur_host
-        )));
+        let err = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+        return Err(CoreError::CommandFailed(if err.is_empty() {
+            format!("Unexpected HTTP {} while downloading from {}", status, cur_host)
+        } else {
+            format!(
+                "Unexpected HTTP {} while downloading from {} ({})",
+                status, cur_host, err
+            )
+        }));
     }
 
     Err(CoreError::SecurityViolation(
@@ -1063,7 +1188,7 @@ pub fn download_and_apply_update(
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (new_version, appimage_name, gitcode_token, resolve_data_dir());
+        let _ = (new_version, appimage_name, gitcode_token);
         Err(CoreError::UnsupportedPlatform(
             "AppImage self-update is only supported on Linux".into(),
         ))
@@ -1238,5 +1363,59 @@ mod tests {
             "alltogether/lindeck"
         );
         assert_eq!(sanitize_owner_repo("../bad/path/inject", "alltogether/lindeck"), "alltogether/lindeck");
+    }
+
+    #[test]
+    fn splits_curl_http_code_and_formats_concise_diagnostics() {
+        let (body, code) = split_curl_body_and_http_code("{\"tag_name\":\"v0.4.0\"}\n200");
+        assert_eq!(body, "{\"tag_name\":\"v0.4.0\"}");
+        assert_eq!(code, Some(200));
+
+        let (empty, zero) = split_curl_body_and_http_code("\n000");
+        assert_eq!(empty, "");
+        assert_eq!(zero, Some(0));
+
+        let err_403 = format_probe_http_failure(
+            Some(403),
+            r#"{"message":"API rate limit exceeded"}"#,
+            "",
+            Some(0),
+        );
+        assert!(err_403.contains("HTTP 403"));
+        assert!(err_403.contains("API rate limit exceeded"));
+
+        let err_401 = format_probe_http_failure(Some(401), "", "", Some(0));
+        assert!(err_401.contains("HTTP 401"));
+
+        let err_net = format_probe_http_failure(
+            Some(0),
+            "",
+            "curl: (28) Connection timed out after 5001 milliseconds\n",
+            Some(28),
+        );
+        assert!(err_net.contains("curl: (28)"));
+        assert!(!err_net.contains('\n'));
+    }
+
+    #[test]
+    fn parses_gitcode_and_github_release_assets_including_amd64() {
+        let payload = r#"{
+            "tag_name": "v0.4.0",
+            "body": "SteamOS fixes",
+            "assets": [
+                {"name": "LinDeck_0.4.0_amd64.AppImage", "browser_download_url": "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.0/LinDeck_0.4.0_amd64.AppImage"}
+            ],
+            "attach_files": [
+                {"file_name": "SHA256SUMS.txt", "download_url": "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.0/SHA256SUMS.txt"}
+            ]
+        }"#;
+        let parsed = parse_release_json(UpdateSourceKind::GitCode, payload, 55);
+        assert!(parsed.ok);
+        assert_eq!(parsed.version.as_deref(), Some("0.4.0"));
+        assert_eq!(
+            parsed.appimage_name.as_deref(),
+            Some("LinDeck_0.4.0_amd64.AppImage")
+        );
+        assert!(parsed.checksum_url.is_some());
     }
 }

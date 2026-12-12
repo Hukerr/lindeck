@@ -1,4 +1,6 @@
 use crate::core::error::{CoreError, CoreResult};
+#[cfg(target_os = "linux")]
+use crate::core::host_cmd::host_command;
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::time::Instant;
@@ -7,11 +9,12 @@ use std::time::Instant;
 /// ZERO overseas endpoints allowed here.
 pub const CN_IP_ENDPOINTS: &[(&str, &str)] = &[
     ("ipip.net", "https://myip.ipip.net/json"),
-    ("useragentinfo", "https://ip.useragentinfo.com/json"),
     (
         "baidubce",
         "https://qifu-api.baidubce.com/ip/local/geo/v1/district",
     ),
+    ("useragentinfo", "https://ip.useragentinfo.com/json"),
+    ("ipw.cn", "https://4.ipw.cn"),
 ];
 
 /// Strictly isolated Global / Proxy HTTPS-443 endpoints (uses system proxy / TUN).
@@ -20,6 +23,7 @@ pub const GLOBAL_IP_ENDPOINTS: &[(&str, &str)] = &[
     ("ip.sb", "https://api.ip.sb/geoip"),
     ("ipapi.co", "https://ipapi.co/json/"),
     ("ifconfig.co", "https://ifconfig.co/json"),
+    ("ipify", "https://api.ipify.org?format=json"),
 ];
 
 pub const SPEEDTEST_NODES: &[(&str, &str, &str)] = &[
@@ -232,8 +236,20 @@ pub fn validate_host_input(raw: &str) -> CoreResult<String> {
     Ok(host.to_string())
 }
 
-/// Parse CN Direct IP JSON payloads (`ipip.net`, `useragentinfo`, `baidubce`).
+/// Parse CN Direct IP payloads (`ipip.net`, `baidubce`, `useragentinfo`, and plain-text `ipw.cn`).
 pub fn parse_cn_ip_response(provider: &str, body: &str, latency_ms: u64) -> Option<ChannelIpResult> {
+    if provider == "ipw.cn" {
+        let parsed_ip: std::net::Ipv4Addr = body.trim().parse().ok()?;
+        return Some(ChannelIpResult {
+            channel: "cn_direct".into(),
+            ok: true,
+            ip: parsed_ip.to_string(),
+            provider: provider.into(),
+            latency_ms,
+            ..Default::default()
+        });
+    }
+
     let val: serde_json::Value = serde_json::from_str(body).ok()?;
     let mut res = ChannelIpResult {
         channel: "cn_direct".into(),
@@ -273,13 +289,13 @@ pub fn parse_cn_ip_response(provider: &str, body: &str, latency_ms: u64) -> Opti
         _ => return None,
     }
 
-    if res.ip.is_empty() {
+    if res.ip.is_empty() || res.ip.parse::<std::net::IpAddr>().is_err() {
         return None;
     }
     Some(res)
 }
 
-/// Parse Global / Proxy IP JSON payloads (`ip.sb`, `ipapi.co`, `ifconfig.co`).
+/// Parse Global / Proxy IP JSON payloads (`ip.sb`, `ipapi.co`, `ifconfig.co`, `ipify`).
 pub fn parse_global_ip_response(
     provider: &str,
     body: &str,
@@ -326,10 +342,13 @@ pub fn parse_global_ip_response(
             res.city = val.get("city").and_then(|v| v.as_str()).unwrap_or("").into();
             res.isp = val.get("asn_org").and_then(|v| v.as_str()).unwrap_or("").into();
         }
+        "ipify" => {
+            res.ip = val.get("ip")?.as_str()?.trim().to_string();
+        }
         _ => return None,
     }
 
-    if res.ip.is_empty() {
+    if res.ip.is_empty() || res.ip.parse::<std::net::IpAddr>().is_err() {
         return None;
     }
     Some(res)
@@ -697,14 +716,14 @@ fn probe_channel_linux(channel: IpChannel) -> ChannelIpResult {
         IpChannel::GlobalProxy => (GLOBAL_IP_ENDPOINTS, "global_proxy"),
     };
 
-    let mut last_err = String::from("No endpoint responded");
+    let mut errors: Vec<String> = Vec::new();
     for (provider, url) in endpoints {
         if let Err(e) = validate_channel_endpoint(url, channel) {
-            last_err = e.to_string();
+            errors.push(format!("{}: {}", provider, e));
             continue;
         }
         let start = Instant::now();
-        let mut cmd = std::process::Command::new("curl");
+        let mut cmd = host_command("curl");
         cmd.args([
             "--silent",
             "--show-error",
@@ -716,7 +735,10 @@ fn probe_channel_linux(channel: IpChannel) -> ChannelIpResult {
             "--proto",
             "=https",
             "--tlsv1.2",
+            "--http1.1",
             "-4",
+            "-A",
+            "curl/8.5.0",
         ]);
         if channel == IpChannel::CnDirect {
             cmd.args(["--noproxy", "*"]);
@@ -734,27 +756,44 @@ fn probe_channel_linux(channel: IpChannel) -> ChannelIpResult {
                 if let Some(res) = parsed {
                     return res;
                 }
-                last_err = format!("{} returned unparseable response", provider);
+                errors.push(format!("{}: unparseable response", provider));
             }
             Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                last_err = if err.is_empty() {
-                    format!("{} exited with {}", provider, out.status)
+                let err = String::from_utf8_lossy(&out.stderr)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if err.is_empty() {
+                    errors.push(format!("{}: exited {}", provider, out.status));
                 } else {
-                    format!("{}: {}", provider, err)
-                };
+                    errors.push(format!("{}: {}", provider, err));
+                }
             }
             Err(e) => {
-                last_err = format!("Failed to invoke curl: {}", e);
+                errors.push(format!("Failed to invoke curl: {}", e));
                 break;
             }
         }
     }
 
+    let summary = if errors.is_empty() {
+        "No endpoint responded".into()
+    } else {
+        let joined = errors.join(" | ");
+        if joined.chars().count() > 240 {
+            let truncated: String = joined.chars().take(240).collect();
+            format!("{}…", truncated.trim_end())
+        } else {
+            joined
+        }
+    };
+
     ChannelIpResult {
         channel: chan_name.into(),
         ok: false,
-        error: Some(last_err),
+        error: Some(summary),
         ..Default::default()
     }
 }
@@ -809,7 +848,7 @@ pub fn run_ping_once(host: &str, seq: u32) -> CoreResult<PingSample> {
 
     #[cfg(target_os = "linux")]
     {
-        let out = std::process::Command::new("ping")
+        let out = host_command("ping")
             .args(["-4", "-n", "-c", "1", "-W", "2", &valid_host])
             .output()
             .map_err(|e| CoreError::CommandFailed(format!("Failed to invoke ping: {}", e)))?;
@@ -840,7 +879,7 @@ pub fn run_ttl_traceroute(host: &str, max_hops: u8) -> CoreResult<Vec<TraceHop>>
         let mut hops = Vec::new();
         for ttl in 1..=limit {
             let start = Instant::now();
-            let out = std::process::Command::new("ping")
+            let out = host_command("ping")
                 .args([
                     "-4",
                     "-n",
@@ -895,7 +934,7 @@ pub fn run_https_speedtest(node_id: &str) -> CoreResult<SpeedtestResult> {
             let handles: Vec<_> = (0..streams)
                 .map(|_| {
                     s.spawn(|| {
-                        let out = std::process::Command::new("curl")
+                        let out = host_command("curl")
                             .args([
                                 "-sS",
                                 "-L",
@@ -908,6 +947,8 @@ pub fn run_https_speedtest(node_id: &str) -> CoreResult<SpeedtestResult> {
                                 "--proto",
                                 "=https",
                                 "--tlsv1.2",
+                                "-A",
+                                "curl/8.5.0",
                                 "-w",
                                 "%{size_download} %{time_total} %{speed_download}",
                                 url,
@@ -967,7 +1008,7 @@ pub fn collect_network_snapshot() -> NetworkSnapshot {
 
     #[cfg(target_os = "linux")]
     {
-        let mut interfaces = std::process::Command::new("nmcli")
+        let mut interfaces = host_command("nmcli")
             .args(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
             .output()
             .ok()
@@ -976,7 +1017,7 @@ pub fn collect_network_snapshot() -> NetworkSnapshot {
             .unwrap_or_default();
 
         for iface in &mut interfaces {
-            if let Ok(out) = std::process::Command::new("nmcli")
+            if let Ok(out) = host_command("nmcli")
                 .args([
                     "-t",
                     "-f",
@@ -1012,7 +1053,7 @@ pub fn collect_network_snapshot() -> NetworkSnapshot {
             .map(|c| parse_resolv_conf(&c))
             .unwrap_or_default();
 
-        let listening_ports = std::process::Command::new("ss")
+        let listening_ports = host_command("ss")
             .args(["-tulpnH"])
             .output()
             .ok()
@@ -1046,9 +1087,13 @@ mod tests {
     #[test]
     fn enforces_strict_channel_isolation_without_cross_region_fallback() {
         assert!(validate_channel_endpoint("https://myip.ipip.net/json", IpChannel::CnDirect).is_ok());
+        assert!(validate_channel_endpoint("https://4.ipw.cn", IpChannel::CnDirect).is_ok());
         assert!(validate_channel_endpoint("https://api.ip.sb/geoip", IpChannel::CnDirect).is_err());
+        assert!(validate_channel_endpoint("https://api.ipify.org?format=json", IpChannel::CnDirect).is_err());
         assert!(validate_channel_endpoint("https://api.ip.sb/geoip", IpChannel::GlobalProxy).is_ok());
+        assert!(validate_channel_endpoint("https://api.ipify.org?format=json", IpChannel::GlobalProxy).is_ok());
         assert!(validate_channel_endpoint("https://myip.ipip.net/json", IpChannel::GlobalProxy).is_err());
+        assert!(validate_channel_endpoint("https://4.ipw.cn", IpChannel::GlobalProxy).is_err());
         assert!(validate_channel_endpoint("http://myip.ipip.net/json", IpChannel::CnDirect).is_err());
     }
 
@@ -1060,11 +1105,27 @@ mod tests {
         assert_eq!(r1.city, "上海");
         assert_eq!(r1.isp, "电信");
 
+        let ipw = "203.0.113.42\n";
+        let r_ipw = parse_cn_ip_response("ipw.cn", ipw, 28).unwrap();
+        assert_eq!(r_ipw.channel, "cn_direct");
+        assert_eq!(r_ipw.provider, "ipw.cn");
+        assert_eq!(r_ipw.ip, "203.0.113.42");
+        assert!(r_ipw.ok);
+        assert!(parse_cn_ip_response("ipw.cn", "<html>502 Bad Gateway</html>", 28).is_none());
+
         let ipsb = r#"{"ip":"198.51.100.77","country":"Japan","region":"Tokyo","city":"Tokyo","isp":"Cloudflare"}"#;
         let r2 = parse_global_ip_response("ip.sb", ipsb, 95).unwrap();
         assert_eq!(r2.ip, "198.51.100.77");
         assert_eq!(r2.country, "Japan");
         assert_eq!(r2.isp, "Cloudflare");
+
+        let ipify = r#"{"ip":"198.51.100.88"}"#;
+        let r_ipify = parse_global_ip_response("ipify", ipify, 64).unwrap();
+        assert_eq!(r_ipify.channel, "global_proxy");
+        assert_eq!(r_ipify.provider, "ipify");
+        assert_eq!(r_ipify.ip, "198.51.100.88");
+        assert!(r_ipify.ok);
+        assert!(parse_global_ip_response("ipify", r#"{"ip":"not-an-ip"}"#, 64).is_none());
     }
 
     #[test]
