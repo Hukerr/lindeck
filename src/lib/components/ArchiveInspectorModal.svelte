@@ -264,7 +264,7 @@
             {#if filteredEntries.length === 0}
               <div class="p-8 text-center text-xs text-ink-subtle">没有匹配的压缩包条目</div>
             {:else}
-              {#each filteredEntries as item (item.path)}
+              {#each filteredEntries as item, idx (`${item.path}:${item.is_dir ? "d" : "f"}:${idx}`)}
                 <div class="px-4 py-1.5 flex items-center justify-between gap-3 hover:bg-panel-alt/50">
                   <div
                     class="flex items-center gap-2 min-w-0"

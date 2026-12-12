@@ -46,7 +46,7 @@
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.9.2");
+  let appVersion = $state("0.9.3");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 

@@ -1039,8 +1039,13 @@ impl Drop for RegistryFileLock {
 
 pub fn load_registry_from(mods_data_dir: &Path) -> CoreResult<ModRegistry> {
     let path = resolve_registry_path(mods_data_dir);
-    if !path.exists() {
+    let Ok(meta) = fs::symlink_metadata(&path) else {
         return Ok(ModRegistry::default());
+    };
+    if meta.file_type().is_symlink() {
+        return Err(CoreError::SecurityViolation(
+            "拒绝读取符号链接 registry.json".into(),
+        ));
     }
     let content = fs::read_to_string(&path)?;
     if content.trim().is_empty() {
@@ -1059,6 +1064,13 @@ pub fn save_registry_atomic(mods_data_dir: &Path, registry: &mut ModRegistry) ->
     registry.updated_at = Utc::now().to_rfc3339();
 
     let final_path = resolve_registry_path(mods_data_dir);
+    if let Ok(meta) = fs::symlink_metadata(&final_path) {
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(
+                "拒绝覆盖符号链接 registry.json".into(),
+            ));
+        }
+    }
     let tmp_path = mods_data_dir.join(format!(".registry.json.tmp.{}", Uuid::new_v4()));
     let json = serde_json::to_string_pretty(registry)?;
 
@@ -1068,7 +1080,10 @@ pub fn save_registry_atomic(mods_data_dir: &Path, registry: &mut ModRegistry) ->
         f.sync_all()?;
     }
 
-    fs::rename(&tmp_path, &final_path)?;
+    if let Err(e) = fs::rename(&tmp_path, &final_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CoreError::Io(e));
+    }
     Ok(())
 }
 
@@ -1189,8 +1204,13 @@ fn sanitize_folder_name(raw: &str) -> String {
     }
 }
 
-/// Ensure every existing component from `base` through `rel` is NOT a symlink escaping `base`.
-fn ensure_no_escaping_symlink_under(base: &Path, target: &Path) -> CoreResult<()> {
+/// Ensure every existing component from `base` through `rel` is NOT a symlink escaping `base`,
+/// and optionally reject a leaf symlink at `target`.
+fn ensure_no_escaping_symlink_under_checked(
+    base: &Path,
+    target: &Path,
+    reject_leaf_symlink: bool,
+) -> CoreResult<()> {
     let base_canon = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
     let Ok(rel) = target.strip_prefix(base) else {
         return Err(CoreError::SecurityViolation(format!(
@@ -1198,13 +1218,21 @@ fn ensure_no_escaping_symlink_under(base: &Path, target: &Path) -> CoreResult<()
             target.display()
         )));
     };
+    let comps: Vec<Component> = rel.components().collect();
     let mut cursor = base.to_path_buf();
-    for comp in rel.components() {
+    for (idx, comp) in comps.iter().enumerate() {
+        let is_last = idx + 1 == comps.len();
         match comp {
             Component::Normal(seg) => {
                 cursor.push(seg);
                 if let Ok(meta) = fs::symlink_metadata(&cursor) {
                     if meta.file_type().is_symlink() {
+                        if is_last && reject_leaf_symlink {
+                            return Err(CoreError::SecurityViolation(format!(
+                                "拒绝操作符号链接目标：{}",
+                                cursor.display()
+                            )));
+                        }
                         let resolved = fs::canonicalize(&cursor).map_err(|_| {
                             CoreError::SecurityViolation(format!(
                                 "检测到无法解析的符号链接，已阻止写入：{}",
@@ -1231,6 +1259,10 @@ fn ensure_no_escaping_symlink_under(base: &Path, target: &Path) -> CoreResult<()
     Ok(())
 }
 
+fn ensure_no_escaping_symlink_under(base: &Path, target: &Path) -> CoreResult<()> {
+    ensure_no_escaping_symlink_under_checked(base, target, true)
+}
+
 /// Resolve a Windows-authored relative path inside `root` with Linux case-insensitive segment folding
 /// so `Data/textures/foo.dds` matches an existing `Data/Textures` folder on case-sensitive `ext4`.
 fn resolve_case_folded_target_path(root: &Path, rel_path: &str) -> PathBuf {
@@ -1239,7 +1271,7 @@ fn resolve_case_folded_target_path(root: &Path, rel_path: &str) -> PathBuf {
 
     for (idx, seg) in segments.iter().enumerate() {
         let exact = current.join(seg);
-        if exact.exists() {
+        if fs::symlink_metadata(&exact).is_ok() {
             current = exact;
             continue;
         }
@@ -1253,7 +1285,10 @@ fn resolve_case_folded_target_path(root: &Path, rel_path: &str) -> PathBuf {
                     let fname = entry.file_name().to_string_lossy().into_owned();
                     if fname.to_lowercase() == want_lower {
                         let cand = entry.path();
-                        if !want_dir || cand.is_dir() {
+                        let is_symlink = fs::symlink_metadata(&cand)
+                            .map(|m| m.file_type().is_symlink())
+                            .unwrap_or(false);
+                        if !want_dir || cand.is_dir() || is_symlink {
                             matched = Some(cand);
                             break;
                         }
@@ -1767,7 +1802,9 @@ pub fn probe_game_engine(install_dir: &Path, appid: u64) -> (String, Option<Stri
 }
 
 fn build_probed_games(game_folders: Vec<SteamGameFolders>) -> Vec<ProbedInstalledGame> {
-    let mut out = Vec::new();
+    let mut out: Vec<ProbedInstalledGame> = Vec::new();
+    let mut idx_by_appid: HashMap<u64, usize> = HashMap::new();
+
     for g in game_folders {
         if is_protected_steam_appid(g.appid, Some(&g.game_name)) {
             continue;
@@ -1779,7 +1816,7 @@ fn build_probed_games(game_folders: Vec<SteamGameFolders>) -> Vec<ProbedInstalle
         let (engine, ue_subdir, default_mod_rel_dir) =
             probe_game_engine(Path::new(&install_path), g.appid);
 
-        out.push(ProbedInstalledGame {
+        let candidate = ProbedInstalledGame {
             appid: g.appid.to_string(),
             appid_num: g.appid,
             name: g.game_name,
@@ -1797,7 +1834,27 @@ fn build_probed_games(game_folders: Vec<SteamGameFolders>) -> Vec<ProbedInstalle
                 .unwrap_or_default(),
             workshop_supported: profile.map(|p| p.workshop_supported).unwrap_or(false),
             disk_size_bytes: g.size_on_disk,
-        });
+        };
+
+        if let Some(&existing_idx) = idx_by_appid.get(&g.appid) {
+            let existing = &out[existing_idx];
+            let cand_rank = (
+                Path::new(&candidate.install_path).is_dir(),
+                candidate.disk_size_bytes,
+                !candidate.is_removable_lib,
+            );
+            let cur_rank = (
+                Path::new(&existing.install_path).is_dir(),
+                existing.disk_size_bytes,
+                !existing.is_removable_lib,
+            );
+            if cand_rank > cur_rank {
+                out[existing_idx] = candidate;
+            }
+        } else {
+            idx_by_appid.insert(g.appid, out.len());
+            out.push(candidate);
+        }
     }
     out
 }
@@ -1816,9 +1873,12 @@ fn compute_mod_conflicts(game: &ManagedModGame) -> HashMap<String, (usize, Vec<S
         if !m.enabled {
             continue;
         }
+        let target_root_clean = m.target_root.replace('\\', "/");
+        let target_rel_clean = m.target_rel_dir.replace('\\', "/");
         for f in &m.files {
-            let rel_full = join_rel_paths(&m.target_rel_dir, &f.rel_path);
-            let key = posix_join_display(&m.target_root, &rel_full).to_lowercase();
+            let f_rel_clean = f.rel_path.replace('\\', "/");
+            let rel_full = join_rel_paths(&target_rel_clean, &f_rel_clean);
+            let key = posix_join_display(&target_root_clean, &rel_full).to_lowercase();
             claims.entry(key).or_default().push(idx);
         }
     }
@@ -1967,7 +2027,9 @@ fn scan_moddable_games_with_context(
     let mut games_out = Vec::new();
 
     for pg in probed {
-        seen_appids.insert(pg.appid.clone());
+        if !seen_appids.insert(pg.appid.clone()) {
+            continue;
+        }
         let reg_game = registry.games.get(&pg.appid);
         let mods_view = reg_game.map(build_mod_item_views).unwrap_or_default();
         let total_mods = mods_view.len();
@@ -3043,6 +3105,9 @@ fn inspect_mod_entries_against_games(
             .then_with(|| a.game_name.cmp(&b.game_name))
     });
 
+    let mut seen_candidate_appids: HashSet<String> = HashSet::new();
+    candidates.retain(|c| seen_candidate_appids.insert(c.appid.clone()));
+
     // Enforce Top-2 tie rule: if top 2 are within 10 pts (and top < 95), require manual confirmation
     if candidates.len() >= 2
         && candidates[0].score < 95
@@ -3054,7 +3119,11 @@ fn inspect_mod_entries_against_games(
 
     // If no candidate matched, offer all installed games as manual-pick fallback
     if candidates.is_empty() {
-        for game in installed_games.iter().take(20) {
+        let mut seen_fallback_appids: HashSet<String> = HashSet::new();
+        for game in installed_games {
+            if !seen_fallback_appids.insert(game.appid.clone()) {
+                continue;
+            }
             let target_root = game.install_path.clone();
             let target_rel_dir = game.default_mod_rel_dir.clone();
             candidates.push(ModMatchCandidate {
@@ -3075,6 +3144,9 @@ fn inspect_mod_entries_against_games(
                 target_rel_dir,
                 missing_proton_prefix: false,
             });
+            if candidates.len() >= 20 {
+                break;
+            }
         }
     }
 
@@ -3223,8 +3295,11 @@ fn walk_folder_files_bounded(
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
 
     while let Some((dir, depth)) = stack.pop() {
-        if depth > MAX_MOD_FOLDER_DEPTH || files.len() >= max_entries {
+        if files.len() >= max_entries {
             break;
+        }
+        if depth > MAX_MOD_FOLDER_DEPTH {
+            continue;
         }
         let entries = fs::read_dir(&dir)?;
         for entry in entries.flatten() {
@@ -3369,6 +3444,27 @@ struct ReconcileStats {
 }
 
 fn atomic_copy_file(src: &Path, dst: &Path) -> CoreResult<()> {
+    let src_meta = fs::symlink_metadata(src)?;
+    if src_meta.file_type().is_symlink() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝复制符号链接源文件：{}",
+            src.display()
+        )));
+    }
+    if let Ok(dst_meta) = fs::symlink_metadata(dst) {
+        if dst_meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝覆盖符号链接目标：{}",
+                dst.display()
+            )));
+        }
+        if dst_meta.is_dir() {
+            return Err(CoreError::InvalidInput(format!(
+                "目标已存在同名目录，已拒绝覆盖：{}",
+                dst.display()
+            )));
+        }
+    }
     let parent = dst
         .parent()
         .ok_or_else(|| CoreError::InvalidInput("无法定位目标父目录".into()))?;
@@ -3393,28 +3489,129 @@ fn atomic_copy_file(src: &Path, dst: &Path) -> CoreResult<()> {
 }
 
 fn deploy_file_hardlink_or_copy(src: &Path, dst: &Path) -> CoreResult<&'static str> {
-    let parent = dst
-        .parent()
-        .ok_or_else(|| CoreError::InvalidInput("无法定位目标父目录".into()))?;
-    fs::create_dir_all(parent)?;
-
-    if dst.exists() || fs::symlink_metadata(dst).is_ok() {
-        let meta = fs::symlink_metadata(dst)?;
-        if meta.is_dir() && !meta.file_type().is_symlink() {
+    let src_meta = fs::symlink_metadata(src)?;
+    if src_meta.file_type().is_symlink() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝部署符号链接源文件：{}",
+            src.display()
+        )));
+    }
+    if let Ok(meta) = fs::symlink_metadata(dst) {
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝覆盖符号链接目标：{}",
+                dst.display()
+            )));
+        }
+        if meta.is_dir() {
             return Err(CoreError::InvalidInput(format!(
                 "部署目标已存在同名目录，已拒绝覆盖：{}",
                 dst.display()
             )));
         }
-        fs::remove_file(dst)?;
     }
 
-    if fs::hard_link(src, dst).is_ok() {
+    let parent = dst
+        .parent()
+        .ok_or_else(|| CoreError::InvalidInput("无法定位目标父目录".into()))?;
+    fs::create_dir_all(parent)?;
+
+    let tmp = parent.join(format!(".lindeck_mod_tmp_{}", Uuid::new_v4()));
+    if fs::hard_link(src, &tmp).is_ok() {
+        if let Err(e) = fs::rename(&tmp, dst) {
+            let _ = fs::remove_file(&tmp);
+            return Err(CoreError::Io(e));
+        }
         return Ok("hardlink");
     }
+    let _ = fs::remove_file(&tmp);
 
-    atomic_copy_file(src, dst)?;
+    let copy_res = (|| -> CoreResult<()> {
+        let mut reader = fs::File::open(src)?;
+        let mut writer = fs::File::create(&tmp)?;
+        std::io::copy(&mut reader, &mut writer)?;
+        writer.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = copy_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, dst) {
+        let _ = fs::remove_file(&tmp);
+        return Err(CoreError::Io(e));
+    }
     Ok("copy")
+}
+
+fn is_same_inode(src: &Path, dst: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(sm), Ok(dm)) = (fs::symlink_metadata(src), fs::symlink_metadata(dst)) else {
+            return false;
+        };
+        if sm.file_type().is_symlink()
+            || dm.file_type().is_symlink()
+            || !sm.is_file()
+            || !dm.is_file()
+        {
+            return false;
+        }
+        sm.ino() != 0 && sm.ino() == dm.ino() && sm.dev() == dm.dev()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (src, dst);
+        false
+    }
+}
+
+fn is_deployed_file_up_to_date(
+    staged_src: &Path,
+    target_path: &Path,
+    expected_sha256: &str,
+    prev_method: &str,
+) -> bool {
+    let Ok(dst_meta) = fs::symlink_metadata(target_path) else {
+        return false;
+    };
+    if dst_meta.file_type().is_symlink() || !dst_meta.is_file() {
+        return false;
+    }
+    let Ok(src_meta) = fs::symlink_metadata(staged_src) else {
+        return false;
+    };
+    if src_meta.file_type().is_symlink() || !src_meta.is_file() {
+        return false;
+    }
+    if dst_meta.len() != src_meta.len() {
+        return false;
+    }
+    if is_same_inode(staged_src, target_path) {
+        return true;
+    }
+    #[cfg(unix)]
+    if prev_method == "hardlink" {
+        return false;
+    }
+    #[cfg(not(unix))]
+    let _ = prev_method;
+
+    let Ok((dst_sha, _)) = sha256_file_hex(target_path) else {
+        return false;
+    };
+    let Ok((src_sha, _)) = sha256_file_hex(staged_src) else {
+        return false;
+    };
+    if dst_sha != src_sha {
+        return false;
+    }
+    let expected = expected_sha256.trim().to_lowercase();
+    if !expected.is_empty() && dst_sha != expected {
+        return false;
+    }
+    true
 }
 
 fn prune_empty_parent_dirs(start_file: &Path, stop_roots: &[PathBuf]) {
@@ -3431,27 +3628,94 @@ fn prune_empty_parent_dirs(start_file: &Path, stop_roots: &[PathBuf]) {
     }
 }
 
-/// Idempotent, conflict-aware mod reconciler for one game:
-/// - Higher `priority` wins conflicts (tie-breaker: later `installed_at`, then `id`).
-/// - Preserves vanilla/pre-existing files once in `<backup_dir>` (`*.orig`), never overwriting backups.
-/// - Restores vanilla backups and cleans empty directories when mods are disabled/uninstalled.
-fn reconcile_game_mods_inner(
-    game: &mut ManagedModGame,
+struct DesiredDeploySpec {
+    owner_mod_id: String,
+    staged_src: PathBuf,
+    validated_root: PathBuf,
+    target_path: PathBuf,
+    expected_sha256: String,
+}
+
+/// Idempotent, atomic, conflict-aware mod reconciler for one game:
+/// - Phase 0: Validate all desired and obsolete paths (including leaf symlink rejection & case-folding).
+/// - Phase 1: Capture ALL missing `.orig` vanilla backups FIRST and persist backup refs against
+///            `pre_mutation_mods` in `registry.json` BEFORE mutating any target file.
+/// - Phase 2: Restore obsolete `.orig` backups via `atomic_copy_file` (keeping `.orig` on disk)
+///            and deploy desired winners atomically.
+/// - Phase 3: Atomically persist final `registry.json` (`save_registry_atomic`).
+/// - Phase 4: Unlink restored `.orig` files only AFTER final `save_registry_atomic` succeeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReconcileHookPoint {
+    BeforePhase2Deploy,
+    BeforePhase3Save,
+}
+
+fn reconcile_game_mods_atomic(
+    registry: &mut ModRegistry,
+    appid: &str,
+    pre_mutation_mods: Vec<ManagedModEntry>,
     home_dir: &Path,
     mods_data_dir: &Path,
 ) -> CoreResult<ReconcileStats> {
+    reconcile_game_mods_atomic_with_hook(
+        registry,
+        appid,
+        pre_mutation_mods,
+        home_dir,
+        mods_data_dir,
+        &mut |_, _| Ok(()),
+    )
+}
+
+fn reconcile_game_mods_atomic_with_hook(
+    registry: &mut ModRegistry,
+    appid: &str,
+    pre_mutation_mods: Vec<ManagedModEntry>,
+    home_dir: &Path,
+    mods_data_dir: &Path,
+    hook: &mut dyn FnMut(ReconcileHookPoint, Option<&Path>) -> CoreResult<()>,
+) -> CoreResult<ReconcileStats> {
     let mut stats = ReconcileStats::default();
-    let backup_dir = resolve_backup_root(&game.library_root, mods_data_dir, &game.appid);
+
+    let (
+        library_root,
+        install_path,
+        proton_drive_c,
+        post_mutation_mods,
+        old_deployed,
+    ) = {
+        let game = registry
+            .games
+            .get(appid)
+            .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
+        (
+            game.library_root.clone(),
+            game.install_path.clone(),
+            game.proton_drive_c.clone(),
+            game.mods.clone(),
+            game.deployed_files.clone(),
+        )
+    };
+
+    let backup_dir = resolve_backup_root(&library_root, mods_data_dir, appid);
+    if let Ok(meta) = fs::symlink_metadata(&backup_dir) {
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝使用符号链接备份目录：{}",
+                backup_dir.display()
+            )));
+        }
+    }
 
     // Collect stop roots so empty-dir pruning NEVER touches game root or proton drive_c
     let mut stop_roots: Vec<PathBuf> = Vec::new();
-    if !game.install_path.is_empty() {
-        stop_roots.push(PathBuf::from(&game.install_path));
-        if let Ok(c) = fs::canonicalize(&game.install_path) {
+    if !install_path.is_empty() {
+        stop_roots.push(PathBuf::from(&install_path));
+        if let Ok(c) = fs::canonicalize(&install_path) {
             stop_roots.push(c);
         }
     }
-    if let Some(ref dc) = game.proton_drive_c {
+    if let Some(ref dc) = proton_drive_c {
         if !dc.is_empty() {
             stop_roots.push(PathBuf::from(dc));
             if let Ok(c) = fs::canonicalize(dc) {
@@ -3459,32 +3723,70 @@ fn reconcile_game_mods_inner(
             }
         }
     }
+    for m in &pre_mutation_mods {
+        if !m.target_root.trim().is_empty() {
+            let tr = PathBuf::from(&m.target_root);
+            stop_roots.push(tr.clone());
+            if let Ok(c) = fs::canonicalize(&tr) {
+                stop_roots.push(c);
+            }
+        }
+    }
 
     // Order enabled mods ascending by (priority, installed_at, id) so highest priority overwrites last
-    let mut enabled_indices: Vec<usize> = game
-        .mods
+    let mut enabled_indices: Vec<usize> = post_mutation_mods
         .iter()
         .enumerate()
         .filter(|(_, m)| m.enabled)
         .map(|(i, _)| i)
         .collect();
     enabled_indices.sort_by(|&a, &b| {
-        let ma = &game.mods[a];
-        let mb = &game.mods[b];
+        let ma = &post_mutation_mods[a];
+        let mb = &post_mutation_mods[b];
         ma.priority
             .cmp(&mb.priority)
             .then_with(|| ma.installed_at.cmp(&mb.installed_at))
             .then_with(|| ma.id.cmp(&mb.id))
     });
 
-    // Desired map: abs_target_string -> (mod_id, staged_src_path, target_root_path, target_abs_path, file_size)
-    let mut desired: BTreeMap<String, (String, PathBuf, PathBuf, PathBuf, u64)> = BTreeMap::new();
+    let existing_case_map: HashMap<String, String> = old_deployed
+        .keys()
+        .map(|k| (k.to_lowercase(), k.clone()))
+        .collect();
+    let mut desired_case_key_to_abs: HashMap<String, String> = HashMap::new();
+    let mut desired: BTreeMap<String, DesiredDeploySpec> = BTreeMap::new();
 
     for idx in enabled_indices {
-        let m = &game.mods[idx];
+        let m = &post_mutation_mods[idx];
+        if let Ok(meta) = fs::symlink_metadata(&m.target_root) {
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "拒绝向符号链接目标根目录部署：{}",
+                    m.target_root
+                )));
+            }
+        }
+        let staging_root = Path::new(&m.staging_dir);
+        let staging_meta = fs::symlink_metadata(staging_root).map_err(|_| {
+            CoreError::NotFound(format!(
+                "模组暂存目录缺失或不可用：{}（请确认存储盘已挂载）",
+                m.staging_dir
+            ))
+        })?;
+        if staging_meta.file_type().is_symlink() || !staging_meta.is_dir() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝从符号链接或无效暂存目录部署：{}",
+                m.staging_dir
+            )));
+        }
+
         let validated_root = ensure_user_writable_path(&m.target_root, home_dir, false)?;
         stop_roots.push(validated_root.clone());
         let rel_dir = validate_relative_mod_path(&m.target_rel_dir)?;
+        if !rel_dir.is_empty() {
+            let deploy_base = resolve_case_folded_target_path(&validated_root, &rel_dir);
+            ensure_no_escaping_symlink_under_checked(&validated_root, &deploy_base, true)?;
+        }
 
         for f in &m.files {
             let safe_rel = validate_relative_mod_path(&f.rel_path)?;
@@ -3492,100 +3794,252 @@ fn reconcile_game_mods_inner(
                 continue;
             }
             let combined_rel = join_rel_paths(&rel_dir, &safe_rel);
-            let staged_src = Path::new(&m.staging_dir).join(&safe_rel);
-            if !staged_src.is_file() {
+            let staged_src = staging_root.join(&safe_rel);
+            let src_meta = fs::symlink_metadata(&staged_src).map_err(|_| {
+                CoreError::NotFound(format!(
+                    "暂存模组文件缺失：{}（请确认存储盘已挂载或重新导入）",
+                    staged_src.display()
+                ))
+            })?;
+            if src_meta.file_type().is_symlink() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "拒绝部署符号链接暂存文件：{}",
+                    staged_src.display()
+                )));
+            }
+            if !src_meta.is_file() {
                 return Err(CoreError::NotFound(format!(
                     "暂存模组文件缺失：{}（请确认存储盘已挂载或重新导入）",
                     staged_src.display()
                 )));
             }
-            let target_path = resolve_case_folded_target_path(&validated_root, &combined_rel);
-            ensure_no_escaping_symlink_under(&validated_root, &target_path)?;
-            let target_key = target_path.to_string_lossy().into_owned();
+
+            let mut target_path = resolve_case_folded_target_path(&validated_root, &combined_rel);
+            ensure_no_escaping_symlink_under_checked(&validated_root, &target_path, true)?;
+
+            let mut target_key = target_path.to_string_lossy().into_owned();
+            let lower_key = target_key.to_lowercase();
+            if let Some(mapped) = desired_case_key_to_abs.get(&lower_key) {
+                target_key = mapped.clone();
+                target_path = PathBuf::from(&target_key);
+            } else if let Some(mapped) = existing_case_map.get(&lower_key) {
+                target_key = mapped.clone();
+                target_path = PathBuf::from(&target_key);
+            } else {
+                desired_case_key_to_abs.insert(lower_key, target_key.clone());
+            }
+
+            if let Ok(dst_meta) = fs::symlink_metadata(&target_path) {
+                if dst_meta.file_type().is_symlink() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "拒绝覆盖符号链接目标：{}",
+                        target_path.display()
+                    )));
+                }
+                if dst_meta.is_dir() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "部署目标已存在同名目录，已拒绝覆盖：{}",
+                        target_path.display()
+                    )));
+                }
+            }
+
             desired.insert(
                 target_key,
-                (m.id.clone(), staged_src, validated_root.clone(), target_path, f.size),
+                DesiredDeploySpec {
+                    owner_mod_id: m.id.clone(),
+                    staged_src,
+                    validated_root: validated_root.clone(),
+                    target_path,
+                    expected_sha256: f.sha256.clone(),
+                },
             );
         }
     }
 
-    // Step 1: Remove previously deployed files no longer claimed by any enabled mod & restore vanilla backups
-    let obsolete_keys: Vec<String> = game
-        .deployed_files
+    // Validate all obsolete targets & backup files BEFORE any disk mutation
+    let obsolete_keys: Vec<String> = old_deployed
         .keys()
         .filter(|k| !desired.contains_key(*k))
         .cloned()
         .collect();
 
-    for key in obsolete_keys {
-        if let Some(rec) = game.deployed_files.remove(&key) {
-            let target_path = PathBuf::from(&key);
-            if let Ok(meta) = fs::symlink_metadata(&target_path) {
-                if !meta.is_dir() || meta.file_type().is_symlink() {
-                    let _ = fs::remove_file(&target_path);
+    let resolved_allowed_roots: Vec<PathBuf> = stop_roots
+        .iter()
+        .filter_map(|r| fs::canonicalize(r).ok())
+        .collect();
+
+    for key in &obsolete_keys {
+        let target_path = PathBuf::from(key);
+        let _ = ensure_user_writable_path(key, home_dir, false)?;
+        if !resolved_allowed_roots.is_empty() {
+            if let Some(parent) = target_path.parent() {
+                if let Ok(parent_res) = fs::canonicalize(parent) {
+                    if !resolved_allowed_roots.iter().any(|r| parent_res.starts_with(r)) {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "拒绝清理超出游戏目录边界的文件：{}",
+                            key
+                        )));
+                    }
                 }
             }
+        }
+        if let Ok(meta) = fs::symlink_metadata(&target_path) {
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "拒绝操作符号链接目标文件：{}",
+                    target_path.display()
+                )));
+            }
+        }
+        if let Some(rec) = old_deployed.get(key) {
             if let Some(ref bak_rel) = rec.backup_rel_path {
-                if let Ok(safe_bak) = validate_relative_mod_path(bak_rel) {
-                    let bak_path = backup_dir.join(&safe_bak);
-                    if bak_path.is_file() {
-                        if let Some(parent) = target_path.parent() {
-                            let _ = fs::create_dir_all(parent);
+                let safe_bak = validate_relative_mod_path(bak_rel)?;
+                let bak_path = backup_dir.join(&safe_bak);
+                if let Ok(bmeta) = fs::symlink_metadata(&bak_path) {
+                    if bmeta.file_type().is_symlink() {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "拒绝读取符号链接备份文件：{}",
+                            bak_path.display()
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    // Phase 1: Capture ALL missing `.orig` vanilla backups FIRST before touching/removing/overwriting any target,
+    // and record ALL desired entries without a prior `deployed_files` record (including brand-new files with
+    // `backup_rel_path: None`) in `working_deployed` + checkpoint `registry.json` BEFORE Phase 2 mutates any target.
+    let mut newly_captured_entries: Vec<(String, Option<String>)> = Vec::new();
+    for (target_key, spec) in &desired {
+        let prev = old_deployed.get(target_key);
+        if prev.is_none() {
+            let mut captured_backup: Option<String> = None;
+            if let Ok(meta) = fs::symlink_metadata(&spec.target_path) {
+                if meta.file_type().is_symlink() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "拒绝备份或覆盖符号链接目标：{}",
+                        spec.target_path.display()
+                    )));
+                }
+                if meta.is_file() {
+                    fs::create_dir_all(&backup_dir)?;
+                    let bak_rel = format!("{}.orig", sha256_bytes_hex(target_key.as_bytes()));
+                    let bak_full = backup_dir.join(&bak_rel);
+                    if let Ok(bmeta) = fs::symlink_metadata(&bak_full) {
+                        if bmeta.file_type().is_symlink() {
+                            return Err(CoreError::SecurityViolation(format!(
+                                "拒绝覆盖符号链接备份文件：{}",
+                                bak_full.display()
+                            )));
                         }
-                        if fs::rename(&bak_path, &target_path).is_err() {
-                            atomic_copy_file(&bak_path, &target_path)?;
-                            let _ = fs::remove_file(&bak_path);
-                        }
-                        stats.restored_backup_count += 1;
+                    }
+                    if !bak_full.exists() {
+                        atomic_copy_file(&spec.target_path, &bak_full)?;
+                        stats.backup_count += 1;
+                    }
+                    captured_backup = Some(bak_rel);
+                }
+            }
+            newly_captured_entries.push((target_key.clone(), captured_backup));
+        }
+    }
+
+    // Persist Phase-1 checkpoint (`.orig` backup refs AND brand-new target entries) against pre_mutation_mods
+    // BEFORE mutating any target files
+    let mut working_deployed = old_deployed;
+    if !newly_captured_entries.is_empty() {
+        for (target_key, bak_rel) in &newly_captured_entries {
+            working_deployed.insert(
+                target_key.clone(),
+                DeployedFileRecord {
+                    owner_mod_id: String::new(),
+                    backup_rel_path: bak_rel.clone(),
+                    method: "backup_pending".into(),
+                },
+            );
+        }
+        if let Some(game) = registry.games.get_mut(appid) {
+            game.mods = pre_mutation_mods.clone();
+            game.deployed_files = working_deployed.clone();
+        }
+        if let Err(e) = save_registry_atomic(mods_data_dir, registry) {
+            if let Some(game) = registry.games.get_mut(appid) {
+                game.mods = post_mutation_mods;
+            }
+            return Err(e);
+        }
+        if let Some(game) = registry.games.get_mut(appid) {
+            game.mods = post_mutation_mods.clone();
+        }
+    }
+
+    // Phase 2: Restore/remove obsolete files (keeping `.orig` on disk) and deploy winning files atomically
+    let mut restored_backups_to_unlink: Vec<PathBuf> = Vec::new();
+    let mut new_deployed: BTreeMap<String, DeployedFileRecord> = BTreeMap::new();
+
+    for key in &obsolete_keys {
+        if let Some(rec) = working_deployed.get(key) {
+            let target_path = PathBuf::from(key);
+            if let Some(ref bak_rel) = rec.backup_rel_path {
+                let safe_bak = validate_relative_mod_path(bak_rel)?;
+                let bak_path = backup_dir.join(&safe_bak);
+                if bak_path.is_file() {
+                    atomic_copy_file(&bak_path, &target_path)?;
+                    restored_backups_to_unlink.push(bak_path);
+                    stats.restored_backup_count += 1;
+                } else if let Ok(meta) = fs::symlink_metadata(&target_path) {
+                    if !meta.is_dir() && !meta.file_type().is_symlink() {
+                        fs::remove_file(&target_path)?;
                     }
                 }
             } else {
+                if let Ok(meta) = fs::symlink_metadata(&target_path) {
+                    if !meta.is_dir() && !meta.file_type().is_symlink() {
+                        fs::remove_file(&target_path)?;
+                    }
+                }
                 prune_empty_parent_dirs(&target_path, &stop_roots);
             }
         }
     }
 
-    // Step 2: Deploy desired winning files while preserving original vanilla backups
-    for (target_key, (owner_mod_id, staged_src, validated_root, target_path, expected_size)) in
-        desired
-    {
-        ensure_no_escaping_symlink_under(&validated_root, &target_path)?;
-        let prev = game.deployed_files.get(&target_key).cloned();
+    for (target_key, spec) in desired {
+        ensure_no_escaping_symlink_under_checked(&spec.validated_root, &spec.target_path, true)?;
+        let prev = working_deployed.get(&target_key);
+        let backup_rel_path = prev.and_then(|r| r.backup_rel_path.clone());
 
-        // Fast path: already deployed by exact winning mod and file still intact on disk
-        if let Some(ref prev_rec) = prev {
-            if prev_rec.owner_mod_id == owner_mod_id {
-                if let Ok(meta) = fs::metadata(&target_path) {
-                    if meta.is_file() && meta.len() == expected_size {
-                        stats.deployed_count += 1;
-                        if prev_rec.method == "hardlink" {
-                            stats.hardlink_count += 1;
-                        } else {
-                            stats.copy_count += 1;
-                        }
-                        continue;
-                    }
+        if let Some(prev_rec) = prev {
+            if !prev_rec.owner_mod_id.is_empty()
+                && prev_rec.owner_mod_id == spec.owner_mod_id
+                && is_deployed_file_up_to_date(
+                    &spec.staged_src,
+                    &spec.target_path,
+                    &spec.expected_sha256,
+                    &prev_rec.method,
+                )
+            {
+                stats.deployed_count += 1;
+                if prev_rec.method == "hardlink" {
+                    stats.hardlink_count += 1;
+                } else {
+                    stats.copy_count += 1;
                 }
+                new_deployed.insert(
+                    target_key,
+                    DeployedFileRecord {
+                        owner_mod_id: spec.owner_mod_id,
+                        backup_rel_path,
+                        method: prev_rec.method.clone(),
+                    },
+                );
+                continue;
             }
         }
 
-        // Preserve existing vanilla backup if already captured, or capture once before overwriting vanilla
-        let backup_rel_path = if let Some(ref prev_rec) = prev {
-            prev_rec.backup_rel_path.clone()
-        } else if target_path.is_file() {
-            fs::create_dir_all(&backup_dir)?;
-            let bak_rel = format!("{}.orig", sha256_bytes_hex(target_key.as_bytes()));
-            let bak_full = backup_dir.join(&bak_rel);
-            if !bak_full.exists() {
-                atomic_copy_file(&target_path, &bak_full)?;
-                stats.backup_count += 1;
-            }
-            Some(bak_rel)
-        } else {
-            None
-        };
-
-        let method = deploy_file_hardlink_or_copy(&staged_src, &target_path)?;
+        hook(ReconcileHookPoint::BeforePhase2Deploy, Some(&spec.target_path))?;
+        let method = deploy_file_hardlink_or_copy(&spec.staged_src, &spec.target_path)?;
         stats.deployed_count += 1;
         if method == "hardlink" {
             stats.hardlink_count += 1;
@@ -3593,14 +4047,39 @@ fn reconcile_game_mods_inner(
             stats.copy_count += 1;
         }
 
-        game.deployed_files.insert(
+        new_deployed.insert(
             target_key,
             DeployedFileRecord {
-                owner_mod_id,
+                owner_mod_id: spec.owner_mod_id,
                 backup_rel_path,
                 method: method.to_string(),
             },
         );
+    }
+
+    // Phase 3: Save final registry.json atomically before unlinking any restored `.orig` backups
+    if let Err(e) = hook(ReconcileHookPoint::BeforePhase3Save, None) {
+        if let Some(game) = registry.games.get_mut(appid) {
+            game.mods = pre_mutation_mods;
+            game.deployed_files = working_deployed;
+        }
+        return Err(e);
+    }
+    if let Some(game) = registry.games.get_mut(appid) {
+        game.mods = post_mutation_mods;
+        game.deployed_files = new_deployed;
+    }
+    if let Err(e) = save_registry_atomic(mods_data_dir, registry) {
+        if let Some(game) = registry.games.get_mut(appid) {
+            game.mods = pre_mutation_mods;
+            game.deployed_files = working_deployed;
+        }
+        return Err(e);
+    }
+
+    // Phase 4: Unlink restored `.orig` backups only after final save_registry_atomic succeeds
+    for bak_path in restored_backups_to_unlink {
+        let _ = fs::remove_file(&bak_path);
     }
 
     Ok(stats)
@@ -3846,28 +4325,37 @@ fn install_mod_with_context(
         notes: req.notes.trim().to_string(),
     };
 
+    let pre_mutation_mods = game_entry.mods.clone();
     game_entry.mods.push(mod_entry.clone());
 
     let stats = if effective_enabled {
-        match reconcile_game_mods_inner(game_entry, home_dir, mods_data_dir) {
+        match reconcile_game_mods_atomic(
+            &mut registry,
+            &appid,
+            pre_mutation_mods,
+            home_dir,
+            mods_data_dir,
+        ) {
             Ok(s) => s,
             Err(e) => {
                 // Roll back staged entry on deploy failure
-                game_entry.mods.retain(|m| m.id != mod_id);
+                if let Some(g) = registry.games.get_mut(&appid) {
+                    g.mods.retain(|m| m.id != mod_id);
+                }
                 let _ = fs::remove_dir_all(&staging_dir);
                 return Err(e);
             }
         }
     } else {
+        save_registry_atomic(mods_data_dir, &mut registry)?;
         ReconcileStats::default()
     };
 
-    let (req_dlls, req_extras) = collect_enabled_launch_requirements(Some(game_entry), &appid);
+    let (req_dlls, req_extras) =
+        collect_enabled_launch_requirements(registry.games.get(&appid), &appid);
     let current_opts = find_steam_launch_options_readonly(home_dir, &appid);
     let recommended_launch_options =
         build_launch_option_recommendation(&appid, &req_dlls, &req_extras, current_opts);
-
-    save_registry_atomic(mods_data_dir, &mut registry)?;
 
     let message = if staged_only_game_running {
         format!(
@@ -3927,28 +4415,33 @@ fn set_mod_enabled_with_context(
 
     let _lock = RegistryFileLock::acquire(mods_data_dir)?;
     let mut registry = load_registry_from(mods_data_dir)?;
-    let game = registry
-        .games
-        .get_mut(&appid)
-        .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
-
-    let (mod_name, priority) = {
+    let (mod_name, priority, pre_mutation_mods) = {
+        let game = registry
+            .games
+            .get_mut(&appid)
+            .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
+        let pre_mods = game.mods.clone();
         let entry = game
             .mods
             .iter_mut()
             .find(|m| m.id == mod_id)
             .ok_or_else(|| CoreError::NotFound(format!("未找到模组 ID：{}", mod_id)))?;
         entry.enabled = enabled;
-        (entry.name.clone(), entry.priority)
+        (entry.name.clone(), entry.priority, pre_mods)
     };
 
-    let stats = reconcile_game_mods_inner(game, home_dir, mods_data_dir)?;
-    let (req_dlls, req_extras) = collect_enabled_launch_requirements(Some(game), &appid);
+    let stats = reconcile_game_mods_atomic(
+        &mut registry,
+        &appid,
+        pre_mutation_mods,
+        home_dir,
+        mods_data_dir,
+    )?;
+    let (req_dlls, req_extras) =
+        collect_enabled_launch_requirements(registry.games.get(&appid), &appid);
     let current_opts = find_steam_launch_options_readonly(home_dir, &appid);
     let recommended_launch_options =
         build_launch_option_recommendation(&appid, &req_dlls, &req_extras, current_opts);
-
-    save_registry_atomic(mods_data_dir, &mut registry)?;
 
     let message = if enabled {
         format!(
@@ -4004,28 +4497,33 @@ fn set_mod_priority_with_context(
 
     let _lock = RegistryFileLock::acquire(mods_data_dir)?;
     let mut registry = load_registry_from(mods_data_dir)?;
-    let game = registry
-        .games
-        .get_mut(&appid)
-        .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
-
-    let (mod_name, enabled) = {
+    let (mod_name, enabled, pre_mutation_mods) = {
+        let game = registry
+            .games
+            .get_mut(&appid)
+            .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
+        let pre_mods = game.mods.clone();
         let entry = game
             .mods
             .iter_mut()
             .find(|m| m.id == mod_id)
             .ok_or_else(|| CoreError::NotFound(format!("未找到模组 ID：{}", mod_id)))?;
         entry.priority = priority;
-        (entry.name.clone(), entry.enabled)
+        (entry.name.clone(), entry.enabled, pre_mods)
     };
 
-    let stats = reconcile_game_mods_inner(game, home_dir, mods_data_dir)?;
-    let (req_dlls, req_extras) = collect_enabled_launch_requirements(Some(game), &appid);
+    let stats = reconcile_game_mods_atomic(
+        &mut registry,
+        &appid,
+        pre_mutation_mods,
+        home_dir,
+        mods_data_dir,
+    )?;
+    let (req_dlls, req_extras) =
+        collect_enabled_launch_requirements(registry.games.get(&appid), &appid);
     let current_opts = find_steam_launch_options_readonly(home_dir, &appid);
     let recommended_launch_options =
         build_launch_option_recommendation(&appid, &req_dlls, &req_extras, current_opts);
-
-    save_registry_atomic(mods_data_dir, &mut registry)?;
 
     Ok(ModToggleResult {
         appid,
@@ -4066,28 +4564,41 @@ fn uninstall_mod_with_context(
 
     let _lock = RegistryFileLock::acquire(mods_data_dir)?;
     let mut registry = load_registry_from(mods_data_dir)?;
-    let game = registry
-        .games
-        .get_mut(&appid)
-        .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
+    let (mod_name, staging_dir_str, freed_bytes, library_root, pre_mutation_mods) = {
+        let game = registry
+            .games
+            .get_mut(&appid)
+            .ok_or_else(|| CoreError::NotFound(format!("未找到 AppID {} 的模组记录", appid)))?;
+        let pre_mods = game.mods.clone();
+        let pos = game
+            .mods
+            .iter()
+            .position(|m| m.id == mod_id)
+            .ok_or_else(|| CoreError::NotFound(format!("未找到模组 ID：{}", mod_id)))?;
+        let removed = game.mods.remove(pos);
+        let freed: u64 = removed.files.iter().map(|f| f.size).sum();
+        (
+            removed.name,
+            removed.staging_dir,
+            freed,
+            game.library_root.clone(),
+            pre_mods,
+        )
+    };
 
-    let pos = game
-        .mods
-        .iter()
-        .position(|m| m.id == mod_id)
-        .ok_or_else(|| CoreError::NotFound(format!("未找到模组 ID：{}", mod_id)))?;
+    // Reconcile with mod removed -> restores vanilla backups, saves registry.json, then unlinks `.orig`
+    let stats = reconcile_game_mods_atomic(
+        &mut registry,
+        &appid,
+        pre_mutation_mods,
+        home_dir,
+        mods_data_dir,
+    )?;
 
-    game.mods[pos].enabled = false;
-    let mod_name = game.mods[pos].name.clone();
-    let staging_dir_str = game.mods[pos].staging_dir.clone();
-    let freed_bytes: u64 = game.mods[pos].files.iter().map(|f| f.size).sum();
-
-    // Reconcile while disabled -> removes deployed files and restores vanilla backups!
-    let stats = reconcile_game_mods_inner(game, home_dir, mods_data_dir)?;
-
-    // Strictly verify staging_dir is inside `.lindeck-mods-staging` or `<mods_data_dir>/staging` before deletion
+    // Strictly verify staging_dir is inside `.lindeck-mods-staging` or `<mods_data_dir>/staging`
+    // and delete ONLY after final save_registry_atomic succeeded
     let staging_path = PathBuf::from(&staging_dir_str);
-    let expected_parent_a = resolve_staging_root(&game.library_root, mods_data_dir, &appid);
+    let expected_parent_a = resolve_staging_root(&library_root, mods_data_dir, &appid);
     let expected_parent_b = mods_data_dir.join("staging").join(&appid);
     if staging_path.exists() {
         let meta = fs::symlink_metadata(&staging_path)?;
@@ -4104,9 +4615,6 @@ fn uninstall_mod_with_context(
             }
         }
     }
-
-    game.mods.remove(pos);
-    save_registry_atomic(mods_data_dir, &mut registry)?;
 
     Ok(ModUninstallResult {
         appid,
@@ -4147,13 +4655,11 @@ pub fn get_recommended_launch_options(appid_raw: &str) -> CoreResult<LaunchOptio
 
 // ==================== Legitimate Mod Sources Guide & Safe Picker/URL Helpers ====================
 
-/// Return curated legitimate mod sources + 1-click Steam Workshop links for user's installed games.
-pub fn get_legitimate_mod_sources() -> CoreResult<LegitimateModSourcesReport> {
-    let home = resolve_home_dir();
-    let probed = discover_probed_games(&home);
-    let workshop_games: Vec<WorkshopQuickLink> = probed
+fn build_workshop_quick_links(probed: Vec<ProbedInstalledGame>) -> Vec<WorkshopQuickLink> {
+    let mut seen_appids: HashSet<String> = HashSet::new();
+    probed
         .into_iter()
-        .filter(|g| g.workshop_supported)
+        .filter(|g| g.workshop_supported && seen_appids.insert(g.appid.clone()))
         .map(|g| WorkshopQuickLink {
             workshop_url: format!("steam://url/SteamWorkshopPage/{}", g.appid),
             web_url: format!("https://steamcommunity.com/app/{}/workshop/", g.appid),
@@ -4161,7 +4667,14 @@ pub fn get_legitimate_mod_sources() -> CoreResult<LegitimateModSourcesReport> {
             game_name: g.name,
             cn_name: g.cn_name,
         })
-        .collect();
+        .collect()
+}
+
+/// Return curated legitimate mod sources + 1-click Steam Workshop links for user's installed games.
+pub fn get_legitimate_mod_sources() -> CoreResult<LegitimateModSourcesReport> {
+    let home = resolve_home_dir();
+    let probed = discover_probed_games(&home);
+    let workshop_games = build_workshop_quick_links(probed);
 
     let sources = vec![
         ModSourceGuideItem {
@@ -4966,6 +5479,561 @@ mod tests {
         assert_eq!(er.candidates[0].appid, "1245620");
         assert_eq!(er.candidates[0].target_rel_dir, "Game/ModEngine2/mod");
         assert!(er.warnings.iter().any(|w| w.code == "eac_offline_warning"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deduplicates_probed_games_candidates_and_workshop_links_by_appid() {
+        let root = std::env::temp_dir().join(format!("lindeck_mods_dedup_{}", Uuid::new_v4()));
+        let ssd_install = root.join("ssd/steamapps/common/Witcher3");
+        let sd_install = root.join("sd/steamapps/common/Witcher3");
+        let ue_ssd = root.join("ssd/steamapps/common/Wukong");
+        let ue_sd = root.join("sd/steamapps/common/Wukong");
+        fs::create_dir_all(&ssd_install).unwrap();
+        fs::create_dir_all(&sd_install).unwrap();
+        fs::create_dir_all(&ue_ssd).unwrap();
+        fs::create_dir_all(&ue_sd).unwrap();
+
+        let folders = vec![
+            SteamGameFolders {
+                appid: 292030,
+                game_name: "The Witcher 3".into(),
+                library_path: root.join("sd").to_string_lossy().into_owned(),
+                is_removable_lib: true,
+                install_path: Some(sd_install.to_string_lossy().into_owned()),
+                proton_drive_c_path: None,
+                proton_saves_path: None,
+                size_on_disk: 50_000,
+            },
+            SteamGameFolders {
+                appid: 292030,
+                game_name: "The Witcher 3".into(),
+                library_path: root.join("ssd").to_string_lossy().into_owned(),
+                is_removable_lib: false,
+                install_path: Some(ssd_install.to_string_lossy().into_owned()),
+                proton_drive_c_path: None,
+                proton_saves_path: None,
+                size_on_disk: 50_000,
+            },
+            SteamGameFolders {
+                appid: 2358720,
+                game_name: "Black Myth: Wukong".into(),
+                library_path: root.join("ssd").to_string_lossy().into_owned(),
+                is_removable_lib: false,
+                install_path: Some(ue_ssd.to_string_lossy().into_owned()),
+                proton_drive_c_path: None,
+                proton_saves_path: None,
+                size_on_disk: 100_000,
+            },
+            SteamGameFolders {
+                appid: 2358720,
+                game_name: "Black Myth: Wukong".into(),
+                library_path: root.join("sd").to_string_lossy().into_owned(),
+                is_removable_lib: true,
+                install_path: Some(ue_sd.to_string_lossy().into_owned()),
+                proton_drive_c_path: None,
+                proton_saves_path: None,
+                size_on_disk: 90_000,
+            },
+        ];
+
+        // 1. build_probed_games deduplicates by appid and prefers larger/non-removable install
+        let probed = build_probed_games(folders);
+        assert_eq!(probed.len(), 2);
+        let witcher = probed.iter().find(|g| g.appid == "292030").unwrap();
+        assert!(!witcher.is_removable_lib);
+
+        // 2. Duplicate games passed directly to inspect_mod_entries_against_games -> matched & fallback deduped
+        let dup_games = vec![probed[0].clone(), probed[0].clone(), probed[1].clone(), probed[1].clone()];
+        let matched = inspect_mod_entries_against_games(
+            "/tmp/wukong.zip",
+            "wukong.zip",
+            "archive",
+            &["NoFog_P.pak".into()],
+            512,
+            &dup_games,
+            |_, _| Some(b"\x00\x01\x02\x03UEPAK".to_vec()),
+        );
+        assert_eq!(matched.candidates.len(), 1);
+        assert_eq!(matched.candidates[0].appid, "2358720");
+
+        let fallback = inspect_mod_entries_against_games(
+            "/tmp/unknown.zip",
+            "unknown.zip",
+            "archive",
+            &["readme.txt".into()],
+            128,
+            &dup_games,
+            |_, _| None,
+        );
+        assert_eq!(fallback.candidates.len(), 2);
+
+        // 3. workshop_games deduplicated by appid
+        let workshop = build_workshop_quick_links(dup_games);
+        assert_eq!(workshop.len(), 1);
+        assert_eq!(workshop[0].appid, "292030");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn walk_folder_files_bounded_continues_past_overly_deep_branch() {
+        let root = std::env::temp_dir().join(format!("lindeck_mods_depth_{}", Uuid::new_v4()));
+        let mut deep = root.join("a_deep_branch");
+        for i in 0..36 {
+            deep = deep.join(format!("d{}", i));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("too_deep.pak"), b"DEEP").unwrap();
+
+        let sibling = root.join("z_sibling");
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("valid.pak"), b"SIBLING").unwrap();
+
+        let (files, total_bytes) = walk_folder_files_bounded(&root, 1000).unwrap();
+        assert_eq!(files, vec!["z_sibling/valid.pak"]);
+        assert_eq!(total_bytes, 7);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deploy_file_hardlink_or_copy_preserves_existing_dst_when_src_missing() {
+        let root = std::env::temp_dir().join(format!("lindeck_mods_deploy_atomic_{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let dst = root.join("target.pak");
+        fs::write(&dst, b"EXISTING_TARGET_DATA").unwrap();
+        let missing_src = root.join("does_not_exist.pak");
+
+        let err = deploy_file_hardlink_or_copy(&missing_src, &dst);
+        assert!(err.is_err());
+        assert_eq!(fs::read(&dst).unwrap(), b"EXISTING_TARGET_DATA");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn atomic_reconcile_persists_phase1_checkpoint_and_keeps_orig_backups_across_failures() {
+        let root = std::env::temp_dir().join(format!("lindeck_mods_atomic_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let mods_data = home.join(".local/share/lindeck/mods");
+        let steam_lib = home.join(".local/share/Steam");
+        let game_dir = steam_lib.join("steamapps/common/TestGame");
+        let paks_dir = game_dir.join("Paks");
+        let staging = steam_lib.join(".lindeck-mods-staging/2358720/mod_a");
+        fs::create_dir_all(&paks_dir).unwrap();
+        fs::create_dir_all(&mods_data).unwrap();
+        fs::create_dir_all(&staging).unwrap();
+
+        let file1 = paks_dir.join("01_first.pak");
+        let file2 = paks_dir.join("02_second.pak");
+        fs::write(&file1, b"VANILLA_ONE").unwrap();
+        fs::write(&file2, b"VANILLA_TWO").unwrap();
+
+        let src1 = staging.join("01_first.pak");
+        let src2 = staging.join("02_second.pak");
+        fs::write(&src1, b"MOD_ONE").unwrap();
+        fs::write(&src2, b"MOD_TWO").unwrap();
+
+        let mod_entry = ManagedModEntry {
+            id: "mod_a".into(),
+            name: "Mod A".into(),
+            enabled: false,
+            priority: 100,
+            mod_type: "ue_pak".into(),
+            target_root: game_dir.to_string_lossy().into_owned(),
+            target_rel_dir: "Paks".into(),
+            staging_dir: staging.to_string_lossy().into_owned(),
+            files: vec![
+                StagedModFile {
+                    rel_path: "01_first.pak".into(),
+                    sha256: sha256_bytes_hex(b"MOD_ONE"),
+                    size: 7,
+                },
+                StagedModFile {
+                    rel_path: "02_second.pak".into(),
+                    sha256: sha256_bytes_hex(b"MOD_TWO"),
+                    size: 7,
+                },
+            ],
+            dll_overrides: vec![],
+            source_archive: "a.zip".into(),
+            installed_at: "2026-12-12T00:00:00Z".into(),
+            notes: String::new(),
+        };
+
+        let mut reg = ModRegistry::default();
+        reg.games.insert(
+            "2358720".into(),
+            ManagedModGame {
+                appid: "2358720".into(),
+                name: "Test".into(),
+                install_path: game_dir.to_string_lossy().into_owned(),
+                proton_drive_c: None,
+                library_root: steam_lib.to_string_lossy().into_owned(),
+                engine: "unreal".into(),
+                mods: vec![mod_entry],
+                deployed_files: BTreeMap::new(),
+            },
+        );
+        save_registry_atomic(&mods_data, &mut reg).unwrap();
+
+        // Simulate failure mid-Phase-2 AFTER Phase-1 backups & checkpoint, and AFTER file1 was overwritten
+        let pre_mods = reg.games["2358720"].mods.clone();
+        reg.games.get_mut("2358720").unwrap().mods[0].enabled = true;
+        let mut deploy_calls = 0usize;
+        let res = reconcile_game_mods_atomic_with_hook(
+            &mut reg,
+            "2358720",
+            pre_mods.clone(),
+            &home,
+            &mods_data,
+            &mut |point, _path| {
+                if point == ReconcileHookPoint::BeforePhase2Deploy {
+                    deploy_calls += 1;
+                    if deploy_calls == 2 {
+                        return Err(CoreError::InvalidInput("simulated mid-deploy failure".into()));
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert!(res.is_err());
+
+        // Phase-1 checkpoint on disk MUST still have `enabled = false` AND both `.orig` backup refs!
+        let disk_reg = load_registry_from(&mods_data).unwrap();
+        let disk_game = &disk_reg.games["2358720"];
+        assert!(!disk_game.mods[0].enabled);
+        assert_eq!(disk_game.deployed_files.len(), 2);
+        assert!(disk_game
+            .deployed_files
+            .values()
+            .all(|r| r.backup_rel_path.is_some()));
+
+        let backup_dir = resolve_backup_root(&disk_game.library_root, &mods_data, "2358720");
+        let orig_count = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".orig"))
+            .count();
+        assert_eq!(orig_count, 2);
+
+        // Recovery: re-reconciling against pre_mutation_mods (`enabled = false`) restores VANILLA_ONE!
+        let mut recovery_reg = load_registry_from(&mods_data).unwrap();
+        let rec_pre = recovery_reg.games["2358720"].mods.clone();
+        // Simulate Phase-3 save failure AFTER restoring `.orig` -> `.orig` MUST NOT be unlinked!
+        let fail_save = reconcile_game_mods_atomic_with_hook(
+            &mut recovery_reg,
+            "2358720",
+            rec_pre.clone(),
+            &home,
+            &mods_data,
+            &mut |point, _| {
+                if point == ReconcileHookPoint::BeforePhase3Save {
+                    return Err(CoreError::InvalidInput("simulated save failure".into()));
+                }
+                Ok(())
+            },
+        );
+        assert!(fail_save.is_err());
+        assert_eq!(fs::read(&file1).unwrap(), b"VANILLA_ONE");
+        assert_eq!(fs::read(&file2).unwrap(), b"VANILLA_TWO");
+        let orig_still_present = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".orig"))
+            .count();
+        assert_eq!(orig_still_present, 2);
+
+        // Final clean reconcile -> unlinks `.orig` only after save_registry_atomic succeeds
+        let mut final_reg = load_registry_from(&mods_data).unwrap();
+        let final_pre = final_reg.games["2358720"].mods.clone();
+        reconcile_game_mods_atomic(&mut final_reg, "2358720", final_pre, &home, &mods_data).unwrap();
+        assert_eq!(fs::read(&file1).unwrap(), b"VANILLA_ONE");
+        let orig_after = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".orig"))
+            .count();
+        assert_eq!(orig_after, 0);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn atomic_reconcile_brand_new_files_fail_mid_deploy_never_creates_fake_orig_on_retry() {
+        let root = std::env::temp_dir().join(format!("lindeck_mods_p1_11_new_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let mods_data = home.join(".local/share/lindeck/mods");
+        let steam_lib = home.join(".local/share/Steam");
+        let game_dir = steam_lib.join("steamapps/common/TestGame");
+        let paks_dir = game_dir.join("Paks");
+        let staging = steam_lib.join(".lindeck-mods-staging/2358720/mod_d");
+        fs::create_dir_all(&paks_dir).unwrap();
+        fs::create_dir_all(&mods_data).unwrap();
+        fs::create_dir_all(&staging).unwrap();
+
+        // Neither new_a.pak nor new_b.pak exists on disk initially
+        let new_a_dst = paks_dir.join("new_a.pak");
+        let new_b_dst = paks_dir.join("new_b.pak");
+        let existing_dst = paks_dir.join("existing_vanilla.pak");
+        fs::write(&existing_dst, b"VANILLA_EXISTING").unwrap();
+
+        fs::write(staging.join("new_a.pak"), b"NEW_A").unwrap();
+        fs::write(staging.join("new_b.pak"), b"NEW_B").unwrap();
+        fs::write(staging.join("existing_vanilla.pak"), b"MOD_EXISTING").unwrap();
+
+        let mod_d = ManagedModEntry {
+            id: "mod_d".into(),
+            name: "Mod D".into(),
+            enabled: false,
+            priority: 100,
+            mod_type: "ue_pak".into(),
+            target_root: game_dir.to_string_lossy().into_owned(),
+            target_rel_dir: "Paks".into(),
+            staging_dir: staging.to_string_lossy().into_owned(),
+            files: vec![
+                StagedModFile {
+                    rel_path: "existing_vanilla.pak".into(),
+                    sha256: sha256_bytes_hex(b"MOD_EXISTING"),
+                    size: 12,
+                },
+                StagedModFile {
+                    rel_path: "new_a.pak".into(),
+                    sha256: sha256_bytes_hex(b"NEW_A"),
+                    size: 5,
+                },
+                StagedModFile {
+                    rel_path: "new_b.pak".into(),
+                    sha256: sha256_bytes_hex(b"NEW_B"),
+                    size: 5,
+                },
+            ],
+            dll_overrides: vec![],
+            source_archive: "d.zip".into(),
+            installed_at: "2026-12-12T00:00:00Z".into(),
+            notes: String::new(),
+        };
+
+        let mut reg = ModRegistry::default();
+        reg.games.insert(
+            "2358720".into(),
+            ManagedModGame {
+                appid: "2358720".into(),
+                name: "Test".into(),
+                install_path: game_dir.to_string_lossy().into_owned(),
+                proton_drive_c: None,
+                library_root: steam_lib.to_string_lossy().into_owned(),
+                engine: "unreal".into(),
+                mods: vec![mod_d],
+                deployed_files: BTreeMap::new(),
+            },
+        );
+        save_registry_atomic(&mods_data, &mut reg).unwrap();
+
+        // 1. Enable Mod D, allow existing_vanilla.pak and new_a.pak to deploy, then fail on new_b.pak
+        let pre_mods = reg.games["2358720"].mods.clone();
+        reg.games.get_mut("2358720").unwrap().mods[0].enabled = true;
+        let fail_res = reconcile_game_mods_atomic_with_hook(
+            &mut reg,
+            "2358720",
+            pre_mods,
+            &home,
+            &mods_data,
+            &mut |point, path| {
+                if point == ReconcileHookPoint::BeforePhase2Deploy {
+                    if let Some(p) = path {
+                        if p.file_name().and_then(|n| n.to_str()) == Some("new_b.pak") {
+                            return Err(CoreError::InvalidInput("simulated ENOSPC on new_b.pak".into()));
+                        }
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert!(fail_res.is_err());
+        assert_eq!(fs::read(&new_a_dst).unwrap(), b"NEW_A");
+        assert!(!new_b_dst.exists());
+
+        // Phase-1 checkpoint MUST have persisted enabled=false AND all 3 deployed_files entries:
+        // existing_vanilla.pak with Some(.orig), new_a.pak & new_b.pak with None
+        let disk_reg = load_registry_from(&mods_data).unwrap();
+        let disk_game = &disk_reg.games["2358720"];
+        assert!(!disk_game.mods[0].enabled);
+        assert_eq!(disk_game.deployed_files.len(), 3);
+        let new_a_rec = disk_game
+            .deployed_files
+            .iter()
+            .find(|(k, _)| k.ends_with("new_a.pak"))
+            .map(|(_, v)| v)
+            .unwrap();
+        assert_eq!(new_a_rec.backup_rel_path, None);
+        let new_b_rec = disk_game
+            .deployed_files
+            .iter()
+            .find(|(k, _)| k.ends_with("new_b.pak"))
+            .map(|(_, v)| v)
+            .unwrap();
+        assert_eq!(new_b_rec.backup_rel_path, None);
+        let existing_rec = disk_game
+            .deployed_files
+            .iter()
+            .find(|(k, _)| k.ends_with("existing_vanilla.pak"))
+            .map(|(_, v)| v)
+            .unwrap();
+        assert!(existing_rec.backup_rel_path.is_some());
+
+        let backup_dir = resolve_backup_root(&disk_game.library_root, &mods_data, "2358720");
+        let orig_count = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".orig"))
+            .count();
+        assert_eq!(orig_count, 1);
+
+        // 2. Retry enabling Mod D -> MUST NOT back up partially deployed new_a.pak as `.orig`,
+        // and MUST preserve existing_vanilla.pak's `.orig` backup!
+        let mut retry_reg = load_registry_from(&mods_data).unwrap();
+        let retry_pre = retry_reg.games["2358720"].mods.clone();
+        retry_reg.games.get_mut("2358720").unwrap().mods[0].enabled = true;
+        reconcile_game_mods_atomic(&mut retry_reg, "2358720", retry_pre, &home, &mods_data).unwrap();
+
+        assert_eq!(fs::read(&new_a_dst).unwrap(), b"NEW_A");
+        assert_eq!(fs::read(&new_b_dst).unwrap(), b"NEW_B");
+        assert_eq!(fs::read(&existing_dst).unwrap(), b"MOD_EXISTING");
+        let orig_count_after_retry = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".orig"))
+            .count();
+        assert_eq!(orig_count_after_retry, 1);
+
+        // 3. Disable Mod D -> new_a.pak and new_b.pak MUST be deleted (not restored from fake `.orig`),
+        // while existing_vanilla.pak MUST be restored to VANILLA_EXISTING!
+        let mut disable_reg = load_registry_from(&mods_data).unwrap();
+        let disable_pre = disable_reg.games["2358720"].mods.clone();
+        disable_reg.games.get_mut("2358720").unwrap().mods[0].enabled = false;
+        reconcile_game_mods_atomic(&mut disable_reg, "2358720", disable_pre, &home, &mods_data).unwrap();
+
+        assert!(!new_a_dst.exists());
+        assert!(!new_b_dst.exists());
+        assert_eq!(fs::read(&existing_dst).unwrap(), b"VANILLA_EXISTING");
+        assert!(disable_reg.games["2358720"].deployed_files.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reconcile_deduplicates_case_conflicts_and_verifies_sha256_on_copy_fast_path() {
+        let root = std::env::temp_dir().join(format!("lindeck_mods_p1_12_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let mods_data = home.join(".local/share/lindeck/mods");
+        let steam_lib = home.join(".local/share/Steam");
+        let game_dir = steam_lib.join("steamapps/common/TestGame");
+        let paks_dir = game_dir.join("Data");
+        let staging_a = steam_lib.join(".lindeck-mods-staging/2358720/mod_a");
+        let staging_b = steam_lib.join(".lindeck-mods-staging/2358720/mod_b");
+        fs::create_dir_all(&paks_dir).unwrap();
+        fs::create_dir_all(&mods_data).unwrap();
+        fs::create_dir_all(staging_a.join("Sub")).unwrap();
+        fs::create_dir_all(staging_b.join("sub")).unwrap();
+
+        fs::write(staging_a.join("Sub/Foo.pak"), b"AAAA").unwrap();
+        fs::write(staging_b.join("sub/foo.pak"), b"BBBB").unwrap();
+
+        let mod_a = ManagedModEntry {
+            id: "mod_a".into(),
+            name: "Mod A".into(),
+            enabled: true,
+            priority: 10,
+            mod_type: "generic".into(),
+            target_root: game_dir.to_string_lossy().into_owned(),
+            target_rel_dir: "Data".into(),
+            staging_dir: staging_a.to_string_lossy().into_owned(),
+            files: vec![StagedModFile {
+                rel_path: "Sub/Foo.pak".into(),
+                sha256: sha256_bytes_hex(b"AAAA"),
+                size: 4,
+            }],
+            dll_overrides: vec![],
+            source_archive: "a.zip".into(),
+            installed_at: "2026-12-12T00:00:00Z".into(),
+            notes: String::new(),
+        };
+        let mod_b = ManagedModEntry {
+            id: "mod_b".into(),
+            name: "Mod B".into(),
+            enabled: true,
+            priority: 20,
+            mod_type: "generic".into(),
+            target_root: game_dir.to_string_lossy().into_owned(),
+            target_rel_dir: "data".into(),
+            staging_dir: staging_b.to_string_lossy().into_owned(),
+            files: vec![StagedModFile {
+                rel_path: "sub/foo.pak".into(),
+                sha256: sha256_bytes_hex(b"BBBB"),
+                size: 4,
+            }],
+            dll_overrides: vec![],
+            source_archive: "b.zip".into(),
+            installed_at: "2026-12-12T00:01:00Z".into(),
+            notes: String::new(),
+        };
+
+        let mut reg = ModRegistry::default();
+        reg.games.insert(
+            "2358720".into(),
+            ManagedModGame {
+                appid: "2358720".into(),
+                name: "Test".into(),
+                install_path: game_dir.to_string_lossy().into_owned(),
+                proton_drive_c: None,
+                library_root: steam_lib.to_string_lossy().into_owned(),
+                engine: "generic".into(),
+                mods: vec![mod_a, mod_b],
+                deployed_files: BTreeMap::new(),
+            },
+        );
+
+        let conflicts = compute_mod_conflicts(&reg.games["2358720"]);
+        assert_eq!(conflicts["mod_a"].0, 1);
+        assert_eq!(conflicts["mod_b"].0, 1);
+
+        let pre = reg.games["2358720"].mods.clone();
+        reconcile_game_mods_atomic(&mut reg, "2358720", pre, &home, &mods_data).unwrap();
+        assert_eq!(reg.games["2358720"].deployed_files.len(), 1);
+        let (deployed_key, rec) = reg.games["2358720"].deployed_files.iter().next().unwrap();
+        assert_eq!(rec.owner_mod_id, "mod_b");
+        assert_eq!(fs::read(deployed_key).unwrap(), b"BBBB");
+
+        // Break hardlink and tamper deployed copy with same-length content ("XXXX" == 4 bytes)
+        // and mark method="copy" -> fast-path MUST NOT skip based on meta.len() alone; SHA-256 mismatch forces redeploy!
+        let deployed_key_owned = deployed_key.clone();
+        reg.games
+            .get_mut("2358720")
+            .unwrap()
+            .deployed_files
+            .get_mut(&deployed_key_owned)
+            .unwrap()
+            .method = "copy".into();
+        fs::remove_file(&deployed_key_owned).unwrap();
+        fs::write(&deployed_key_owned, b"XXXX").unwrap();
+        assert_eq!(fs::read(staging_b.join("sub/foo.pak")).unwrap(), b"BBBB");
+
+        let pre2 = reg.games["2358720"].mods.clone();
+        reconcile_game_mods_atomic(&mut reg, "2358720", pre2, &home, &mods_data).unwrap();
+        assert_eq!(fs::read(&deployed_key_owned).unwrap(), b"BBBB");
+
+        // Leaf symlink rejection check (Unix / Windows with symlink privileges)
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&deployed_key_owned);
+            std::os::unix::fs::symlink(staging_a.join("Sub/Foo.pak"), &deployed_key_owned).unwrap();
+            let pre3 = reg.games["2358720"].mods.clone();
+            let sym_err = reconcile_game_mods_atomic(&mut reg, "2358720", pre3, &home, &mods_data);
+            assert!(matches!(sym_err, Err(CoreError::SecurityViolation(_))));
+        }
 
         let _ = fs::remove_dir_all(&root);
     }

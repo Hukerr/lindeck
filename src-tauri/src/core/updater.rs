@@ -2,7 +2,7 @@
 use crate::core::env::resolve_data_dir;
 use crate::core::error::{CoreError, CoreResult};
 #[cfg(target_os = "linux")]
-use crate::core::host_cmd::host_command;
+use crate::core::host_cmd::{host_command, run_command_with_timeout};
 use crate::core::network::{collect_proxy_overlay_status, ProxyOverlayStatus};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -169,16 +169,61 @@ pub fn sanitize_owner_repo(raw: &str, fallback: &str) -> String {
     fallback.to_string()
 }
 
+/// Exact GitCode origin hosts allowed to receive a user's `gitcode_token` Bearer header.
+pub fn is_gitcode_token_host(host: &str) -> bool {
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "gitcode.com" | "api.gitcode.com" | "raw.gitcode.com"
+    )
+}
+
+/// Clean up stale `.tmp` / `.part` / `.hdr` files from previous interrupted update attempts.
+pub fn cleanup_stale_update_artifacts(updates_dir: &Path, appimage_parent: Option<&Path>) {
+    if let Ok(entries) = std::fs::read_dir(updates_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                if name.ends_with(".tmp") || name.ends_with(".part") || name.ends_with(".hdr") {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+    }
+    if let Some(parent) = appimage_parent {
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if name.starts_with(".LinDeck.update.") && name.ends_with(".tmp") {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Strict HTTPS-443 & host allowlist check applied to initial request AND every redirect hop.
 pub fn validate_update_url(url: &str, source: UpdateSourceKind) -> CoreResult<String> {
     let trimmed = url.trim();
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(CoreError::SecurityViolation(
+            "Update URL contains whitespace or control characters".into(),
+        ));
+    }
     let Some(rest) = trimmed.strip_prefix("https://") else {
         return Err(CoreError::SecurityViolation(format!(
             "Update URL must use HTTPS-443: {}",
             trimmed
         )));
     };
-    let authority = rest.split('/').next().unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') {
         return Err(CoreError::SecurityViolation(
             "Invalid URL authority or embedded credentials rejected".into(),
@@ -197,6 +242,22 @@ pub fn validate_update_url(url: &str, source: UpdateSourceKind) -> CoreResult<St
     } else {
         authority.to_lowercase()
     };
+
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.starts_with('-')
+        || host.ends_with('-')
+        || host.contains("..")
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "Malformed host '{}' in update URL",
+            host
+        )));
+    }
 
     let allowed = match source {
         UpdateSourceKind::GitHub => {
@@ -968,11 +1029,15 @@ fn fetch_probe_response_linux(
             cmd.args(["--noproxy", "*"]);
         }
         if let Some(tok) = bearer_token {
-            let auth_header = format!("Authorization: Bearer {}", tok);
-            cmd.args(["-H", auth_header.as_str()]);
+            if let Ok(host) = validate_update_url(url, UpdateSourceKind::GitCode) {
+                if is_gitcode_token_host(&host) {
+                    let auth_header = format!("Authorization: Bearer {}", tok);
+                    cmd.args(["-H", auth_header.as_str()]);
+                }
+            }
         }
         cmd.arg(url);
-        let out = cmd.output()?;
+        let out = run_command_with_timeout(cmd, std::time::Duration::from_secs(15))?;
         Ok((out, start.elapsed().as_millis() as u64))
     };
 
@@ -1187,16 +1252,18 @@ fn download_with_hop_validation(
             cmd.args(["--noproxy", "*"]);
             let tok = gitcode_token.trim();
             // Send token ONLY to original GitCode origin host, NEVER to third-party CDN redirects!
-            if !tok.is_empty() && cur_host == initial_host {
+            if !tok.is_empty() && cur_host == initial_host && is_gitcode_token_host(&cur_host) {
                 let auth_header = format!("Authorization: Bearer {}", tok);
                 cmd.args(["-H", auth_header.as_str()]);
             }
         }
         cmd.arg(&current_url);
 
-        let out = cmd
-            .output()
-            .map_err(|e| CoreError::CommandFailed(format!("curl failed: {}", e)))?;
+        let out = run_command_with_timeout(
+            cmd,
+            std::time::Duration::from_secs(u64::from(max_time_secs) + 15),
+        )
+        .map_err(|e| CoreError::CommandFailed(format!("curl failed: {}", e)))?;
         if !out.status.success() {
             let _ = std::fs::remove_file(&header_path);
             let err = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
@@ -1280,6 +1347,15 @@ pub fn download_and_apply_update(
         let updates_dir = resolve_data_dir().join("updates");
         std::fs::create_dir_all(&updates_dir)?;
 
+        let appimage_target = std::env::var("APPIMAGE")
+            .ok()
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| !p.as_os_str().is_empty());
+        let appimage_parent = appimage_target
+            .as_ref()
+            .and_then(|t| t.parent().map(|p| p.to_path_buf()));
+        cleanup_stale_update_artifacts(&updates_dir, appimage_parent.as_deref());
+
         let safe_leaf = Path::new(appimage_name)
             .file_name()
             .and_then(|s| s.to_str())
@@ -1298,7 +1374,13 @@ pub fn download_and_apply_update(
             ))
         })?;
 
-        download_with_hop_validation(appimage_url, source, &staged_path, gitcode_token, 300)?;
+        if let Err(e) =
+            download_with_hop_validation(appimage_url, source, &staged_path, gitcode_token, 300)
+        {
+            let _ = std::fs::remove_file(&staged_path);
+            let _ = std::fs::remove_file(staged_path.with_extension("hdr"));
+            return Err(e);
+        }
 
         let (sha256_hex, size_bytes) =
             match verify_staged_appimage(&staged_path, &expected_digest, MIN_APPIMAGE_BYTES) {
@@ -1314,47 +1396,61 @@ pub fn download_and_apply_update(
         std::fs::set_permissions(&staged_path, perms)?;
 
         // Check if running as an AppImage -> perform atomic sibling rename replacement!
-        if let Ok(running_appimage) = std::env::var("APPIMAGE") {
-            let target = PathBuf::from(running_appimage.trim());
+        if let Some(target) = appimage_target {
             if validate_appimage_replace_target(&target).is_ok() {
                 if let Some(parent) = target.parent() {
                     let sibling_tmp =
                         parent.join(format!(".LinDeck.update.{}.tmp", std::process::id()));
-                    // Try direct rename first; if cross-filesystem (/home vs /run/media), copy + sync + atomic rename.
-                    if std::fs::rename(&staged_path, &sibling_tmp).is_err() {
-                        std::fs::copy(&staged_path, &sibling_tmp)?;
-                        let _ = std::fs::remove_file(&staged_path);
-                    }
-                    let mut sp = std::fs::metadata(&sibling_tmp)?.permissions();
-                    sp.set_mode(0o755);
-                    std::fs::set_permissions(&sibling_tmp, sp)?;
-                    if let Ok(f) = File::open(&sibling_tmp) {
-                        let _ = f.sync_all();
-                    }
-                    std::fs::rename(&sibling_tmp, &target)?;
-                    crate::core::desktop_shortcut::refresh_lindeck_desktop_shortcut_if_present();
+                    let replace_attempt = (|| -> CoreResult<()> {
+                        // Try direct rename first; if cross-filesystem (/home vs /run/media), copy + sync + atomic rename.
+                        if std::fs::rename(&staged_path, &sibling_tmp).is_err() {
+                            std::fs::copy(&staged_path, &sibling_tmp)?;
+                        }
+                        let mut sp = std::fs::metadata(&sibling_tmp)?.permissions();
+                        sp.set_mode(0o755);
+                        std::fs::set_permissions(&sibling_tmp, sp)?;
+                        if let Ok(f) = File::open(&sibling_tmp) {
+                            let _ = f.sync_all();
+                        }
+                        std::fs::rename(&sibling_tmp, &target)?;
+                        Ok(())
+                    })();
 
-                    return Ok(ApplyUpdateResult {
-                        replaced_in_place: true,
-                        will_restart: true,
-                        target_path: target.to_string_lossy().into_owned(),
-                        new_version: new_version.into(),
-                        source_used: source.display_name().into(),
-                        sha256_hex,
-                        size_bytes,
-                        message: format!(
-                            "已通过 {} 下载并完成 SHA-256 与 ELF 校验，已原子替换 AppImage，正在重启至 v{}",
-                            source.display_name(),
-                            new_version
-                        ),
-                    });
+                    match replace_attempt {
+                        Ok(()) => {
+                            let _ = std::fs::remove_file(&staged_path);
+                            crate::core::desktop_shortcut::refresh_lindeck_desktop_shortcut_if_present();
+
+                            return Ok(ApplyUpdateResult {
+                                replaced_in_place: true,
+                                will_restart: true,
+                                target_path: target.to_string_lossy().into_owned(),
+                                new_version: new_version.into(),
+                                source_used: source.display_name().into(),
+                                sha256_hex,
+                                size_bytes,
+                                message: format!(
+                                    "已通过 {} 下载并完成 SHA-256 与 ELF 校验，已原子替换 AppImage，正在重启至 v{}",
+                                    source.display_name(),
+                                    new_version
+                                ),
+                            });
+                        }
+                        Err(_) => {
+                            // Clean up partial sibling temp file and fall back to saving in updates_dir
+                            let _ = std::fs::remove_file(&sibling_tmp);
+                        }
+                    }
                 }
             }
         }
 
-        // Not running as AppImage (dev build or read-only mount): save verified AppImage into updates_dir
+        // Not running as AppImage (dev build, read-only mount, or non-writable target): save verified AppImage into updates_dir
         let final_path = updates_dir.join(safe_leaf);
-        std::fs::rename(&staged_path, &final_path)?;
+        if std::fs::rename(&staged_path, &final_path).is_err() {
+            std::fs::copy(&staged_path, &final_path)?;
+            let _ = std::fs::remove_file(&staged_path);
+        }
         Ok(ApplyUpdateResult {
             replaced_in_place: false,
             will_restart: false,
@@ -1708,5 +1804,82 @@ mod tests {
             UpdateSourceKind::GitHub
         )
         .is_ok());
+    }
+
+    #[test]
+    fn rejects_query_and_fragment_authority_bypass_and_restricts_token_hosts() {
+        // Crafted URLs attempting to spoof `.gitcode.com` / `.githubusercontent.com` via ? or #
+        for evil in [
+            "https://evil.example.com?.gitcode.com/dl",
+            "https://evil.example.com#.gitcode.com/dl",
+            "https://evil.example.com?@gitcode.com/dl",
+            "https://evil.example.com#@api.github.com/dl",
+            "https://evil.example.com?.githubusercontent.com/dl",
+            "https://gitcode.com:443@evil.example.com/dl",
+            "https://api.gitcode.com/foo\nX-Inject: 1",
+        ] {
+            assert!(
+                validate_update_url(evil, UpdateSourceKind::GitCode).is_err(),
+                "expected crafted GitCode URL '{}' to be rejected",
+                evil
+            );
+            assert!(
+                validate_update_url(evil, UpdateSourceKind::GitHub).is_err(),
+                "expected crafted GitHub URL '{}' to be rejected",
+                evil
+            );
+        }
+
+        // Valid URLs with query/fragment directly after host
+        assert_eq!(
+            validate_update_url("https://gitcode.com?tab=releases", UpdateSourceKind::GitCode).unwrap(),
+            "gitcode.com"
+        );
+        assert_eq!(
+            validate_update_url("https://github.com#readme", UpdateSourceKind::GitHub).unwrap(),
+            "github.com"
+        );
+
+        // Token forwarding strictly restricted to exact GitCode origin hosts (not CDN buckets)
+        assert!(is_gitcode_token_host("gitcode.com"));
+        assert!(is_gitcode_token_host("api.gitcode.com"));
+        assert!(is_gitcode_token_host("raw.gitcode.com"));
+        assert!(!is_gitcode_token_host("obs.cn-north-4.myhuaweicloud.com"));
+        assert!(!is_gitcode_token_host("cdn.aliyuncs.com"));
+        assert!(!is_gitcode_token_host("github.com"));
+    }
+
+    #[test]
+    fn cleans_up_stale_update_tmp_and_part_files() {
+        let root = std::env::temp_dir().join(format!("lindeck_upd_clean_{}", Uuid::new_v4()));
+        let updates_dir = root.join("updates");
+        let app_dir = root.join("apps");
+        std::fs::create_dir_all(&updates_dir).unwrap();
+        std::fs::create_dir_all(&app_dir).unwrap();
+
+        let stale_part = updates_dir.join("LinDeck-0.9.3-x86_64.AppImage.part");
+        let stale_tmp = updates_dir.join("old.tmp");
+        let stale_hdr = updates_dir.join("LinDeck-0.9.3-x86_64.AppImage.hdr");
+        let keep_app = updates_dir.join("LinDeck-0.9.3-x86_64.AppImage");
+        let sibling_tmp = app_dir.join(".LinDeck.update.12345.tmp");
+        let real_app = app_dir.join("LinDeck.AppImage");
+
+        std::fs::write(&stale_part, b"part").unwrap();
+        std::fs::write(&stale_tmp, b"tmp").unwrap();
+        std::fs::write(&stale_hdr, b"hdr").unwrap();
+        std::fs::write(&keep_app, b"app").unwrap();
+        std::fs::write(&sibling_tmp, b"sib").unwrap();
+        std::fs::write(&real_app, b"real").unwrap();
+
+        cleanup_stale_update_artifacts(&updates_dir, Some(&app_dir));
+
+        assert!(!stale_part.exists());
+        assert!(!stale_tmp.exists());
+        assert!(!stale_hdr.exists());
+        assert!(keep_app.exists());
+        assert!(!sibling_tmp.exists());
+        assert!(real_app.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

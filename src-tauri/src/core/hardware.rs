@@ -9,8 +9,12 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::core::host_cmd::host_command;
+#[cfg(target_os = "linux")]
+use crate::core::host_cmd::run_command_with_timeout;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 // ==================== Hardware Spec Data Models ====================
 
@@ -813,9 +817,24 @@ fn read_sys_trimmed(path: &str) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn build_hardware_command(program: &str, args: &[&str], utf8_friendly: bool) -> std::process::Command {
+    let mut cmd = host_command(program);
+    if utf8_friendly {
+        cmd.env("LC_ALL", "C.UTF-8")
+            .env("LANG", "C.UTF-8")
+            .env("LANGUAGE", "C");
+    } else {
+        cmd.env("LC_ALL", "C").env("LANG", "C");
+    }
+    cmd.args(args);
+    cmd
+}
+
 #[cfg(target_os = "linux")]
-fn run_host_stdout(program: &str, args: &[&str]) -> Option<String> {
-    let out = host_command(program).args(args).output().ok()?;
+fn run_host_stdout(program: &str, args: &[&str], utf8_friendly: bool, timeout_secs: u64) -> Option<String> {
+    let cmd = build_hardware_command(program, args, utf8_friendly);
+    let out = run_command_with_timeout(cmd, Duration::from_secs(timeout_secs)).ok()?;
     if out.status.success() {
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -930,13 +949,13 @@ fn collect_linux_hardware_spec(telemetry: &TelemetryCollector) -> HardwareSpecRe
     cpu.governor = read_sys_trimmed("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
 
     // 3. PCI devices (lspci -mm) for GPU & Wi-Fi / Ethernet
-    let pci_devices = run_host_stdout("lspci", &["-mm"])
+    let pci_devices = run_host_stdout("lspci", &["-mm"], false, 5)
         .map(|s| parse_lspci_mm(&s))
         .unwrap_or_default();
 
     // 4. Graphics stack (glxinfo / vulkaninfo) + DRM sysfs
-    let glx_out = run_host_stdout("glxinfo", &["-B"]).unwrap_or_default();
-    let vk_out = run_host_stdout("vulkaninfo", &["--summary"]).unwrap_or_default();
+    let glx_out = run_host_stdout("glxinfo", &["-B"], false, 8).unwrap_or_default();
+    let vk_out = run_host_stdout("vulkaninfo", &["--summary"], false, 8).unwrap_or_default();
     let (gfx_name, gl_ver, vk_ver) = parse_graphics_stack_info(&glx_out, &vk_out);
 
     let mut gpus: Vec<GpuHardwareSpec> = Vec::new();
@@ -1042,7 +1061,7 @@ fn collect_linux_hardware_spec(telemetry: &TelemetryCollector) -> HardwareSpecRe
     };
 
     // 6. Displays (`kscreen-doctor -o` -> fallback `/sys/class/drm`)
-    let mut displays = run_host_stdout("kscreen-doctor", &["-o"])
+    let mut displays = run_host_stdout("kscreen-doctor", &["-o"], true, 5)
         .map(|s| parse_kscreen_doctor_outputs(&s))
         .unwrap_or_default();
 
@@ -1471,5 +1490,22 @@ OpenGL core profile version string: 4.6 (Core Profile) Mesa 24.1.4
         assert!(rep.plain_text_sheet.contains("AMD Custom APU 0932"));
         assert!(rep.plain_text_sheet.contains("4 核 8 线程"));
         assert!(rep.plain_text_sheet.contains("已自动隐藏序列号"));
+    }
+
+    #[test]
+    fn injects_locale_envs_for_hardware_probes() {
+        use std::collections::HashMap;
+        use std::ffi::OsStr;
+
+        let ks_cmd = build_hardware_command("kscreen-doctor", &["-o"], true);
+        let ks_envs: HashMap<&OsStr, Option<&OsStr>> = ks_cmd.get_envs().collect();
+        assert_eq!(ks_envs.get(OsStr::new("LC_ALL")).copied(), Some(Some(OsStr::new("C.UTF-8"))));
+        assert_eq!(ks_envs.get(OsStr::new("LANG")).copied(), Some(Some(OsStr::new("C.UTF-8"))));
+        assert_eq!(ks_envs.get(OsStr::new("LANGUAGE")).copied(), Some(Some(OsStr::new("C"))));
+
+        let lspci_cmd = build_hardware_command("lspci", &["-mm"], false);
+        let lspci_envs: HashMap<&OsStr, Option<&OsStr>> = lspci_cmd.get_envs().collect();
+        assert_eq!(lspci_envs.get(OsStr::new("LC_ALL")).copied(), Some(Some(OsStr::new("C"))));
+        assert_eq!(lspci_envs.get(OsStr::new("LANG")).copied(), Some(Some(OsStr::new("C"))));
     }
 }

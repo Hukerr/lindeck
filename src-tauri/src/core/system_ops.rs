@@ -1,13 +1,17 @@
 use crate::core::env::resolve_home_dir;
 use crate::core::error::{CoreError, CoreResult};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::core::host_cmd::host_command;
+#[cfg(target_os = "linux")]
+use crate::core::host_cmd::run_command_with_timeout;
 #[cfg(target_os = "linux")]
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -346,16 +350,25 @@ impl Drop for InhibitManager {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn build_systemctl_command(args: &[&str]) -> std::process::Command {
+    let mut cmd = host_command("systemctl");
+    cmd.env("LC_ALL", "C").env("LANG", "C").args(args);
+    cmd
+}
+
 pub fn query_ssh_status() -> SshStatus {
     #[cfg(target_os = "linux")]
     {
         let unit = detect_ssh_unit_name();
-        let active_out = host_command("systemctl")
-            .args(["is-active", &unit])
-            .output();
-        let enabled_out = host_command("systemctl")
-            .args(["is-enabled", &unit])
-            .output();
+        let active_out = run_command_with_timeout(
+            build_systemctl_command(&["is-active", &unit]),
+            Duration::from_secs(5),
+        );
+        let enabled_out = run_command_with_timeout(
+            build_systemctl_command(&["is-enabled", &unit]),
+            Duration::from_secs(5),
+        );
 
         let (available, active, active_txt) = match active_out {
             Ok(out) => {
@@ -393,10 +406,10 @@ pub fn query_ssh_status() -> SshStatus {
 
 #[cfg(target_os = "linux")]
 fn detect_ssh_unit_name() -> String {
-    if let Ok(out) = host_command("systemctl")
-        .args(["list-unit-files", "sshd.service", "ssh.service", "--no-legend"])
-        .output()
-    {
+    if let Ok(out) = run_command_with_timeout(
+        build_systemctl_command(&["list-unit-files", "sshd.service", "ssh.service", "--no-legend"]),
+        Duration::from_secs(5),
+    ) {
         let text = String::from_utf8_lossy(&out.stdout);
         if text.lines().any(|l| l.starts_with("sshd.service")) {
             return "sshd.service".into();
@@ -413,9 +426,9 @@ pub fn set_ssh_enabled(enable: bool) -> CoreResult<SshStatus> {
     {
         let unit = detect_ssh_unit_name();
         let args = validate_pkexec_systemctl_args(enable, &unit)?;
-        let out = host_command("pkexec")
-            .args(&args)
-            .output()
+        let mut cmd = host_command("pkexec");
+        cmd.args(&args);
+        let out = run_command_with_timeout(cmd, Duration::from_secs(120))
             .map_err(|e| CoreError::CommandFailed(format!("Failed to invoke pkexec: {}", e)))?;
 
         if !out.status.success() {
@@ -571,5 +584,15 @@ Exec="/usr/bin/konsole" --workdir %f --new-tab %U
         let (prog, args) = parse_desktop_exec(desktop).expect("parse exec");
         assert_eq!(prog, "/usr/bin/konsole");
         assert_eq!(args, vec!["--workdir", "--new-tab"]);
+    }
+
+    #[test]
+    fn systemctl_command_forces_c_locale() {
+        use std::collections::HashMap;
+        use std::ffi::OsStr;
+        let cmd = build_systemctl_command(&["is-active", "sshd.service"]);
+        let envs: HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
+        assert_eq!(envs.get(OsStr::new("LC_ALL")).copied(), Some(Some(OsStr::new("C"))));
+        assert_eq!(envs.get(OsStr::new("LANG")).copied(), Some(Some(OsStr::new("C"))));
     }
 }

@@ -13,6 +13,7 @@ CRITICAL SECURITY INVARIANT:
 from __future__ import annotations
 
 from contextlib import contextmanager
+import copy
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -21,8 +22,10 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import sys
 from typing import Any, Iterator
+import uuid
 
 try:
     import fcntl
@@ -336,6 +339,17 @@ def _resolve_backup_root(game: dict[str, Any], data_dir: Path, appid: str) -> Pa
     return data_dir / "backups" / appid
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(64 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _copy_and_fsync(src: Path, dst: Path) -> None:
     with open(src, "rb") as src_fh, open(dst, "wb") as dst_fh:
         shutil.copyfileobj(src_fh, dst_fh, length=1024 * 1024)
@@ -344,8 +358,21 @@ def _copy_and_fsync(src: Path, dst: Path) -> None:
 
 
 def _atomic_copy_file(src: Path, dst: Path) -> None:
+    if src.is_symlink():
+        raise ModWorkerError(
+            f"拒绝复制符号链接源文件：{src.name}", error_code="symlink_rejected"
+        )
+    if dst.is_symlink():
+        raise ModWorkerError(
+            f"拒绝覆盖符号链接目标：{dst.name}", error_code="symlink_rejected"
+        )
+    if dst.is_dir():
+        raise ModWorkerError(
+            f"部署目标已存在同名目录，已拒绝覆盖：{dst}",
+            error_code="invalid_target",
+        )
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.parent / f".{dst.name}.lindeck_tmp.{os.getpid()}"
+    tmp = dst.parent / f".{dst.name}.lindeck_tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
     try:
         _copy_and_fsync(src, tmp)
         os.replace(tmp, dst)
@@ -360,8 +387,21 @@ def _atomic_copy_file(src: Path, dst: Path) -> None:
 
 def _deploy_file_hardlink_or_copy(src: Path, dst: Path) -> str:
     """Deploy `src` -> `dst` via atomic hardlink, falling back to atomic cross-device copy."""
+    if src.is_symlink():
+        raise ModWorkerError(
+            f"拒绝部署符号链接源文件：{src.name}", error_code="symlink_rejected"
+        )
+    if dst.is_symlink():
+        raise ModWorkerError(
+            f"拒绝覆盖符号链接目标：{dst.name}", error_code="symlink_rejected"
+        )
+    if dst.is_dir():
+        raise ModWorkerError(
+            f"部署目标已存在同名目录，已拒绝覆盖：{dst}",
+            error_code="invalid_target",
+        )
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.parent / f".{dst.name}.lindeck_tmp.{os.getpid()}"
+    tmp = dst.parent / f".{dst.name}.lindeck_tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
     try:
         if tmp.exists() or tmp.is_symlink():
             tmp.unlink()
@@ -397,18 +437,63 @@ def _deploy_file_hardlink_or_copy(src: Path, dst: Path) -> str:
         raise
 
 
-def _same_file_contents_fast(src: Path, dst: Path) -> bool:
-    """Fast check: true when src and dst are already hardlinked to the exact same inode."""
+def _is_same_inode(src: Path, dst: Path) -> bool:
     try:
-        st_src = os.stat(src)
-        st_dst = os.stat(dst)
+        st_src = os.lstat(src)
+        st_dst = os.lstat(dst)
     except OSError:
+        return False
+    if (
+        stat.S_ISLNK(st_src.st_mode)
+        or stat.S_ISLNK(st_dst.st_mode)
+        or not stat.S_ISREG(st_src.st_mode)
+        or not stat.S_ISREG(st_dst.st_mode)
+    ):
         return False
     return (
         st_src.st_ino != 0
         and st_src.st_ino == st_dst.st_ino
         and st_src.st_dev == st_dst.st_dev
     )
+
+
+def _same_file_contents_fast(
+    src: Path,
+    dst: Path,
+    *,
+    expected_sha256: str = "",
+    prev_method: str = "",
+) -> bool:
+    """Fast check: matching (st_dev, st_ino) for hardlinks OR verified SHA-256 for copies."""
+    try:
+        st_src = os.lstat(src)
+        st_dst = os.lstat(dst)
+    except OSError:
+        return False
+    if (
+        stat.S_ISLNK(st_src.st_mode)
+        or stat.S_ISLNK(st_dst.st_mode)
+        or not stat.S_ISREG(st_src.st_mode)
+        or not stat.S_ISREG(st_dst.st_mode)
+    ):
+        return False
+    if st_src.st_size != st_dst.st_size:
+        return False
+    if _is_same_inode(src, dst):
+        return True
+    if prev_method == "hardlink" and os.name == "posix":
+        return False
+    try:
+        dst_sha = _sha256_file(dst)
+        src_sha = _sha256_file(src)
+    except OSError:
+        return False
+    if dst_sha != src_sha:
+        return False
+    exp = expected_sha256.strip().lower()
+    if exp and dst_sha != exp:
+        return False
+    return True
 
 
 def _prune_empty_parents(start_dir: Path, stop_roots: set[Path]) -> None:
@@ -595,16 +680,23 @@ def reconcile_game_mods(
     appid: str,
     game: dict[str, Any],
     data_dir: Path,
+    *,
+    registry: dict[str, Any] | None = None,
+    pre_mutation_mods: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Reconcile deployed mod files cleanly with vanilla backup/restore and conflict priority."""
+    """Reconcile deployed mod files atomically with vanilla backup/restore and conflict priority."""
     backup_root = _resolve_backup_root(game, data_dir, appid)
+    if backup_root.is_symlink():
+        raise ModWorkerError(
+            f"拒绝使用符号链接备份目录：{backup_root}", error_code="symlink_rejected"
+        )
     allowed_roots = _collect_allowed_game_roots(game)
     deployed_files: dict[str, dict[str, Any]] = dict(game.get("deployed_files") or {})
 
     # Index previously deployed paths by case-insensitive key so casing stays stable
     existing_case_map: dict[str, str] = {k.lower(): k for k in deployed_files.keys()}
 
-    mods = game.get("mods") or []
+    mods = list(game.get("mods") or [])
     enabled_mods = [m for m in mods if bool(m.get("enabled"))]
     # Ascending priority so later entries (higher priority) overwrite earlier ones in desired{}
     enabled_mods.sort(
@@ -660,6 +752,11 @@ def reconcile_game_mods(
             src_path = safe_resolve_under(
                 staging_dir, rel_path, fold_case=False, reject_leaf_symlink=True
             )
+            if src_path.is_symlink():
+                raise ModWorkerError(
+                    f"拒绝部署符号链接暂存文件：{src_path.name}",
+                    error_code="symlink_rejected",
+                )
             if not src_path.is_file():
                 raise ModWorkerError(
                     f"暂存文件缺失：{rel_path}", error_code="staging_missing"
@@ -681,26 +778,33 @@ def reconcile_game_mods(
             else:
                 desired_case_key_to_abs[lower_key] = abs_str
 
+            if dst_path.is_symlink():
+                raise ModWorkerError(
+                    f"拒绝覆盖符号链接文件：{dst_path.name}",
+                    error_code="symlink_rejected",
+                )
+            if dst_path.is_dir():
+                raise ModWorkerError(
+                    f"部署目标已存在同名目录，已拒绝覆盖：{dst_path}",
+                    error_code="invalid_target",
+                )
+
             desired[abs_str] = {
                 "mod_id": mod_id,
                 "src_path": src_path,
                 "dst_path": dst_path,
                 "target_root": target_root,
+                "expected_sha256": str(f.get("sha256") or ""),
             }
 
-    # 1. Remove files that are no longer desired by any enabled mod, restoring vanilla backups
-    new_deployed: dict[str, dict[str, Any]] = {}
-    removed_count = 0
-    restored_count = 0
-
+    # Phase 0b: Validate all obsolete targets and backup paths BEFORE any disk mutation
+    obsolete_items: list[tuple[str, dict[str, Any]]] = []
+    resolved_roots = [r.resolve() for r in allowed_roots if r.exists()]
     for abs_target, record in list(deployed_files.items()):
         if abs_target in desired:
             continue
         dst_path = Path(abs_target)
         validate_not_protected_system_path(dst_path)
-
-        # Ensure target lies within known game roots before unlinking/restoring
-        resolved_roots = [r.resolve() for r in allowed_roots if r.exists()]
         if resolved_roots:
             parent_res = dst_path.parent.resolve()
             if not any(_is_relative_to(parent_res, root) for root in resolved_roots):
@@ -708,13 +812,85 @@ def reconcile_game_mods(
                     f"拒绝清理超出游戏目录边界的文件：{abs_target}",
                     error_code="path_traversal",
                 )
-
         if dst_path.is_symlink():
             raise ModWorkerError(
                 f"拒绝操作符号链接目标文件：{dst_path.name}",
                 error_code="symlink_rejected",
             )
+        backup_rel = str(record.get("backup_rel_path") or "").strip()
+        if backup_rel:
+            backup_file = safe_resolve_under(
+                backup_root, backup_rel, fold_case=False, reject_leaf_symlink=True
+            )
+            if backup_file.is_symlink():
+                raise ModWorkerError(
+                    f"拒绝读取符号链接备份文件：{backup_file.name}",
+                    error_code="symlink_rejected",
+                )
+        obsolete_items.append((abs_target, record))
 
+    # Phase 1: Capture ALL missing `.orig` vanilla backups FIRST before touching/removing/overwriting any target,
+    # and record ALL desired entries without a prior `deployed_files` record (including brand-new files with
+    # `backup_rel_path=None`) in `working_deployed` + checkpoint `registry.json` BEFORE Phase 2 mutates any target.
+    backed_up_count = 0
+    newly_captured_entries: list[tuple[str, str | None]] = []
+    for abs_target, spec in desired.items():
+        dst_path: Path = spec["dst_path"]
+        prev_rec = deployed_files.get(abs_target)
+        if prev_rec is None:
+            backup_rel: str | None = None
+            if dst_path.exists() or dst_path.is_symlink():
+                if dst_path.is_symlink():
+                    raise ModWorkerError(
+                        f"拒绝覆盖符号链接文件：{dst_path.name}",
+                        error_code="symlink_rejected",
+                    )
+                if dst_path.is_dir():
+                    raise ModWorkerError(
+                        f"部署目标已存在同名目录，已拒绝覆盖：{dst_path}",
+                        error_code="invalid_target",
+                    )
+                digest = hashlib.sha256(abs_target.encode("utf-8")).hexdigest()
+                backup_rel = f"{digest}.orig"
+                backup_file = safe_resolve_under(
+                    backup_root, backup_rel, fold_case=False, reject_leaf_symlink=True
+                )
+                if not backup_file.exists():
+                    _atomic_copy_file(dst_path, backup_file)
+                    backed_up_count += 1
+            newly_captured_entries.append((abs_target, backup_rel))
+
+    # Persist Phase-1 checkpoint (`.orig` backup refs AND brand-new target entries) against pre-mutation `mods`
+    # BEFORE mutating target files
+    working_deployed = dict(deployed_files)
+    if newly_captured_entries:
+        for abs_target, backup_rel in newly_captured_entries:
+            pending_rec: dict[str, Any] = {
+                "owner_mod_id": "",
+                "method": "backup_pending",
+            }
+            if backup_rel:
+                pending_rec["backup_rel_path"] = backup_rel
+            working_deployed[abs_target] = pending_rec
+        game["deployed_files"] = working_deployed
+        if registry is not None:
+            post_mods = game.get("mods")
+            try:
+                if pre_mutation_mods is not None:
+                    game["mods"] = pre_mutation_mods
+                save_registry_atomic(data_dir, registry)
+            finally:
+                game["mods"] = post_mods
+
+    # Phase 2: Restore/remove obsolete files (keeping `.orig` on disk) and deploy desired winners
+    new_deployed: dict[str, dict[str, Any]] = {}
+    restored_backups_to_unlink: list[Path] = []
+    removed_count = 0
+    restored_count = 0
+    deployed_count = 0
+
+    for abs_target, record in obsolete_items:
+        dst_path = Path(abs_target)
         backup_rel = str(record.get("backup_rel_path") or "").strip()
         if backup_rel:
             backup_file = safe_resolve_under(
@@ -722,10 +898,7 @@ def reconcile_game_mods(
             )
             if backup_file.is_file():
                 _atomic_copy_file(backup_file, dst_path)
-                try:
-                    backup_file.unlink()
-                except OSError:
-                    pass
+                restored_backups_to_unlink.append(backup_file)
                 restored_count += 1
             elif dst_path.exists():
                 dst_path.unlink()
@@ -736,14 +909,10 @@ def reconcile_game_mods(
                 removed_count += 1
             _prune_empty_parents(dst_path.parent, allowed_roots)
 
-    # 2. Deploy all desired winning files
-    deployed_count = 0
-    backed_up_count = 0
-
     for abs_target, spec in desired.items():
-        dst_path: Path = spec["dst_path"]
+        dst_path = spec["dst_path"]
         src_path: Path = spec["src_path"]
-        prev_rec = deployed_files.get(abs_target)
+        prev_rec = working_deployed.get(abs_target)
 
         if dst_path.is_symlink():
             raise ModWorkerError(
@@ -752,23 +921,18 @@ def reconcile_game_mods(
             )
 
         backup_rel = str(prev_rec.get("backup_rel_path") or "").strip() if prev_rec else ""
-        if prev_rec is None and dst_path.exists():
-            # Untracked vanilla file exists at target -> preserve immutable backup once
-            digest = hashlib.sha256(abs_target.encode("utf-8")).hexdigest()
-            backup_rel = f"{digest}.orig"
-            backup_file = safe_resolve_under(
-                backup_root, backup_rel, fold_case=False, reject_leaf_symlink=True
-            )
-            if not backup_file.exists():
-                _atomic_copy_file(dst_path, backup_file)
-                backed_up_count += 1
 
-        # Fast-path skip when same mod already owns an identical hardlinked inode
+        # Fast-path skip when same mod already owns matching (st_dev, st_ino) or SHA-256 content
         if (
             prev_rec is not None
-            and prev_rec.get("owner_mod_id") == spec["mod_id"]
-            and dst_path.is_file()
-            and _same_file_contents_fast(src_path, dst_path)
+            and str(prev_rec.get("owner_mod_id") or "") == spec["mod_id"]
+            and spec["mod_id"] != ""
+            and _same_file_contents_fast(
+                src_path,
+                dst_path,
+                expected_sha256=spec["expected_sha256"],
+                prev_method=str(prev_rec.get("method") or ""),
+            )
         ):
             rec: dict[str, Any] = {
                 "owner_mod_id": spec["mod_id"],
@@ -789,7 +953,24 @@ def reconcile_game_mods(
             rec["backup_rel_path"] = backup_rel
         new_deployed[abs_target] = rec
 
+    # Phase 3: Save final registry.json atomically before unlinking any restored `.orig` backups
     game["deployed_files"] = new_deployed
+    if registry is not None:
+        try:
+            save_registry_atomic(data_dir, registry)
+        except Exception:
+            if pre_mutation_mods is not None:
+                game["mods"] = pre_mutation_mods
+            game["deployed_files"] = working_deployed
+            raise
+
+    # Phase 4: Unlink restored `.orig` backups ONLY AFTER final save_registry_atomic succeeds
+    for backup_file in restored_backups_to_unlink:
+        try:
+            backup_file.unlink()
+        except OSError:
+            pass
+
     return {
         "deployed_count": deployed_count,
         "removed_count": removed_count,
@@ -891,17 +1072,23 @@ def toggle_mod(
                 error_code="mod_not_found",
             )
 
+        pre_mutation_mods = copy.deepcopy(mods)
         previous_enabled = bool(target_mod.get("enabled"))
         target_mod["enabled"] = bool(enabled)
 
         try:
-            stats = reconcile_game_mods(clean_appid, game, resolved_dir)
+            stats = reconcile_game_mods(
+                clean_appid,
+                game,
+                resolved_dir,
+                registry=registry,
+                pre_mutation_mods=pre_mutation_mods,
+            )
         except Exception:
             # Roll back in-memory toggle state on error so registry stays consistent
             target_mod["enabled"] = previous_enabled
             raise
 
-        save_registry_atomic(resolved_dir, registry)
         summary = build_game_summary(clean_appid, game, running_appids)
 
     mod_name = str(target_mod.get("name") or clean_mod_id)

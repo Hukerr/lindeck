@@ -18,6 +18,20 @@ import sys
 
 SECTION_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 TAG_EXTRACT_RE = re.compile(r"^\[?\s*[vV]?([0-9A-Za-z._+-]+)\s*\]?(?:\s|$|[-–—:])")
+MAX_RELEASE_BODY_BYTES = 28_000  # Strict ceiling under GitHub/GitCode 30 KiB UTF-8 limit
+
+
+def truncate_utf8_bytes(text: str, max_bytes: int = MAX_RELEASE_BODY_BYTES) -> str:
+    """Truncate `text` cleanly on a UTF-8 character boundary to at most `max_bytes` bytes."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    if max_bytes <= 0:
+        return ""
+    cut = max_bytes
+    while cut > 0 and (encoded[cut] & 0xC0) == 0x80:
+        cut -= 1
+    return encoded[:cut].decode("utf-8")
 
 
 def normalize_tag_version(raw_tag: str) -> str:
@@ -94,8 +108,12 @@ def build_fallback_notes(tag: str) -> str:
     )
 
 
-def extract_release_notes(tag: str, changelog_path: Path) -> tuple[str, bool]:
-    """Return `(markdown_notes, matched_changelog_section)`."""
+def extract_release_notes(
+    tag: str,
+    changelog_path: Path,
+    max_bytes: int = MAX_RELEASE_BODY_BYTES,
+) -> tuple[str, bool]:
+    """Return `(markdown_notes, matched_changelog_section)` capped at `max_bytes` UTF-8 bytes."""
     section: str | None = None
     if changelog_path.is_file():
         text = changelog_path.read_text(encoding="utf-8")
@@ -117,7 +135,19 @@ def extract_release_notes(tag: str, changelog_path: Path) -> tuple[str, bool]:
         body = section  # type: ignore[assignment]
 
     footer = build_verification_footer(tag)
-    return f"{body}\n\n{footer}\n", matched
+    full = f"{body}\n\n{footer}\n"
+    if len(full.encode("utf-8")) > max_bytes:
+        notice_and_footer = (
+            "\n\n…（正文超出 30 KiB UTF-8 上限已安全截断，完整内容请见 `CHANGELOG.md`）\n\n"
+            f"{footer}\n"
+        )
+        budget = max_bytes - len(notice_and_footer.encode("utf-8"))
+        if budget > 0:
+            body_trunc = truncate_utf8_bytes(body, budget).rstrip()
+            full = f"{body_trunc}{notice_and_footer}"
+        else:
+            full = truncate_utf8_bytes(full, max_bytes)
+    return full, matched
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

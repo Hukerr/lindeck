@@ -186,46 +186,125 @@ def parse_compatibilitytool_vdf_meta(vdf_text: str) -> tuple[str, str]:
     raise ValueError(f"compatibilitytool.vdf missing child tool entry: {vdf_text[:240]!r}")
 
 
+def truncate_utf8_bytes(text: str, max_bytes: int = MAX_RELEASE_BODY_BYTES) -> str:
+    """Truncate `text` cleanly on a UTF-8 character boundary to at most `max_bytes` bytes."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    if max_bytes <= 0:
+        return ""
+    cut = max_bytes
+    while cut > 0 and (encoded[cut] & 0xC0) == 0x80:
+        cut -= 1
+    return encoded[:cut].decode("utf-8")
+
+
+def _resolve_proton_tar_path_with_symlinks(
+    start_segs: list[str],
+    rel_segments: list[str],
+    symlinks: dict[tuple[str, ...], str],
+    top_dir: str,
+    context_label: str,
+    max_hops: int = 64,
+) -> list[str]:
+    """Resolve `rel_segments` from `start_segs` segment-by-segment, expanding symlinks before `..`."""
+    cur = list(start_segs)
+    if not cur or cur[0] != top_dir:
+        raise ValueError(f"Tarball {context_label} escapes top-level dir '{top_dir}'")
+
+    pending: list[str] = [s for s in rel_segments if s]
+    idx = 0
+    hops = 0
+    while idx < len(pending):
+        seg = pending[idx]
+        idx += 1
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if len(cur) <= 1:
+                raise ValueError(
+                    f"Tarball {context_label} escapes top-level dir '{top_dir}'"
+                )
+            cur.pop()
+            continue
+
+        cur.append(seg)
+        sym_target = symlinks.get(tuple(cur))
+        if sym_target is not None:
+            hops += 1
+            if hops > max_hops:
+                raise ValueError(
+                    f"Tarball {context_label} exceeds symlink hop limit / contains cycle"
+                )
+            # Pop the symlink segment and expand its raw target segments BEFORE consuming any subsequent '..'
+            cur.pop()
+            expanded = [s for s in sym_target.split("/") if s]
+            pending = expanded + pending[idx:]
+            idx = 0
+
+    if not cur or cur[0] != top_dir:
+        raise ValueError(f"Tarball {context_label} escapes top-level dir '{top_dir}'")
+    return cur
+
+
 def inspect_and_validate_proton_tarball(tar_path: Path) -> tuple[str, str, str]:
-    """Validate `.tar.xz` security (no path traversal) & structure, returning `(dir_name, tool_id, display_name)`."""
+    """Validate `.tar.xz` security (no path traversal, devices, or escaping links) & structure."""
     top_dirs: set[str] = set()
     vdf_text: str | None = None
     has_proton_bin = False
+    symlinks: dict[tuple[str, ...], str] = {}
+    hardlinks: list[tuple[list[str], str, str]] = []
+    all_entries: list[list[str]] = []
 
     with tarfile.open(tar_path, mode="r:xz") as tf:
         for member in tf.getmembers():
             raw_name = member.name.strip()
             if not raw_name or raw_name in (".", "./"):
                 continue
-            norm = raw_name.lstrip("./")
+            if member.isfifo() or member.ischr() or member.isblk() or member.isdev():
+                raise ValueError(f"Tarball contains forbidden device/FIFO member: {raw_name}")
             if raw_name.startswith("/") or "\\" in raw_name:
                 raise ValueError(f"Tarball contains unsafe absolute/backslash path: {raw_name}")
+            raw_parts = [p for p in raw_name.split("/") if p]
+            if any(p == ".." for p in raw_parts):
+                raise ValueError(f"Tarball contains unsafe traversal path: {raw_name}")
+            norm = raw_name
+            while norm.startswith("./"):
+                norm = norm[2:]
             parts = [p for p in norm.split("/") if p]
             if not parts or any(p == ".." for p in parts):
                 raise ValueError(f"Tarball contains unsafe traversal path: {raw_name}")
-            if member.issym() or member.islnk():
-                link_target = member.linkname
-                if link_target.startswith("/"):
-                    raise ValueError(
-                        f"Tarball contains absolute symlink/hardlink target: {raw_name} -> {link_target}"
-                    )
-                # Ensure relative symlink cannot escape top-level directory
-                parent_depth = max(0, len(parts) - 2)
-                depth = parent_depth
-                for seg in link_target.split("/"):
-                    if not seg or seg == ".":
-                        continue
-                    if seg == "..":
-                        depth -= 1
-                        if depth < 0:
-                            raise ValueError(
-                                f"Tarball symlink escapes root dir: {raw_name} -> {link_target}"
-                            )
-                    else:
-                        depth += 1
 
             top_dirs.add(parts[0])
-            if len(parts) == 2 and parts[1] == "compatibilitytool.vdf" and member.isfile():
+            all_entries.append(parts)
+
+            if member.issym() or member.islnk():
+                link_target = member.linkname.strip()
+                if not link_target or link_target.startswith("/") or "\\" in link_target:
+                    raise ValueError(
+                        f"Tarball contains unsafe symlink/hardlink target: {raw_name} -> {member.linkname}"
+                    )
+                if len(link_target) >= 2 and link_target[0].isalpha() and link_target[1] == ":":
+                    raise ValueError(
+                        f"Tarball contains drive-letter link target: {raw_name} -> {member.linkname}"
+                    )
+                if member.islnk():
+                    hardlinks.append((parts, link_target, raw_name))
+                else:
+                    if len(parts) < 2:
+                        raise ValueError(f"Tarball top-level directory cannot be a symlink: {raw_name}")
+                    stripped_target = link_target.rstrip("/")
+                    if (
+                        not stripped_target
+                        or stripped_target in (".", "..")
+                        or stripped_target.endswith("/.")
+                        or stripped_target.endswith("/..")
+                    ):
+                        raise ValueError(
+                            f"Tarball symlink points to '.' or '..' directory: {raw_name} -> {member.linkname}"
+                        )
+                    symlinks[tuple(parts)] = link_target
+            elif len(parts) == 2 and parts[1] == "compatibilitytool.vdf" and member.isfile():
                 extracted = tf.extractfile(member)
                 if extracted is not None:
                     vdf_text = extracted.read(256 * 1024).decode("utf-8", errors="replace")
@@ -237,6 +316,50 @@ def inspect_and_validate_proton_tarball(tar_path: Path) -> tuple[str, str, str]:
             f"Expected exactly 1 top-level directory in Proton tarball, found {sorted(top_dirs)}"
         )
     dir_name = next(iter(top_dirs))
+
+    # Pass 2: Verify no entry traverses through a declared symlink directory, and validate all
+    # hardlinks (root-relative) and symlinks segment-by-segment without pre-collapsing '..'.
+    for entry_parts in all_entries:
+        for k in range(1, len(entry_parts)):
+            if tuple(entry_parts[:k]) in symlinks:
+                raise ValueError(
+                    f"Tarball entry traverses through symlink directory '{'/'.join(entry_parts[:k])}': "
+                    f"{'/'.join(entry_parts)}"
+                )
+
+    for hl_parts, link_target, raw_name in hardlinks:
+        link_norm = link_target
+        while link_norm.startswith("./"):
+            link_norm = link_norm[2:]
+        hl_segs = [s for s in link_norm.split("/") if s]
+        if not hl_segs or any(s in (".", "..") for s in hl_segs):
+            raise ValueError(
+                f"Tarball hardlink contains unsafe/traversal target: {raw_name} -> {link_target}"
+            )
+        if hl_segs[0] != dir_name:
+            raise ValueError(
+                f"Tarball hardlink escapes top-level dir '{dir_name}': {raw_name} -> {link_target}"
+            )
+        for k in range(1, len(hl_segs)):
+            if tuple(hl_segs[:k]) in symlinks:
+                raise ValueError(
+                    f"Tarball hardlink target traverses symlink directory: {raw_name} -> {link_target}"
+                )
+
+    for sym_tuple, link_target in symlinks.items():
+        sym_parts = list(sym_tuple)
+        resolved = _resolve_proton_tar_path_with_symlinks(
+            start_segs=sym_parts[:-1],
+            rel_segments=link_target.split("/"),
+            symlinks=symlinks,
+            top_dir=dir_name,
+            context_label=f"symlink '{'/'.join(sym_parts)} -> {link_target}'",
+        )
+        if resolved == sym_parts:
+            raise ValueError(
+                f"Tarball contains self-referential symlink: {'/'.join(sym_parts)} -> {link_target}"
+            )
+
     if not has_proton_bin:
         raise ValueError(f"Proton tarball '{dir_name}' is missing top-level 'proton' script")
     if not vdf_text:
@@ -553,7 +676,7 @@ def ensure_gitcode_prerelease(owner_repo: str, tag: str, token: str, body_md: st
     encoded_tag = urllib.parse.quote(tag, safe="")
     check_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}"
     status, body = gitcode_api_request("GET", check_url, token)
-    safe_body = body_md.encode("utf-8")[:MAX_RELEASE_BODY_BYTES].decode("utf-8", errors="ignore")
+    safe_body = truncate_utf8_bytes(body_md, MAX_RELEASE_BODY_BYTES)
     release_name = "LinDeck Open-Source Proton Runtime Mirror"
 
     if status == 200:
@@ -689,7 +812,7 @@ def restore_gitcode_latest_semver_release(owner_repo: str, token: str) -> None:
             pass
 
     st, list_body = gitcode_api_request(
-        "GET", f"{GITCODE_API_BASE}/repos/{owner_repo}/releases?per_page=30", token
+        "GET", f"{GITCODE_API_BASE}/repos/{owner_repo}/releases?per_page=100", token
     )
     if st != 200:
         return
@@ -742,12 +865,13 @@ def sync_to_gitcode(output_dir: Path, owner_repo: str, tag: str) -> None:
         print("GITCODE_TOKEN not set; skipping GitCode proton runtime sync.")
         return
 
-    attr_path = output_dir / "ATTRIBUTION.md"
-    body_md = attr_path.read_text(encoding="utf-8") if attr_path.is_file() else f"LinDeck {tag}"
-    rel_obj = ensure_gitcode_prerelease(owner_repo, tag, token, body_md)
+    sync_failed = False
+    try:
+        attr_path = output_dir / "ATTRIBUTION.md"
+        body_md = attr_path.read_text(encoding="utf-8") if attr_path.is_file() else f"LinDeck {tag}"
+        rel_obj = ensure_gitcode_prerelease(owner_repo, tag, token, body_md)
 
-    upload_files = sorted(
-        [
+        all_files = [
             p
             for p in output_dir.iterdir()
             if p.is_file()
@@ -755,42 +879,74 @@ def sync_to_gitcode(output_dir: Path, owner_repo: str, tag: str) -> None:
                 p.name in ("proton-runtimes.json", "PROTON_SHA256SUMS.txt", "ATTRIBUTION.md")
                 or ".part" in p.name
             )
-        ],
-        key=lambda p: p.name,
-    )
-    target_names = {p.name for p in upload_files}
+        ]
+        # Upload versioned chunks & auxiliary files FIRST, and upload proton-runtimes.json LAST
+        # so clients never observe a manifest pointing to missing chunks.
+        chunk_and_aux = sorted(
+            [p for p in all_files if p.name != "proton-runtimes.json"],
+            key=lambda p: (0 if ".part" in p.name else 1, p.name),
+        )
+        manifest_files = [p for p in all_files if p.name == "proton-runtimes.json"]
+        upload_files = [*chunk_and_aux, *manifest_files]
+        target_names = {p.name for p in upload_files}
 
-    # Remove old attachments with conflicting names or stale .part files from previous versions
-    for att in list_gitcode_attachments(owner_repo, tag, rel_obj, token):
-        att_id = att.get("id") or att.get("attach_file_id")
-        att_name = str(att.get("file_name") or att.get("name") or "").strip()
-        if att_id is None or not att_name:
-            continue
-        if att_name in target_names or ".part" in att_name:
-            delete_gitcode_attachment(owner_repo, tag, str(att_id), att_name, token)
-            time.sleep(0.25)
+        existing_atts = list_gitcode_attachments(owner_repo, tag, rel_obj, token)
+        existing_by_name: dict[str, list[tuple[str, str]]] = {}
+        for att in existing_atts:
+            att_id = att.get("id") or att.get("attach_file_id")
+            att_name = str(att.get("file_name") or att.get("name") or "").strip()
+            if att_id is None or not att_name:
+                continue
+            existing_by_name.setdefault(att_name, []).append((str(att_id), att_name))
 
-    for f in upload_files:
-        upload_gitcode_asset(owner_repo, tag, f, token)
-        time.sleep(GITCODE_UPLOAD_PACING_SECS)
+        # Upload new assets in order (chunks -> aux -> proton-runtimes.json LAST), replacing
+        # same-named existing attachments immediately before re-uploading that specific file.
+        for f in upload_files:
+            for att_id, att_name in existing_by_name.get(f.name, []):
+                delete_gitcode_attachment(owner_repo, tag, att_id, att_name, token)
+                time.sleep(0.25)
+            upload_gitcode_asset(owner_repo, tag, f, token)
+            time.sleep(GITCODE_UPLOAD_PACING_SECS)
 
-    restore_gitcode_latest_semver_release(owner_repo, token)
+        # Prune obsolete .part* files from previous versions ONLY AFTER proton-runtimes.json is live.
+        for att_name, entries in existing_by_name.items():
+            if ".part" in att_name and att_name not in target_names:
+                for att_id, name in entries:
+                    delete_gitcode_attachment(owner_repo, tag, att_id, name, token)
+                    time.sleep(0.25)
+    except BaseException:
+        sync_failed = True
+        raise
+    finally:
+        try:
+            restore_gitcode_latest_semver_release(owner_repo, token)
+        except Exception as restore_err:
+            if sync_failed:
+                print(
+                    f"[warn] Failed to restore GitCode /releases/latest during cleanup: {restore_err}",
+                    file=sys.stderr,
+                )
+            else:
+                raise
 
 
 def sync_to_github(output_dir: Path, owner_repo: str, tag: str, target_sha: str) -> None:
     attr_path = output_dir / "ATTRIBUTION.md"
-    upload_files = sorted(
-        [
-            p
-            for p in output_dir.iterdir()
-            if p.is_file()
-            and (
-                p.name in ("proton-runtimes.json", "PROTON_SHA256SUMS.txt", "ATTRIBUTION.md")
-                or ".part" in p.name
-            )
-        ],
-        key=lambda p: p.name,
+    all_files = [
+        p
+        for p in output_dir.iterdir()
+        if p.is_file()
+        and (
+            p.name in ("proton-runtimes.json", "PROTON_SHA256SUMS.txt", "ATTRIBUTION.md")
+            or ".part" in p.name
+        )
+    ]
+    chunk_and_aux = sorted(
+        [p for p in all_files if p.name != "proton-runtimes.json"],
+        key=lambda p: (0 if ".part" in p.name else 1, p.name),
     )
+    manifest_files = [p for p in all_files if p.name == "proton-runtimes.json"]
+    upload_files = [*chunk_and_aux, *manifest_files]
     target_names = {p.name for p in upload_files}
 
     view_proc = subprocess.run(
@@ -819,18 +975,10 @@ def sync_to_github(output_dir: Path, owner_repo: str, tag: str, target_sha: str)
         subprocess.run(cmd, check=True)
         return
 
-    # Delete stale .part files from older versions before uploading new ones
     try:
         existing_assets = (json.loads(view_proc.stdout) or {}).get("assets") or []
     except json.JSONDecodeError:
         existing_assets = []
-    for asset in existing_assets:
-        aname = str(asset.get("name") or "")
-        if ".part" in aname and aname not in target_names:
-            subprocess.run(
-                ["gh", "release", "delete-asset", tag, aname, "--repo", owner_repo, "--yes"],
-                check=False,
-            )
 
     subprocess.run(
         [
@@ -846,19 +994,44 @@ def sync_to_github(output_dir: Path, owner_repo: str, tag: str, target_sha: str)
         ],
         check=True,
     )
-    subprocess.run(
-        [
-            "gh",
-            "release",
-            "upload",
-            tag,
-            *(str(f) for f in upload_files),
-            "--repo",
-            owner_repo,
-            "--clobber",
-        ],
-        check=True,
-    )
+    # Upload chunks & aux first, then proton-runtimes.json last
+    if chunk_and_aux:
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "upload",
+                tag,
+                *(str(f) for f in chunk_and_aux),
+                "--repo",
+                owner_repo,
+                "--clobber",
+            ],
+            check=True,
+        )
+    if manifest_files:
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "upload",
+                tag,
+                *(str(f) for f in manifest_files),
+                "--repo",
+                owner_repo,
+                "--clobber",
+            ],
+            check=True,
+        )
+
+    # Prune stale .part files from older versions ONLY AFTER new manifest is live
+    for asset in existing_assets:
+        aname = str(asset.get("name") or "")
+        if ".part" in aname and aname not in target_names:
+            subprocess.run(
+                ["gh", "release", "delete-asset", tag, aname, "--repo", owner_repo, "--yes"],
+                check=False,
+            )
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

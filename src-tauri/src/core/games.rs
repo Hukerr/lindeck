@@ -16,7 +16,7 @@ use crate::core::files::{
 };
 #[cfg(target_os = "linux")]
 use crate::core::host_cmd::host_command;
-use crate::core::steam::discover_steam_libraries;
+use crate::core::steam::{compatdata_contains_protected_game_data, discover_steam_libraries};
 #[cfg(target_os = "linux")]
 use crate::core::updater::{
     concise_curl_stderr, parse_http_redirect_header, split_curl_body_and_http_code,
@@ -34,7 +34,7 @@ use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -788,7 +788,11 @@ pub fn validate_official_https_url(url: &str) -> CoreResult<()> {
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
-    if authority.is_empty() || authority.contains('@') || authority.contains(':') {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains(':')
+        || authority.contains('\\')
+    {
         return Err(CoreError::SecurityViolation(format!(
             "官方链接域名格式异常，已拦截：{}",
             trimmed
@@ -1607,12 +1611,37 @@ pub fn inspect_game_hub_with_roots(
     xdg_data_home: Option<&Path>,
     system_flatpak_app_root: &Path,
 ) -> GameHubOverview {
+    inspect_game_hub_with_roots_for_account(
+        home_dir,
+        removable_dirs,
+        steam_libraries,
+        steam_running,
+        xdg_data_home,
+        system_flatpak_app_root,
+        None,
+    )
+}
+
+/// Inspect the entire Game Hub state for an explicit Steam account ID (falling back to the most recent account).
+pub fn inspect_game_hub_with_roots_for_account(
+    home_dir: &Path,
+    removable_dirs: &[PathBuf],
+    steam_libraries: &[PathBuf],
+    steam_running: bool,
+    xdg_data_home: Option<&Path>,
+    system_flatpak_app_root: &Path,
+    requested_account_id: Option<&str>,
+) -> GameHubOverview {
     let steam_root = find_primary_steam_root(home_dir);
     let accounts = steam_root
         .as_deref()
         .map(discover_steam_accounts)
         .unwrap_or_default();
-    let active_account = accounts.first().cloned();
+    let active_account = requested_account_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|req| accounts.iter().find(|a| a.account_id == req).cloned())
+        .or_else(|| accounts.first().cloned());
     let active_account_id = active_account.as_ref().map(|a| a.account_id.clone());
 
     let proton_tools = discover_proton_tools(home_dir, steam_root.as_deref(), steam_libraries);
@@ -1723,8 +1752,11 @@ pub fn inspect_game_hub_with_roots(
                 .as_deref()
                 .map(|cp| {
                     let user_reg = Path::new(cp).join("pfx/user.reg");
-                    std::fs::read_to_string(&user_reg)
-                        .map(|txt| is_wine_x11_decorated_disabled(&txt))
+                    std::fs::read(&user_reg)
+                        .map(|bytes| {
+                            let txt = String::from_utf8_lossy(&bytes);
+                            is_wine_x11_decorated_disabled(&txt)
+                        })
                         .unwrap_or(false)
                 })
                 .unwrap_or(false);
@@ -1769,6 +1801,10 @@ pub fn inspect_game_hub_with_roots(
             }
         })
         .collect();
+
+    // Deduplicate by appid_u32 as a final safeguard against duplicate Svelte keyed {#each} crashes
+    let mut seen_shortcut_appids: HashSet<u32> = HashSet::new();
+    managed_shortcuts.retain(|sc| seen_shortcut_appids.insert(sc.appid_u32));
 
     // Sort: Genshin Impact shortcuts first, then LinDeck-tagged custom games, then other Non-Steam shortcuts
     managed_shortcuts.sort_by(|a, b| {
@@ -2039,40 +2075,10 @@ pub fn register_non_steam_game_with_roots(
     register_non_steam_game_with_roots_and_mounts(home_dir, xdg_data_home, &[], req, manage_live_steam)
 }
 
-/// Inspect whether a `compatdata/<appid>` directory contains a large installed game binary (`YuanShen.exe` /
-/// `GenshinImpact.exe`) so prefix reset can NEVER accidentally wipe a 120 GB game install!
-fn compatdata_contains_protected_game_binaries(compat_dir: &Path) -> bool {
-    let drive_c = compat_dir.join("pfx/drive_c");
-    if !drive_c.is_dir() {
-        return false;
-    }
-    let mut stack = vec![(drive_c, 0usize)];
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&p) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.is_file() {
-                let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if matches!(lower.as_str(), "yuanshen.exe" | "genshinimpact.exe") {
-                    return true;
-                }
-            } else if meta.is_dir() && depth < 5 {
-                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if !matches!(name.as_str(), "windows" | "users" | "programdata") {
-                    stack.push((p, depth + 1));
-                }
-            }
-        }
-    }
-    false
+/// Inspect whether a `compatdata/<appid>` directory contains protected installed game data
+/// (delegates to the shared `steam::compatdata_contains_protected_game_data` guard).
+pub(crate) fn compatdata_contains_protected_game_binaries(compat_dir: &Path) -> bool {
+    compatdata_contains_protected_game_data(compat_dir)
 }
 
 /// Core testable implementation of 1-click auto-repair for an existing broken Steam Non-Steam shortcut.
@@ -2633,19 +2639,19 @@ pub fn resolve_official_installer_porter_url(
 /// Strictly validate an official installer HTTPS-443 CDN URL against `ALLOWED_OFFICIAL_INSTALLER_CDN_HOSTS`.
 pub fn validate_official_installer_cdn_url(url: &str) -> CoreResult<()> {
     let trimmed = url.trim();
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::SecurityViolation(
+            "官方安装器链接包含非法空白或控制字符".into(),
+        ));
+    }
     let Some(rest) = trimmed.strip_prefix("https://") else {
         return Err(CoreError::SecurityViolation(format!(
             "拒绝非 HTTPS 官方安装器链接：{}",
             trimmed
         )));
     };
-    if rest.contains(['\r', '\n', '\0', ' ']) {
-        return Err(CoreError::SecurityViolation(
-            "官方安装器链接包含非法空白或控制字符".into(),
-        ));
-    }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
         return Err(CoreError::SecurityViolation(format!(
             "官方安装器链接格式非法：{}",
             trimmed
@@ -2865,18 +2871,24 @@ fn read_xdg_data_home_env() -> Option<PathBuf> {
 /// Inspect Steam accounts, running state, Proton/GE-Proton tools, storage volumes,
 /// detected installers/installations, managed shortcuts, and Game Hub catalog.
 pub fn inspect_game_hub() -> GameHubOverview {
+    inspect_game_hub_for_account(None)
+}
+
+/// Inspect Game Hub state for an explicitly selected Steam `account_id` (or the most recent account if `None`).
+pub fn inspect_game_hub_for_account(account_id: Option<&str>) -> GameHubOverview {
     let home = resolve_home_dir();
     let removable = discover_removable_media_dirs();
     let libs = discover_steam_libraries(&home);
     let steam_running = is_steam_running(&home);
     let xdg = read_xdg_data_home_env();
-    inspect_game_hub_with_roots(
+    inspect_game_hub_with_roots_for_account(
         &home,
         &removable,
         &libs,
         steam_running,
         xdg.as_deref(),
         Path::new("/var/lib/flatpak/app"),
+        account_id,
     )
 }
 
@@ -2893,6 +2905,67 @@ pub fn open_game_official_url(
         url: url.clone(),
         message: format!("已在系统浏览器打开官方页面：{}", url),
     })
+}
+
+/// Pure testable step result for official installer HTTP redirect resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallerRedirectStep {
+    Redirect(String),
+    ResolvedExe(String),
+}
+
+/// Evaluate one HTTP response hop during official installer CDN redirect resolution.
+pub fn classify_installer_redirect_hop(
+    status: u16,
+    location: Option<&str>,
+    current_url: &str,
+) -> CoreResult<InstallerRedirectStep> {
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+        let raw_loc = location
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CoreError::CommandFailed(format!(
+                    "官方下载地址返回 HTTP {} 但缺少 Location 重定向头",
+                    status
+                ))
+            })?;
+        let next_url = resolve_redirect_target_url(current_url, raw_loc)?;
+        validate_official_installer_cdn_url(&next_url)?;
+        return Ok(InstallerRedirectStep::Redirect(next_url));
+    }
+
+    if matches!(status, 200 | 206) {
+        validate_official_installer_cdn_url(current_url)?;
+        let is_exe = current_url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .ends_with(".exe");
+        if is_exe {
+            return Ok(InstallerRedirectStep::ResolvedExe(current_url.to_string()));
+        }
+        return Err(CoreError::CommandFailed(
+            "官方接口未返回有效的 .exe 安装包地址".into(),
+        ));
+    }
+
+    Err(CoreError::CommandFailed(format!(
+        "官方下载地址返回异常 HTTP 状态码 {}",
+        status
+    )))
+}
+
+/// Only reuse an existing `.exe` in `~/Downloads` when remote `HEAD` returned a known `total_bytes > 0`
+/// and the local file matches `total_bytes` exactly (never trust partial `.exe` when `HEAD` fails!).
+pub fn should_reuse_existing_installer(existing_size: u64, total_bytes: u64) -> bool {
+    total_bytes > 0 && existing_size == total_bytes
+}
+
+/// Discard stale `.part` file whenever `part_len >= total_bytes` (prevents HTTP 416 loop on equal-size corrupt `.part`).
+pub fn should_discard_installer_part(part_len: u64, total_bytes: u64) -> bool {
+    total_bytes > 0 && part_len >= total_bytes
 }
 
 /// Directly download the official MiHoYo / HoYoverse PC launcher `.exe` into `~/Downloads/`
@@ -2944,11 +3017,13 @@ pub fn download_game_official_installer(
         // 1. Resolve official 302 redirect cleanly without blindly following external hosts
         let mut current_url = porter_url.to_string();
         let mut resolved_cdn_url: Option<String> = None;
-        for _hop in 0..4 {
+        for _hop in 0..6 {
             validate_official_installer_cdn_url(&current_url).map_err(&finish_err)?;
             let out = host_command("curl")
                 .args([
                     "-sS",
+                    "-r",
+                    "0-0",
                     "-D",
                     "-",
                     "-o",
@@ -2973,31 +3048,27 @@ pub fn download_game_official_installer(
                     )))
                 })?;
 
+            if !out.status.success() {
+                let stderr_s = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+                return Err(finish_err(CoreError::CommandFailed(if stderr_s.is_empty() {
+                    format!("解析官方下载地址失败（{}）", out.status)
+                } else {
+                    format!("解析官方下载地址失败：{}", stderr_s)
+                })));
+            }
+
             let headers = String::from_utf8_lossy(&out.stdout);
-            if let Some(next_loc) = parse_http_redirect_location(&headers) {
-                validate_official_installer_cdn_url(&next_loc).map_err(&finish_err)?;
-                current_url = next_loc;
-                if current_url
-                    .split(['?', '#'])
-                    .next()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .ends_with(".exe")
-                {
-                    resolved_cdn_url = Some(current_url.clone());
+            let (status, location) = parse_http_redirect_header(&headers);
+            match classify_installer_redirect_hop(status, location.as_deref(), &current_url)
+                .map_err(&finish_err)?
+            {
+                InstallerRedirectStep::Redirect(next_url) => {
+                    current_url = next_url;
+                }
+                InstallerRedirectStep::ResolvedExe(final_url) => {
+                    resolved_cdn_url = Some(final_url);
                     break;
                 }
-            } else {
-                if current_url
-                    .split(['?', '#'])
-                    .next()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .ends_with(".exe")
-                {
-                    resolved_cdn_url = Some(current_url.clone());
-                }
-                break;
             }
         }
 
@@ -3059,7 +3130,7 @@ pub fn download_game_official_installer(
         if final_path.is_file() {
             if let Ok(existing_size) = verify_pe_mz_header(&final_path, MIN_OFFICIAL_INSTALLER_BYTES)
             {
-                if total_bytes == 0 || existing_size == total_bytes {
+                if should_reuse_existing_installer(existing_size, total_bytes) {
                     let mut p = installer_progress_lock().lock();
                     p.active = false;
                     p.file_name = file_name.clone();
@@ -3086,12 +3157,10 @@ pub fn download_game_official_installer(
             }
         }
 
-        // If stale .part is larger than remote total_bytes, discard it before resuming
-        if total_bytes > 0 {
-            if let Ok(m) = std::fs::metadata(&part_path) {
-                if m.len() > total_bytes {
-                    let _ = std::fs::remove_file(&part_path);
-                }
+        // If stale .part is >= remote total_bytes, discard it before resuming to prevent HTTP 416 loops
+        if let Ok(m) = std::fs::metadata(&part_path) {
+            if should_discard_installer_part(m.len(), total_bytes) {
+                let _ = std::fs::remove_file(&part_path);
             }
         }
 
@@ -4242,90 +4311,161 @@ pub fn diagnose_genshin_crash_logs(appid_u32: u32) -> CoreResult<GameCrashDiagno
 
 // ==================== HoYoPlay Desktop Borderless (user.reg) & Unity 1280x800 Preset ====================
 
-/// Returns `true` when Wine `user.reg` already disables X11 window manager decorations (`"Decorated"="N"`).
+fn is_x11_driver_section_header(trimmed_line: &str) -> bool {
+    let lower = trimmed_line.to_ascii_lowercase();
+    const HEADER: &str = "[software\\\\wine\\\\x11 driver]";
+    if !lower.starts_with(HEADER) {
+        return false;
+    }
+    let rest = &lower[HEADER.len()..];
+    rest.is_empty() || rest.starts_with(char::is_whitespace)
+}
+
+fn is_decorated_reg_key_line(line_bytes: &[u8]) -> Option<Option<bool>> {
+    let s = String::from_utf8_lossy(line_bytes);
+    let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let lower = compact.to_ascii_lowercase();
+    if !lower.starts_with("\"decorated\"=") {
+        return None;
+    }
+    if lower == "\"decorated\"=\"n\"" {
+        Some(Some(true))
+    } else if lower == "\"decorated\"=\"y\"" {
+        Some(Some(false))
+    } else {
+        Some(None)
+    }
+}
+
+/// Returns `true` when Wine `user.reg` disables X11 window manager decorations (`"Decorated"="N"`),
+/// scanning ALL `[Software\\Wine\\X11 Driver]` sections and ALL `"Decorated"=` keys (last-wins).
 pub fn is_wine_x11_decorated_disabled(user_reg_content: &str) -> bool {
     let mut in_x11_driver = false;
+    let mut last_disabled: Option<bool> = None;
     for raw_line in user_reg_content.lines() {
         let line = raw_line.trim();
         if line.starts_with('[') {
-            let lower = line.to_ascii_lowercase();
-            in_x11_driver = lower.starts_with("[software\\\\wine\\\\x11 driver]");
+            in_x11_driver = is_x11_driver_section_header(line);
             continue;
         }
         if in_x11_driver {
-            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            if compact.eq_ignore_ascii_case("\"decorated\"=\"n\"") {
-                return true;
-            }
-            if compact.eq_ignore_ascii_case("\"decorated\"=\"y\"") {
-                return false;
+            if let Some(val_opt) = is_decorated_reg_key_line(line.as_bytes()) {
+                if let Some(disabled) = val_opt {
+                    last_disabled = Some(disabled);
+                }
             }
         }
     }
-    false
+    last_disabled.unwrap_or(false)
+}
+
+/// Losslessly upsert `"Decorated"="N"` (or `"Y"`) across ALL `[Software\\Wine\\X11 Driver]` sections
+/// and ALL duplicate `"Decorated"=` keys inside Wine `user.reg` raw bytes without corrupting non-UTF-8
+/// byte sequences, and pre-creating `#arch=win64` + Shell Folders when `user.reg` is empty/uninitialized.
+pub fn upsert_wine_x11_decorated_reg_bytes(raw: &[u8], decorated: bool) -> Vec<u8> {
+    let target_val = if decorated { "Y" } else { "N" };
+    let target_line = format!("\"Decorated\"=\"{}\"", target_val).into_bytes();
+
+    let mut lines: Vec<Vec<u8>> = raw
+        .split(|&b| b == b'\n')
+        .map(|l| {
+            let trimmed = l.strip_suffix(b"\r").unwrap_or(l);
+            trimmed.to_vec()
+        })
+        .collect();
+    if lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+
+    // Collect all `[Software\\Wine\\X11 Driver]` section spans `(start_idx, end_idx)`.
+    let mut sections: Vec<(usize, usize)> = Vec::new();
+    let mut cur_start: Option<usize> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let s = String::from_utf8_lossy(line);
+        let trimmed = s.trim();
+        if trimmed.starts_with('[') {
+            if let Some(st) = cur_start.take() {
+                sections.push((st, idx));
+            }
+            if is_x11_driver_section_header(trimmed) {
+                cur_start = Some(idx);
+            }
+        }
+    }
+    if let Some(st) = cur_start {
+        sections.push((st, lines.len()));
+    }
+
+    if !sections.is_empty() {
+        // Process sections from back to front so insertions/removals don't shift earlier section indices.
+        for (start, end) in sections.into_iter().rev() {
+            let mut key_indices = Vec::new();
+            for idx in (start + 1)..end {
+                if is_decorated_reg_key_line(&lines[idx]).is_some() {
+                    key_indices.push(idx);
+                }
+            }
+            if let Some(&first_key) = key_indices.first() {
+                lines[first_key] = target_line.clone();
+                for &dup_idx in key_indices.iter().skip(1).rev() {
+                    lines.remove(dup_idx);
+                }
+            } else {
+                let mut insert_pos = start + 1;
+                if insert_pos < end {
+                    let s = String::from_utf8_lossy(&lines[insert_pos]);
+                    if s.trim_start().starts_with('#') {
+                        insert_pos += 1;
+                    }
+                }
+                lines.insert(insert_pos, target_line.clone());
+            }
+        }
+    } else {
+        let is_uninitialized = lines
+            .iter()
+            .all(|l| l.iter().all(|b| b.is_ascii_whitespace()));
+        if is_uninitialized {
+            lines.clear();
+            lines.push(b"WINE REGISTRY Version 2".to_vec());
+            lines.push(b";; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000".to_vec());
+            lines.push(Vec::new());
+            lines.push(b"#arch=win64".to_vec());
+            lines.push(Vec::new());
+            lines.push(
+                b"[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\Shell Folders]"
+                    .to_vec(),
+            );
+            lines.push(b"\"Desktop\"=\"C:\\\\users\\\\steamuser\\\\Desktop\"".to_vec());
+            lines.push(b"\"Personal\"=\"C:\\\\users\\\\steamuser\\\\Documents\"".to_vec());
+            lines.push(b"\"AppData\"=\"C:\\\\users\\\\steamuser\\\\AppData\\\\Roaming\"".to_vec());
+            lines.push(
+                b"\"Local AppData\"=\"C:\\\\users\\\\steamuser\\\\AppData\\\\Local\"".to_vec(),
+            );
+        }
+        if lines
+            .last()
+            .is_some_and(|l| !l.iter().all(|b| b.is_ascii_whitespace()))
+        {
+            lines.push(Vec::new());
+        }
+        lines.push(b"[Software\\\\Wine\\\\X11 Driver]".to_vec());
+        lines.push(target_line);
+    }
+
+    let mut out = Vec::with_capacity(raw.len() + 256);
+    for line in &lines {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    out
 }
 
 /// Losslessly upsert `"Decorated"="N"` (or `"Y"`) inside `[Software\\Wine\\X11 Driver]` of Wine `user.reg`,
 /// fixing KDE Plasma Desktop Mode's redundant 30px titlebar clipping the top of HoYoPlay's 1280x730 frame.
 pub fn upsert_wine_x11_decorated_reg(user_reg_content: &str, decorated: bool) -> String {
-    let target_val = if decorated { "Y" } else { "N" };
-    let target_line = format!("\"Decorated\"=\"{}\"", target_val);
-
-    let mut lines: Vec<String> = user_reg_content
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .collect();
-
-    let mut section_start: Option<usize> = None;
-    let mut section_end: usize = lines.len();
-
-    for (idx, raw) in lines.iter().enumerate() {
-        let trimmed = raw.trim();
-        if trimmed.starts_with('[') {
-            let lower = trimmed.to_ascii_lowercase();
-            if section_start.is_some() {
-                section_end = idx;
-                break;
-            }
-            if lower.starts_with("[software\\\\wine\\\\x11 driver]") {
-                section_start = Some(idx);
-            }
-        }
-    }
-
-    if let Some(start) = section_start {
-        let mut replaced = false;
-        for line in &mut lines[(start + 1)..section_end] {
-            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            if compact.to_ascii_lowercase().starts_with("\"decorated\"=") {
-                *line = target_line.clone();
-                replaced = true;
-                break;
-            }
-        }
-        if !replaced {
-            // Insert immediately after section header (skipping optional `#time=...` line)
-            let mut insert_pos = start + 1;
-            if insert_pos < section_end && lines[insert_pos].trim_start().starts_with('#') {
-                insert_pos += 1;
-            }
-            lines.insert(insert_pos, target_line);
-        }
-    } else {
-        if lines.is_empty() {
-            lines.push("WINE REGISTRY Version 2".into());
-            lines.push(";; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000".into());
-        }
-        if lines.last().map(|l| !l.trim().is_empty()).unwrap_or(false) {
-            lines.push(String::new());
-        }
-        lines.push("[Software\\\\Wine\\\\X11 Driver]".into());
-        lines.push(target_line);
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
+    let bytes = upsert_wine_x11_decorated_reg_bytes(user_reg_content.as_bytes(), decorated);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Cleanly append or remove Unity 1280x800 borderless window launch flags while preserving any env prefix (`%command%`).
@@ -4369,11 +4509,13 @@ pub fn toggle_unity_borderless_1280x800_args(launch_options: &str, enable: bool)
 }
 
 /// Ensure `[Software\\Wine\\X11 Driver] "Decorated"="N"` is written atomically into `<compat_dir>/pfx/user.reg`
-/// (with `.lindeck.bak` backup & symlink protection). Returns `Ok(true)` if modified or `Ok(false)` if already applied.
+/// (with `.lindeck.bak` backup & symlink protection, preserving any non-UTF-8 bytes).
+/// Returns `Ok(true)` if modified or `Ok(false)` if already applied.
 pub fn ensure_wine_borderless_in_prefix(compat_dir: &Path) -> CoreResult<bool> {
     let pfx_dir = compat_dir.join("pfx");
     std::fs::create_dir_all(&pfx_dir)?;
     let user_reg = pfx_dir.join("user.reg");
+    let mut existing_file = false;
     if let Ok(meta) = std::fs::symlink_metadata(&user_reg) {
         if meta.file_type().is_symlink() {
             return Err(CoreError::SecurityViolation(format!(
@@ -4381,20 +4523,42 @@ pub fn ensure_wine_borderless_in_prefix(compat_dir: &Path) -> CoreResult<bool> {
                 user_reg.display()
             )));
         }
-    }
-    let existing = std::fs::read_to_string(&user_reg).unwrap_or_default();
-    if is_wine_x11_decorated_disabled(&existing) {
-        return Ok(false);
-    }
-    if user_reg.is_file() {
-        let bak = pfx_dir.join("user.reg.lindeck.bak");
-        if !bak.exists() {
-            let _ = std::fs::write(&bak, existing.as_bytes());
+        if meta.is_file() {
+            existing_file = true;
         }
     }
-    let updated = upsert_wine_x11_decorated_reg(&existing, false);
+    let existing_bytes = if existing_file {
+        std::fs::read(&user_reg)?
+    } else {
+        Vec::new()
+    };
+    let existing_lossy = String::from_utf8_lossy(&existing_bytes);
+    if is_wine_x11_decorated_disabled(&existing_lossy) {
+        return Ok(false);
+    }
+    if existing_file && !existing_bytes.is_empty() {
+        let bak = pfx_dir.join("user.reg.lindeck.bak");
+        if let Ok(bak_meta) = std::fs::symlink_metadata(&bak) {
+            if bak_meta.file_type().is_symlink() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "拒绝写入符号链接备份路径：{}",
+                    bak.display()
+                )));
+            }
+        } else {
+            let bak_tmp = pfx_dir.join(format!(".user.reg.bak.{}.tmp", uuid::Uuid::new_v4()));
+            if std::fs::write(&bak_tmp, &existing_bytes).is_ok() {
+                if std::fs::rename(&bak_tmp, &bak).is_err() {
+                    let _ = std::fs::remove_file(&bak_tmp);
+                }
+            } else {
+                let _ = std::fs::remove_file(&bak_tmp);
+            }
+        }
+    }
+    let updated_bytes = upsert_wine_x11_decorated_reg_bytes(&existing_bytes, false);
     let tmp = pfx_dir.join(format!(".user.reg.{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&tmp, updated.as_bytes())?;
+    std::fs::write(&tmp, &updated_bytes)?;
     if let Err(e) = std::fs::rename(&tmp, &user_reg) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
@@ -4527,19 +4691,19 @@ pub fn apply_game_display_fix(
 /// Strict HTTPS-443 host allowlist validation for LinDeck's GitCode / GitHub Proton runtime mirror.
 pub fn validate_proton_mirror_url(url: &str, source: &str) -> CoreResult<String> {
     let trimmed = url.trim();
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::SecurityViolation(
+            "Proton 镜像链接包含非法空白或控制字符".into(),
+        ));
+    }
     let Some(rest) = trimmed.strip_prefix("https://") else {
         return Err(CoreError::SecurityViolation(format!(
             "Proton 镜像链接必须使用 HTTPS-443：{}",
             trimmed
         )));
     };
-    if rest.contains(['\r', '\n', '\0', ' ']) {
-        return Err(CoreError::SecurityViolation(
-            "Proton 镜像链接包含非法空白或控制字符".into(),
-        ));
-    }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
         return Err(CoreError::SecurityViolation(
             "Proton 镜像链接域名或凭证格式非法".into(),
         ));
@@ -4628,6 +4792,422 @@ pub fn verify_file_sha256_ct(path: &Path, expected_hex: &str) -> CoreResult<Stri
         )));
     }
     Ok(actual_hex)
+}
+
+fn validate_proton_tar_rel_segments(raw: &str, label: &str) -> CoreResult<Vec<String>> {
+    if raw.contains('\0') || raw.contains('\n') || raw.contains('\r') || raw.contains('\\') {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层归档{}包含非法控制字符或反斜杠：{}",
+            label, raw
+        )));
+    }
+    let mut trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层归档{}路径为空",
+            label
+        )));
+    }
+    if trimmed.starts_with('/') {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层归档{}包含绝对路径：{}",
+            label, raw
+        )));
+    }
+    while let Some(rest) = trimmed.strip_prefix("./") {
+        trimmed = rest;
+    }
+    if trimmed.starts_with('/') {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层归档{}包含绝对路径：{}",
+            label, raw
+        )));
+    }
+    if trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':'
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层归档{}包含盘符路径：{}",
+            label, raw
+        )));
+    }
+    let mut segs = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(CoreError::SecurityViolation(format!(
+                "兼容层归档{}包含非法目录穿越 '..'：{}",
+                label, raw
+            )));
+        }
+        segs.push(seg.to_string());
+    }
+    Ok(segs)
+}
+
+fn validate_proton_tar_symlink_syntax(raw_target: &str) -> CoreResult<String> {
+    if raw_target.contains('\0')
+        || raw_target.contains('\n')
+        || raw_target.contains('\r')
+        || raw_target.contains('\\')
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层符号链接目标包含非法字符或反斜杠：{}",
+            raw_target
+        )));
+    }
+    let trimmed = raw_target.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::SecurityViolation(
+            "兼容层符号链接目标为空".into(),
+        ));
+    }
+    if trimmed.starts_with('/') {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层符号链接指向绝对路径：{}",
+            raw_target
+        )));
+    }
+    if trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':'
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层符号链接包含盘符路径：{}",
+            raw_target
+        )));
+    }
+    let no_trailing = trimmed.trim_end_matches('/');
+    if no_trailing.is_empty()
+        || no_trailing == "."
+        || no_trailing == ".."
+        || no_trailing.ends_with("/.")
+        || no_trailing.ends_with("/..")
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层符号链接禁止指向 '.' 或 '..' 目录：{}",
+            raw_target
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn resolve_proton_tar_segments_with_symlinks(
+    start_segs: &[String],
+    rel_target: Option<&str>,
+    symlink_map: &HashMap<String, String>,
+    safe_root: &str,
+    self_link_key: Option<&str>,
+) -> CoreResult<Vec<String>> {
+    use std::collections::VecDeque;
+
+    let mut pending: VecDeque<String> = VecDeque::new();
+    for s in start_segs {
+        pending.push_back(s.clone());
+    }
+    if let Some(rel) = rel_target {
+        for seg in rel.split('/') {
+            pending.push_back(seg.to_string());
+        }
+    }
+
+    let mut stack: Vec<String> = Vec::new();
+    let mut expansions = 0usize;
+    let mut active_set: HashSet<String> = HashSet::new();
+    if let Some(k) = self_link_key {
+        active_set.insert(k.to_string());
+    }
+
+    while let Some(seg) = pending.pop_front() {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            if stack.len() <= 1 {
+                return Err(CoreError::SecurityViolation(format!(
+                    "兼容层符号链接或路径解析逃逸根目录 '{}'",
+                    safe_root
+                )));
+            }
+            stack.pop();
+            continue;
+        }
+
+        stack.push(seg);
+        let key = stack.join("/");
+        if let Some(target_raw) = symlink_map.get(&key) {
+            expansions += 1;
+            if expansions > 64 || !active_set.insert(key.clone()) {
+                return Err(CoreError::SecurityViolation(format!(
+                    "兼容层压缩包存在循环或过深符号链接：{}",
+                    key
+                )));
+            }
+            // Pop the symlink segment itself so its target is resolved relative to its parent directory.
+            stack.pop();
+            let target_segs: Vec<String> = target_raw
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect();
+            for t_seg in target_segs.into_iter().rev() {
+                pending.push_front(t_seg);
+            }
+        }
+    }
+
+    if stack.first().map(String::as_str) != Some(safe_root) {
+        return Err(CoreError::SecurityViolation(format!(
+            "兼容层路径解析结果脱离顶层目录 '{}'",
+            safe_root
+        )));
+    }
+    Ok(stack)
+}
+
+fn split_tar_verbose_tail(trimmed_line: &str) -> Option<&str> {
+    let first_few: Vec<&str> = trimmed_line.split_whitespace().take(9).collect();
+    if first_few.len() < 6 {
+        return None;
+    }
+    let skip_fields = if first_few
+        .get(3)
+        .is_some_and(|t| t.len() == 10 && t.chars().nth(4) == Some('-'))
+    {
+        5usize
+    } else if first_few.len() >= 9 {
+        8usize
+    } else {
+        5usize
+    };
+
+    let mut cursor = trimmed_line;
+    for _ in 0..skip_fields {
+        cursor = cursor.trim_start();
+        if let Some(idx) = cursor.find(char::is_whitespace) {
+            cursor = &cursor[idx..];
+        } else {
+            return None;
+        }
+    }
+    let rest = cursor.trim_start();
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Validate `tar --quoting-style=literal -tvJf` verbose listing for Proton runtimes (independent of `archive.rs`).
+/// Rejects `p`/`c`/`b` device/FIFO nodes, `..`, leading `/`, `\`, multi-root entries, escaping root-relative
+/// hardlinks, and escaping/cyclic symlinks (segment-by-segment 2-pass resolution without pre-folding `..`)
+/// while permitting intra-`safe_root` library symlinks (e.g. `.so -> .so.1 -> .so.1.2`, `lib64 -> lib`).
+pub fn validate_proton_tar_verbose_listing(listing: &str, expected_root: &str) -> CoreResult<()> {
+    let safe_root = validate_single_entry_name(expected_root)?;
+    let mut saw_vdf = false;
+    let mut saw_proton = false;
+    let mut symlink_map: HashMap<String, String> = HashMap::new();
+    let mut symlink_defs: Vec<(Vec<String>, String)> = Vec::new();
+    let mut all_entry_paths: Vec<Vec<String>> = Vec::new();
+
+    // Pass 1: parse all verbose listing entries, validate raw path syntax, devices, and hardlinks.
+    for raw_line in listing.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let first_char = trimmed.chars().next().unwrap_or('?');
+        if matches!(first_char, 'p' | 'c' | 'b') {
+            return Err(CoreError::SecurityViolation(format!(
+                "兼容层归档包含非法设备或管道节点（类型 '{}'）：{}",
+                first_char, trimmed
+            )));
+        }
+        if !matches!(first_char, '-' | 'd' | 'l' | 'h') {
+            return Err(CoreError::SecurityViolation(format!(
+                "兼容层归档包含不受支持的条目类型 '{}'：{}",
+                first_char, trimmed
+            )));
+        }
+        let raw_tail = split_tar_verbose_tail(trimmed).ok_or_else(|| {
+            CoreError::SecurityViolation(format!("无法解析 tar 详细列表行：{}", trimmed))
+        })?;
+
+        match first_char {
+            'h' => {
+                let mut candidates = Vec::new();
+                if let Some((l, r)) = raw_tail.split_once(" link to ") {
+                    candidates.push((l, r));
+                }
+                if let Some((l, r)) = raw_tail.rsplit_once(" link to ") {
+                    candidates.push((l, r));
+                }
+                if candidates.is_empty() {
+                    if let Some((l, r)) = raw_tail.split_once(" -> ") {
+                        candidates.push((l, r));
+                    }
+                    if let Some((l, r)) = raw_tail.rsplit_once(" -> ") {
+                        candidates.push((l, r));
+                    }
+                }
+                if candidates.is_empty() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "兼容层硬链接缺少目标路径：{}",
+                        trimmed
+                    )));
+                }
+                for (left, right) in candidates {
+                    let entry_segs = validate_proton_tar_rel_segments(left, "硬链接")?;
+                    let target_segs = validate_proton_tar_rel_segments(right, "硬链接目标")?;
+                    if entry_segs.first().map(String::as_str) != Some(safe_root.as_str()) {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "兼容层硬链接脱离顶层目录 '{}'：{}",
+                            safe_root, left
+                        )));
+                    }
+                    if target_segs.first().map(String::as_str) != Some(safe_root.as_str()) {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "兼容层硬链接目标脱离顶层目录 '{}'：{}",
+                            safe_root, right
+                        )));
+                    }
+                    all_entry_paths.push(entry_segs);
+                    all_entry_paths.push(target_segs);
+                }
+            }
+            'l' => {
+                let mut candidates = Vec::new();
+                if let Some((l, r)) = raw_tail.split_once(" -> ") {
+                    candidates.push((l, r));
+                }
+                if let Some((l, r)) = raw_tail.rsplit_once(" -> ") {
+                    candidates.push((l, r));
+                }
+                if candidates.is_empty() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "兼容层符号链接缺少目标路径：{}",
+                        trimmed
+                    )));
+                }
+                for (idx, (left, right)) in candidates.into_iter().enumerate() {
+                    let entry_segs = validate_proton_tar_rel_segments(left, "符号链接")?;
+                    if entry_segs.first().map(String::as_str) != Some(safe_root.as_str()) {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "兼容层符号链接脱离顶层目录 '{}'：{}",
+                            safe_root, left
+                        )));
+                    }
+                    if entry_segs.len() < 2 {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "拒绝顶层目录 '{}' 为符号链接",
+                            safe_root
+                        )));
+                    }
+                    let validated_target = validate_proton_tar_symlink_syntax(right)?;
+                    // Immediate pure-lexical depth check against parent directory
+                    let mut lexical_depth = entry_segs.len() - 1;
+                    for seg in validated_target.split('/') {
+                        if seg.is_empty() || seg == "." {
+                            continue;
+                        }
+                        if seg == ".." {
+                            if lexical_depth <= 1 {
+                                return Err(CoreError::SecurityViolation(format!(
+                                    "兼容层符号链接逃逸根目录 '{}'：{}",
+                                    safe_root, right
+                                )));
+                            }
+                            lexical_depth -= 1;
+                        } else {
+                            lexical_depth += 1;
+                        }
+                    }
+                    if idx == 0 {
+                        let key = entry_segs.join("/");
+                        if symlink_map.contains_key(&key) {
+                            return Err(CoreError::SecurityViolation(format!(
+                                "兼容层压缩包包含重复符号链接定义：{}",
+                                key
+                            )));
+                        }
+                        symlink_map.insert(key, validated_target.clone());
+                        symlink_defs.push((entry_segs.clone(), validated_target));
+                        all_entry_paths.push(entry_segs);
+                    }
+                }
+            }
+            '-' | 'd' => {
+                let entry_segs = validate_proton_tar_rel_segments(raw_tail, "条目")?;
+                if entry_segs.is_empty() {
+                    continue;
+                }
+                if entry_segs[0] != safe_root {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "压缩包顶层目录 '{}' 与声明目录 '{}' 不一致",
+                        entry_segs[0], safe_root
+                    )));
+                }
+                if first_char == '-' && entry_segs.len() == 2 {
+                    if entry_segs[1] == "compatibilitytool.vdf" {
+                        saw_vdf = true;
+                    } else if entry_segs[1] == "proton" {
+                        saw_proton = true;
+                    }
+                }
+                all_entry_paths.push(entry_segs);
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 2: segment-by-segment resolution across ALL collected symlinks (order-independent!).
+    for (entry_segs, raw_target) in &symlink_defs {
+        let key = entry_segs.join("/");
+        let parent_segs = &entry_segs[..entry_segs.len() - 1];
+        let resolved = resolve_proton_tar_segments_with_symlinks(
+            parent_segs,
+            Some(raw_target.as_str()),
+            &symlink_map,
+            &safe_root,
+            Some(&key),
+        )?;
+        if resolved == *entry_segs {
+            return Err(CoreError::SecurityViolation(format!(
+                "兼容层压缩包包含自指符号链接：{}",
+                key
+            )));
+        }
+    }
+
+    for entry_segs in &all_entry_paths {
+        if entry_segs.len() > 1 {
+            for k in 1..entry_segs.len() {
+                let ancestor_key = entry_segs[..k].join("/");
+                if symlink_map.contains_key(&ancestor_key) {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "兼容层压缩包条目 '{}' 穿越了符号链接目录 '{}'",
+                        entry_segs.join("/"),
+                        ancestor_key
+                    )));
+                }
+            }
+            let parent_segs = &entry_segs[..entry_segs.len() - 1];
+            let _ = resolve_proton_tar_segments_with_symlinks(
+                parent_segs,
+                None,
+                &symlink_map,
+                &safe_root,
+                None,
+            )?;
+        }
+    }
+
+    if !saw_vdf || !saw_proton {
+        return Err(CoreError::InvalidInput(format!(
+            "兼容层归档 '{}' 缺少顶层 compatibilitytool.vdf 或 proton 可执行脚本",
+            safe_root
+        )));
+    }
+    Ok(())
 }
 
 /// Validate `tar -tJf` output entries to prevent absolute paths, backslashes, `..` traversal, or multi-root escapes.
@@ -5255,12 +5835,12 @@ pub fn install_community_proton_runtime(
         reassemble_verified_chunks(&verified_chunks, &full_archive_path, &runtime.sha256)
             .map_err(&finish_err)?;
 
-        // Inspect tar listing against traversal attacks before extracting.
+        // Inspect tar verbose listing against traversal, escaping symlinks/hardlinks, and device nodes before extracting.
         // Force `LC_ALL=C.UTF-8` and `--quoting-style=literal` so GNU tar does not emit
         // octal `\NNN` escapes that would falsely look like backslashes.
         let mut list_out = host_command("tar")
             .env("LC_ALL", "C.UTF-8")
-            .args(["--quoting-style=literal", "-tJf"])
+            .args(["--quoting-style=literal", "-tvJf"])
             .arg(&full_archive_path)
             .output()
             .map_err(|e| {
@@ -5274,7 +5854,7 @@ pub fn install_community_proton_runtime(
             if stderr_s.contains("quoting-style") || stderr_s.contains("unrecognized option") {
                 list_out = host_command("tar")
                     .env("LC_ALL", "C.UTF-8")
-                    .args(["-tJf"])
+                    .args(["-tvJf"])
                     .arg(&full_archive_path)
                     .output()
                     .map_err(|e| {
@@ -5292,7 +5872,7 @@ pub fn install_community_proton_runtime(
             ))));
         }
         let listing = String::from_utf8_lossy(&list_out.stdout);
-        validate_tar_listing_entries(&listing, &safe_dir_name).map_err(&finish_err)?;
+        validate_proton_tar_verbose_listing(&listing, &safe_dir_name).map_err(&finish_err)?;
 
         // Extract cleanly into staging dir inside <steam_root>/compatibilitytools.d/
         {
@@ -6052,6 +6632,286 @@ mod tests {
             .first_boot_checklist
             .iter()
             .any(|s| s.contains("垂直同步关闭")));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_proton_tar_verbose_listing_symlinks_hardlinks_and_devices() {
+        // 1. Valid Proton archive with intra-safe_root .so chain and lib64 -> lib symlink
+        let valid = "\
+drwxr-xr-x 0/0 0 2026-01-01 00:00 dwproton-11.0-18/
+-rw-r--r-- 0/0 256 2026-01-01 00:00 dwproton-11.0-18/compatibilitytool.vdf
+-rwxr-xr-x 0/0 1024 2026-01-01 00:00 dwproton-11.0-18/proton
+drwxr-xr-x 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/lib/
+-rwxr-xr-x 0/0 4096 2026-01-01 00:00 dwproton-11.0-18/files/lib/libfoo.so.1.2.3
+lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/lib/libfoo.so.1 -> libfoo.so.1.2.3
+lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/lib/libfoo.so -> libfoo.so.1
+lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/lib64 -> lib
+hrwxr-xr-x 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/bin/wine64-link link to dwproton-11.0-18/files/lib/libfoo.so.1.2.3
+";
+        assert!(validate_proton_tar_verbose_listing(valid, "dwproton-11.0-18").is_ok());
+
+        // 2. Reject FIFO / char / block device nodes
+        for dev_line in [
+            "prw-r--r-- 0/0 0 2026-01-01 00:00 dwproton-11.0-18/fifo\n",
+            "crw-rw-rw- 0/0 1,3 2026-01-01 00:00 dwproton-11.0-18/null\n",
+            "brw-rw---- 0/0 8,0 2026-01-01 00:00 dwproton-11.0-18/sda\n",
+        ] {
+            let listing = format!("{}{}", valid, dev_line);
+            assert!(validate_proton_tar_verbose_listing(&listing, "dwproton-11.0-18").is_err());
+        }
+
+        // 3. Reject escaping symlink & cyclic symlink
+        let escaping_sym = format!(
+            "{}lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/evil -> ../../etc/passwd\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&escaping_sym, "dwproton-11.0-18").is_err());
+
+        let cyclic_sym = format!(
+            "{}lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/a -> b\nlrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/b -> a\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&cyclic_sym, "dwproton-11.0-18").is_err());
+
+        // 4. Reject escaping root-relative hardlink & multi-root entry
+        let escaping_hardlink = format!(
+            "{}hrwxr-xr-x 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/h link to other_root/secret\n",
+            valid
+        );
+        assert!(
+            validate_proton_tar_verbose_listing(&escaping_hardlink, "dwproton-11.0-18").is_err()
+        );
+
+        let multi_root = format!(
+            "{}-rw-r--r-- 0/0 10 2026-01-01 00:00 other-dir/evil\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&multi_root, "dwproton-11.0-18").is_err());
+
+        // 5. Reject directory symlink `.`/`..` and entries traversing through a symlink prefix
+        let dot_sym = format!(
+            "{}lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/sub -> .\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&dot_sym, "dwproton-11.0-18").is_err());
+
+        let traverse_sym = format!(
+            "{}-rw-r--r-- 0/0 10 2026-01-01 00:00 dwproton-11.0-18/files/lib64/escape\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&traverse_sym, "dwproton-11.0-18").is_err());
+
+        // 6. Trailing-slash `.`/`..` symlink targets MUST be rejected
+        for trailing_dot in [
+            "lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/selfdir -> ./\n",
+            "lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/sub/up -> ../\n",
+            "lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/dotdir -> sub/./\n",
+            "lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/dotdotdir -> sub/../\n",
+        ] {
+            let listing = format!("{}{}", valid, trailing_dot);
+            assert!(validate_proton_tar_verbose_listing(&listing, "dwproton-11.0-18").is_err());
+        }
+
+        // 7. Reject chained symlinks that collapse `..` past an unexpanded symlink (both forward & reverse order)
+        let chained_forward = format!(
+            "{}lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/a/b/c/link1 -> ../../x\nlrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/a/b/c/link2 -> link1/../../../y\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&chained_forward, "dwproton-11.0-18").is_err());
+
+        let chained_reverse = format!(
+            "{}lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/a/b/c/link2 -> link1/../../../y\nlrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/a/b/c/link1 -> ../../x\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&chained_reverse, "dwproton-11.0-18").is_err());
+
+        // Even if link1 points to a sub-alias (not `./`), `../selfdir/../outside` must still be rejected
+        let selfdir_combo = format!(
+            "{}lrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/selfdir -> ./\nlrwxrwxrwx 0/0 0 2026-01-01 00:00 dwproton-11.0-18/a/sym2 -> ../selfdir/../outside\n",
+            valid
+        );
+        assert!(validate_proton_tar_verbose_listing(&selfdir_combo, "dwproton-11.0-18").is_err());
+
+        // 8. Reject backslash / control characters in validate_proton_mirror_url authority
+        assert!(validate_proton_mirror_url("https://gitcode.com\\@evil.example/a", "gitcode").is_err());
+        assert!(validate_proton_mirror_url("https://gitcode.com\t/a", "gitcode").is_err());
+    }
+
+    #[test]
+    fn preserves_non_utf8_user_reg_initializes_prefix_and_fixes_duplicate_x11_sections() {
+        let root = std::env::temp_dir().join(format!("lindeck_p109_reg_{}", Uuid::new_v4()));
+
+        // 1. Uninitialized prefix creates #arch=win64, Shell Folders, and Decorated=N
+        let compat_uninit = root.join("uninit");
+        assert!(ensure_wine_borderless_in_prefix(&compat_uninit).unwrap());
+        let created = std::fs::read_to_string(compat_uninit.join("pfx/user.reg")).unwrap();
+        assert!(created.contains("#arch=win64"));
+        assert!(created.contains("Shell Folders"));
+        assert!(is_wine_x11_decorated_disabled(&created));
+        assert!(!ensure_wine_borderless_in_prefix(&compat_uninit).unwrap());
+
+        // 2. Non-UTF-8 bytes in user.reg must NOT wipe registry or write 0-byte .lindeck.bak
+        let compat_nonutf8 = root.join("nonutf8");
+        let pfx = compat_nonutf8.join("pfx");
+        std::fs::create_dir_all(&pfx).unwrap();
+        let mut raw_reg = Vec::new();
+        raw_reg.extend_from_slice(b"WINE REGISTRY Version 2\n#arch=win64\n\n[Software\\\\Custom]\n\"Legacy\"=\"");
+        raw_reg.extend_from_slice(&[0xD4, 0xAD, 0xC9, 0xF1]); // Non-UTF-8 GBK bytes
+        raw_reg.extend_from_slice(b"\"\n\n[Software\\\\Wine\\\\X11 Driver]\n\"Decorated\"=\"N\"\n\"Decorated\"=\"Y\"\n\n[Software\\\\Wine\\\\X11 Driver] 1700000000\n\"Decorated\"=\"Y\"\n");
+
+        let user_reg_path = pfx.join("user.reg");
+        std::fs::write(&user_reg_path, &raw_reg).unwrap();
+        assert!(ensure_wine_borderless_in_prefix(&compat_nonutf8).unwrap());
+
+        let bak_bytes = std::fs::read(pfx.join("user.reg.lindeck.bak")).unwrap();
+        assert_eq!(bak_bytes, raw_reg);
+        let updated_bytes = std::fs::read(&user_reg_path).unwrap();
+        // Original non-UTF-8 payload must still be intact byte-for-byte
+        assert!(updated_bytes.windows(4).any(|w| w == [0xD4, 0xAD, 0xC9, 0xF1]));
+        let updated_lossy = String::from_utf8_lossy(&updated_bytes);
+        assert!(is_wine_x11_decorated_disabled(&updated_lossy));
+        assert_eq!(updated_lossy.matches("\"Decorated\"=\"N\"").count(), 2);
+        assert_eq!(updated_lossy.matches("\"Decorated\"=\"Y\"").count(), 0);
+        // Second call is idempotent
+        assert!(!ensure_wine_borderless_in_prefix(&compat_nonutf8).unwrap());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installer_resume_head_failure_and_302_exe_redirect_guards() {
+        // Equal-length stale .part MUST be discarded (>=) to prevent HTTP 416 loop
+        assert!(should_discard_installer_part(1024, 1024));
+        assert!(should_discard_installer_part(2048, 1024));
+        assert!(!should_discard_installer_part(512, 1024));
+        assert!(!should_discard_installer_part(512, 0));
+
+        // Never reuse existing .exe when HEAD fails (total_bytes == 0)
+        assert!(!should_reuse_existing_installer(10_000_000, 0));
+        assert!(!should_reuse_existing_installer(5_000_000, 10_000_000));
+        assert!(should_reuse_existing_installer(10_000_000, 10_000_000));
+
+        // Do NOT stop early on .exe URL while HTTP status is still 302 redirect
+        let step_302 = classify_installer_redirect_hop(
+            302,
+            Some("https://autopatchcn.yuanshen.com/client_app/final_setup.exe"),
+            "https://ys-api.mihoyo.com/event/download_porter/link/ys_cn/official/pc_default",
+        )
+        .unwrap();
+        assert_eq!(
+            step_302,
+            InstallerRedirectStep::Redirect(
+                "https://autopatchcn.yuanshen.com/client_app/final_setup.exe".into()
+            )
+        );
+
+        let step_302_chain = classify_installer_redirect_hop(
+            302,
+            Some("https://autopatchhk.yuanshen.com/client_app/cdn2_setup.exe"),
+            "https://autopatchcn.yuanshen.com/client_app/final_setup.exe",
+        )
+        .unwrap();
+        assert!(matches!(step_302_chain, InstallerRedirectStep::Redirect(_)));
+
+        // Final 200 / 206 resolves the .exe
+        let step_206 = classify_installer_redirect_hop(
+            206,
+            None,
+            "https://autopatchhk.yuanshen.com/client_app/cdn2_setup.exe",
+        )
+        .unwrap();
+        assert_eq!(
+            step_206,
+            InstallerRedirectStep::ResolvedExe(
+                "https://autopatchhk.yuanshen.com/client_app/cdn2_setup.exe".into()
+            )
+        );
+    }
+
+    #[test]
+    fn compatdata_guard_scans_users_deep_paths_and_respects_account_selection() {
+        let root = std::env::temp_dir().join(format!("lindeck_p108_p121_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let steam = home.join(".local/share/Steam");
+        let flatpak_sys = root.join("flatpak/app");
+
+        // Deep path inside drive_c/users/ (> depth 5)
+        let deep_compat = steam.join("steamapps/compatdata/123456");
+        let deep_game_dir = deep_compat.join("pfx/drive_c/users/steamuser/AppData/Local/Games/MyGame/a/b/c");
+        std::fs::create_dir_all(&deep_game_dir).unwrap();
+        std::fs::write(deep_game_dir.join("StarRail.exe"), b"MZ").unwrap();
+        assert!(compatdata_contains_protected_game_binaries(&deep_compat));
+
+        // Account switching: 111111 (most_recent=1) vs 222222 (most_recent=0)
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        std::fs::create_dir_all(steam.join("userdata/111111/config")).unwrap();
+        std::fs::create_dir_all(steam.join("userdata/222222/config")).unwrap();
+        let id1 = 76_561_197_960_265_728u64 + 111111;
+        let id2 = 76_561_197_960_265_728u64 + 222222;
+        std::fs::write(
+            steam.join("config/loginusers.vdf"),
+            format!(
+                "\"users\"\n{{\n\t\"{}\"\n\t{{\n\t\t\"PersonaName\"\t\t\"Primary\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t\t\"Timestamp\"\t\t\"1750000000\"\n\t}}\n\t\"{}\"\n\t{{\n\t\t\"PersonaName\"\t\t\"Secondary\"\n\t\t\"MostRecent\"\t\t\"0\"\n\t\t\"Timestamp\"\t\t\"1700000000\"\n\t}}\n}}\n",
+                id1, id2
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.join("Games")).unwrap();
+        let exe1 = home.join("Games/GameOne.exe");
+        let exe2 = home.join("Games/GameTwo.exe");
+        std::fs::write(&exe1, b"MZ").unwrap();
+        std::fs::write(&exe2, b"MZ").unwrap();
+
+        upsert_shortcut_file(
+            &steam.join("userdata/111111/config/shortcuts.vdf"),
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Game One".into(),
+                exe: exe1.to_string_lossy().into_owned(),
+                start_dir: home.join("Games").to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        upsert_shortcut_file(
+            &steam.join("userdata/222222/config/shortcuts.vdf"),
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Game Two".into(),
+                exe: exe2.to_string_lossy().into_owned(),
+                start_dir: home.join("Games").to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let ov_default = inspect_game_hub_with_roots_for_account(
+            &home,
+            &[],
+            &[steam.clone()],
+            false,
+            None,
+            &flatpak_sys,
+            None,
+        );
+        assert_eq!(ov_default.active_account_id.as_deref(), Some("111111"));
+        assert_eq!(ov_default.managed_shortcuts.len(), 1);
+        assert_eq!(ov_default.managed_shortcuts[0].app_name, "Game One");
+
+        let ov_222 = inspect_game_hub_with_roots_for_account(
+            &home,
+            &[],
+            &[steam.clone()],
+            false,
+            None,
+            &flatpak_sys,
+            Some("222222"),
+        );
+        assert_eq!(ov_222.active_account_id.as_deref(), Some("222222"));
+        assert_eq!(ov_222.managed_shortcuts.len(), 1);
+        assert_eq!(ov_222.managed_shortcuts[0].app_name, "Game Two");
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -566,7 +566,8 @@ fn extract_shortcut_entry(index: usize, fields: &[(String, BinaryVdfValue)]) -> 
     }
 }
 
-/// Extract all shortcut entries from a parsed binary VDF document.
+/// Extract all shortcut entries from a parsed binary VDF document, deduplicating duplicate `appid_u32`
+/// records while preserving each entry's original `shortcuts.vdf` index.
 pub fn extract_shortcuts_from_doc(doc: &[(String, BinaryVdfValue)]) -> Vec<SteamShortcutEntry> {
     let Some((_, BinaryVdfValue::Map(shortcuts))) = doc
         .iter()
@@ -575,17 +576,35 @@ pub fn extract_shortcuts_from_doc(doc: &[(String, BinaryVdfValue)]) -> Vec<Steam
         return Vec::new();
     };
 
-    shortcuts
-        .iter()
-        .enumerate()
-        .filter_map(|(pos, (idx_key, val))| {
-            let BinaryVdfValue::Map(fields) = val else {
-                return None;
-            };
-            let parsed_idx = idx_key.parse::<usize>().unwrap_or(pos);
-            Some(extract_shortcut_entry(parsed_idx, fields))
-        })
-        .collect()
+    let mut out: Vec<SteamShortcutEntry> = Vec::new();
+    let mut appid_pos: HashMap<u32, usize> = HashMap::new();
+
+    for (pos, (idx_key, val)) in shortcuts.iter().enumerate() {
+        let BinaryVdfValue::Map(fields) = val else {
+            continue;
+        };
+        let parsed_idx = idx_key.parse::<usize>().unwrap_or(pos);
+        let entry = extract_shortcut_entry(parsed_idx, fields);
+
+        if let Some(&existing_slot) = appid_pos.get(&entry.appid_u32) {
+            let existing = &out[existing_slot];
+            let existing_has_exe = !existing.exe_unquoted.trim().is_empty();
+            let candidate_has_exe = !entry.exe_unquoted.trim().is_empty();
+            let existing_file_ok = existing_has_exe && Path::new(&existing.exe_unquoted).is_file();
+            let candidate_file_ok = candidate_has_exe && Path::new(&entry.exe_unquoted).is_file();
+
+            if (!existing_file_ok && candidate_file_ok)
+                || (!existing_has_exe && candidate_has_exe)
+            {
+                out[existing_slot] = entry;
+            }
+        } else {
+            appid_pos.insert(entry.appid_u32, out.len());
+            out.push(entry);
+        }
+    }
+
+    out
 }
 
 /// Read and parse `shortcuts.vdf` from disk. Missing files return an empty list cleanly.
@@ -1820,6 +1839,24 @@ pub fn discover_proton_tools(
     result
 }
 
+/// Reap a spawned child process on a lightweight background thread so it never lingers as a zombie (`Z`).
+pub fn reap_child_process(mut child: std::process::Child) {
+    let _ = std::thread::Builder::new()
+        .name("lindeck-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_reaped_detached(mut cmd: std::process::Command, err_prefix: &str) -> CoreResult<()> {
+    let child = cmd
+        .spawn()
+        .map_err(|e| CoreError::CommandFailed(format!("{}：{}", err_prefix, e)))?;
+    reap_child_process(child);
+    Ok(())
+}
+
 /// Trigger Steam to install an allowlisted official Valve Proton / Steam Linux Runtime tool via `steam://install/<appid>`.
 pub fn trigger_steam_install_tool(appid: u64) -> CoreResult<String> {
     if !ALLOWLISTED_STEAM_RUNTIME_APPIDS.contains(&appid) {
@@ -1832,13 +1869,12 @@ pub fn trigger_steam_install_tool(appid: u64) -> CoreResult<String> {
     #[cfg(target_os = "linux")]
     {
         use std::process::Stdio;
-        host_command("steam")
-            .arg(&uri)
+        let mut cmd = host_command("steam");
+        cmd.arg(&uri)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| CoreError::CommandFailed(format!("拉起 Steam 安装运行时失败：{}", e)))?;
+            .stderr(Stdio::null());
+        spawn_reaped_detached(cmd, "拉起 Steam 安装运行时失败")?;
         Ok(uri)
     }
     #[cfg(not(target_os = "linux"))]
@@ -1852,25 +1888,83 @@ pub fn trigger_steam_install_tool(appid: u64) -> CoreResult<String> {
 
 // ==================== Steam Running Detection & Graceful Lifecycle ====================
 
+/// Parse `/proc/<pid>/stat` to determine whether the process is a live (non-zombie, non-dead)
+/// `steam` or `steamwebhelper` process.
+/// Safely handles process names containing spaces or parentheses by locating the first `(` and final `)`.
+pub fn parse_proc_stat_is_alive_steam(stat_content: &str) -> bool {
+    let Some(lparen) = stat_content.find('(') else {
+        return false;
+    };
+    let Some(rparen) = stat_content.rfind(')') else {
+        return false;
+    };
+    if rparen <= lparen {
+        return false;
+    }
+    let comm = &stat_content[lparen + 1..rparen];
+    if comm != "steam" && comm != "steamwebhelper" {
+        return false;
+    }
+    let after = stat_content[rparen + 1..].trim_start();
+    let Some(state) = after.chars().next() else {
+        return false;
+    };
+    state.is_ascii_alphabetic() && !matches!(state, 'Z' | 'X' | 'x')
+}
+
+/// Parse `/proc/<pid>/status` (`Name:` and `State:` lines) to check whether the process is a live
+/// `steam` or `steamwebhelper` process (returns `Some(false)` for zombie/dead `Z`/`X`/`x`).
+pub fn parse_proc_status_is_alive_steam(status_content: &str) -> Option<bool> {
+    let mut name: Option<&str> = None;
+    let mut state_char: Option<char> = None;
+    for line in status_content.lines() {
+        if let Some(rest) = line.strip_prefix("Name:") {
+            name = Some(rest.trim());
+        } else if let Some(rest) = line.strip_prefix("State:") {
+            state_char = rest.trim_start().chars().next();
+        }
+    }
+    let comm = name?;
+    if comm != "steam" && comm != "steamwebhelper" {
+        return Some(false);
+    }
+    let st = state_char?;
+    Some(st.is_ascii_alphabetic() && !matches!(st, 'Z' | 'X' | 'x'))
+}
+
+#[cfg(target_os = "linux")]
+fn is_proc_pid_alive_steam(proc_dir: &Path) -> bool {
+    let stat_alive = std::fs::read_to_string(proc_dir.join("stat"))
+        .map(|s| parse_proc_stat_is_alive_steam(&s))
+        .ok();
+    let status_alive = std::fs::read_to_string(proc_dir.join("status"))
+        .ok()
+        .and_then(|s| parse_proc_status_is_alive_steam(&s));
+
+    match (stat_alive, status_alive) {
+        (Some(false), _) | (_, Some(false)) => false,
+        (Some(true), _) | (_, Some(true)) => true,
+        _ => false,
+    }
+}
+
 /// Check whether the Steam client is currently running on Linux.
+/// Strictly excludes zombie (`Z`) and dead (`X`/`x`) processes via `/proc/<pid>/stat` and `/proc/<pid>/status`.
 #[cfg(target_os = "linux")]
 pub fn is_steam_running(home_dir: &Path) -> bool {
-    // Fast path 1: check ~/.steam/steam.pid + /proc/<pid>/comm
+    // Fast path 1: check ~/.steam/steam.pid + /proc/<pid>/stat & status
     let pid_file = home_dir.join(".steam/steam.pid");
     if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
         let trimmed = pid_str.trim();
         if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
-            let comm_path = PathBuf::from("/proc").join(trimmed).join("comm");
-            if let Ok(comm) = std::fs::read_to_string(&comm_path) {
-                let c = comm.trim();
-                if c == "steam" || c == "steamwebhelper" {
-                    return true;
-                }
+            let proc_dir = PathBuf::from("/proc").join(trimmed);
+            if is_proc_pid_alive_steam(&proc_dir) {
+                return true;
             }
         }
     }
 
-    // Fast path 2: scan /proc/*/comm for exact "steam" or "steamwebhelper" process
+    // Fast path 2: scan /proc/*/stat & status for live "steam" or "steamwebhelper" process
     if let Ok(entries) = std::fs::read_dir("/proc") {
         for entry in entries.flatten() {
             let fname = entry.file_name();
@@ -1880,22 +1974,13 @@ pub fn is_steam_running(home_dir: &Path) -> bool {
             if !pid_s.chars().all(|c| c.is_ascii_digit()) {
                 continue;
             }
-            let comm_path = entry.path().join("comm");
-            if let Ok(comm) = std::fs::read_to_string(&comm_path) {
-                let c = comm.trim();
-                if c == "steam" || c == "steamwebhelper" {
-                    return true;
-                }
+            if is_proc_pid_alive_steam(&entry.path()) {
+                return true;
             }
         }
     }
 
-    // Fallback: pgrep -x steam
-    host_command("pgrep")
-        .args(["-x", "steam"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    false
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1976,13 +2061,12 @@ pub fn shutdown_steam_gracefully(home_dir: &Path, timeout_ms: u64) -> CoreResult
         return Ok(false);
     }
 
-    host_command("steam")
-        .arg("-shutdown")
+    let mut cmd = host_command("steam");
+    cmd.arg("-shutdown")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| CoreError::CommandFailed(format!("无法发送 steam -shutdown：{}", e)))?;
+        .stderr(Stdio::null());
+    spawn_reaped_detached(cmd, "无法发送 steam -shutdown")?;
 
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1000));
     while Instant::now() < deadline {
@@ -2009,13 +2093,12 @@ pub fn shutdown_steam_gracefully(_home_dir: &Path, _timeout_ms: u64) -> CoreResu
 pub fn relaunch_steam_silent() -> CoreResult<()> {
     use std::process::Stdio;
 
-    host_command("steam")
-        .arg("-silent")
+    let mut cmd = host_command("steam");
+    cmd.arg("-silent")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| CoreError::CommandFailed(format!("重新启动 Steam 失败：{}", e)))?;
+        .stderr(Stdio::null());
+    spawn_reaped_detached(cmd, "重新启动 Steam 失败")?;
     Ok(())
 }
 
@@ -2033,13 +2116,12 @@ pub fn launch_steam_rungameid(rungameid: u64) -> CoreResult<String> {
     use std::process::Stdio;
 
     let uri = format!("steam://rungameid/{}", rungameid);
-    host_command("steam")
-        .arg(&uri)
+    let mut cmd = host_command("steam");
+    cmd.arg(&uri)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| CoreError::CommandFailed(format!("通过 Steam 启动游戏失败：{}", e)))?;
+        .stderr(Stdio::null());
+    spawn_reaped_detached(cmd, "通过 Steam 启动游戏失败")?;
     Ok(uri)
 }
 
@@ -2471,5 +2553,100 @@ mod tests {
         assert!(is_dwproton_tool_id(&tools_with_dw[0].tool_id));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn proc_stat_and_status_exclude_zombies_and_dead_steam_processes() {
+        // Live sleeping/running steam & steamwebhelper
+        assert!(parse_proc_stat_is_alive_steam("1001 (steam) S 1 1001 1001 0 -1 4194304 0"));
+        assert!(parse_proc_stat_is_alive_steam("1002 (steamwebhelper) R 1001 1001 1001 0 -1"));
+        // Process name with spaces/parens handled safely via final ')'
+        assert!(!parse_proc_stat_is_alive_steam("1003 (steam (helper)) S 1 1003"));
+        assert!(!parse_proc_stat_is_alive_steam("1004 (bash) S 1 1004"));
+        // Zombies & dead processes MUST be excluded
+        assert!(!parse_proc_stat_is_alive_steam("1005 (steam) Z 1 1005 1005 0 -1"));
+        assert!(!parse_proc_stat_is_alive_steam("1006 (steamwebhelper) Z 1 1006"));
+        assert!(!parse_proc_stat_is_alive_steam("1007 (steam) X 1 1007"));
+        assert!(!parse_proc_stat_is_alive_steam("1008 (steam) x 1 1008"));
+
+        // /proc/<pid>/status parser
+        assert_eq!(
+            parse_proc_status_is_alive_steam("Name:\tsteam\nUmask:\t0022\nState:\tS (sleeping)\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_proc_status_is_alive_steam("Name:\tsteam\nState:\tZ (zombie)\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_proc_status_is_alive_steam("Name:\tsteamwebhelper\nState:\tX (dead)\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_proc_status_is_alive_steam("Name:\tnot_steam\nState:\tS (sleeping)\n"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn deduplicates_duplicate_appid_shortcuts_preserving_index() {
+        let dup_doc = vec![(
+            "shortcuts".to_string(),
+            BinaryVdfValue::Map(vec![
+                (
+                    "0".to_string(),
+                    BinaryVdfValue::Map(vec![
+                        ("appid".into(), BinaryVdfValue::Int32(-100)),
+                        ("AppName".into(), BinaryVdfValue::String("DupGame".into())),
+                        ("Exe".into(), BinaryVdfValue::String("\"\"".into())),
+                    ]),
+                ),
+                (
+                    "3".to_string(),
+                    BinaryVdfValue::Map(vec![
+                        ("appid".into(), BinaryVdfValue::Int32(-100)),
+                        ("AppName".into(), BinaryVdfValue::String("DupGame".into())),
+                        (
+                            "Exe".into(),
+                            BinaryVdfValue::String("\"/home/deck/Games/DupGame.exe\"".into()),
+                        ),
+                    ]),
+                ),
+                (
+                    "5".to_string(),
+                    BinaryVdfValue::Map(vec![
+                        ("appid".into(), BinaryVdfValue::Int32(-200)),
+                        ("AppName".into(), BinaryVdfValue::String("OtherGame".into())),
+                        (
+                            "Exe".into(),
+                            BinaryVdfValue::String("\"/home/deck/Games/Other.exe\"".into()),
+                        ),
+                    ]),
+                ),
+            ]),
+        )];
+
+        let extracted = extract_shortcuts_from_doc(&dup_doc);
+        assert_eq!(extracted.len(), 2);
+        // Should keep the entry with a non-empty Exe and preserve its original shortcuts.vdf index (3)
+        assert_eq!(extracted[0].appid_u32, (-100i32) as u32);
+        assert_eq!(extracted[0].index, 3);
+        assert_eq!(extracted[0].exe_unquoted, "/home/deck/Games/DupGame.exe");
+        assert_eq!(extracted[1].appid_u32, (-200i32) as u32);
+        assert_eq!(extracted[1].index, 5);
+    }
+
+    #[test]
+    fn reap_child_process_waits_for_exited_child() {
+        #[cfg(windows)]
+        let mut cmd = crate::core::host_cmd::host_command("cmd");
+        #[cfg(windows)]
+        cmd.args(["/C", "exit", "0"]);
+        #[cfg(not(windows))]
+        let mut cmd = crate::core::host_cmd::host_command("true");
+
+        let child = cmd.spawn().expect("spawn trivial process");
+        reap_child_process(child);
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }

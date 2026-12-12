@@ -293,38 +293,104 @@ struct DelimiterCounts {
     rbracket: usize,
 }
 
+fn is_ecmascript_whitespace(ch: char) -> bool {
+    ch.is_whitespace() || ch == '\u{FEFF}'
+}
+
 fn is_ident_start_byte(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
 }
 
 fn is_ident_continue_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
-fn can_start_regex(prev: Option<&JsToken>) -> bool {
-    let Some(tok) = prev else {
+fn token_is_member_dot(tok: Option<&JsToken>) -> bool {
+    matches!(
+        tok.map(|t| &t.kind),
+        Some(JsTokenKind::Punct(p)) if p == "." || p == "?."
+    )
+}
+
+fn can_start_regex(tokens: &[JsToken]) -> bool {
+    let Some(tok) = tokens.last() else {
         return true;
     };
+    let prev = tokens.len().checked_sub(2).and_then(|j| tokens.get(j));
     match &tok.kind {
-        JsTokenKind::Punct(p) => !matches!(p.as_str(), ")" | "]" | "++" | "--"),
-        JsTokenKind::Ident(w) => matches!(
-            w.as_str(),
-            "return"
-                | "case"
-                | "throw"
-                | "in"
-                | "of"
-                | "typeof"
-                | "void"
-                | "delete"
-                | "new"
-                | "else"
-                | "do"
-                | "yield"
-                | "await"
-                | "export"
-                | "default"
-        ),
+        JsTokenKind::Punct(p) => {
+            if p == ")" {
+                // Control-flow headers like `if (...) /re/`, `while (...) /re/`, `for (...) /re/`,
+                // `for await (...) /re/`, `with (...) /re/` can be followed by a regex literal;
+                // expression parens `(a + b) / 2` and calls `fn() / 2` are division.
+                let mut depth = 0usize;
+                let mut idx = tokens.len();
+                while idx > 0 {
+                    idx -= 1;
+                    if let JsTokenKind::Punct(ref kp) = tokens[idx].kind {
+                        if kp == ")" {
+                            depth += 1;
+                        } else if kp == "(" {
+                            depth -= 1;
+                            if depth == 0 {
+                                if idx >= 1 {
+                                    let before_open = idx.checked_sub(2).and_then(|m| tokens.get(m));
+                                    if !token_is_member_dot(before_open) {
+                                        if let JsTokenKind::Ident(ref kw) = tokens[idx - 1].kind {
+                                            if matches!(
+                                                kw.as_str(),
+                                                "if" | "while" | "for" | "with"
+                                            ) {
+                                                return true;
+                                            }
+                                            if kw == "await" && idx >= 2 {
+                                                let before_for =
+                                                    idx.checked_sub(3).and_then(|m| tokens.get(m));
+                                                if !token_is_member_dot(before_for)
+                                                    && matches!(
+                                                        &tokens[idx - 2].kind,
+                                                        JsTokenKind::Ident(f) if f == "for"
+                                                    )
+                                                {
+                                                    return true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                return false;
+                            }
+                        }
+                    }
+                }
+                false
+            } else {
+                !matches!(p.as_str(), "]" | "++" | "--")
+            }
+        }
+        JsTokenKind::Ident(w) => {
+            if token_is_member_dot(prev) {
+                return false;
+            }
+            matches!(
+                w.as_str(),
+                "return"
+                    | "case"
+                    | "throw"
+                    | "in"
+                    | "of"
+                    | "typeof"
+                    | "void"
+                    | "delete"
+                    | "new"
+                    | "else"
+                    | "do"
+                    | "yield"
+                    | "await"
+                    | "export"
+                    | "default"
+            )
+        }
         JsTokenKind::StringLit { .. }
         | JsTokenKind::TemplateText(_)
         | JsTokenKind::RegexLit
@@ -524,10 +590,18 @@ fn lex_js(src: &str) -> Result<(Vec<JsToken>, DelimiterCounts), String> {
     while i < len {
         let b = bytes[i];
 
-        // 1. Whitespace
+        // 1. Whitespace (ASCII + Unicode/ECMAScript whitespace such as U+00A0, U+FEFF, U+2028, U+2029)
         if matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0B | 0x0C) {
             i += 1;
             continue;
+        }
+        if b >= 0x80 {
+            if let Some(ch) = src[i..].chars().next() {
+                if is_ecmascript_whitespace(ch) {
+                    i += ch.len_utf8();
+                    continue;
+                }
+            }
         }
 
         // 2. Comments or Regex or Division
@@ -555,7 +629,7 @@ fn lex_js(src: &str) -> Result<(Vec<JsToken>, DelimiterCounts), String> {
                 }
                 continue;
             }
-            if can_start_regex(tokens.last()) {
+            if can_start_regex(&tokens) {
                 // Attempt regex literal scan; falls back to `/` if newline/EOF reached
                 let start = i;
                 let mut j = i + 1;
@@ -739,7 +813,16 @@ fn lex_js(src: &str) -> Result<(Vec<JsToken>, DelimiterCounts), String> {
         }
 
         // 6. Identifiers / Keywords
-        if is_ident_start_byte(b) {
+        let starts_ident = if b < 0x80 {
+            is_ident_start_byte(b)
+        } else {
+            src[i..]
+                .chars()
+                .next()
+                .map(|ch| !is_ecmascript_whitespace(ch))
+                .unwrap_or(false)
+        };
+        if starts_ident {
             let start = i;
             if b < 0x80 {
                 i += 1;
@@ -748,13 +831,21 @@ fn lex_js(src: &str) -> Result<(Vec<JsToken>, DelimiterCounts), String> {
             } else {
                 i += 1;
             }
-            while i < len && is_ident_continue_byte(bytes[i]) {
-                if bytes[i] < 0x80 {
-                    i += 1;
+            while i < len {
+                let cb = bytes[i];
+                if cb < 0x80 {
+                    if is_ident_continue_byte(cb) {
+                        i += 1;
+                    } else {
+                        break;
+                    }
                 } else if let Some(ch) = src[i..].chars().next() {
+                    if is_ecmascript_whitespace(ch) {
+                        break;
+                    }
                     i += ch.len_utf8();
                 } else {
-                    i += 1;
+                    break;
                 }
             }
             tokens.push(JsToken {
@@ -1569,8 +1660,10 @@ const SAFE_UI_TEXT_PROPS: &[&str] = &[
 enum ScopeFrame {
     Call {
         is_forbidden_call: bool,
-        is_jsx_factory: bool,
+        is_create_element: bool,
         is_t_fallback: bool,
+        t_arg0_is_string_lit: bool,
+        t_has_safe_context: bool,
         arg_index: usize,
     },
     Paren,
@@ -1580,6 +1673,79 @@ enum ScopeFrame {
     Bracket {
         is_children_array: bool,
     },
+}
+
+fn resolve_callee_before_lparen<'a>(
+    tokens: &'a [JsToken],
+    lparen_idx: usize,
+) -> Option<(&'a str, Option<&'a str>)> {
+    if lparen_idx == 0 {
+        return None;
+    }
+    match &tokens[lparen_idx - 1].kind {
+        JsTokenKind::Ident(name) => {
+            let receiver = if lparen_idx >= 3 && token_is_member_dot(tokens.get(lparen_idx - 2)) {
+                match &tokens[lparen_idx - 3].kind {
+                    JsTokenKind::Ident(r) => Some(r.as_str()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            Some((name.as_str(), receiver))
+        }
+        JsTokenKind::Punct(p) if p == ")" => {
+            // Support indirect/comma calls like `(0, api.call)(...)`, `(0, r.jsx)(...)`, `(0, n.fetch)(...)`
+            let mut depth = 0usize;
+            let mut open_idx = None;
+            let mut k = lparen_idx;
+            while k > 0 {
+                k -= 1;
+                if let JsTokenKind::Punct(ref kp) = tokens[k].kind {
+                    if kp == ")" {
+                        depth += 1;
+                    } else if kp == "(" {
+                        depth -= 1;
+                        if depth == 0 {
+                            open_idx = Some(k);
+                            break;
+                        }
+                    }
+                }
+            }
+            let open_i = open_idx?;
+            if open_i >= 1 {
+                let before_open = open_i.checked_sub(2).and_then(|m| tokens.get(m));
+                if !token_is_member_dot(before_open) {
+                    if let JsTokenKind::Ident(ref kw) = tokens[open_i - 1].kind {
+                        if matches!(
+                            kw.as_str(),
+                            "if" | "for" | "while" | "switch" | "catch" | "with"
+                        ) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            if lparen_idx >= open_i + 3 {
+                if let JsTokenKind::Ident(name) = &tokens[lparen_idx - 2].kind {
+                    let receiver = if lparen_idx >= open_i + 5
+                        && token_is_member_dot(tokens.get(lparen_idx - 3))
+                    {
+                        match &tokens[lparen_idx - 4].kind {
+                            JsTokenKind::Ident(r) => Some(r.as_str()),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    return Some((name.as_str(), receiver));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn is_comparison_punct(tok: Option<&JsToken>) -> bool {
@@ -1754,29 +1920,59 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
         match &tok.kind {
             JsTokenKind::Punct(p) => match p.as_str() {
                 "(" => {
-                    let prev_ident = if i >= 1 {
-                        match &tokens[i - 1].kind {
-                            JsTokenKind::Ident(name) => Some(name.as_str()),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(callee) = prev_ident {
-                        // Control flow statements like `if (`, `for (`, `while (`, `switch (`, `catch (` are Paren, not Calls
-                        if matches!(callee, "if" | "for" | "while" | "switch" | "catch" | "with") {
+                    if let Some((callee, receiver)) = resolve_callee_before_lparen(&tokens, i) {
+                        let callee_is_control_flow = matches!(
+                            callee,
+                            "if" | "for" | "while" | "switch" | "catch" | "with"
+                        ) && receiver.is_none();
+                        if callee_is_control_flow {
                             stack.push(ScopeFrame::Paren);
                         } else {
                             let is_forbidden_call = FORBIDDEN_CALL_NAMES.contains(&callee);
-                            let is_jsx_factory = matches!(
-                                callee,
-                                "createElement" | "jsx" | "jsxs" | "jsxDEV" | "h"
-                            );
+                            // Only classic `createElement(type, props, ...children)` puts UI children at arg_index >= 2.
+                            // Modern `jsx`/`jsxs`/`jsxDEV` put React `key` at arg_index == 2!
+                            let is_create_element = callee == "createElement";
                             let is_t_fallback = callee == "t";
+                            let t_has_safe_context = if is_t_fallback {
+                                let explicit_i18n_receiver = receiver
+                                    .map(|r| {
+                                        matches!(
+                                            r.to_ascii_lowercase().as_str(),
+                                            "i18n"
+                                                | "i18next"
+                                                | "intl"
+                                                | "l10n"
+                                                | "locale"
+                                                | "translator"
+                                                | "localization"
+                                        )
+                                    })
+                                    .unwrap_or(false);
+                                let prop_safe = matches!(&tokens[i - 1].kind, JsTokenKind::Ident(id) if id == "t")
+                                    && resolve_enclosing_prop_key(&tokens, i - 1)
+                                        .map(|k| SAFE_UI_TEXT_PROPS.contains(&k.as_str()))
+                                        .unwrap_or(false);
+                                let jsx_child_safe = match stack.last() {
+                                    Some(ScopeFrame::Call {
+                                        is_create_element: true,
+                                        arg_index,
+                                        ..
+                                    }) if *arg_index >= 2 => true,
+                                    Some(ScopeFrame::Bracket {
+                                        is_children_array: true,
+                                    }) => true,
+                                    _ => false,
+                                };
+                                explicit_i18n_receiver || prop_safe || jsx_child_safe
+                            } else {
+                                false
+                            };
                             stack.push(ScopeFrame::Call {
                                 is_forbidden_call,
-                                is_jsx_factory,
+                                is_create_element,
                                 is_t_fallback,
+                                t_arg0_is_string_lit: false,
+                                t_has_safe_context,
                                 arg_index: 0,
                             });
                         }
@@ -1844,9 +2040,24 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                     continue;
                 }
 
-                // NEVER touch equality comparisons (`===`, `!==`, `==`, `!=`) or `case "...":`
+                // Track `t("KEY", "Fallback")` 1st string key argument before checking replacements
                 let prev_tok = i.checked_sub(1).and_then(|j| tokens.get(j));
                 let next_tok = tokens.get(i + 1);
+                if let Some(ScopeFrame::Call {
+                    is_t_fallback: true,
+                    arg_index: 0,
+                    t_arg0_is_string_lit,
+                    ..
+                }) = stack.last_mut()
+                {
+                    if matches!(prev_tok.map(|t| &t.kind), Some(JsTokenKind::Punct(p)) if p == "(")
+                        && matches!(next_tok.map(|t| &t.kind), Some(JsTokenKind::Punct(p)) if p == ",")
+                    {
+                        *t_arg0_is_string_lit = true;
+                    }
+                }
+
+                // NEVER touch equality comparisons (`===`, `!==`, `==`, `!=`) or `case "...":`
                 if is_comparison_punct(prev_tok) || is_comparison_punct(next_tok) {
                     continue;
                 }
@@ -1881,15 +2092,17 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                 // Context 2: Direct UI text contexts for `ctx == "text"`
                 if replacement.is_none() {
                     let is_safe_text_context = match stack.last() {
-                        // Direct 3rd+ positional arg of createElement/jsx/jsxs/h
+                        // Direct 3rd+ positional arg of `createElement` ONLY (NOT jsx/jsxs/jsxDEV `key`!)
                         Some(ScopeFrame::Call {
-                            is_jsx_factory: true,
+                            is_create_element: true,
                             arg_index,
                             ..
                         }) if *arg_index >= 2 => true,
-                        // Direct 2nd positional arg (English fallback) of t("KEY", "English fallback")
+                        // Direct 2nd positional arg (English fallback) of explicit `t("KEY", "English fallback")`
                         Some(ScopeFrame::Call {
                             is_t_fallback: true,
+                            t_arg0_is_string_lit: true,
+                            t_has_safe_context: true,
                             arg_index: 1,
                             ..
                         }) => true,
@@ -1991,9 +2204,16 @@ pub fn localize_staged_plugin_dir(
         Err(_) => return Ok(None),
     };
 
-    // Preserve unmodified backup inside dist/index.js.lindeck-orig (only if absent)
+    // Preserve unmodified backup inside dist/index.js.lindeck-orig (or refresh on plugin upgrade!)
     let backup_path = plugin_dir.join(LINDECK_I18N_BACKUP_REL);
-    if !backup_path.exists() {
+    if let Ok(bm) = std::fs::symlink_metadata(&backup_path) {
+        if bm.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(
+                "拒绝覆盖符号链接类型的原版 JS 备份文件".into(),
+            ));
+        }
+    }
+    if !backup_path.exists() || detection.status == "needs_repatch" {
         std::fs::write(&backup_path, &orig_bytes)?;
     }
 
@@ -2454,5 +2674,202 @@ mod tests {
         assert!(res.patched_js.contains(r#""启用 \"模式\"""#));
         // Must re-lex cleanly with matching delimiters
         assert!(lex_js(&res.patched_js).is_ok());
+    }
+
+    #[test]
+    fn embedded_packs_exclude_high_risk_generic_standalone_terms() {
+        let packs = embedded_i18n_packs();
+        assert!(packs.len() >= 30);
+        let forbidden_generic = ["Default", "Running", "Settings", "Games", "Enabled", "Status"];
+        for pack in &packs {
+            assert!(
+                pack.entries.len() >= 15,
+                "pack {} has fewer than 15 entries ({})",
+                pack.id,
+                pack.entries.len()
+            );
+            for entry in &pack.entries {
+                assert!(
+                    !forbidden_generic.contains(&entry.en.as_str()),
+                    "pack {} still contains high-risk generic term {:?} (ctx={})",
+                    pack.id,
+                    entry.en,
+                    entry.ctx
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn never_rewrites_jsx_key_minified_h_t_or_indirect_forbidden_calls() {
+        let pack = I18nPack {
+            schema_version: 1,
+            id: "jsx-safety-test".into(),
+            match_dirs: vec!["JsxSafety".into()],
+            match_names: vec!["JsxSafety".into()],
+            mode: "js_ui_literals".into(),
+            min_matches: 1,
+            version: "1".into(),
+            entries: vec![
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Enable Feature".into(),
+                    zh: "启用功能".into(),
+                },
+                I18nPackEntry {
+                    ctx: "text".into(),
+                    key: None,
+                    en: "Manage Themes".into(),
+                    zh: "管理主题".into(),
+                },
+            ],
+        };
+
+        let src = r#"
+            function h(a, b, c) { return [a, b, c]; }
+            function t(x, y) { return y; }
+            const r1 = jsx(Panel, { label: "Enable Feature" }, "Manage Themes");
+            const r2 = jsxs(Panel, { children: "Manage Themes" }, "Manage Themes");
+            const r3 = jsxDEV(Panel, { label: "Enable Feature" }, "Manage Themes", false);
+            const r4 = h("div", null, "Manage Themes");
+            const r5 = t(someVar, "Manage Themes");
+            const r6 = t("KEY", "Manage Themes");
+            const r7 = (0, api.call)("Manage Themes", { label: "Enable Feature" });
+            const r8 = (0, n.fetch)("Manage Themes");
+            const ok1 = createElement("div", null, "Manage Themes");
+            const ok2 = (0, r.createElement)("div", null, "Manage Themes");
+            const ok3 = jsx(Toggle, { label: t("KEY_M", "Manage Themes") }, "Manage Themes");
+            const ok4 = i18n.t("KEY_M2", "Manage Themes");
+        "#;
+
+        let out = apply_i18n_pack_to_js(src, &pack).unwrap();
+        // jsx/jsxs/jsxDEV 3rd arg (React `key`) MUST NOT be rewritten
+        assert!(out.patched_js.contains(r#"jsx(Panel, { label: "启用功能" }, "Manage Themes")"#));
+        assert!(out.patched_js.contains(r#"jsxs(Panel, { children: "管理主题" }, "Manage Themes")"#));
+        assert!(out
+            .patched_js
+            .contains(r#"jsxDEV(Panel, { label: "启用功能" }, "Manage Themes", false)"#));
+        // Minified `h` and bare/non-UI `t` MUST NOT be rewritten
+        assert!(out.patched_js.contains(r#"h("div", null, "Manage Themes")"#));
+        assert!(out.patched_js.contains(r#"t(someVar, "Manage Themes")"#));
+        assert!(out.patched_js.contains(r#"const r6 = t("KEY", "Manage Themes")"#));
+        // Indirect forbidden calls MUST NOT be rewritten
+        assert!(out
+            .patched_js
+            .contains(r#"(0, api.call)("Manage Themes", { label: "Enable Feature" })"#));
+        assert!(out.patched_js.contains(r#"(0, n.fetch)("Manage Themes")"#));
+        // Classic createElement, indirect createElement, UI-prop t("KEY", ...), and i18n.t(...) MUST be rewritten
+        assert!(out.patched_js.contains(r#"createElement("div", null, "管理主题")"#));
+        assert!(out
+            .patched_js
+            .contains(r#"(0, r.createElement)("div", null, "管理主题")"#));
+        assert!(out
+            .patched_js
+            .contains(r#"jsx(Toggle, { label: t("KEY_M", "管理主题") }, "Manage Themes")"#));
+        assert!(out.patched_js.contains(r#"i18n.t("KEY_M2", "管理主题")"#));
+    }
+
+    #[test]
+    fn lexer_handles_regex_after_paren_member_default_and_unicode_whitespace() {
+        // 1. Two divisions after `)` and `obj.default` / `obj?.default` must NOT pair into a fake regex
+        let src_div = r#"
+            const x = fn() / 2 + (a + b) / 2;
+            const y = obj.default / 2 + obj?.default / 3;
+            const ui = createElement("div", null, "Manage Themes");
+        "#;
+        let (toks, _) = lex_js(src_div).unwrap();
+        assert!(!toks.iter().any(|t| matches!(t.kind, JsTokenKind::RegexLit)));
+
+        // 2. Regex after `if (...)`, `while (...)`, `for (...)`, `export default` MUST lex as RegexLit
+        let src_re = r#"
+            if (a && (b || c)) /"Manage Themes"/g.test(s);
+            while (cond) /"Manage Themes"/i.test(s);
+            for (let i = 0; i < 1; i++) /"Manage Themes"/.test(s);
+            export default /"Manage Themes"/;
+            const ui = createElement("div", null, "Manage Themes");
+        "#;
+        let (re_toks, _) = lex_js(src_re).unwrap();
+        let regex_count = re_toks
+            .iter()
+            .filter(|t| matches!(t.kind, JsTokenKind::RegexLit))
+            .count();
+        assert_eq!(regex_count, 4);
+
+        // 3. Unicode/ECMAScript whitespace (NBSP, ZWNBSP/BOM, LS, PS, Ideographic Space) must NOT glue to identifiers
+        let src_ws = format!(
+            "const ui1 = createElement{0}(\"div\", null, \"Manage Themes\");\n\
+             const ui2 = jsx(Toggle, {{ label:{1}\"Enable Feature\" }});\n\
+             function f(){2}{{ return{3}/abc/; }}",
+            '\u{00A0}', '\u{FEFF}', '\u{2028}', '\u{3000}'
+        );
+        let pack = I18nPack {
+            schema_version: 1,
+            id: "ws-test".into(),
+            match_dirs: vec!["WsTest".into()],
+            match_names: vec!["WsTest".into()],
+            mode: "js_ui_literals".into(),
+            min_matches: 2,
+            version: "1".into(),
+            entries: vec![
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Enable Feature".into(),
+                    zh: "启用功能".into(),
+                },
+                I18nPackEntry {
+                    ctx: "text".into(),
+                    key: None,
+                    en: "Manage Themes".into(),
+                    zh: "管理主题".into(),
+                },
+            ],
+        };
+        let out = apply_i18n_pack_to_js(&src_ws, &pack).unwrap();
+        assert!(out.patched_js.contains("管理主题"));
+        assert!(out.patched_js.contains("启用功能"));
+    }
+
+    #[test]
+    fn refreshes_lindeck_orig_backup_on_upgraded_plugin_repatch() {
+        let dir = mk_temp_plugin("refresh_orig_on_upgrade");
+        let v1_js = r#"
+            function App() {
+                return createElement(PanelSection, { title: "Themes" },
+                    createElement(ButtonItem, { label: "Manage Themes" }),
+                    createElement(ButtonItem, { label: "Install Themes" }),
+                    createElement(ButtonItem, { label: "Reload Themes" })
+                );
+            }
+        "#;
+        std::fs::write(dir.join("dist/index.js"), v1_js).unwrap();
+        let packs = embedded_i18n_packs();
+
+        let _m1 = localize_staged_plugin_dir(&dir, "CSS Loader", "CSS Loader", &packs)
+            .unwrap()
+            .expect("v1 should localize");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(LINDECK_I18N_BACKUP_REL)).unwrap(),
+            v1_js
+        );
+
+        // Simulate upstream upgrade replacing dist/index.js with v2 English JS while old .lindeck-orig & .lindeck-i18n.json remain
+        let v2_js = format!("{}\n// upstream v2.3.0\n", v1_js);
+        std::fs::write(dir.join("dist/index.js"), &v2_js).unwrap();
+
+        let det = detect_plugin_i18n_status(&dir, "CSS Loader", "CSS Loader", &packs);
+        assert_eq!(det.status, "needs_repatch");
+
+        let _m2 = localize_staged_plugin_dir(&dir, "CSS Loader", "CSS Loader", &packs)
+            .unwrap()
+            .expect("v2 should re-localize");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(LINDECK_I18N_BACKUP_REL)).unwrap(),
+            v2_js,
+            ".lindeck-orig MUST be refreshed with new upstream JS on upgrade!"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// Safety threshold: refuse automatic deletion/reset of any `compatdata/<appid>` prefix >= 10 GiB.
+pub const PROTECTED_COMPATDATA_MAX_AUTO_RESET_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const PROTECTED_COMPATDATA_WALK_MAX_DEPTH: usize = 32;
+const PROTECTED_PAK_MIN_BYTES: u64 = 100 * 1024 * 1024;
+
 /// Known Steam runtime / Proton AppIDs that must NEVER be flagged as orphaned or deleted.
 const PROTECTED_STEAM_APPIDS: &[u64] = &[
     0,
@@ -372,6 +377,144 @@ pub fn parse_appmanifest_acf(content: &str, library_path: &str) -> Option<SteamA
     })
 }
 
+/// Parse all `"apps" { "<appid>" "<bytes>" }` AppIDs across ALL library blocks in `libraryfolders.vdf`
+/// (including currently unmounted `/run/media/...` microSD libraries).
+pub fn parse_libraryfolders_apps_vdf(content: &str) -> HashSet<u64> {
+    let tokens = tokenize_vdf(content);
+    let mut apps = HashSet::new();
+    let mut block_stack: Vec<String> = Vec::new();
+    let mut pending_key: Option<String> = None;
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok == "{" {
+            block_stack.push(pending_key.take().unwrap_or_default());
+            i += 1;
+            continue;
+        }
+        if tok == "}" {
+            pending_key = None;
+            block_stack.pop();
+            i += 1;
+            continue;
+        }
+
+        let in_apps_block = block_stack.len() >= 2
+            && block_stack
+                .last()
+                .is_some_and(|k| k.eq_ignore_ascii_case("apps"));
+
+        if i + 1 < tokens.len() {
+            let next = &tokens[i + 1];
+            if next == "{" {
+                pending_key = Some(tok.clone());
+                i += 1;
+                continue;
+            }
+            if next != "}" {
+                if in_apps_block && !tok.is_empty() && tok.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(appid) = tok.parse::<u64>() {
+                        apps.insert(appid);
+                    }
+                }
+                pending_key = None;
+                i += 2;
+                continue;
+            }
+        }
+
+        pending_key = None;
+        i += 1;
+    }
+
+    apps
+}
+
+fn is_protected_game_exe_name(lower_name: &str) -> bool {
+    matches!(
+        lower_name,
+        "yuanshen.exe"
+            | "genshinimpact.exe"
+            | "starrail.exe"
+            | "honkaistarrail.exe"
+            | "zenlesszonezero.exe"
+            | "bh3.exe"
+            | "wuthering waves.exe"
+            | "client-win64-shipping.exe"
+            | "naraka.exe"
+            | "endfield.exe"
+    ) || lower_name.ends_with("-win64-shipping.exe")
+}
+
+/// Inspect whether a `compatdata/<appid>` directory contains protected installed game binaries/data
+/// (including inside `drive_c/users`, without a depth-5 cap, recognizing broader game signatures and
+/// large `.pck`/`.pak` archives) OR exceeds the 10 GiB large-size safety threshold.
+pub fn compatdata_contains_protected_game_data(compat_dir: &Path) -> bool {
+    compatdata_contains_protected_game_data_with_max_bytes(
+        compat_dir,
+        PROTECTED_COMPATDATA_MAX_AUTO_RESET_BYTES,
+    )
+}
+
+pub(crate) fn compatdata_contains_protected_game_data_with_max_bytes(
+    compat_dir: &Path,
+    max_auto_reset_bytes: u64,
+) -> bool {
+    let Ok(root_meta) = std::fs::symlink_metadata(compat_dir) else {
+        return false;
+    };
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return false;
+    }
+
+    let mut stack = vec![(compat_dir.to_path_buf(), 0usize)];
+    let mut total_bytes: u64 = 0;
+    let mut saw_launcher_exe = false;
+
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_file() {
+                let len = meta.len();
+                total_bytes = total_bytes.saturating_add(len);
+                if total_bytes >= max_auto_reset_bytes {
+                    return true;
+                }
+
+                let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if is_protected_game_exe_name(&lower) {
+                    return true;
+                }
+                if (lower.ends_with(".pck") || lower.ends_with(".pak"))
+                    && len >= PROTECTED_PAK_MIN_BYTES
+                {
+                    return true;
+                }
+                if lower == "launcher.exe" {
+                    saw_launcher_exe = true;
+                }
+                if saw_launcher_exe && total_bytes >= PROTECTED_PAK_MIN_BYTES {
+                    return true;
+                }
+            } else if meta.is_dir() && depth < PROTECTED_COMPATDATA_WALK_MAX_DEPTH {
+                stack.push((p, depth + 1));
+            }
+        }
+    }
+
+    false
+}
+
 /// Recursively compute directory size while NEVER following symlinks (prevents cycles & cross-mount escapes).
 pub fn dir_size_no_symlinks(path: &Path) -> u64 {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
@@ -477,10 +620,83 @@ fn resolve_cache_root(home_dir: &Path) -> PathBuf {
         .unwrap_or_else(|| home_dir.join(".cache"))
 }
 
+fn collect_active_steam_app_sources(
+    libraries: &[PathBuf],
+    home_dir: Option<&Path>,
+) -> (HashSet<u64>, HashMap<u64, String>) {
+    let mut candidate_roots: Vec<PathBuf> = libraries.to_vec();
+    if let Some(home) = home_dir {
+        candidate_roots.push(home.join(".local/share/Steam"));
+        candidate_roots.push(home.join(".steam/steam"));
+        candidate_roots.push(home.join(".steam/root"));
+        candidate_roots.push(home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+    }
+
+    let mut seen_roots: HashSet<PathBuf> = HashSet::new();
+    let mut libraryfolders_apps: HashSet<u64> = HashSet::new();
+    let mut shortcut_apps: HashMap<u64, String> = HashMap::new();
+
+    for root in candidate_roots {
+        let canon = std::fs::canonicalize(&root).unwrap_or(root);
+        if !seen_roots.insert(canon.clone()) {
+            continue;
+        }
+
+        for vdf_rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+            let vdf_path = canon.join(vdf_rel);
+            if let Ok(content) = std::fs::read_to_string(&vdf_path) {
+                libraryfolders_apps.extend(parse_libraryfolders_apps_vdf(&content));
+            }
+        }
+
+        let userdata_dir = canon.join("userdata");
+        if let Ok(entries) = std::fs::read_dir(&userdata_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(meta) = std::fs::symlink_metadata(&p) {
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
+                let sc_path = p.join("config/shortcuts.vdf");
+                if let Ok(shortcuts) = crate::core::steam_vdf::read_shortcuts_file(&sc_path) {
+                    for sc in shortcuts {
+                        let appid = sc.appid_u32 as u64;
+                        let name = sc.app_name.trim().to_string();
+                        shortcut_apps
+                            .entry(appid)
+                            .and_modify(|existing| {
+                                if existing.trim().is_empty() && !name.is_empty() {
+                                    *existing = name.clone();
+                                }
+                            })
+                            .or_insert(name);
+                    }
+                }
+            }
+        }
+    }
+
+    (libraryfolders_apps, shortcut_apps)
+}
+
 /// Scan Steam libraries for installed games, `shadercache`, and `compatdata` (including orphaned Proton prefixes).
 pub fn scan_steam_libraries_from_roots(libraries: &[PathBuf]) -> StorageSteamScan {
+    scan_steam_libraries_with_context(libraries, None)
+}
+
+/// Scan Steam libraries while merging `libraryfolders.vdf` `"apps"` records and `userdata/*/config/shortcuts.vdf`
+/// non-Steam game AppIDs so active non-Steam prefixes and unmounted microSD games are never marked orphaned.
+pub fn scan_steam_libraries_with_context(
+    libraries: &[PathBuf],
+    home_dir: Option<&Path>,
+) -> StorageSteamScan {
     let mut installed_map: HashMap<u64, SteamAppManifest> = HashMap::new();
     let mut lib_infos = Vec::new();
+    let (libraryfolders_apps, shortcut_apps) =
+        collect_active_steam_app_sources(libraries, home_dir);
 
     // First pass: collect all installed app manifests across ALL libraries (including microSD).
     for lib in libraries {
@@ -539,20 +755,31 @@ pub fn scan_steam_libraries_from_roots(libraries: &[PathBuf]) -> StorageSteamSca
                 };
                 let bytes = dir_size_no_symlinks(&p);
                 let manifest = installed_map.get(&appid);
-                let installed = manifest.is_some();
-                let game_name = manifest
-                    .map(|m| m.name.clone())
-                    .unwrap_or_else(|| format!("已卸载游戏 (AppID {})", appid));
+                let shortcut_name = shortcut_apps.get(&appid);
+                let in_libraryfolders = libraryfolders_apps.contains(&appid);
+                let installed =
+                    manifest.is_some() || shortcut_name.is_some() || in_libraryfolders;
                 let protected_runtime =
                     is_protected_steam_appid(appid, manifest.map(|m| m.name.as_str()));
+                let game_name = if let Some(m) = manifest {
+                    m.name.clone()
+                } else if let Some(sc_name) = shortcut_name {
+                    if sc_name.trim().is_empty() {
+                        format!("非 Steam 快捷方式 (AppID {})", appid)
+                    } else {
+                        format!("{} (非 Steam 游戏)", sc_name.trim())
+                    }
+                } else if in_libraryfolders {
+                    format!("未挂载外置盘游戏 (AppID {})", appid)
+                } else if protected_runtime {
+                    format!("Steam 运行时组件 (AppID {})", appid)
+                } else {
+                    format!("已卸载游戏 (AppID {})", appid)
+                };
 
                 let item = per_lib_app.entry((idx, appid)).or_insert_with(|| SteamCleanupEntry {
                     appid,
-                    game_name: if protected_runtime && !installed {
-                        format!("Steam 运行时组件 (AppID {})", appid)
-                    } else {
-                        game_name
-                    },
+                    game_name,
                     library_path: lib_str.clone(),
                     is_removable_lib,
                     installed,
@@ -759,7 +986,7 @@ pub fn scan_user_caches_with_roots(home_dir: &Path, cache_root: &Path) -> Vec<Sy
 pub fn scan_storage_and_steam() -> StorageSteamScan {
     let home = resolve_home_dir();
     let libs = discover_steam_libraries(&home);
-    let mut scan = scan_steam_libraries_from_roots(&libs);
+    let mut scan = scan_steam_libraries_with_context(&libs, Some(&home));
     let caches = scan_user_caches(&home);
     scan.total_user_cache_bytes = caches.iter().map(|c| c.size_bytes).sum();
     scan.cache_items = caches;
@@ -902,6 +1129,12 @@ pub fn clean_steam_target_with_roots(
     kind: &str,
 ) -> CoreResult<CleanupResult> {
     let (canon_target, appid) = validate_steam_cleanup_path(target, allowed_libraries, kind)?;
+    if kind == "compatdata" && compatdata_contains_protected_game_data(&canon_target) {
+        return Err(CoreError::SecurityViolation(format!(
+            "检测到 compatdata/{} 内包含受保护的游戏主程序/大型数据（或体积超过 10 GiB），已拦截删除以防数据丢失",
+            appid
+        )));
+    }
     let freed_bytes = dir_size_no_symlinks(&canon_target);
     std::fs::remove_dir_all(&canon_target)?;
     Ok(CleanupResult {
@@ -952,18 +1185,25 @@ pub fn clean_cache_target_with_roots(
 }
 
 /// Safely clean all orphaned Proton compatdata prefixes across all discovered Steam libraries.
-/// Every deletion passes strict `validate_steam_cleanup_path` checks and NEVER touches installed games
-/// or protected Steam/Proton runtimes.
+/// Every deletion passes strict `validate_steam_cleanup_path` and `compatdata_contains_protected_game_data`
+/// checks and NEVER touches installed games, active non-Steam shortcuts, unmounted microSD games, or protected runtimes.
 pub fn clean_all_orphaned_compatdata() -> CoreResult<BatchCleanupResult> {
     let home = resolve_home_dir();
     let libs = discover_steam_libraries(&home);
-    clean_all_orphaned_compatdata_with_roots(&libs)
+    clean_all_orphaned_compatdata_with_context(&libs, Some(&home))
 }
 
 pub fn clean_all_orphaned_compatdata_with_roots(
     libraries: &[PathBuf],
 ) -> CoreResult<BatchCleanupResult> {
-    let scan = scan_steam_libraries_from_roots(libraries);
+    clean_all_orphaned_compatdata_with_context(libraries, None)
+}
+
+pub fn clean_all_orphaned_compatdata_with_context(
+    libraries: &[PathBuf],
+    home_dir: Option<&Path>,
+) -> CoreResult<BatchCleanupResult> {
+    let scan = scan_steam_libraries_with_context(libraries, home_dir);
     let mut result = BatchCleanupResult::default();
 
     for entry in scan
@@ -975,6 +1215,14 @@ pub fn clean_all_orphaned_compatdata_with_roots(
             continue;
         };
         let target = Path::new(&compat_path);
+        if compatdata_contains_protected_game_data(target) {
+            result.failed_count += 1;
+            result.errors.push(format!(
+                "AppID {} ({}): 检测到受保护的游戏文件或超过 10 GiB 阈值，已拦截删除",
+                entry.appid, compat_path
+            ));
+            continue;
+        }
         match clean_steam_target_with_roots(target, libraries, "compatdata") {
             Ok(cleaned) => {
                 result.cleaned_count += 1;
@@ -1338,6 +1586,134 @@ mod tests {
         // Non-allowlisted cache & Flatpak config untouched
         assert!(secret.join("keep.txt").exists());
         assert!(fp_config.join("prefs.js").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merges_shortcuts_and_libraryfolders_apps_and_enforces_compatdata_deletion_guard() {
+        use crate::core::steam_vdf::{upsert_shortcut_file, UpsertShortcutParams};
+
+        let root = std::env::temp_dir().join(format!("lindeck_p001_test_{}", Uuid::new_v4()));
+        let steam = root.join(".local/share/Steam");
+        let steamapps = steam.join("steamapps");
+        std::fs::create_dir_all(steam.join("userdata/123456/config")).unwrap();
+        std::fs::create_dir_all(steamapps.join("compatdata/5550001")).unwrap(); // Unmounted microSD game in libraryfolders.vdf
+        std::fs::create_dir_all(steamapps.join("compatdata/7770001/pfx/drive_c/users/steamuser/Games/Genshin"))
+            .unwrap(); // Orphaned by VDF, but contains protected YuanShen.exe in users/
+        std::fs::create_dir_all(steamapps.join("compatdata/8880001/pfx/drive_c/big"))
+            .unwrap(); // Orphaned by VDF, but exceeds 10 GiB size guard (sparse file)
+        std::fs::create_dir_all(steamapps.join("compatdata/9990001")).unwrap(); // Truly orphaned small prefix
+
+        // Register a Non-Steam shortcut (e.g. Genshin Impact)
+        let sc = upsert_shortcut_file(
+            &steam.join("userdata/123456/config/shortcuts.vdf"),
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "原神 (国服官服)".into(),
+                exe: "/home/deck/Games/GenshinImpact/YuanShen.exe".into(),
+                start_dir: "/home/deck/Games/GenshinImpact".into(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["LinDeck".into()],
+            },
+        )
+        .unwrap();
+        std::fs::create_dir_all(steamapps.join(format!("compatdata/{}", sc.appid_u32))).unwrap();
+        std::fs::write(
+            steamapps.join(format!("compatdata/{}/pfx.reg", sc.appid_u32)),
+            vec![1u8; 1024],
+        )
+        .unwrap();
+
+        // Write libraryfolders.vdf with an unmounted microSD library containing AppID 5550001
+        let libvdf = r#"
+"libraryfolders"
+{
+    "0"
+    {
+        "path" "/home/deck/.local/share/Steam"
+        "apps"
+        {
+            "228980" "1000"
+        }
+    }
+    "1"
+    {
+        "path" "/run/media/mmcblk0p1"
+        "apps"
+        {
+            "5550001" "98765432100"
+        }
+    }
+}
+"#;
+        std::fs::write(steamapps.join("libraryfolders.vdf"), libvdf).unwrap();
+        let parsed_apps = parse_libraryfolders_apps_vdf(libvdf);
+        assert!(parsed_apps.contains(&228980));
+        assert!(parsed_apps.contains(&5550001));
+
+        std::fs::write(steamapps.join("compatdata/5550001/save.dat"), vec![2u8; 512]).unwrap();
+        std::fs::write(
+            steamapps.join("compatdata/7770001/pfx/drive_c/users/steamuser/Games/Genshin/YuanShen.exe"),
+            b"MZ",
+        )
+        .unwrap();
+        // Create 10 GiB + 1 byte sparse file in 8880001 (takes 0 real disk blocks on NTFS/ext4)
+        let sparse_f =
+            std::fs::File::create(steamapps.join("compatdata/8880001/pfx/drive_c/big/blob.bin"))
+                .unwrap();
+        sparse_f
+            .set_len(PROTECTED_COMPATDATA_MAX_AUTO_RESET_BYTES + 1)
+            .unwrap();
+        drop(sparse_f);
+        std::fs::write(steamapps.join("compatdata/9990001/junk.tmp"), vec![3u8; 256]).unwrap();
+
+        let scan = scan_steam_libraries_from_roots(&[steam.clone()]);
+        let sc_entry = scan
+            .entries
+            .iter()
+            .find(|e| e.appid == sc.appid_u32 as u64)
+            .unwrap();
+        assert!(sc_entry.installed);
+        assert!(!sc_entry.is_orphaned_compatdata);
+        assert!(sc_entry.game_name.contains("原神"));
+
+        let sd_entry = scan.entries.iter().find(|e| e.appid == 5550001).unwrap();
+        assert!(sd_entry.installed);
+        assert!(!sd_entry.is_orphaned_compatdata);
+        assert!(sd_entry.game_name.contains("未挂载外置盘游戏"));
+
+        // Direct deletion of protected game data (7770001) or >10 GiB prefix (8880001) MUST return SecurityViolation
+        let err_exe = clean_steam_target_with_roots(
+            &steamapps.join("compatdata/7770001"),
+            &[steam.clone()],
+            "compatdata",
+        )
+        .unwrap_err();
+        assert!(matches!(err_exe, CoreError::SecurityViolation(_)));
+        assert!(steamapps.join("compatdata/7770001").exists());
+
+        let err_big = clean_steam_target_with_roots(
+            &steamapps.join("compatdata/8880001"),
+            &[steam.clone()],
+            "compatdata",
+        )
+        .unwrap_err();
+        assert!(matches!(err_big, CoreError::SecurityViolation(_)));
+        assert!(steamapps.join("compatdata/8880001").exists());
+
+        // Batch orphan cleanup deletes ONLY 9990001, refusing 7770001 & 8880001 and never touching sc or 5550001
+        let batch = clean_all_orphaned_compatdata_with_roots(&[steam.clone()]).unwrap();
+        assert_eq!(batch.cleaned_count, 1);
+        assert_eq!(batch.failed_count, 2);
+        assert!(!steamapps.join("compatdata/9990001").exists());
+        assert!(steamapps.join(format!("compatdata/{}", sc.appid_u32)).exists());
+        assert!(steamapps.join("compatdata/5550001").exists());
+        assert!(steamapps.join("compatdata/7770001").exists());
+        assert!(steamapps.join("compatdata/8880001").exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -2855,6 +2855,124 @@ def _find_plugin_loader_asset(release_obj: dict) -> dict | None:
     return None
 
 
+def truncate_utf8_bytes(text: str, max_bytes: int = MAX_RELEASE_BODY_BYTES) -> str:
+    """Truncate `text` cleanly on a UTF-8 character boundary to at most `max_bytes` bytes."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    if max_bytes <= 0:
+        return ""
+    cut = max_bytes
+    while cut > 0 and (encoded[cut] & 0xC0) == 0x80:
+        cut -= 1
+    return encoded[:cut].decode("utf-8")
+
+
+def recover_previous_decky_loader_binaries(
+    output_dir: Path,
+    github_repo: str,
+    gitcode_repo: str,
+    index_tag: str,
+    prev_loader_meta: dict | None = None,
+    prev_loader_bytes: dict[str, bytes] | None = None,
+) -> tuple[dict, list[Path]] | None:
+    """Recover previously mirrored Decky Loader metadata and ELF binaries on transient GitHub API error."""
+    loader_meta: dict | None = None
+    if isinstance(prev_loader_meta, dict) and (
+        isinstance(prev_loader_meta.get("stable"), dict)
+        or isinstance(prev_loader_meta.get("prerelease"), dict)
+    ):
+        loader_meta = prev_loader_meta
+
+    if loader_meta is None:
+        encoded_tag = urllib.parse.quote(index_tag, safe="")
+        candidate_catalog_urls = [
+            f"https://github.com/{github_repo}/releases/download/{encoded_tag}/plugins-catalog.json",
+            f"https://gitcode.com/{gitcode_repo}/releases/download/{encoded_tag}/plugins-catalog.json",
+        ]
+        for cat_url in candidate_catalog_urls:
+            try:
+                prev_doc = http_get_json(cat_url, timeout=20)
+                if isinstance(prev_doc, dict):
+                    cand = prev_doc.get("decky_loader")
+                    if isinstance(cand, dict) and (
+                        isinstance(cand.get("stable"), dict)
+                        or isinstance(cand.get("prerelease"), dict)
+                    ):
+                        loader_meta = cand
+                        break
+            except Exception as err:
+                print(
+                    f"[warn] Could not fetch previous catalog from {cat_url}: {err}",
+                    file=sys.stderr,
+                )
+
+    if loader_meta is None:
+        return None
+
+    written_paths: list[Path] = []
+    recovered_channels: dict[str, dict] = {}
+    cached_bytes = prev_loader_bytes or {}
+    for ch_key, default_fname in (
+        ("stable", "PluginLoader-stable"),
+        ("prerelease", "PluginLoader-prerelease"),
+    ):
+        ch = loader_meta.get(ch_key)
+        if not isinstance(ch, dict):
+            continue
+        asset_name = str(ch.get("asset_name") or default_fname).strip() or default_fname
+        expected_sha = str(ch.get("sha256") or "").strip().lower()
+        raw_bytes: bytes | None = None
+
+        local_snap = cached_bytes.get(asset_name)
+        if local_snap is not None:
+            try:
+                validate_x86_64_elf(local_snap)
+                if not expected_sha or sha256_bytes(local_snap) == expected_sha:
+                    raw_bytes = local_snap
+            except Exception:
+                raw_bytes = None
+
+        if raw_bytes is None:
+            for url_key in ("download_url_github", "download_url_gitcode"):
+                dl_url = str(ch.get(url_key) or "").strip()
+                if not dl_url.startswith("https://"):
+                    continue
+                try:
+                    cand_bytes = http_get_bytes(dl_url, timeout=120, max_bytes=MAX_ZIP_BYTES)
+                    validate_x86_64_elf(cand_bytes)
+                    if expected_sha and sha256_bytes(cand_bytes) != expected_sha:
+                        raise RuntimeError(
+                            f"SHA-256 mismatch for cached {asset_name}: "
+                            f"expected={expected_sha}, actual={sha256_bytes(cand_bytes)}"
+                        )
+                    raw_bytes = cand_bytes
+                    break
+                except Exception as dl_err:
+                    print(
+                        f"[warn] Could not fetch cached {asset_name} from {dl_url}: {dl_err}",
+                        file=sys.stderr,
+                    )
+
+        if raw_bytes is not None:
+            dest = output_dir / asset_name
+            write_file_atomic(dest, raw_bytes)
+            written_paths.append(dest)
+            recovered_channels[ch_key] = ch
+
+    if not written_paths:
+        return None
+
+    recovered_meta: dict[str, object] = {
+        "license": str(loader_meta.get("license") or "GPL-2.0"),
+        "upstream_url": str(
+            loader_meta.get("upstream_url") or f"https://github.com/{DECKY_LOADER_REPO}"
+        ),
+    }
+    recovered_meta.update(recovered_channels)
+    return recovered_meta, written_paths
+
+
 def fetch_and_mirror_decky_loader_binaries(
     output_dir: Path,
     github_token: str,
@@ -3398,10 +3516,7 @@ def render_release_notes_summary(
         )
 
     body = "\n".join(lines)
-    encoded = body.encode("utf-8")
-    if len(encoded) > MAX_RELEASE_BODY_BYTES:
-        body = encoded[:MAX_RELEASE_BODY_BYTES].decode("utf-8", errors="ignore")
-    return body
+    return truncate_utf8_bytes(body, MAX_RELEASE_BODY_BYTES)
 
 
 def write_file_atomic(dest: Path, data: bytes) -> None:
@@ -3429,6 +3544,25 @@ def build_catalog(
 ) -> Path:
     verify_curated_licenses()
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Snapshot previous decky_loader metadata & binaries before cleaning output_dir
+    prev_loader_meta: dict | None = None
+    prev_loader_bytes: dict[str, bytes] = {}
+    prev_catalog_path = output_dir / "plugins-catalog.json"
+    if prev_catalog_path.is_file():
+        try:
+            prev_doc = json.loads(prev_catalog_path.read_text(encoding="utf-8"))
+            if isinstance(prev_doc, dict) and isinstance(prev_doc.get("decky_loader"), dict):
+                prev_loader_meta = prev_doc["decky_loader"]
+        except Exception:
+            prev_loader_meta = None
+    for loader_name in ("PluginLoader-stable", "PluginLoader-prerelease"):
+        lp = output_dir / loader_name
+        if lp.is_file():
+            try:
+                prev_loader_bytes[loader_name] = lp.read_bytes()
+            except OSError:
+                pass
 
     # Remove stale artifacts from a prior local build in the same output dir
     for old_zip in output_dir.glob("*.zip"):
@@ -3734,7 +3868,26 @@ def build_catalog(
             )
             checksum_targets.extend(loader_files)
         except Exception as e:
-            print(f"[warn] Failed to mirror Decky Loader binaries: {e}", file=sys.stderr)
+            print(
+                f"[warn] Failed to mirror Decky Loader binaries from GitHub ({e}); "
+                "attempting to preserve previous mirrored decky_loader metadata...",
+                file=sys.stderr,
+            )
+            recovered = recover_previous_decky_loader_binaries(
+                output_dir=output_dir,
+                github_repo=github_repo,
+                gitcode_repo=gitcode_repo,
+                index_tag=tag,
+                prev_loader_meta=prev_loader_meta,
+                prev_loader_bytes=prev_loader_bytes,
+            )
+            if recovered is None:
+                raise RuntimeError(
+                    f"Failed to mirror Decky Loader binaries ({e}) and no previous mirrored "
+                    "decky_loader metadata was available; refusing to drop decky_loader from catalog"
+                ) from e
+            decky_loader_meta, loader_files = recovered
+            checksum_targets.extend(loader_files)
 
     # =========================================================================
     # Compile i18n-packs.json, plugins-catalog.json, ATTRIBUTION.md, SHA256SUMS
@@ -4044,7 +4197,8 @@ def sync_directory_to_github(
 
     catalog_doc, ordered_shards, index_files = plan_sharded_release_uploads(asset_dir, tag)
 
-    # 1. Sync all shard releases FIRST so every URL in plugins-catalog.json is live before index update
+    # 1. Sync all shard releases FIRST (upload new zips without pruning old zips yet)
+    #    so every URL in the upcoming plugins-catalog.json is live before index update.
     for shard_tag, shard_zips in ordered_shards.items():
         shard_notes = render_release_notes_summary(
             catalog_doc, shard_tag=shard_tag, shard_zip_count=len(shard_zips)
@@ -4056,7 +4210,7 @@ def sync_directory_to_github(
             notes_text=shard_notes,
             files=shard_zips,
             target_sha=target_sha,
-            prune_extra_zips=True,
+            prune_extra_zips=False,
         )
 
     # 2. Sync index release (i18n-packs.json BEFORE plugins-catalog.json; plugins-catalog.json LAST)
@@ -4071,6 +4225,18 @@ def sync_directory_to_github(
         target_sha=target_sha,
         prune_extra_zips=True,
     )
+
+    # 3. Prune obsolete .zip archives from shard releases AFTER plugins-catalog.json is live.
+    for shard_tag, shard_zips in ordered_shards.items():
+        existing_assets = _fetch_github_release_assets(cleaned_repo, shard_tag) or {}
+        keep_names = {f.name for f in shard_zips}
+        for remote_name in sorted(existing_assets.keys()):
+            if remote_name.endswith(".zip") and remote_name not in keep_names:
+                print(f"Pruning obsolete GitHub archive '{remote_name}' from {shard_tag} ...")
+                _run_gh(
+                    ["release", "delete-asset", shard_tag, remote_name, "--repo", cleaned_repo, "--yes"],
+                    check=False,
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -4163,7 +4329,7 @@ def ensure_gitcode_prerelease(
     encoded_tag = urllib.parse.quote(tag, safe="")
     check_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}"
     status, body = gitcode_api_request("GET", check_url, token)
-    safe_body = release_body.encode("utf-8")[:MAX_RELEASE_BODY_BYTES].decode("utf-8", errors="ignore")
+    safe_body = truncate_utf8_bytes(release_body, MAX_RELEASE_BODY_BYTES)
 
     if status == 200:
         print(f"GitCode release '{tag}' already exists.")
@@ -4308,6 +4474,7 @@ def reconcile_gitcode_attachments(
     files: list[Path],
     token: str,
     prune_extra_zips: bool = True,
+    defer_delete_names: set[str] | None = None,
 ) -> list[Path]:
     """Delete stale/changed GitCode attachments and skip re-uploading identical ones."""
     release_id = release_obj.get("id")
@@ -4317,6 +4484,7 @@ def reconcile_gitcode_attachments(
         f.name: (sha256_file(f).lower(), f.stat().st_size) for f in files
     }
     target_filenames = set(target_meta.keys())
+    deferred = defer_delete_names or set()
 
     unchanged_names: set[str] = set()
     seen_ids: set[str] = set()
@@ -4347,6 +4515,9 @@ def reconcile_gitcode_attachments(
                 )
                 continue
 
+            if att_name in deferred:
+                continue
+
             _delete_gitcode_attachment(
                 owner_repo, tag, release_id, att_id_str, att_name, token
             )
@@ -4356,6 +4527,21 @@ def reconcile_gitcode_attachments(
             )
 
     return [f for f in files if f.name not in unchanged_names]
+
+
+def _delete_deferred_gitcode_attachment(
+    owner_repo: str,
+    tag: str,
+    release_obj: dict,
+    filename: str,
+    token: str,
+) -> None:
+    release_id = release_obj.get("id")
+    for item in _extract_gitcode_attachments(owner_repo, tag, release_obj, token):
+        att_id = item.get("id") or item.get("attach_file_id")
+        att_name = str(item.get("file_name") or item.get("name") or "").strip()
+        if att_id is not None and att_name == filename:
+            _delete_gitcode_attachment(owner_repo, tag, release_id, str(att_id), att_name, token)
 
 
 def prune_gitcode_legacy_zips(
@@ -4600,7 +4786,7 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
                 shard_rel,
                 shard_zips,
                 token,
-                prune_extra_zips=True,
+                prune_extra_zips=False,  # Upload new versioned .zips FIRST, then prune obsolete .zips
             )
             shard_uploaded_now = 0
             shard_rejected_now = 0
@@ -4655,8 +4841,11 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
             index_files,
             token,
             prune_extra_zips=False,  # Defer pruning legacy index .zips until plugins-catalog.json is verified!
+            defer_delete_names={"plugins-catalog.json"},
         )
         for f in index_to_upload:
+            if f.name == "plugins-catalog.json":
+                _delete_deferred_gitcode_attachment(cleaned_repo, tag, index_rel, f.name, token)
             upload_url, headers = request_gitcode_upload_url(cleaned_repo, tag, f.name, token)
             upload_file_via_curl(upload_url, headers, f)
             time.sleep(GITCODE_UPLOAD_PACING_SECS)
@@ -4696,8 +4885,16 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
             except json.JSONDecodeError:
                 pass
 
-        # Step 3: Now that plugins-catalog.json points clients to shard tags, prune legacy .zips from index tag
+        # Step 3: Now that plugins-catalog.json points clients to shard tags, prune obsolete .zips
+        #         from index tag and shard tags atomically AFTER manifest verification.
         prune_gitcode_legacy_zips(cleaned_repo, tag, token, keep_names={f.name for f in index_files})
+        for shard_tag, shard_zips in ordered_shards.items():
+            prune_gitcode_legacy_zips(
+                cleaned_repo,
+                shard_tag,
+                token,
+                keep_names={f.name for f in shard_zips},
+            )
 
         print(
             f"Successfully synced {total_uploaded}/{total_files} file(s) across "

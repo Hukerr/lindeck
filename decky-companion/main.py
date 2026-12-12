@@ -40,7 +40,7 @@ LOGGER = (
     else logging.getLogger("LinDeckCompanion")
 )
 
-MOD_WORKER_TIMEOUT = 30.0
+MOD_WORKER_TIMEOUT = 120.0
 SYSTEM_USER_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
@@ -83,8 +83,22 @@ def resolve_decky_user_context() -> dict[str, Any]:
                 f"无法定位非 root 用户 {user}，已拒绝执行模组操作。"
             ) from exc
 
-        if uid == 0 or user == "root":
-            raise RuntimeError("安全保护：禁止以 root 身份运行模组工作进程。")
+        if uid == 0 or gid == 0 or user == "root":
+            raise RuntimeError("安全保护：禁止以 root 身份或 root 组运行模组工作进程。")
+
+    extra_groups: list[int] = []
+    if pwd is not None and gid is not None:
+        getgrouplist = getattr(os, "getgrouplist", None)
+        if callable(getgrouplist):
+            try:
+                raw_groups = getgrouplist(user, gid)
+                extra_groups = sorted({int(g) for g in raw_groups if int(g) != 0})
+            except OSError:
+                extra_groups = [gid]
+        else:
+            extra_groups = [gid]
+        if not extra_groups:
+            extra_groups = [gid]
 
     home_dir = env_home if (env_home and env_home != "/root") else pw_home
     if not home_dir:
@@ -110,6 +124,7 @@ def resolve_decky_user_context() -> dict[str, Any]:
         "user": user,
         "uid": uid,
         "gid": gid,
+        "extra_groups": extra_groups,
         "home": home_dir,
         "env": env,
     }
@@ -152,14 +167,25 @@ def invoke_mod_worker_sync(
     # Drop privileges when Decky Loader executes main.py as root
     geteuid = getattr(os, "geteuid", None)
     if callable(geteuid) and geteuid() == 0:
-        if ctx["uid"] is None or ctx["gid"] is None or ctx["uid"] == 0:
+        if (
+            ctx["uid"] is None
+            or ctx["gid"] is None
+            or ctx["uid"] == 0
+            or ctx["gid"] == 0
+        ):
             return {
                 "ok": False,
                 "error_code": "privilege_drop_failed",
                 "message": "安全保护：无法降权至非 root 用户，已中止模组操作。",
             }
+        raw_extra = ctx.get("extra_groups")
+        if isinstance(raw_extra, list):
+            extra_groups = [int(g) for g in raw_extra if int(g) != 0]
+        else:
+            extra_groups = [int(ctx["gid"])]
         run_kwargs["user"] = ctx["uid"]
         run_kwargs["group"] = ctx["gid"]
+        run_kwargs["extra_groups"] = extra_groups
 
     try:
         completed = subprocess.run(cmd, **run_kwargs)
@@ -167,7 +193,7 @@ def invoke_mod_worker_sync(
         return {
             "ok": False,
             "error_code": "worker_timeout",
-            "message": "模组操作超时，请稍后重试。",
+            "message": f"模组操作超时（超过 {int(timeout)} 秒），请稍后重试。",
         }
     except OSError as exc:
         return {

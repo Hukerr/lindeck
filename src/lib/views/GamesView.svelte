@@ -94,6 +94,7 @@
   let overview = $state<GameHubOverview | null>(null);
   let loading = $state<boolean>(true);
   let selectedAccountId = $state<string>("");
+  let hubReqSeq = 0;
 
   // Generic Windows Game importer state
   let customAppName = $state<string>("");
@@ -153,12 +154,18 @@
   // ==================== Lifecycle & Shared Helpers ====================
 
   async function refreshHub(showToast = false) {
+    const seq = ++hubReqSeq;
     loading = true;
     try {
-      const data = await inspectGameHub();
+      const requestedAccountId = selectedAccountId.trim() || null;
+      const data = await inspectGameHub(requestedAccountId);
+      if (seq !== hubReqSeq) return;
       overview = data;
 
-      if (!selectedAccountId && data.active_account_id) {
+      if (
+        data.active_account_id &&
+        (!selectedAccountId || !data.accounts.some((a) => a.account_id === selectedAccountId))
+      ) {
         selectedAccountId = data.active_account_id;
       }
 
@@ -188,9 +195,12 @@
         );
       }
     } catch (e) {
+      if (seq !== hubReqSeq) return;
       toast.error(`扫描游戏专区环境失败：${String(e)}`);
     } finally {
-      loading = false;
+      if (seq === hubReqSeq) {
+        loading = false;
+      }
     }
   }
 
@@ -263,7 +273,9 @@
   function openRetargetModal(sc: ManagedGameShortcut, prefillPath?: string) {
     retargetModalTarget = sc;
     retargetNewName = sc.app_name;
-    retargetExePath = prefillPath ?? detectedInstallations[0]?.path ?? sc.exe_path;
+    const isGenshin = sc.recipe_id === "genshin-impact";
+    retargetExePath =
+      prefillPath ?? (isGenshin ? detectedInstallations[0]?.path : undefined) ?? sc.exe_path;
     retargetRestartSteam = true;
   }
 
@@ -528,7 +540,11 @@
     }
   }
 
-  function findDetectedGameExe(kind: "game_exe" | "launcher"): DetectedGameBinary | null {
+  function findDetectedGameExe(
+    sc: ManagedGameShortcut,
+    kind: "game_exe" | "launcher",
+  ): DetectedGameBinary | null {
+    if (sc.recipe_id !== "genshin-impact") return null;
     return detectedInstallations.find((b) => b.kind === kind) ?? null;
   }
 
@@ -603,6 +619,7 @@
           <span class="hidden sm:inline">Steam 账号</span>
           <select
             bind:value={selectedAccountId}
+            onchange={() => refreshHub(false)}
             aria-label="选择 Steam 账号"
             class="rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
           >
@@ -993,7 +1010,7 @@
 
       {#if overview && overview.managed_shortcuts.length > 0}
         <div class="space-y-2.5">
-          {#each overview.managed_shortcuts as sc (sc.appid_u32)}
+          {#each overview.managed_shortcuts as sc, idx (`${sc.appid_u32}:${sc.exe_path}:${idx}`)}
             <div class="ld-sub-tile p-3 flex flex-col gap-2.5 min-w-0">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 flex-1 space-y-1">
@@ -1023,7 +1040,7 @@
                         手柄优先
                       </span>
                     {/if}
-                    {#if sc.needs_dwproton_for_cn_genshin}
+                    {#if sc.recipe_id === "genshin-impact" && sc.needs_dwproton_for_cn_genshin}
                       <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
                         建议绑定 DW-Proton 防 1 分钟闪退
                       </span>
@@ -1108,8 +1125,8 @@
               {/if}
 
               {#if !sc.is_cloud_shortcut}
-                {@const detectedGameExe = sc.recipe_id === "genshin-impact" ? findDetectedGameExe("game_exe") : null}
-                {@const detectedLauncherExe = sc.recipe_id === "genshin-impact" ? findDetectedGameExe("launcher") : null}
+                {@const detectedGameExe = findDetectedGameExe(sc, "game_exe")}
+                {@const detectedLauncherExe = findDetectedGameExe(sc, "launcher")}
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
                   <div class="flex flex-wrap items-center gap-2 min-w-0">
                     <span class="text-[11px] text-ink-subtle shrink-0">兼容层 Proton：</span>
@@ -1184,15 +1201,17 @@
                   >
                     <span>{sc.has_borderless_window_args ? "取消 1280×800 桌面无边框" : "桌面键盘 1280×800 无边框"}</span>
                   </button>
-                  <button
-                    type="button"
-                    onclick={() => handleDiagnoseCrashLogs(sc)}
-                    disabled={busyDiagnosingCrashAppId === sc.appid_u32}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
-                  >
-                    <Stethoscope class="h-3 w-3 text-accent" />
-                    <span>{busyDiagnosingCrashAppId === sc.appid_u32 ? "分析中…" : "诊断闪退日志"}</span>
-                  </button>
+                  {#if sc.recipe_id === "genshin-impact"}
+                    <button
+                      type="button"
+                      onclick={() => handleDiagnoseCrashLogs(sc)}
+                      disabled={busyDiagnosingCrashAppId === sc.appid_u32}
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      <Stethoscope class="h-3 w-3 text-accent" />
+                      <span>{busyDiagnosingCrashAppId === sc.appid_u32 ? "分析中…" : "诊断闪退日志"}</span>
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -1434,7 +1453,7 @@
         </button>
       </div>
 
-      {#if detectedInstallations.length > 0}
+      {#if retargetModalTarget.recipe_id === "genshin-impact" && detectedInstallations.length > 0}
         <div class="space-y-1.5">
           <span class="text-[11px] text-ink-subtle">快速选择已扫描到的可执行文件：</span>
           <div class="space-y-1 max-h-36 overflow-y-auto">
@@ -1461,7 +1480,9 @@
             <input
               type="text"
               bind:value={retargetExePath}
-              placeholder="/home/deck/Games/GenshinImpact/launcher.exe"
+              placeholder={retargetModalTarget.recipe_id === "genshin-impact"
+                ? "/home/deck/Games/GenshinImpact/launcher.exe"
+                : "/home/deck/Games/MyGame/Game.exe"}
               class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-accent"
             />
             <button

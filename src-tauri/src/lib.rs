@@ -74,7 +74,102 @@ fn setup_tray(app: &tauri::App, is_gamescope: bool) -> bool {
     builder.build(app).is_ok()
 }
 
+pub fn parse_relaunch_wait_pid<I, S>(args: I) -> Option<u32>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let s = arg.as_ref();
+        if s == "--relaunch-wait-pid" {
+            if let Some(val) = iter.next() {
+                if let Ok(pid) = val.as_ref().trim().parse::<u32>() {
+                    if pid > 0 {
+                        return Some(pid);
+                    }
+                }
+            }
+        } else if let Some(rest) = s.strip_prefix("--relaunch-wait-pid=") {
+            if let Ok(pid) = rest.trim().parse::<u32>() {
+                if pid > 0 {
+                    return Some(pid);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn is_proc_stat_dead_or_zombie(stat_content: &str) -> bool {
+    let Some(rparen_idx) = stat_content.rfind(')') else {
+        return false;
+    };
+    let after = stat_content[rparen_idx + 1..].trim_start();
+    matches!(after.chars().next(), Some('Z' | 'X' | 'x'))
+}
+
+fn wait_for_old_instance_exit_in_proc(
+    proc_root: &std::path::Path,
+    pid: u32,
+    max_wait: std::time::Duration,
+    settle: std::time::Duration,
+) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    let stat_path = proc_root.join(pid.to_string()).join("stat");
+    let start = std::time::Instant::now();
+    loop {
+        match std::fs::read_to_string(&stat_path) {
+            Ok(content) => {
+                if is_proc_stat_dead_or_zombie(&content) {
+                    if !settle.is_zero() {
+                        std::thread::sleep(settle);
+                    }
+                    return true;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !settle.is_zero() {
+                    std::thread::sleep(settle);
+                }
+                return true;
+            }
+            Err(_) => {
+                #[cfg(target_os = "linux")]
+                {
+                    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+                    if !alive {
+                        if !settle.is_zero() {
+                            std::thread::sleep(settle);
+                        }
+                        return true;
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    return true;
+                }
+            }
+        }
+        if start.elapsed() >= max_wait {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 pub fn run() {
+    if let Some(old_pid) = parse_relaunch_wait_pid(std::env::args().skip(1)) {
+        wait_for_old_instance_exit_in_proc(
+            std::path::Path::new("/proc"),
+            old_pid,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(150),
+        );
+    }
+
     let data_dir = resolve_data_dir();
     let db_path = data_dir.join("lindeck.db");
     let db = Arc::new(Database::open(&db_path).expect("failed to initialize LinDeck SQLite database"));
@@ -241,4 +336,86 @@ pub fn run() {
             inhibit_on_exit.release();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        is_proc_stat_dead_or_zombie, parse_relaunch_wait_pid, wait_for_old_instance_exit_in_proc,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn parses_relaunch_wait_pid_space_and_equals_forms() {
+        assert_eq!(
+            parse_relaunch_wait_pid(["--foo", "--relaunch-wait-pid", "4210", "--bar"]),
+            Some(4210)
+        );
+        assert_eq!(
+            parse_relaunch_wait_pid(["--relaunch-wait-pid=9981"]),
+            Some(9981)
+        );
+        assert_eq!(parse_relaunch_wait_pid(["--relaunch-wait-pid", "0"]), None);
+        assert_eq!(
+            parse_relaunch_wait_pid(["--relaunch-wait-pid=not-a-pid"]),
+            None
+        );
+        assert_eq!(parse_relaunch_wait_pid(["--relaunch-wait-pid"]), None);
+    }
+
+    #[test]
+    fn detects_dead_and_zombie_proc_stat_even_with_parens_in_comm() {
+        assert!(is_proc_stat_dead_or_zombie(
+            "1234 (LinDeck (App)) Z 1 1234 1234 0 -1 0 0 0 0 0"
+        ));
+        assert!(is_proc_stat_dead_or_zombie("1234 (lindeck) X 1 1234"));
+        assert!(is_proc_stat_dead_or_zombie("1234 (lindeck) x 1 1234"));
+        assert!(!is_proc_stat_dead_or_zombie(
+            "1234 (LinDeck (App)) S 1 1234 1234"
+        ));
+        assert!(!is_proc_stat_dead_or_zombie("1234 (lindeck) R 1 1234"));
+        assert!(!is_proc_stat_dead_or_zombie("malformed"));
+    }
+
+    #[test]
+    fn wait_for_old_instance_returns_immediately_when_proc_missing_or_zombie() {
+        let dir = std::env::temp_dir().join(format!(
+            "lindeck-relaunch-wait-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Missing pid -> exits immediately
+        assert!(wait_for_old_instance_exit_in_proc(
+            &dir,
+            999_991,
+            Duration::from_millis(200),
+            Duration::from_millis(0)
+        ));
+
+        // Zombie stat -> exits immediately
+        let z_dir = dir.join("999992");
+        std::fs::create_dir_all(&z_dir).unwrap();
+        std::fs::write(z_dir.join("stat"), "999992 (lindeck) Z 1 1").unwrap();
+        assert!(wait_for_old_instance_exit_in_proc(
+            &dir,
+            999_992,
+            Duration::from_millis(200),
+            Duration::from_millis(0)
+        ));
+
+        // Still running ('S') -> hits bounded timeout and returns false
+        let s_dir = dir.join("999993");
+        std::fs::create_dir_all(&s_dir).unwrap();
+        std::fs::write(s_dir.join("stat"), "999993 (lindeck) S 1 1").unwrap();
+        assert!(!wait_for_old_instance_exit_in_proc(
+            &dir,
+            999_993,
+            Duration::from_millis(80),
+            Duration::from_millis(0)
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

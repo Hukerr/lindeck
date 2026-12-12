@@ -1,8 +1,9 @@
 use crate::core::error::{CoreError, CoreResult};
+use crate::core::system_ops::validate_bento_target;
 use crate::core::updater::{sanitize_owner_repo, UpdatePrefsState, DEFAULT_GITCODE_OWNER_REPO};
 use chrono::Utc;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -166,9 +167,9 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute_batch(
             r#"
+            PRAGMA busy_timeout = 5000;
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
-            PRAGMA busy_timeout = 5000;
             PRAGMA foreign_keys = ON;
 
             CREATE TABLE IF NOT EXISTS kv_store (
@@ -276,6 +277,13 @@ impl Database {
 
     pub fn get_kv<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> CoreResult<T> {
         let conn = self.conn.lock();
+        Self::get_kv_conn(&conn, key)
+    }
+
+    fn get_kv_conn<T: serde::de::DeserializeOwned + Default>(
+        conn: &Connection,
+        key: &str,
+    ) -> CoreResult<T> {
         let raw: Option<String> = conn
             .query_row("SELECT value FROM kv_store WHERE key = ?1", params![key], |row| {
                 row.get(0)
@@ -289,6 +297,10 @@ impl Database {
 
     pub fn set_kv<T: Serialize>(&self, key: &str, value: &T) -> CoreResult<()> {
         let conn = self.conn.lock();
+        Self::set_kv_conn(&conn, key, value)
+    }
+
+    fn set_kv_conn<T: Serialize>(conn: &Connection, key: &str, value: &T) -> CoreResult<()> {
         let json = serde_json::to_string(value)?;
         let now = Utc::now().to_rfc3339();
         conn.execute(
@@ -302,7 +314,7 @@ impl Database {
         self.get_kv::<AppSettings>(SETTINGS_KV_KEY)
     }
 
-    pub fn save_settings(&self, settings: &AppSettings) -> CoreResult<AppSettings> {
+    fn sanitize_settings(settings: &AppSettings) -> AppSettings {
         let mut sanitized = settings.clone();
         if !matches!(sanitized.theme.as_str(), "dark" | "light" | "system") {
             sanitized.theme = "dark".into();
@@ -323,8 +335,18 @@ impl Database {
         sanitized.gitcode_repo =
             sanitize_owner_repo(&sanitized.gitcode_repo, DEFAULT_GITCODE_OWNER_REPO);
         sanitized.gitcode_token = sanitized.gitcode_token.trim().to_string();
-        self.set_kv(SETTINGS_KV_KEY, &sanitized)?;
+        sanitized
+    }
+
+    fn save_settings_conn(conn: &Connection, settings: &AppSettings) -> CoreResult<AppSettings> {
+        let sanitized = Self::sanitize_settings(settings);
+        Self::set_kv_conn(conn, SETTINGS_KV_KEY, &sanitized)?;
         Ok(sanitized)
+    }
+
+    pub fn save_settings(&self, settings: &AppSettings) -> CoreResult<AppSettings> {
+        let conn = self.conn.lock();
+        Self::save_settings_conn(&conn, settings)
     }
 
     pub fn get_update_prefs_state(&self) -> CoreResult<UpdatePrefsState> {
@@ -335,8 +357,8 @@ impl Database {
         self.set_kv(UPDATE_STATE_KV_KEY, state)
     }
 
-    pub fn record_audit(
-        &self,
+    fn record_audit_conn(
+        conn: &Connection,
         category: &str,
         action: &str,
         target: &str,
@@ -344,7 +366,6 @@ impl Database {
         freed_bytes: u64,
         status: &str,
     ) -> CoreResult<i64> {
-        let conn = self.conn.lock();
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT INTO audit_log (timestamp, category, action, target, detail, freed_bytes, status)
@@ -360,6 +381,19 @@ impl Database {
             ],
         )?;
         Ok(conn.last_insert_rowid())
+    }
+
+    pub fn record_audit(
+        &self,
+        category: &str,
+        action: &str,
+        target: &str,
+        detail: &str,
+        freed_bytes: u64,
+        status: &str,
+    ) -> CoreResult<i64> {
+        let conn = self.conn.lock();
+        Self::record_audit_conn(&conn, category, action, target, detail, freed_bytes, status)
     }
 
     pub fn list_audit(
@@ -417,13 +451,15 @@ impl Database {
         Ok(out)
     }
 
-    pub fn upsert_shortcut(&self, mut item: BentoShortcut) -> CoreResult<BentoShortcut> {
+    fn upsert_shortcut_conn(conn: &Connection, mut item: BentoShortcut) -> CoreResult<BentoShortcut> {
         if item.title.trim().is_empty() {
             return Err(CoreError::InvalidInput("Shortcut title cannot be empty".into()));
         }
-        if item.target.trim().is_empty() {
-            return Err(CoreError::InvalidInput("Shortcut target cannot be empty".into()));
-        }
+        let validated_target = validate_bento_target(item.kind.trim(), &item.target)?;
+        item.target = validated_target;
+        item.kind = item.kind.trim().to_string();
+        item.title = item.title.trim().to_string();
+        item.subtitle = item.subtitle.trim().to_string();
         if item.id.trim().is_empty() {
             item.id = Uuid::new_v4().to_string();
         }
@@ -432,24 +468,30 @@ impl Database {
         }
         if item.icon.trim().is_empty() {
             item.icon = "rocket".into();
+        } else {
+            item.icon = item.icon.trim().to_string();
         }
 
-        let conn = self.conn.lock();
         conn.execute(
             "INSERT OR REPLACE INTO bento_shortcuts (id, title, subtitle, kind, target, icon, sort_order, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 &item.id,
-                item.title.trim(),
-                item.subtitle.trim(),
-                item.kind.trim(),
-                item.target.trim(),
-                item.icon.trim(),
+                &item.title,
+                &item.subtitle,
+                &item.kind,
+                &item.target,
+                &item.icon,
                 item.sort_order,
                 &item.created_at
             ],
         )?;
         Ok(item)
+    }
+
+    pub fn upsert_shortcut(&self, item: BentoShortcut) -> CoreResult<BentoShortcut> {
+        let conn = self.conn.lock();
+        Self::upsert_shortcut_conn(&conn, item)
     }
 
     pub fn delete_shortcut(&self, id: &str) -> CoreResult<bool> {
@@ -501,19 +543,29 @@ impl Database {
     }
 
     pub fn import_config(&self, json_str: &str) -> CoreResult<ConfigExport> {
-        let parsed: ConfigExport = serde_json::from_str(json_str)?;
-        let saved_settings = self.save_settings(&parsed.settings)?;
+        let mut parsed: ConfigExport = serde_json::from_str(json_str)?;
+
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        // Preserve existing non-empty local gitcode_token when imported settings have empty token.
+        let existing_settings = Self::get_kv_conn::<AppSettings>(&tx, SETTINGS_KV_KEY)?;
+        if parsed.settings.gitcode_token.trim().is_empty()
+            && !existing_settings.gitcode_token.trim().is_empty()
         {
-            let conn = self.conn.lock();
-            conn.execute("DELETE FROM bento_shortcuts", [])?;
+            parsed.settings.gitcode_token = existing_settings.gitcode_token;
         }
-        let mut saved_shortcuts = Vec::new();
+
+        let saved_settings = Self::save_settings_conn(&tx, &parsed.settings)?;
+
+        tx.execute("DELETE FROM bento_shortcuts", [])?;
+        let mut saved_shortcuts = Vec::with_capacity(parsed.bento_shortcuts.len());
         for sc in parsed.bento_shortcuts {
-            if !sc.title.trim().is_empty() && !sc.target.trim().is_empty() {
-                saved_shortcuts.push(self.upsert_shortcut(sc)?);
-            }
+            saved_shortcuts.push(Self::upsert_shortcut_conn(&tx, sc)?);
         }
-        self.record_audit(
+
+        Self::record_audit_conn(
+            &tx,
             "settings",
             "config_import",
             "kv_store",
@@ -521,6 +573,9 @@ impl Database {
             0,
             "ok",
         )?;
+
+        tx.commit()?;
+
         Ok(ConfigExport {
             schema_version: 1,
             exported_at: Utc::now().to_rfc3339(),
@@ -600,6 +655,67 @@ mod tests {
         let imported = db.import_config(&exported).unwrap();
         assert_eq!(imported.settings.dark_tint, "warm");
         assert!(!imported.bento_shortcuts.is_empty());
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn sets_busy_timeout_and_import_config_is_atomic_and_preserves_token() {
+        let path = temp_db_path("import_atomic");
+        let db = Database::open(&path).expect("open db");
+
+        let busy_ms: i64 = db
+            .conn
+            .lock()
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .expect("query busy_timeout");
+        assert_eq!(busy_ms, 5000);
+
+        let mut initial = db.get_settings().unwrap();
+        initial.dark_tint = "dusk".into();
+        initial.gitcode_token = "secret_pat_token_123".into();
+        db.save_settings(&initial).unwrap();
+
+        let original_shortcuts = db.list_shortcuts().unwrap();
+        assert!(!original_shortcuts.is_empty());
+
+        // Export strips gitcode_token; re-importing must preserve local non-empty token
+        let exported = db.export_config().unwrap();
+        assert!(!exported.contains("secret_pat_token_123"));
+        let imported = db.import_config(&exported).unwrap();
+        assert_eq!(imported.settings.gitcode_token, "secret_pat_token_123");
+        assert_eq!(db.get_settings().unwrap().gitcode_token, "secret_pat_token_123");
+
+        // Invalid shortcut target inside import_config must fail AND roll back both settings and shortcuts
+        let bad_export = ConfigExport {
+            schema_version: 1,
+            exported_at: Utc::now().to_rfc3339(),
+            settings: AppSettings {
+                dark_tint: "titanium".into(),
+                gitcode_token: String::new(),
+                ..AppSettings::default()
+            },
+            bento_shortcuts: vec![BentoShortcut {
+                id: "bad-1".into(),
+                title: "Bad Script".into(),
+                subtitle: String::new(),
+                kind: "script".into(),
+                target: "relative/evil.sh".into(),
+                icon: "terminal".into(),
+                sort_order: 1,
+                created_at: Utc::now().to_rfc3339(),
+            }],
+        };
+        let bad_json = serde_json::to_string(&bad_export).unwrap();
+        assert!(db.import_config(&bad_json).is_err());
+
+        // Verify rollback: settings & shortcuts remain intact
+        let after_fail_settings = db.get_settings().unwrap();
+        assert_eq!(after_fail_settings.dark_tint, "dusk");
+        assert_eq!(after_fail_settings.gitcode_token, "secret_pat_token_123");
+        assert_eq!(db.list_shortcuts().unwrap().len(), original_shortcuts.len());
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-wal"));

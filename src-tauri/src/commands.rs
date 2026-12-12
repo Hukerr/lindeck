@@ -54,7 +54,7 @@ use crate::core::games::{
     download_game_official_installer as core_download_game_official_installer,
     get_community_proton_install_progress as core_get_community_proton_install_progress,
     get_game_installer_download_progress as core_get_game_installer_download_progress,
-    inspect_game_hub as core_inspect_game_hub,
+    inspect_game_hub_for_account as core_inspect_game_hub_for_account,
     install_community_proton_runtime as core_install_community_proton_runtime,
     install_steam_runtime_tool as core_install_steam_runtime_tool,
     launch_game_smart_proton as core_launch_game_smart_proton,
@@ -1235,14 +1235,11 @@ pub async fn apply_update(
 
     if result.replaced_in_place && restart_now {
         let target_path = result.target_path.clone();
+        let old_pid = std::process::id();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(400));
             inhibit.release();
-            let _ = crate::core::host_cmd::host_command(&target_path)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
+            let _ = spawn_detached_relaunch_waiter(&target_path, old_pid);
             app.exit(0);
         });
     }
@@ -2198,10 +2195,12 @@ pub async fn set_decky_safe_mode(
 // ==================== Game Hub (游戏专区 · 原神与非 Steam 游戏) ====================
 
 #[tauri::command]
-pub async fn inspect_game_hub() -> Result<GameHubOverview, String> {
-    tauri::async_runtime::spawn_blocking(core_inspect_game_hub)
-        .await
-        .map_err(map_err)
+pub async fn inspect_game_hub(account_id: Option<String>) -> Result<GameHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_game_hub_for_account(account_id.as_deref())
+    })
+    .await
+    .map_err(map_err)
 }
 
 #[tauri::command]
@@ -3146,4 +3145,54 @@ pub async fn open_mod_external_url(
     })
     .await
     .map_err(map_err)?
+}
+
+fn build_relaunch_waiter_script() -> &'static str {
+    concat!(
+        "old_pid=\"$1\"\n",
+        "target=\"$2\"\n",
+        "runner='old=\"$1\"; tgt=\"$2\"; i=0; ",
+        "while [ \"$i\" -lt 100 ] && kill -0 \"$old\" 2>/dev/null; do ",
+        "sleep 0.1; i=$((i + 1)); ",
+        "done; ",
+        "sleep 0.15; ",
+        "exec \"$tgt\" --relaunch-wait-pid \"$old\"'\n",
+        "if command -v setsid >/dev/null 2>&1; then\n",
+        "  setsid /bin/sh -c \"$runner\" _ \"$old_pid\" \"$target\" </dev/null >/dev/null 2>&1 &\n",
+        "else\n",
+        "  /bin/sh -c \"$runner\" _ \"$old_pid\" \"$target\" </dev/null >/dev/null 2>&1 &\n",
+        "fi\n",
+    )
+}
+
+fn spawn_detached_relaunch_waiter(target_path: &str, old_pid: u32) -> std::io::Result<()> {
+    let mut cmd = crate::core::host_cmd::host_command("/bin/sh");
+    cmd.arg("-c")
+        .arg(build_relaunch_waiter_script())
+        .arg("_")
+        .arg(old_pid.to_string())
+        .arg(target_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = cmd.spawn()?;
+    // Wait on the immediate outer /bin/sh launcher (which exits immediately after
+    // backgrounding the detached setsid waiter) so no zombie shell lingers.
+    let _ = child.wait();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_relaunch_waiter_script;
+
+    #[test]
+    fn relaunch_waiter_script_uses_setsid_bounded_poll_and_wait_pid_flag() {
+        let script = build_relaunch_waiter_script();
+        assert!(script.contains("setsid"));
+        assert!(script.contains("kill -0"));
+        assert!(script.contains("-lt 100"));
+        assert!(script.contains("sleep 0.15"));
+        assert!(script.contains("exec \"$tgt\" --relaunch-wait-pid \"$old\""));
+    }
 }

@@ -553,6 +553,390 @@ class TestModWorker(unittest.TestCase):
                 )
             self.assertEqual(ctx.exception.error_code, "storage_unavailable")
 
+    def test_main_py_rejects_gid_zero_passes_extra_groups_and_handles_timeout(self) -> None:
+        self.assertGreaterEqual(plugin_main.MOD_WORKER_TIMEOUT, 120.0)
+
+        fake_pw = types.SimpleNamespace(pw_uid=1000, pw_gid=1000, pw_dir="/home/deck")
+        fake_pwd = types.SimpleNamespace(getpwnam=lambda _name: fake_pw)
+        captured: dict = {}
+
+        def fake_subproc_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return types.SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"ok": True, "games": []}) + "\n",
+                stderr="",
+            )
+
+        with (
+            mock.patch.object(plugin_main, "pwd", fake_pwd),
+            mock.patch.object(plugin_main.os, "geteuid", create=True, return_value=0),
+            mock.patch.object(
+                plugin_main.os,
+                "getgrouplist",
+                create=True,
+                return_value=[1000, 0, 998, 100],
+            ),
+            mock.patch.dict(
+                plugin_main.os.environ,
+                {"DECKY_USER": "deck", "DECKY_USER_HOME": "/home/deck"},
+                clear=False,
+            ),
+            mock.patch.object(plugin_main.subprocess, "run", side_effect=fake_subproc_run),
+        ):
+            res = plugin_main.invoke_mod_worker_sync(["list"])
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(captured["kwargs"]["user"], 1000)
+        self.assertEqual(captured["kwargs"]["group"], 1000)
+        self.assertEqual(captured["kwargs"]["extra_groups"], [100, 998, 1000])
+        self.assertNotIn(0, captured["kwargs"]["extra_groups"])
+
+        # Reject gid == 0 even when uid != 0
+        bad_gid_pw = types.SimpleNamespace(pw_uid=1000, pw_gid=0, pw_dir="/home/deck")
+        with (
+            mock.patch.object(plugin_main, "pwd", types.SimpleNamespace(getpwnam=lambda _: bad_gid_pw)),
+            mock.patch.object(plugin_main.os, "geteuid", create=True, return_value=0),
+        ):
+            refused = plugin_main.invoke_mod_worker_sync(["list"])
+        self.assertFalse(refused["ok"])
+        self.assertEqual(refused["error_code"], "privilege_drop_failed")
+
+        # Clean timeout handling
+        with (
+            mock.patch.object(plugin_main, "pwd", fake_pwd),
+            mock.patch.object(plugin_main.os, "geteuid", create=True, return_value=0),
+            mock.patch.object(
+                plugin_main.subprocess,
+                "run",
+                side_effect=plugin_main.subprocess.TimeoutExpired(cmd=["python3"], timeout=120.0),
+            ),
+        ):
+            timed_out = plugin_main.invoke_mod_worker_sync(["list"])
+        self.assertFalse(timed_out["ok"])
+        self.assertEqual(timed_out["error_code"], "worker_timeout")
+
+    def test_atomic_reconcile_preserves_orig_backups_and_pre_mutation_state_on_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            data_dir, lib_root, install_path = self._setup_game_env(tmp)
+            proc_root = tmp / "fake_proc"
+            proc_root.mkdir()
+
+            paks_dir = install_path / "Paks"
+            paks_dir.mkdir(parents=True, exist_ok=True)
+            v1 = paks_dir / "01_first.pak"
+            v2 = paks_dir / "02_second.pak"
+            v1.write_bytes(b"VANILLA_ONE")
+            v2.write_bytes(b"VANILLA_TWO")
+
+            staging, entries = self._stage_mod(
+                lib_root,
+                "2358720",
+                "mod_a",
+                {"01_first.pak": b"MOD_ONE", "02_second.pak": b"MOD_TWO"},
+            )
+            self._write_registry(
+                data_dir,
+                {
+                    "schema_version": 1,
+                    "updated_at": "",
+                    "games": {
+                        "2358720": {
+                            "appid": "2358720",
+                            "name": "Wukong",
+                            "install_path": str(install_path),
+                            "proton_drive_c": "",
+                            "library_root": str(lib_root),
+                            "engine": "unreal",
+                            "mods": [
+                                {
+                                    "id": "mod_a",
+                                    "name": "Mod A",
+                                    "enabled": False,
+                                    "priority": 100,
+                                    "mod_type": "ue_pak",
+                                    "target_root": str(install_path),
+                                    "target_rel_dir": "Paks",
+                                    "staging_dir": str(staging),
+                                    "files": entries,
+                                    "dll_overrides": [],
+                                    "source_archive": "a.zip",
+                                    "installed_at": "2026-12-12T00:00:00Z",
+                                    "notes": "",
+                                }
+                            ],
+                            "deployed_files": {},
+                        }
+                    },
+                },
+            )
+
+            real_deploy = mod_worker._deploy_file_hardlink_or_copy
+            calls = {"count": 0}
+
+            def fail_on_second(src: Path, dst: Path) -> str:
+                calls["count"] += 1
+                if calls["count"] == 2:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real_deploy(src, dst)
+
+            with mock.patch.object(mod_worker, "_deploy_file_hardlink_or_copy", side_effect=fail_on_second):
+                with self.assertRaises(OSError):
+                    mod_worker.toggle_mod("2358720", "mod_a", True, data_dir=data_dir, proc_root=proc_root)
+
+            # Registry on disk MUST still have pre-mutation enabled=False and both backup refs!
+            reg_after_fail = mod_worker.load_registry(data_dir)
+            game_after_fail = reg_after_fail["games"]["2358720"]
+            self.assertFalse(game_after_fail["mods"][0]["enabled"])
+            self.assertEqual(len(game_after_fail["deployed_files"]), 2)
+            self.assertTrue(
+                all("backup_rel_path" in r for r in game_after_fail["deployed_files"].values())
+            )
+
+            backup_dir = lib_root / ".lindeck-mods-backups" / "2358720"
+            self.assertEqual(len(list(backup_dir.glob("*.orig"))), 2)
+
+            # Recover by toggling False -> restores vanilla files; simulate Phase-3 save failure first
+            real_save = mod_worker.save_registry_atomic
+            with mock.patch.object(
+                mod_worker,
+                "save_registry_atomic",
+                side_effect=OSError(errno.EIO, "Simulated save failure"),
+            ):
+                with self.assertRaises(OSError):
+                    mod_worker.toggle_mod("2358720", "mod_a", False, data_dir=data_dir, proc_root=proc_root)
+
+            # `.orig` backups MUST remain on disk when final save fails!
+            self.assertEqual(v1.read_bytes(), b"VANILLA_ONE")
+            self.assertEqual(v2.read_bytes(), b"VANILLA_TWO")
+            self.assertEqual(len(list(backup_dir.glob("*.orig"))), 2)
+
+            # Retry cleanly -> saves registry and unlinks `.orig` backups
+            res_recover = mod_worker.toggle_mod(
+                "2358720", "mod_a", False, data_dir=data_dir, proc_root=proc_root
+            )
+            self.assertTrue(res_recover["ok"])
+            self.assertEqual(v1.read_bytes(), b"VANILLA_ONE")
+            self.assertEqual(v2.read_bytes(), b"VANILLA_TWO")
+            self.assertEqual(list(backup_dir.glob("*.orig")), [])
+            self.assertIs(mod_worker.save_registry_atomic, real_save)
+
+    def test_case_insensitive_conflict_and_sha256_copy_fast_path_plus_symlink_reject(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            data_dir, lib_root, install_path = self._setup_game_env(tmp)
+            proc_root = tmp / "fake_proc"
+            proc_root.mkdir()
+
+            staging_a, entries_a = self._stage_mod(lib_root, "1091500", "mod_a", {"Sub/Foo.pak": b"AAAA"})
+            staging_b, entries_b = self._stage_mod(lib_root, "1091500", "mod_b", {"sub/foo.pak": b"BBBB"})
+            self._write_registry(
+                data_dir,
+                {
+                    "schema_version": 1,
+                    "updated_at": "",
+                    "games": {
+                        "1091500": {
+                            "appid": "1091500",
+                            "name": "CP2077",
+                            "install_path": str(install_path),
+                            "proton_drive_c": "",
+                            "library_root": str(lib_root),
+                            "engine": "cyberpunk",
+                            "mods": [
+                                {
+                                    "id": "mod_a",
+                                    "name": "Mod A",
+                                    "enabled": True,
+                                    "priority": 10,
+                                    "mod_type": "cyberpunk",
+                                    "target_root": str(install_path),
+                                    "target_rel_dir": "Data",
+                                    "staging_dir": str(staging_a),
+                                    "files": entries_a,
+                                    "dll_overrides": [],
+                                    "source_archive": "a.zip",
+                                    "installed_at": "2026-12-12T00:00:00Z",
+                                    "notes": "",
+                                },
+                                {
+                                    "id": "mod_b",
+                                    "name": "Mod B",
+                                    "enabled": False,
+                                    "priority": 20,
+                                    "mod_type": "cyberpunk",
+                                    "target_root": str(install_path),
+                                    "target_rel_dir": "data",
+                                    "staging_dir": str(staging_b),
+                                    "files": entries_b,
+                                    "dll_overrides": [],
+                                    "source_archive": "b.zip",
+                                    "installed_at": "2026-12-12T00:01:00Z",
+                                    "notes": "",
+                                },
+                            ],
+                            "deployed_files": {},
+                        }
+                    },
+                },
+            )
+
+            # Force copy fallback so method == "copy"
+            with mock.patch.object(mod_worker.os, "link", side_effect=OSError(errno.EXDEV, "EXDEV")):
+                res = mod_worker.toggle_mod(
+                    "1091500", "mod_b", True, data_dir=data_dir, proc_root=proc_root
+                )
+            self.assertEqual(res["game"]["conflict_count"], 1)
+
+            reg = mod_worker.load_registry(data_dir)
+            deployed = reg["games"]["1091500"]["deployed_files"]
+            self.assertEqual(len(deployed), 1)
+            deployed_path = Path(next(iter(deployed.keys())))
+            self.assertEqual(deployed_path.read_bytes(), b"BBBB")
+
+            # Tamper deployed file with same length ("XXXX" == 4 bytes) -> fast-path must NOT skip!
+            deployed_path.write_bytes(b"XXXX")
+            with mock.patch.object(mod_worker.os, "link", side_effect=OSError(errno.EXDEV, "EXDEV")):
+                res2 = mod_worker.toggle_mod(
+                    "1091500", "mod_b", True, data_dir=data_dir, proc_root=proc_root
+                )
+            self.assertEqual(res2["stats"]["deployed_count"], 1)
+            self.assertEqual(deployed_path.read_bytes(), b"BBBB")
+
+            # Intact copy matching SHA-256 -> fast-path skips cleanly
+            res3 = mod_worker.toggle_mod(
+                "1091500", "mod_b", True, data_dir=data_dir, proc_root=proc_root
+            )
+            self.assertEqual(res3["stats"]["deployed_count"], 0)
+
+            # Leaf symlink rejection on target path
+            orig_is_symlink = Path.is_symlink
+
+            def fake_is_symlink(self_path: Path) -> bool:
+                if self_path.name.lower() == "foo.pak":
+                    return True
+                return orig_is_symlink(self_path)
+
+            with mock.patch.object(Path, "is_symlink", fake_is_symlink):
+                with self.assertRaises(mod_worker.ModWorkerError) as sym_ctx:
+                    mod_worker.toggle_mod(
+                        "1091500", "mod_b", False, data_dir=data_dir, proc_root=proc_root
+                    )
+                self.assertEqual(sym_ctx.exception.error_code, "symlink_rejected")
+
+    def test_brand_new_files_fail_mid_deploy_never_creates_fake_orig_on_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            data_dir, lib_root, install_path = self._setup_game_env(tmp)
+            proc_root = tmp / "fake_proc"
+            proc_root.mkdir()
+
+            paks_dir = install_path / "Paks"
+            paks_dir.mkdir(parents=True, exist_ok=True)
+            # Neither new_a.pak nor new_b.pak exists on disk; also include an existing vanilla file
+            # to verify existing `.orig` backup preservation alongside brand-new files.
+            new_a_dst = paks_dir / "new_a.pak"
+            new_b_dst = paks_dir / "new_b.pak"
+            existing_dst = paks_dir / "existing_vanilla.pak"
+            existing_dst.write_bytes(b"VANILLA_EXISTING")
+
+            staging, entries = self._stage_mod(
+                lib_root,
+                "2358720",
+                "mod_d",
+                {
+                    "existing_vanilla.pak": b"MOD_EXISTING",
+                    "new_a.pak": b"NEW_A",
+                    "new_b.pak": b"NEW_B",
+                },
+            )
+            self._write_registry(
+                data_dir,
+                {
+                    "schema_version": 1,
+                    "updated_at": "",
+                    "games": {
+                        "2358720": {
+                            "appid": "2358720",
+                            "name": "Wukong",
+                            "install_path": str(install_path),
+                            "proton_drive_c": "",
+                            "library_root": str(lib_root),
+                            "engine": "unreal",
+                            "mods": [
+                                {
+                                    "id": "mod_d",
+                                    "name": "Mod D",
+                                    "enabled": False,
+                                    "priority": 100,
+                                    "mod_type": "ue_pak",
+                                    "target_root": str(install_path),
+                                    "target_rel_dir": "Paks",
+                                    "staging_dir": str(staging),
+                                    "files": entries,
+                                    "dll_overrides": [],
+                                    "source_archive": "d.zip",
+                                    "installed_at": "2026-12-12T00:00:00Z",
+                                    "notes": "",
+                                }
+                            ],
+                            "deployed_files": {},
+                        }
+                    },
+                },
+            )
+
+            real_deploy = mod_worker._deploy_file_hardlink_or_copy
+
+            def fail_on_new_b(src: Path, dst: Path) -> str:
+                if dst.name == "new_b.pak":
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real_deploy(src, dst)
+
+            # 1. Enable Mod D -> new_a.pak written, new_b.pak fails with ENOSPC
+            with mock.patch.object(mod_worker, "_deploy_file_hardlink_or_copy", side_effect=fail_on_new_b):
+                with self.assertRaises(OSError):
+                    mod_worker.toggle_mod("2358720", "mod_d", True, data_dir=data_dir, proc_root=proc_root)
+
+            self.assertEqual(new_a_dst.read_bytes(), b"NEW_A")
+            self.assertFalse(new_b_dst.exists())
+
+            # Phase-1 checkpoint MUST have persisted enabled=False and all 3 entries (new_a/new_b without backup_rel_path)
+            reg_after_fail = mod_worker.load_registry(data_dir)
+            game_after_fail = reg_after_fail["games"]["2358720"]
+            self.assertFalse(game_after_fail["mods"][0]["enabled"])
+            self.assertEqual(len(game_after_fail["deployed_files"]), 3)
+            self.assertNotIn("backup_rel_path", game_after_fail["deployed_files"][str(new_a_dst)])
+            self.assertNotIn("backup_rel_path", game_after_fail["deployed_files"][str(new_b_dst)])
+            self.assertIn("backup_rel_path", game_after_fail["deployed_files"][str(existing_dst)])
+
+            backup_dir = lib_root / ".lindeck-mods-backups" / "2358720"
+            self.assertEqual(len(list(backup_dir.glob("*.orig"))), 1)
+
+            # 2. Retry enabling Mod D -> MUST NOT treat partially deployed new_a.pak as vanilla `.orig`
+            res_retry = mod_worker.toggle_mod(
+                "2358720", "mod_d", True, data_dir=data_dir, proc_root=proc_root
+            )
+            self.assertTrue(res_retry["ok"])
+            self.assertEqual(new_a_dst.read_bytes(), b"NEW_A")
+            self.assertEqual(new_b_dst.read_bytes(), b"NEW_B")
+            self.assertEqual(existing_dst.read_bytes(), b"MOD_EXISTING")
+            self.assertEqual(len(list(backup_dir.glob("*.orig"))), 1)
+
+            # 3. Disable Mod D -> new_a.pak and new_b.pak MUST be deleted, existing_vanilla.pak restored
+            res_off = mod_worker.toggle_mod(
+                "2358720", "mod_d", False, data_dir=data_dir, proc_root=proc_root
+            )
+            self.assertTrue(res_off["ok"])
+            self.assertFalse(new_a_dst.exists())
+            self.assertFalse(new_b_dst.exists())
+            self.assertEqual(existing_dst.read_bytes(), b"VANILLA_EXISTING")
+            self.assertEqual(list(backup_dir.glob("*.orig")), [])
+            reg_final = mod_worker.load_registry(data_dir)
+            self.assertEqual(reg_final["games"]["2358720"]["deployed_files"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,8 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import sync_decky_plugins as sdp  # noqa: E402
+import extract_changelog as ecl  # noqa: E402
+import sync_gitcode_release as sgr  # noqa: E402
 
 
 def make_plugin_zip(
@@ -1278,6 +1280,178 @@ class GitCodeResilienceTests(unittest.TestCase):
             self.assertNotIn("flagged-mod-1.0.0.zip", updated_sums)
             self.assertIn(f"{sdp.sha256_file(cat_file)}  plugins-catalog.json", updated_sums)
             self.assertIn(f"{sdp.sha256_file(attr_file)}  ATTRIBUTION.md", updated_sums)
+
+    def test_decky_loader_transient_error_preserves_previous_or_fails_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "dist-plugins"
+            out_dir.mkdir(parents=True)
+            packs_dir = root / "packs"
+            packs_dir.mkdir()
+
+            companion_zip_bytes = make_plugin_zip(
+                "LinDeckCompanion",
+                {"name": "LinDeck 助手", "author": "LinDeck", "version": "1.0.0", "flags": ["root"]},
+                'const ui = ["无线网络切换","模组开关管理","已连接网络","扫描附近热点","断开当前连接","连接隐藏网络","刷新模组列表","启用选中模组","游戏运行中已锁定"];',
+                extra_files={"LICENSE": "MIT License\nPermission is hereby granted, free of charge, to any person obtaining a copy to deal in the software without restriction."},
+            )
+            companion_zip_path = root / "LinDeckCompanion-1.0.0.zip"
+            companion_zip_path.write_bytes(companion_zip_bytes)
+            subset_curated = tuple(p for p in sdp.CURATED_PLUGINS if p.id == "lindeck-companion")
+
+            # Case 1: Transient GitHub error with NO previous mirrored decky_loader metadata -> fails cleanly
+            with (
+                mock.patch.object(sdp, "CURATED_PLUGINS", subset_curated),
+                mock.patch.object(sdp, "fetch_decky_store_index", return_value={}),
+                mock.patch.object(
+                    sdp,
+                    "fetch_and_mirror_decky_loader_binaries",
+                    side_effect=RuntimeError("GitHub 502 Bad Gateway"),
+                ),
+                mock.patch.object(
+                    sdp,
+                    "http_get_json",
+                    side_effect=RuntimeError("no previous catalog"),
+                ),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    sdp.build_catalog(
+                        output_dir=out_dir,
+                        tag="plugins-catalog",
+                        min_plugins=1,
+                        github_token="",
+                        local_companion_zip=companion_zip_path,
+                        i18n_packs_dir=packs_dir,
+                        enable_store_auto_ingest=False,
+                        skip_decky_loader=False,
+                    )
+                self.assertIn("refusing to drop decky_loader", str(ctx.exception))
+
+            # Case 2: Transient GitHub error WITH previous mirrored catalog & ELF -> preserves decky_loader
+            stable_elf = make_valid_x86_64_elf(256)
+            stable_sha = sdp.sha256_bytes(stable_elf)
+            (out_dir / "PluginLoader-stable").write_bytes(stable_elf)
+            prev_loader_meta = {
+                "license": "GPL-2.0",
+                "upstream_url": "https://github.com/SteamDeckHomebrew/decky-loader",
+                "stable": {
+                    "version": "v3.3.1",
+                    "asset_name": "PluginLoader-stable",
+                    "sha256": stable_sha,
+                    "size_bytes": len(stable_elf),
+                    "source_url": "https://github.com/SteamDeckHomebrew/decky-loader/archive/refs/tags/v3.3.1.tar.gz",
+                    "download_url_github": "https://github.com/Hukerr/lindeck/releases/download/plugins-catalog/PluginLoader-stable",
+                    "download_url_gitcode": "https://gitcode.com/alltogether/lindeck/releases/download/plugins-catalog/PluginLoader-stable",
+                },
+            }
+            (out_dir / "plugins-catalog.json").write_text(
+                json.dumps({"schema_version": 1, "decky_loader": prev_loader_meta, "plugins": []}),
+                encoding="utf-8",
+            )
+
+            with (
+                mock.patch.object(sdp, "CURATED_PLUGINS", subset_curated),
+                mock.patch.object(sdp, "fetch_decky_store_index", return_value={}),
+                mock.patch.object(
+                    sdp,
+                    "fetch_and_mirror_decky_loader_binaries",
+                    side_effect=RuntimeError("GitHub 503 Service Unavailable"),
+                ),
+            ):
+                sdp.build_catalog(
+                    output_dir=out_dir,
+                    tag="plugins-catalog",
+                    min_plugins=1,
+                    github_token="",
+                    local_companion_zip=companion_zip_path,
+                    i18n_packs_dir=packs_dir,
+                    enable_store_auto_ingest=False,
+                    skip_decky_loader=False,
+                )
+            cat = json.loads((out_dir / "plugins-catalog.json").read_text(encoding="utf-8"))
+            self.assertEqual(cat["decky_loader"]["stable"]["version"], "v3.3.1")
+            self.assertEqual(cat["decky_loader"]["stable"]["sha256"], stable_sha)
+            self.assertTrue((out_dir / "PluginLoader-stable").is_file())
+
+            # Case 3: Remote metadata found (no local PluginLoader-* snapshot), but all remote binary
+            # downloads fail -> recover_previous_decky_loader_binaries returns None and build_catalog fails cleanly
+            empty_out = root / "dist-plugins-empty"
+            empty_out.mkdir(parents=True)
+
+            def fake_prev_catalog_only(url: str, headers=None, timeout=30):
+                if url.endswith("plugins-catalog.json"):
+                    return {"schema_version": 1, "decky_loader": prev_loader_meta, "plugins": []}
+                return {}
+
+            with (
+                mock.patch.object(sdp, "CURATED_PLUGINS", subset_curated),
+                mock.patch.object(sdp, "fetch_decky_store_index", return_value={}),
+                mock.patch.object(
+                    sdp,
+                    "fetch_and_mirror_decky_loader_binaries",
+                    side_effect=RuntimeError("GitHub 503 Service Unavailable"),
+                ),
+                mock.patch.object(sdp, "http_get_json", side_effect=fake_prev_catalog_only),
+                mock.patch.object(sdp, "http_get_bytes", side_effect=RuntimeError("CDN timeout")),
+            ):
+                with self.assertRaises(RuntimeError) as ctx3:
+                    sdp.build_catalog(
+                        output_dir=empty_out,
+                        tag="plugins-catalog",
+                        min_plugins=1,
+                        github_token="",
+                        local_companion_zip=companion_zip_path,
+                        i18n_packs_dir=packs_dir,
+                        enable_store_auto_ingest=False,
+                        skip_decky_loader=False,
+                    )
+                self.assertIn("refusing to drop decky_loader", str(ctx3.exception))
+
+
+class ChangelogAndGitCodeReleaseTests(unittest.TestCase):
+    def test_utf8_byte_limit_truncation_in_extract_changelog_and_sync_release(self) -> None:
+        # 12,000 Chinese chars = 36,000 UTF-8 bytes (> 30 KiB, even though char count < 30,000!)
+        long_zh = "中文安全加固更新说明，防止截断破坏编码。" * 600
+        self.assertLess(len(long_zh), 30_000)
+        self.assertGreater(len(long_zh.encode("utf-8")), 30_000)
+
+        with tempfile.TemporaryDirectory() as td:
+            cl = Path(td) / "CHANGELOG.md"
+            cl.write_text(f"# Changelog\n\n## [v0.9.3] - 2026-12-13\n\n- {long_zh}\n", encoding="utf-8")
+            notes, matched = ecl.extract_release_notes("v0.9.3", cl)
+            self.assertTrue(matched)
+            self.assertLessEqual(len(notes.encode("utf-8")), ecl.MAX_RELEASE_BODY_BYTES)
+            self.assertIn("SHA256SUMS.txt", notes)
+
+        truncated = sgr.truncate_utf8_bytes(long_zh, sgr.MAX_BODY_BYTES)
+        self.assertLessEqual(len(truncated.encode("utf-8")), sgr.MAX_BODY_BYTES)
+        truncated.encode("utf-8").decode("utf-8")  # Must be 100% valid UTF-8
+
+    def test_sync_gitcode_release_restores_highest_semver_on_old_backfill(self) -> None:
+        patched_urls: list[tuple[str, dict]] = []
+
+        def fake_api(method: str, url: str, token: str, payload=None):
+            if method == "GET" and url.endswith("/releases/latest"):
+                return 200, json.dumps({"tag_name": "v0.8.5"})
+            if method == "GET" and "/releases?per_page=" in url:
+                return 200, json.dumps(
+                    [
+                        {"id": 1, "tag_name": "v0.8.5", "name": "LinDeck v0.8.5", "body": "old", "prerelease": False},
+                        {"id": 2, "tag_name": "v0.9.3", "name": "LinDeck v0.9.3", "body": "new", "prerelease": False},
+                        {"id": 3, "tag_name": "plugins-catalog", "name": "Catalog", "body": "cat", "prerelease": True},
+                    ]
+                )
+            if method == "PATCH":
+                patched_urls.append((url, payload))
+                return 200, "{}"
+            return 200, "{}"
+
+        with mock.patch.object(sgr, "api_request", side_effect=fake_api):
+            sgr.restore_gitcode_latest_semver_release("alltogether/lindeck", "tok")
+
+        self.assertEqual(len(patched_urls), 1)
+        self.assertIn("v0.9.3", patched_urls[0][0])
+        self.assertEqual(patched_urls[0][1]["tag_name"], "v0.9.3")
 
 
 if __name__ == "__main__":

@@ -656,7 +656,7 @@
           </div>
         {:else}
           <div class="space-y-2 max-h-[540px] overflow-y-auto pr-0.5">
-            {#each filteredGames as game (game.appid)}
+            {#each filteredGames as game, idx (`${game.appid}:${idx}`)}
               {@const isSelected = selectedGame?.appid === game.appid}
               <button
                 type="button"
@@ -1270,12 +1270,12 @@
                   onchange={(e) => handleSelectInstallGame((e.currentTarget as HTMLSelectElement).value)}
                   class="w-full rounded-xl bg-panel-alt border border-border px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
                 >
-                  {#each inspection.candidates as c (c.appid)}
+                  {#each inspection.candidates as c, idx (`${c.appid}:${idx}`)}
                     <option value={c.appid}>
                       {gameDisplayName({ name: c.game_name, cn_name: c.cn_name })} ({c.score >= 85 ? "推荐" : c.score >= 55 ? "候选" : "手动"} · AppID {c.appid})
                     </option>
                   {/each}
-                  {#each games.filter((g) => !inspection?.candidates.some((c) => c.appid === g.appid)) as g (g.appid)}
+                  {#each games.filter((g) => !inspection?.candidates.some((c) => c.appid === g.appid)) as g, idx (`${g.appid}:${idx}`)}
                     <option value={g.appid}>
                       {gameDisplayName(g)} (手动 · AppID {g.appid})
                     </option>
@@ -1422,7 +1422,7 @@
             </h2>
           </div>
           <div class="flex flex-wrap gap-2">
-            {#each sourcesReport.workshop_games as wg (wg.appid)}
+            {#each sourcesReport.workshop_games as wg, idx (`${wg.appid}:${idx}`)}
               <button
                 type="button"
                 onclick={() =>

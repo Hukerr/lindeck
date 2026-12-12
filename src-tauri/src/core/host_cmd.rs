@@ -15,7 +15,9 @@
 //! processes always run with a pristine host environment.
 
 use std::ffi::OsStr;
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// Environment variables injected or overridden by AppImage / linuxdeploy / Tauri AppRun
 /// that must be stripped before spawning SteamOS / Linux host binaries.
@@ -142,6 +144,61 @@ pub fn build_host_command_with_orig_ld<S: AsRef<OsStr>>(
     cmd
 }
 
+/// Execute a [`Command`] with a hard wall-clock `timeout`, concurrently draining `stdout` and
+/// `stderr` on background threads to prevent pipe buffer deadlocks.
+///
+/// On timeout, the child process is killed and reaped, and `ErrorKind::TimedOut` is returned.
+pub fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> std::io::Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn()?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_handle = std::thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let started = Instant::now();
+    loop {
+        match child.try_wait()? {
+            Some(status) => {
+                let stdout = stdout_handle.join().unwrap_or_default();
+                let stderr = stderr_handle.join().unwrap_or_default();
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            None => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("Host command timed out after {} ms", timeout.as_millis()),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +305,38 @@ mod tests {
         let path = PathBuf::from("/usr/bin/xdg-open");
         let cmd_path = host_command(&path);
         assert_eq!(cmd_path.get_program(), path.as_os_str());
+    }
+
+    #[test]
+    fn run_command_with_timeout_completes_and_enforces_deadline() {
+        #[cfg(windows)]
+        {
+            let mut ok_cmd = host_command("cmd");
+            ok_cmd.args(["/C", "echo", "lindeck_ok"]);
+            let out = run_command_with_timeout(ok_cmd, Duration::from_secs(5)).expect("echo ok");
+            assert!(out.status.success());
+            assert!(String::from_utf8_lossy(&out.stdout).contains("lindeck_ok"));
+
+            let mut slow_cmd = host_command("ping");
+            slow_cmd.args(["-n", "10", "127.0.0.1"]);
+            let err = run_command_with_timeout(slow_cmd, Duration::from_millis(80))
+                .expect_err("slow command should time out");
+            assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        }
+
+        #[cfg(unix)]
+        {
+            let mut ok_cmd = host_command("sh");
+            ok_cmd.args(["-c", "echo lindeck_ok"]);
+            let out = run_command_with_timeout(ok_cmd, Duration::from_secs(5)).expect("echo ok");
+            assert!(out.status.success());
+            assert!(String::from_utf8_lossy(&out.stdout).contains("lindeck_ok"));
+
+            let mut slow_cmd = host_command("sleep");
+            slow_cmd.arg("5");
+            let err = run_command_with_timeout(slow_cmd, Duration::from_millis(80))
+                .expect_err("slow command should time out");
+            assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        }
     }
 }

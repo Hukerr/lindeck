@@ -1,9 +1,12 @@
 use crate::core::error::{CoreError, CoreResult};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::core::host_cmd::host_command;
-use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
-use std::time::Instant;
+use crate::core::host_cmd::run_command_with_timeout;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::time::{Duration, Instant};
 
 /// Strictly isolated CN Direct HTTPS-443 endpoints (invoked with `--noproxy '*'`).
 /// ZERO overseas endpoints allowed here.
@@ -605,9 +608,11 @@ pub fn parse_resolv_conf(content: &str) -> Vec<String> {
     out
 }
 
-/// Parse `ss -tulpnH` output into listening TCP/UDP ports.
+/// Parse `ss -tulpnH` output into listening TCP/UDP ports, deduplicating exact
+/// `(proto, local_addr, port, pid)` sockets while preserving distinct PIDs/addresses.
 pub fn parse_ss_listening(output: &str) -> Vec<ListeningPort> {
-    let mut out = Vec::new();
+    let mut out: Vec<ListeningPort> = Vec::new();
+    let mut seen_idx: HashMap<(String, String, u16, Option<u32>), usize> = HashMap::new();
     for line in output.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
         if cols.len() < 5 {
@@ -632,6 +637,16 @@ pub fn parse_ss_listening(output: &str) -> Vec<ListeningPort> {
         let proc_col = cols.get(6).copied().unwrap_or("");
         let (process, pid) = parse_ss_process_col(proc_col);
 
+        let key = (proto.clone(), local_addr.clone(), port, pid);
+        if let Some(&idx) = seen_idx.get(&key) {
+            if out[idx].process.is_empty() && !process.is_empty() {
+                out[idx].process = process;
+            }
+            continue;
+        }
+
+        let idx = out.len();
+        seen_idx.insert(key, idx);
         out.push(ListeningPort {
             proto,
             local_addr,
@@ -641,7 +656,7 @@ pub fn parse_ss_listening(output: &str) -> Vec<ListeningPort> {
             is_loopback,
         });
     }
-    out.sort_by_key(|p| (p.port, p.proto.clone()));
+    out.sort_by_key(|p| (p.port, p.proto.clone(), p.local_addr.clone(), p.pid));
     out
 }
 
@@ -709,6 +724,25 @@ pub fn probe_dual_channel_ip() -> DualIpReport {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn build_nmcli_command(args: &[&str]) -> std::process::Command {
+    let mut cmd = host_command("nmcli");
+    cmd.env("LC_ALL", "C.UTF-8")
+        .env("LANG", "C.UTF-8")
+        .env("LANGUAGE", "C")
+        .args(args);
+    cmd
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn build_c_locale_host_command(program: &str, args: &[&str]) -> std::process::Command {
+    let mut cmd = host_command(program);
+    cmd.env("LC_ALL", "C")
+        .env("LANG", "C")
+        .args(args);
+    cmd
+}
+
 #[cfg(target_os = "linux")]
 fn probe_channel_linux(channel: IpChannel) -> ChannelIpResult {
     let (endpoints, chan_name) = match channel {
@@ -745,7 +779,7 @@ fn probe_channel_linux(channel: IpChannel) -> ChannelIpResult {
         }
         cmd.arg(url);
 
-        match cmd.output() {
+        match run_command_with_timeout(cmd, Duration::from_secs(10)) {
             Ok(out) if out.status.success() => {
                 let latency_ms = start.elapsed().as_millis() as u64;
                 let body = String::from_utf8_lossy(&out.stdout);
@@ -848,9 +882,8 @@ pub fn run_ping_once(host: &str, seq: u32) -> CoreResult<PingSample> {
 
     #[cfg(target_os = "linux")]
     {
-        let out = host_command("ping")
-            .args(["-4", "-n", "-c", "1", "-W", "2", &valid_host])
-            .output()
+        let cmd = build_c_locale_host_command("ping", &["-4", "-n", "-c", "1", "-W", "2", &valid_host]);
+        let out = run_command_with_timeout(cmd, Duration::from_secs(5))
             .map_err(|e| CoreError::CommandFailed(format!("Failed to invoke ping: {}", e)))?;
         let combined = format!(
             "{}\n{}",
@@ -879,19 +912,12 @@ pub fn run_ttl_traceroute(host: &str, max_hops: u8) -> CoreResult<Vec<TraceHop>>
         let mut hops = Vec::new();
         for ttl in 1..=limit {
             let start = Instant::now();
-            let out = host_command("ping")
-                .args([
-                    "-4",
-                    "-n",
-                    "-c",
-                    "1",
-                    "-W",
-                    "1",
-                    "-t",
-                    &ttl.to_string(),
-                    &valid_host,
-                ])
-                .output()
+            let ttl_str = ttl.to_string();
+            let cmd = build_c_locale_host_command(
+                "ping",
+                &["-4", "-n", "-c", "1", "-W", "1", "-t", &ttl_str, &valid_host],
+            );
+            let out = run_command_with_timeout(cmd, Duration::from_secs(4))
                 .map_err(|e| CoreError::CommandFailed(format!("Failed to invoke ping: {}", e)))?;
             let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
             let combined = format!(
@@ -934,27 +960,26 @@ pub fn run_https_speedtest(node_id: &str) -> CoreResult<SpeedtestResult> {
             let handles: Vec<_> = (0..streams)
                 .map(|_| {
                     s.spawn(|| {
-                        let out = host_command("curl")
-                            .args([
-                                "-sS",
-                                "-L",
-                                "-o",
-                                "/dev/null",
-                                "--max-time",
-                                "12",
-                                "--connect-timeout",
-                                "5",
-                                "--proto",
-                                "=https",
-                                "--tlsv1.2",
-                                "-A",
-                                "curl/8.5.0",
-                                "-w",
-                                "%{size_download} %{time_total} %{speed_download}",
-                                url,
-                            ])
-                            .output()
-                            .ok()?;
+                        let mut cmd = host_command("curl");
+                        cmd.args([
+                            "-sS",
+                            "-L",
+                            "-o",
+                            "/dev/null",
+                            "--max-time",
+                            "12",
+                            "--connect-timeout",
+                            "5",
+                            "--proto",
+                            "=https",
+                            "--tlsv1.2",
+                            "-A",
+                            "curl/8.5.0",
+                            "-w",
+                            "%{size_download} %{time_total} %{speed_download}",
+                            url,
+                        ]);
+                        let out = run_command_with_timeout(cmd, Duration::from_secs(16)).ok()?;
                         if !out.status.success() {
                             return None;
                         }
@@ -1008,26 +1033,27 @@ pub fn collect_network_snapshot() -> NetworkSnapshot {
 
     #[cfg(target_os = "linux")]
     {
-        let mut interfaces = host_command("nmcli")
-            .args(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| parse_nmcli_devices(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default();
+        let mut interfaces = run_command_with_timeout(
+            build_nmcli_command(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]),
+            Duration::from_secs(5),
+        )
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| parse_nmcli_devices(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
 
         for iface in &mut interfaces {
-            if let Ok(out) = host_command("nmcli")
-                .args([
+            if let Ok(out) = run_command_with_timeout(
+                build_nmcli_command(&[
                     "-t",
                     "-f",
                     "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS",
                     "device",
                     "show",
                     &iface.name,
-                ])
-                .output()
-            {
+                ]),
+                Duration::from_secs(5),
+            ) {
                 if out.status.success() {
                     let txt = String::from_utf8_lossy(&out.stdout);
                     for line in txt.lines() {
@@ -1053,13 +1079,14 @@ pub fn collect_network_snapshot() -> NetworkSnapshot {
             .map(|c| parse_resolv_conf(&c))
             .unwrap_or_default();
 
-        let listening_ports = host_command("ss")
-            .args(["-tulpnH"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| parse_ss_listening(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default();
+        let listening_ports = run_command_with_timeout(
+            build_c_locale_host_command("ss", &["-tulpnH"]),
+            Duration::from_secs(5),
+        )
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| parse_ss_listening(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
 
         NetworkSnapshot {
             interfaces,
@@ -1192,5 +1219,37 @@ udp UNCONN 0 0 127.0.0.53:53 0.0.0.0:* users:(("systemd-resolve",pid=410,fd=13))
         let speed = parse_curl_speed_metrics("10485760 0.800 13107200.000").unwrap();
         assert_eq!(speed.0, 10_485_760);
         assert!((speed.2 - 104.9).abs() < 0.2);
+    }
+
+    #[test]
+    fn deduplicates_exact_ss_listening_sockets_while_preserving_distinct_pids() {
+        let ss_out = r#"
+tcp LISTEN 0 128 0.0.0.0:8080 0.0.0.0:* users:(("nginx",pid=101,fd=6))
+tcp LISTEN 0 128 0.0.0.0:8080 0.0.0.0:* users:(("nginx",pid=101,fd=7))
+tcp LISTEN 0 128 0.0.0.0:8080 0.0.0.0:* users:(("nginx",pid=102,fd=8))
+tcp LISTEN 0 128 [::]:8080 [::]:* users:(("nginx",pid=101,fd=9))
+udp UNCONN 0 0 127.0.0.1:5353 0.0.0.0:*
+udp UNCONN 0 0 127.0.0.1:5353 0.0.0.0:*
+"#;
+        let ports = parse_ss_listening(ss_out);
+        assert_eq!(ports.len(), 4);
+        assert_eq!(ports.iter().filter(|p| p.port == 8080 && p.local_addr == "0.0.0.0").count(), 2);
+        assert_eq!(ports.iter().filter(|p| p.port == 8080 && p.local_addr == "::").count(), 1);
+        assert_eq!(ports.iter().filter(|p| p.port == 5353).count(), 1);
+    }
+
+    #[test]
+    fn injects_locale_envs_for_nmcli_and_c_locale_parsers() {
+        use std::ffi::OsStr;
+        let nmcli_cmd = build_nmcli_command(&["-t", "device"]);
+        let nmcli_envs: HashMap<&OsStr, Option<&OsStr>> = nmcli_cmd.get_envs().collect();
+        assert_eq!(nmcli_envs.get(OsStr::new("LC_ALL")).copied(), Some(Some(OsStr::new("C.UTF-8"))));
+        assert_eq!(nmcli_envs.get(OsStr::new("LANG")).copied(), Some(Some(OsStr::new("C.UTF-8"))));
+        assert_eq!(nmcli_envs.get(OsStr::new("LANGUAGE")).copied(), Some(Some(OsStr::new("C"))));
+
+        let ping_cmd = build_c_locale_host_command("ping", &["-c", "1", "1.1.1.1"]);
+        let ping_envs: HashMap<&OsStr, Option<&OsStr>> = ping_cmd.get_envs().collect();
+        assert_eq!(ping_envs.get(OsStr::new("LC_ALL")).copied(), Some(Some(OsStr::new("C"))));
+        assert_eq!(ping_envs.get(OsStr::new("LANG")).copied(), Some(Some(OsStr::new("C"))));
     }
 }

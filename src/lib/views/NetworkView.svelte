@@ -46,6 +46,8 @@
   let pingSeq = $state(0);
   let pingSamples = $state<PingSample[]>([]);
   let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let pingInFlight = false;
+  let pingRunToken = 0;
 
   let traceRunning = $state(false);
   let traceHops = $state<TraceHop[]>([]);
@@ -77,30 +79,47 @@
     }
   }
 
-  async function runOnePing() {
+  async function runOnePing(token = pingRunToken) {
+    if (!pingRunning || token !== pingRunToken || pingInFlight) return;
     const target = pingTarget.trim();
     if (!target) return;
-    pingSeq += 1;
+    pingInFlight = true;
+    const nextSeq = pingSeq + 1;
+    pingSeq = nextSeq;
     try {
-      const sample = await pingOnce(target, pingSeq);
+      const sample = await pingOnce(target, nextSeq);
+      if (!pingRunning || token !== pingRunToken) return;
       pingSamples = [...pingSamples.slice(-29), sample];
     } catch (e) {
+      if (!pingRunning || token !== pingRunToken) return;
       stopPing();
       toast.error(`Ping 失败：${String(e)}`);
+    } finally {
+      if (token === pingRunToken) {
+        pingInFlight = false;
+      }
     }
   }
 
   function startPing() {
     if (pingRunning) return;
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    const token = ++pingRunToken;
+    pingInFlight = false;
     pingSamples = [];
     pingSeq = 0;
     pingRunning = true;
-    runOnePing();
-    pingTimer = setInterval(runOnePing, 1000);
+    runOnePing(token);
+    pingTimer = setInterval(() => runOnePing(token), 1000);
   }
 
   function stopPing() {
     pingRunning = false;
+    pingRunToken += 1;
+    pingInFlight = false;
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
@@ -588,7 +607,7 @@
       </div>
 
       <div class="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-        {#each snapshot?.listening_ports ?? [] as p (`${p.proto}:${p.local_addr}:${p.port}`)}
+        {#each snapshot?.listening_ports ?? [] as p, idx (`${p.proto}:${p.local_addr}:${p.port}:${p.pid ?? "nopid"}:${idx}`)}
           <div class="ld-sub-tile px-3 py-2 flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2 min-w-0">
               <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">

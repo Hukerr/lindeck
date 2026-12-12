@@ -180,6 +180,14 @@
   let propsError = $state<string | null>(null);
   let propsData = $state<EntryProperties | null>(null);
 
+  // Monotonic request tokens to discard stale async responses
+  let dirReqSeq = 0;
+  let navOpSeq = 0;
+  let searchReqSeq = 0;
+  let previewReqSeq = 0;
+  let archiveReqSeq = 0;
+  let propsReqSeq = 0;
+
   const SEARCH_CATEGORIES: { id: FileSearchRequest["category"]; label: string }[] = [
     { id: "all", label: "全部" },
     { id: "appimage", label: "AppImage" },
@@ -313,6 +321,7 @@
   });
 
   function clearPreview() {
+    previewReqSeq += 1;
     previewOpen = false;
     previewData = null;
     previewError = null;
@@ -354,10 +363,12 @@
     targetPath: string,
     opts?: { selectPath?: string; silent?: boolean },
   ): Promise<DirectoryListing | null> {
+    const seq = ++dirReqSeq;
     if (!opts?.silent) loadingDir = true;
     dirError = null;
     try {
       const res = await explorerListDir(targetPath, includeHidden, sortBy, sortDesc);
+      if (seq !== dirReqSeq) return null;
       listing = res;
       if (opts?.selectPath) {
         const exists = res.entries.some((e) => e.path === opts.selectPath);
@@ -368,12 +379,15 @@
       lastSelectedIndex = -1;
       return res;
     } catch (e) {
+      if (seq !== dirReqSeq) return null;
       const msg = String(e);
       dirError = msg;
       toast.error(`无法打开目录：${msg}`);
       return null;
     } finally {
-      loadingDir = false;
+      if (seq === dirReqSeq) {
+        loadingDir = false;
+      }
     }
   }
 
@@ -383,11 +397,12 @@
   ) {
     closeContextMenu();
     clearPreview();
+    const opSeq = ++navOpSeq;
     editingPath = false;
     centerMode = "browser";
     const push = opts?.pushHistory ?? true;
     const res = await loadDirectory(targetPath, { selectPath: opts?.selectPath });
-    if (res && push) {
+    if (res && push && opSeq === navOpSeq) {
       const curTop = navHistory[navIndex];
       if (curTop !== res.current_path) {
         const nextHist = navHistory.slice(0, navIndex + 1);
@@ -403,18 +418,30 @@
     if (!canGoBack) return;
     closeContextMenu();
     clearPreview();
-    navIndex -= 1;
+    const opSeq = ++navOpSeq;
+    const prevIndex = navIndex;
+    const targetIndex = prevIndex - 1;
+    navIndex = targetIndex;
     centerMode = "browser";
-    await loadDirectory(navHistory[navIndex]);
+    const res = await loadDirectory(navHistory[targetIndex]);
+    if (!res && opSeq === navOpSeq) {
+      navIndex = prevIndex;
+    }
   }
 
   async function goForward() {
     if (!canGoForward) return;
     closeContextMenu();
     clearPreview();
-    navIndex += 1;
+    const opSeq = ++navOpSeq;
+    const prevIndex = navIndex;
+    const targetIndex = prevIndex + 1;
+    navIndex = targetIndex;
     centerMode = "browser";
-    await loadDirectory(navHistory[navIndex]);
+    const res = await loadDirectory(navHistory[targetIndex]);
+    if (!res && opSeq === navOpSeq) {
+      navIndex = prevIndex;
+    }
   }
 
   async function goUp() {
@@ -551,21 +578,28 @@
 
   async function openArchiveInspector(entry: FileEntry, openCustomPanel = false) {
     closeContextMenu();
+    const seq = ++archiveReqSeq;
     archiveCustomInit = openCustomPanel;
     archiveModalOpen = true;
     archiveLoading = true;
     archiveError = null;
     archiveInspection = null;
     try {
-      archiveInspection = await explorerInspectArchive(entry.path);
+      const res = await explorerInspectArchive(entry.path);
+      if (seq !== archiveReqSeq) return;
+      archiveInspection = res;
     } catch (e) {
+      if (seq !== archiveReqSeq) return;
       archiveError = String(e);
     } finally {
-      archiveLoading = false;
+      if (seq === archiveReqSeq) {
+        archiveLoading = false;
+      }
     }
   }
 
   function closeArchiveModal() {
+    archiveReqSeq += 1;
     archiveModalOpen = false;
     archiveError = null;
     archiveCustomInit = false;
@@ -669,16 +703,22 @@
     closeContextMenu();
     const target = entry ?? singleSelected;
     if (!target) return;
+    const seq = ++propsReqSeq;
     propsModalOpen = true;
     propsLoading = true;
     propsError = null;
     propsData = null;
     try {
-      propsData = await explorerEntryProperties(target.path);
+      const res = await explorerEntryProperties(target.path);
+      if (seq !== propsReqSeq || !propsModalOpen) return;
+      propsData = res;
     } catch (e) {
+      if (seq !== propsReqSeq || !propsModalOpen) return;
       propsError = String(e);
     } finally {
-      propsLoading = false;
+      if (seq === propsReqSeq) {
+        propsLoading = false;
+      }
     }
   }
 
@@ -700,16 +740,22 @@
 
   async function openPreview(entry: FileEntry) {
     closeContextMenu();
+    const seq = ++previewReqSeq;
     previewOpen = true;
     previewLoading = true;
     previewError = null;
     try {
-      previewData = await explorerPreviewText(entry.path, 65536);
+      const res = await explorerPreviewText(entry.path, 65536);
+      if (seq !== previewReqSeq || !previewOpen) return;
+      previewData = res;
     } catch (e) {
+      if (seq !== previewReqSeq || !previewOpen) return;
       previewData = null;
       previewError = String(e);
     } finally {
-      previewLoading = false;
+      if (seq === previewReqSeq) {
+        previewLoading = false;
+      }
     }
   }
 
@@ -968,11 +1014,12 @@
   async function runSearch(overrideCategory?: FileSearchRequest["category"]) {
     if (overrideCategory) searchCategory = overrideCategory;
     closeContextMenu();
+    const seq = ++searchReqSeq;
     searching = true;
     centerMode = "search";
     selectedPaths = [];
     try {
-      searchRes = await searchFiles({
+      const res = await searchFiles({
         query: searchQuery.trim(),
         scope: searchScope,
         category: searchCategory,
@@ -980,10 +1027,15 @@
         min_size_mb: searchCategory === "large" ? 100 : 0,
         max_results: 150,
       });
+      if (seq !== searchReqSeq) return;
+      searchRes = res;
     } catch (e) {
+      if (seq !== searchReqSeq) return;
       toast.error(`搜索文件失败：${String(e)}`);
     } finally {
-      searching = false;
+      if (seq === searchReqSeq) {
+        searching = false;
+      }
     }
   }
 
@@ -1011,8 +1063,9 @@
           ? 472
           : 415
       : 165;
+    const clampedH = Math.min(menuH, window.innerHeight - 16);
     const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8));
-    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8));
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - clampedH - 8));
     ctxMenu = { x, y, entry };
   }
 
@@ -1029,8 +1082,10 @@
     }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const menuW = 240;
+    const menuH = 260;
+    const clampedH = Math.min(menuH, window.innerHeight - 16);
     const x = Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8));
-    const y = Math.min(rect.bottom + 6, window.innerHeight - 240);
+    const y = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - clampedH - 8));
     collapsedCrumbsMenu = { x, y };
   }
 
@@ -2359,9 +2414,10 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
+    use:portal
     onclick={(e) => e.stopPropagation()}
     style="left: {collapsedCrumbsMenu.x}px; top: {collapsedCrumbsMenu.y}px;"
-    class="fixed z-50 w-[236px] max-h-[260px] overflow-y-auto ld-popover p-1.5 space-y-0.5 text-xs select-none"
+    class="fixed z-50 w-[236px] max-h-[min(260px,calc(100vh-16px))] overflow-y-auto ld-popover p-1.5 space-y-0.5 text-xs select-none"
   >
     <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
       中间路径 ({breadcrumbDisplay.collapsed.length} 级)
@@ -2386,9 +2442,10 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
+    use:portal
     onclick={(e) => e.stopPropagation()}
     style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;"
-    class="fixed z-50 w-[232px] ld-popover p-1.5 space-y-0.5 text-xs select-none"
+    class="fixed z-50 w-[232px] max-h-[calc(100vh-16px)] overflow-y-auto ld-popover p-1.5 space-y-0.5 text-xs select-none"
   >
     {#if item}
       {@const isArchItem = !item.is_dir && isSupportedArchiveName(item.name)}

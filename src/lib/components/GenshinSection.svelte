@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy, untrack } from "svelte";
   import {
     AlertTriangle,
     ArrowLeft,
@@ -96,6 +97,13 @@
   let genshinRestartSteam = $state<boolean>(true);
   let genshinCreateDesktop = $state<boolean>(true);
   let initializedDefaults = $state<boolean>(false);
+  let protonToolInitialized = false;
+  let exePathInitialized = false;
+  let destroyed = false;
+  let installerPollTimer: ReturnType<typeof setInterval> | null = null;
+  let dwProtonPollTimer: ReturnType<typeof setInterval> | null = null;
+  let installerRunToken = 0;
+  let dwProtonRunToken = 0;
 
   // Cloud Genshin state
   let cloudDisplayName = $state<string>("云·原神 (官方云游戏)");
@@ -228,39 +236,58 @@
     ),
   );
 
+  onDestroy(() => {
+    destroyed = true;
+    installerRunToken += 1;
+    dwProtonRunToken += 1;
+    if (installerPollTimer) {
+      clearInterval(installerPollTimer);
+      installerPollTimer = null;
+    }
+    if (dwProtonPollTimer) {
+      clearInterval(dwProtonPollTimer);
+      dwProtonPollTimer = null;
+    }
+  });
+
   // Sync defaults once overview loads
   $effect(() => {
     const data = overview;
     if (!data) return;
 
-    if (!initializedDefaults) {
-      genshinMountSd = data.has_removable_storage;
-      initializedDefaults = true;
-    }
-
-    if (data.recommended_proton_tool) {
-      const curInstalled = data.proton_tools.some(
-        (t) => t.tool_id === selectedProtonTool && t.installed,
-      );
-      if (
-        !curInstalled ||
-        (data.has_dwproton_installed && !selectedProtonTool.toLowerCase().includes("dwproton"))
-      ) {
-        selectedProtonTool = data.recommended_proton_tool;
+    untrack(() => {
+      if (!initializedDefaults) {
+        genshinMountSd = data.has_removable_storage;
+        initializedDefaults = true;
       }
-    }
 
-    if (!genshinExePath && data.detected_installers.length > 0) {
-      genshinExePath = data.detected_installers[0].path;
-    } else if (!genshinExePath && data.detected_installations.length > 0) {
-      genshinExePath = data.detected_installations[0].path;
-    }
+      if (!protonToolInitialized && data.recommended_proton_tool) {
+        const curInstalled = data.proton_tools.some(
+          (t) => t.tool_id === selectedProtonTool && t.installed,
+        );
+        if (!curInstalled || data.has_dwproton_installed) {
+          selectedProtonTool = data.recommended_proton_tool;
+        }
+        protonToolInitialized = true;
+      }
 
-    // Smart initial stage: ready users land in "运行与更新", new users start at "前提检查"
-    if (!stageInitialized) {
-      activeStage = cnReadyToPlay ? "runtime" : "prereq";
-      stageInitialized = true;
-    }
+      if (!exePathInitialized) {
+        if (!genshinExePath) {
+          if (data.detected_installers.length > 0) {
+            genshinExePath = data.detected_installers[0].path;
+          } else if (data.detected_installations.length > 0) {
+            genshinExePath = data.detected_installations[0].path;
+          }
+        }
+        exePathInitialized = true;
+      }
+
+      // Smart initial stage: ready users land in "运行与更新", new users start at "前提检查"
+      if (!stageInitialized) {
+        activeStage = cnReadyToPlay ? "runtime" : "prereq";
+        stageInitialized = true;
+      }
+    });
   });
 
   // ==================== Handlers ====================
@@ -315,7 +342,12 @@
   }
 
   async function handleDownloadOfficialInstaller(editionId: string) {
-    if (busyDownloadingInstaller) return;
+    if (busyDownloadingInstaller || destroyed) return;
+    if (installerPollTimer) {
+      clearInterval(installerPollTimer);
+      installerPollTimer = null;
+    }
+    const token = ++installerRunToken;
     busyDownloadingInstaller = true;
     downloadProgress = {
       active: true,
@@ -331,9 +363,11 @@
       error: null,
     };
 
-    const timer = setInterval(async () => {
+    installerPollTimer = setInterval(async () => {
+      if (destroyed || token !== installerRunToken || !busyDownloadingInstaller) return;
       try {
         const snap = await getGameInstallerDownloadProgress();
+        if (destroyed || token !== installerRunToken || !busyDownloadingInstaller) return;
         if (snap.active || snap.stage === "downloading" || snap.stage === "verifying") {
           downloadProgress = snap;
         }
@@ -344,6 +378,7 @@
 
     try {
       const res = await downloadGameOfficialInstaller({ recipeId: "genshin-impact", editionId });
+      if (destroyed || token !== installerRunToken) return;
       downloadProgress = {
         active: false,
         recipe_id: "genshin-impact",
@@ -358,6 +393,7 @@
         error: null,
       };
       genshinExePath = res.file_path;
+      exePathInitialized = true;
       const ed = genshinRecipe?.editions.find((e) => e.id === editionId);
       if (ed && ed.supports_proton_install) {
         genshinAppName = ed.recommended_shortcut_name;
@@ -365,6 +401,7 @@
       toast.ok(res.message);
       await refreshHub(false);
     } catch (e) {
+      if (destroyed || token !== installerRunToken) return;
       downloadProgress = {
         active: false,
         recipe_id: "genshin-impact",
@@ -380,8 +417,15 @@
       };
       toast.error(`官方启动器下载失败：${String(e)}`);
     } finally {
-      clearInterval(timer);
-      busyDownloadingInstaller = false;
+      if (token === installerRunToken) {
+        if (installerPollTimer) {
+          clearInterval(installerPollTimer);
+          installerPollTimer = null;
+        }
+        if (!destroyed) {
+          busyDownloadingInstaller = false;
+        }
+      }
     }
   }
 
@@ -460,7 +504,12 @@
   }
 
   async function handleInstallDwProton(bindAppid: number | null) {
-    if (busyInstallingDwProton) return;
+    if (busyInstallingDwProton || destroyed) return;
+    if (dwProtonPollTimer) {
+      clearInterval(dwProtonPollTimer);
+      dwProtonPollTimer = null;
+    }
+    const token = ++dwProtonRunToken;
     busyInstallingDwProton = true;
     dwProtonProgress = {
       active: true,
@@ -478,9 +527,11 @@
       error: null,
     };
 
-    const timer = setInterval(async () => {
+    dwProtonPollTimer = setInterval(async () => {
+      if (destroyed || token !== dwProtonRunToken || !busyInstallingDwProton) return;
       try {
         const snap = await getCommunityProtonInstallProgress();
+        if (destroyed || token !== dwProtonRunToken || !busyInstallingDwProton) return;
         if (snap.active || snap.stage !== "idle") {
           dwProtonProgress = snap;
         }
@@ -495,6 +546,7 @@
         bindAppidU32: bindAppid,
         restartSteam: genshinRestartSteam,
       });
+      if (destroyed || token !== dwProtonRunToken) return;
       dwProtonProgress = {
         active: false,
         runtime_id: res.runtime_id,
@@ -511,9 +563,11 @@
         error: null,
       };
       selectedProtonTool = res.tool_id;
+      protonToolInitialized = true;
       toast.ok(res.message);
       await refreshHub(false);
     } catch (e) {
+      if (destroyed || token !== dwProtonRunToken) return;
       dwProtonProgress = {
         active: false,
         runtime_id: "dwproton",
@@ -531,8 +585,15 @@
       };
       toast.error(`安装 DW-Proton 失败：${String(e)}`);
     } finally {
-      clearInterval(timer);
-      busyInstallingDwProton = false;
+      if (token === dwProtonRunToken) {
+        if (dwProtonPollTimer) {
+          clearInterval(dwProtonPollTimer);
+          dwProtonPollTimer = null;
+        }
+        if (!destroyed) {
+          busyInstallingDwProton = false;
+        }
+      }
     }
   }
 

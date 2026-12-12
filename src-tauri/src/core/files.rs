@@ -1135,6 +1135,19 @@ pub fn create_directory_in(parent_dir: &str, folder_name: &str) -> CoreResult<Fi
     create_directory_in_with_home(parent_dir, folder_name, &home)
 }
 
+fn is_same_filesystem_entry(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
 /// Testable helper for safely renaming a file or folder.
 pub fn rename_entry_safe_with_home(
     target_path: &str,
@@ -1143,12 +1156,12 @@ pub fn rename_entry_safe_with_home(
 ) -> CoreResult<FileEntry> {
     let clean_name = validate_single_entry_name(new_name)?;
     let target = ensure_user_writable_path(target_path, home_dir, false)?;
-    if std::fs::symlink_metadata(&target).is_err() {
-        return Err(CoreError::NotFound(format!(
+    let target_meta = std::fs::symlink_metadata(&target).map_err(|_| {
+        CoreError::NotFound(format!(
             "要重命名的目标不存在：{}",
             target.display()
-        )));
-    }
+        ))
+    })?;
     let parent = target.parent().ok_or_else(|| {
         CoreError::SecurityViolation("无法确定父目录，已拒绝重命名".into())
     })?;
@@ -1156,25 +1169,33 @@ pub fn rename_entry_safe_with_home(
     ensure_user_writable_path(&dest.to_string_lossy(), home_dir, false)?;
 
     if dest == target {
-        let meta = std::fs::symlink_metadata(&target)?;
-        return Ok(build_file_entry(&target, &meta, home_dir));
+        return Ok(build_file_entry(&target, &target_meta, home_dir));
     }
 
-    // Allow case-only renames on case-insensitive filesystems, reject collisions with distinct files
+    // Only allow case-only renames when `target` and `dest` are the exact same inode (e.g. FAT/exFAT);
+    // on case-sensitive filesystems (ext4/btrfs), refuse clobbering a distinct file!
     let same_name_ci = target
         .file_name()
         .and_then(|s| s.to_str())
         .map(|s| s.eq_ignore_ascii_case(&clean_name))
         .unwrap_or(false);
-    if !same_name_ci && (dest.exists() || std::fs::symlink_metadata(&dest).is_ok()) {
-        return Err(CoreError::InvalidInput(format!(
-            "目标名称已存在：{}",
-            clean_name
-        )));
+    if let Ok(dest_meta) = std::fs::symlink_metadata(&dest) {
+        if !(same_name_ci && is_same_filesystem_entry(&target_meta, &dest_meta)) {
+            return Err(CoreError::InvalidInput(format!(
+                "目标名称已存在：{}",
+                clean_name
+            )));
+        }
     }
 
     std::fs::rename(&target, &dest)?;
-    let meta = std::fs::metadata(&dest).or_else(|_| std::fs::symlink_metadata(&dest))?;
+    let meta = std::fs::symlink_metadata(&dest).and_then(|sym| {
+        if sym.file_type().is_symlink() {
+            Ok(sym)
+        } else {
+            Ok(std::fs::metadata(&dest).unwrap_or(sym))
+        }
+    })?;
     Ok(build_file_entry(&dest, &meta, home_dir))
 }
 
@@ -1213,14 +1234,57 @@ fn resolve_non_colliding_path(dest_dir: &Path, name: &str, is_dir: bool) -> Path
     dest_dir.join(format!("{} ({}){}", stem, Utc::now().timestamp(), ext))
 }
 
-/// Recursively copy a regular file or directory tree without following symlinks blindly.
-fn copy_entry_recursive(src: &Path, dst: &Path, depth: usize) -> CoreResult<u64> {
+fn is_cross_device_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        if err.raw_os_error() == Some(libc::EXDEV) {
+            return true;
+        }
+    }
+    false
+}
+
+fn cleanup_partial_target(path: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        let _ = std::fs::remove_file(path);
+    } else {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+/// Recursively copy a regular file or directory tree.
+/// When `preserve_symlinks` is `true` (cross-device move/trash), symlinks are recreated as symlinks
+/// instead of being skipped or dereferenced.
+fn copy_entry_recursive(
+    src: &Path,
+    dst: &Path,
+    depth: usize,
+    preserve_symlinks: bool,
+) -> CoreResult<u64> {
     if depth > MAX_COPY_DEPTH {
         return Err(CoreError::InvalidInput("目录嵌套层数过深，已中止复制".into()));
     }
     let meta = std::fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
-        // Do not copy symlinks into arbitrary targets to prevent symlink loops/escapes
+        if preserve_symlinks {
+            #[cfg(unix)]
+            {
+                let link_target = std::fs::read_link(src)?;
+                std::os::unix::fs::symlink(&link_target, dst)?;
+                return Ok(0);
+            }
+            #[cfg(not(unix))]
+            {
+                return Ok(0);
+            }
+        }
+        // Regular copy does not duplicate symlinks to prevent symlink loops/escapes
         return Ok(0);
     }
     if meta.is_file() {
@@ -1234,11 +1298,52 @@ fn copy_entry_recursive(src: &Path, dst: &Path, depth: usize) -> CoreResult<u64>
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            total = total.saturating_add(copy_entry_recursive(&child_src, &child_dst, depth + 1)?);
+            total = total.saturating_add(copy_entry_recursive(
+                &child_src,
+                &child_dst,
+                depth + 1,
+                preserve_symlinks,
+            )?);
         }
         return Ok(total);
     }
     Ok(0)
+}
+
+fn move_with_cross_device_fallback<F>(
+    src: &Path,
+    target: &Path,
+    is_real_dir: bool,
+    size_est: u64,
+    rename_fn: F,
+) -> CoreResult<u64>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<()>,
+{
+    match rename_fn(src, target) {
+        Ok(()) => Ok(size_est),
+        Err(e) if is_cross_device_error(&e) => {
+            // Cross-filesystem move fallback (e.g. SSD <-> microSD): copy (preserving symlinks) + remove
+            let copied = match copy_entry_recursive(src, target, 0, true) {
+                Ok(n) => n,
+                Err(ce) => {
+                    cleanup_partial_target(target);
+                    return Err(ce);
+                }
+            };
+            let rm_res = if is_real_dir {
+                std::fs::remove_dir_all(src)
+            } else {
+                std::fs::remove_file(src)
+            };
+            if let Err(re) = rm_res {
+                cleanup_partial_target(target);
+                return Err(CoreError::Io(re));
+            }
+            Ok(copied)
+        }
+        Err(e) => Err(CoreError::Io(e)),
+    }
 }
 
 fn dir_size_quick(path: &Path, depth: usize) -> u64 {
@@ -1290,6 +1395,8 @@ pub fn copy_or_move_entries_with_home(
     let mut validated_sources = Vec::with_capacity(sources.len());
     for raw_src in sources {
         let src_path = if is_move {
+            // ensure_user_writable_path with allow_home_root=false canonicalizes parent() ONLY,
+            // never dereferencing a leaf symlink.
             ensure_user_writable_path(raw_src, home_dir, false)?
         } else {
             let expanded = expand_tilde_path(raw_src, home_dir)?;
@@ -1300,27 +1407,44 @@ pub fn copy_or_move_entries_with_home(
                     norm.display()
                 )));
             }
-            std::fs::canonicalize(&norm).unwrap_or(norm)
+            let norm_meta = std::fs::symlink_metadata(&norm).map_err(|_| {
+                CoreError::NotFound(format!("源文件不存在：{}", norm.display()))
+            })?;
+            if norm_meta.file_type().is_symlink() {
+                canonicalize_best_effort(&norm, false)
+            } else {
+                std::fs::canonicalize(&norm).unwrap_or(norm)
+            }
         };
 
         let meta = std::fs::symlink_metadata(&src_path).map_err(|_| {
             CoreError::NotFound(format!("源文件不存在：{}", src_path.display()))
         })?;
-        let src_canon = std::fs::canonicalize(&src_path).unwrap_or_else(|_| src_path.clone());
+        let is_symlink = meta.file_type().is_symlink();
+        let is_real_dir = !is_symlink && meta.is_dir();
 
-        // Block copying or moving a folder into itself or any of its descendants
-        if meta.is_dir() && (dest_canon == src_canon || dest_canon.starts_with(&src_canon)) {
+        // When moving a leaf symlink, NEVER call fs::canonicalize(&src_path) on the leaf!
+        let src_effective = if is_move || is_symlink {
+            src_path.clone()
+        } else {
+            std::fs::canonicalize(&src_path).unwrap_or_else(|_| src_path.clone())
+        };
+
+        // Block copying or moving a real directory into itself or any of its descendants
+        if is_real_dir
+            && (dest_canon == src_effective || dest_canon.starts_with(&src_effective))
+        {
             return Err(CoreError::InvalidInput(format!(
                 "不能将文件夹「{}」{}到自身或其子目录中",
-                src_canon
+                src_effective
                     .file_name()
                     .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| src_canon.display().to_string()),
+                    .unwrap_or_else(|| src_effective.display().to_string()),
                 if is_move { "移动" } else { "复制" }
             )));
         }
 
-        validated_sources.push((src_canon, meta));
+        validated_sources.push((src_effective, meta, is_real_dir));
     }
 
     let mut res = FileOpResult {
@@ -1331,7 +1455,7 @@ pub fn copy_or_move_entries_with_home(
         total_bytes: 0,
     };
 
-    for (src, meta) in validated_sources {
+    for (src, meta, is_real_dir) in validated_sources {
         let Some(fname) = src.file_name().map(|s| s.to_string_lossy().into_owned()) else {
             res.errors.push(format!("无效路径：{}", src.display()));
             continue;
@@ -1349,35 +1473,35 @@ pub fn copy_or_move_entries_with_home(
             }
         }
 
-        let target = resolve_non_colliding_path(&dest_canon, &fname, meta.is_dir());
+        let target = resolve_non_colliding_path(&dest_canon, &fname, is_real_dir);
         let op_res: CoreResult<u64> = if is_move {
-            let size_est = if meta.is_dir() {
+            let size_est = if is_real_dir {
                 dir_size_quick(&src, 0)
+            } else if meta.file_type().is_symlink() {
+                0
             } else {
                 meta.len()
             };
-            match std::fs::rename(&src, &target) {
-                Ok(()) => Ok(size_est),
-                Err(_) => {
-                    // Cross-filesystem move fallback (e.g. SSD <-> microSD): recursive copy + remove
-                    let copied = copy_entry_recursive(&src, &target, 0)?;
-                    if meta.is_dir() {
-                        std::fs::remove_dir_all(&src)?;
-                    } else {
-                        std::fs::remove_file(&src)?;
-                    }
-                    Ok(copied)
-                }
-            }
+            move_with_cross_device_fallback(&src, &target, is_real_dir, size_est, |s, d| {
+                std::fs::rename(s, d)
+            })
         } else {
-            copy_entry_recursive(&src, &target, 0)
+            copy_entry_recursive(&src, &target, 0, false).map_err(|e| {
+                cleanup_partial_target(&target);
+                e
+            })
         };
 
         match op_res {
             Ok(bytes) => {
                 res.total_bytes = res.total_bytes.saturating_add(bytes);
-                if let Ok(new_meta) = std::fs::metadata(&target) {
-                    res.succeeded.push(build_file_entry(&target, &new_meta, home_dir));
+                if let Ok(sym_meta) = std::fs::symlink_metadata(&target) {
+                    let entry_meta = if sym_meta.file_type().is_symlink() {
+                        sym_meta
+                    } else {
+                        std::fs::metadata(&target).unwrap_or(sym_meta)
+                    };
+                    res.succeeded.push(build_file_entry(&target, &entry_meta, home_dir));
                 }
             }
             Err(e) => {
@@ -1513,26 +1637,14 @@ pub fn trash_entries_with_roots(
             encoded_path, deletion_date
         );
 
+        let is_real_dir = !meta.file_type().is_symlink() && meta.is_dir();
         let (dest_file, info_file) =
-            reserve_trash_slot(&trash_files, &trash_info, &orig_name, meta.is_dir(), &info_content)?;
+            reserve_trash_slot(&trash_files, &trash_info, &orig_name, is_real_dir, &info_content)?;
 
-        let moved = match std::fs::rename(&target, &dest_file) {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                // Cross-filesystem fallback (e.g. microSD -> ~/.local/share/Trash)
-                let copy_res = copy_entry_recursive(&target, &dest_file, 0);
-                match copy_res {
-                    Ok(_) => {
-                        if meta.is_dir() {
-                            std::fs::remove_dir_all(&target).map_err(CoreError::Io)
-                        } else {
-                            std::fs::remove_file(&target).map_err(CoreError::Io)
-                        }
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-        };
+        let moved = move_with_cross_device_fallback(&target, &dest_file, is_real_dir, 0, |s, d| {
+            std::fs::rename(s, d)
+        })
+        .map(|_| ());
 
         match moved {
             Ok(()) => {
@@ -1542,7 +1654,8 @@ pub fn trash_entries_with_roots(
                     .push(target.to_string_lossy().into_owned());
             }
             Err(e) => {
-                // Clean up orphaned .trashinfo on failure
+                // Clean up orphaned .trashinfo & partial target on failure
+                cleanup_partial_target(&dest_file);
                 let _ = std::fs::remove_file(&info_file);
                 result.errors.push(format!("{}：{}", orig_name, e));
             }
@@ -2086,7 +2199,7 @@ pub fn discover_steam_game_folders(libraries: &[PathBuf]) -> Vec<SteamGameFolder
         }
     }
 
-    let mut games = Vec::new();
+    let mut by_appid: HashMap<u64, SteamGameFolders> = HashMap::new();
     for lib in libraries {
         let steamapps = lib.join("steamapps");
         let lib_str = lib.to_string_lossy().into_owned();
@@ -2136,7 +2249,7 @@ pub fn discover_steam_game_folders(libraries: &[PathBuf]) -> Vec<SteamGameFolder
                 }
             });
 
-            games.push(SteamGameFolders {
+            let cand = SteamGameFolders {
                 appid: m.appid,
                 game_name: m.name,
                 library_path: lib_str.clone(),
@@ -2145,11 +2258,33 @@ pub fn discover_steam_game_folders(libraries: &[PathBuf]) -> Vec<SteamGameFolder
                 proton_drive_c_path: drive_c.map(|p| p.to_string_lossy().into_owned()),
                 proton_saves_path: saves_path,
                 size_on_disk: m.size_on_disk,
-            });
+            };
+
+            match by_appid.get(&m.appid) {
+                Some(existing) => {
+                    let cand_rank = (
+                        cand.install_path.is_some(),
+                        cand.size_on_disk,
+                        !cand.is_removable_lib,
+                    );
+                    let existing_rank = (
+                        existing.install_path.is_some(),
+                        existing.size_on_disk,
+                        !existing.is_removable_lib,
+                    );
+                    if cand_rank > existing_rank {
+                        by_appid.insert(m.appid, cand);
+                    }
+                }
+                None => {
+                    by_appid.insert(m.appid, cand);
+                }
+            }
         }
     }
 
-    games.sort_by(|a, b| b.size_on_disk.cmp(&a.size_on_disk));
+    let mut games: Vec<SteamGameFolders> = by_appid.into_values().collect();
+    games.sort_by(|a, b| b.size_on_disk.cmp(&a.size_on_disk).then_with(|| a.appid.cmp(&b.appid)));
     games
 }
 
@@ -2948,6 +3083,148 @@ mod tests {
         assert!(dir_props.is_dir);
         assert_eq!(dir_props.contained_files, 4);
         assert!(dir_props.size_bytes >= 2048 + 4 + 3 + 4096);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deduplicates_steam_game_folders_across_dual_libraries() {
+        let root = std::env::temp_dir().join(format!("lindeck_dedup_games_{}", Uuid::new_v4()));
+        let ssd_lib = root.join("ssd_steam");
+        let sd_lib = root.join("run/media/mmcblk0p1");
+        std::fs::create_dir_all(ssd_lib.join("steamapps/common/EldenRing")).unwrap();
+        std::fs::create_dir_all(sd_lib.join("steamapps/common")).unwrap();
+
+        // Both libraries have appmanifest_1245620.acf, but SSD has existing install_path
+        let acf = "\"AppState\" { \"appid\" \"1245620\" \"name\" \"ELDEN RING\" \"installdir\" \"EldenRing\" \"SizeOnDisk\" \"50000000000\" }";
+        std::fs::write(ssd_lib.join("steamapps/appmanifest_1245620.acf"), acf).unwrap();
+        std::fs::write(sd_lib.join("steamapps/appmanifest_1245620.acf"), acf).unwrap();
+
+        let games = discover_steam_game_folders(&[sd_lib.clone(), ssd_lib.clone()]);
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].appid, 1245620);
+        assert!(games[0].install_path.is_some());
+        assert_eq!(games[0].library_path, ssd_lib.to_string_lossy());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_leaf_symlink_never_dereferences_or_clobbers_target() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("lindeck_symlink_move_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let src_dir = home.join("Downloads");
+        let dst_dir = home.join("Archive");
+        let real_dir = home.join("Documents/RealFolder");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::create_dir_all(&real_dir).unwrap();
+
+        let real_file = home.join("Documents/real.txt");
+        std::fs::write(&real_file, b"keep_me").unwrap();
+        std::fs::write(real_dir.join("inside.txt"), b"inside").unwrap();
+
+        let file_link = src_dir.join("link_to_file");
+        let dir_link = src_dir.join("link_to_dir");
+        symlink(&real_file, &file_link).unwrap();
+        symlink(&real_dir, &dir_link).unwrap();
+
+        let res = copy_or_move_entries_with_home(
+            &[
+                file_link.to_string_lossy().into_owned(),
+                dir_link.to_string_lossy().into_owned(),
+            ],
+            &dst_dir.to_string_lossy(),
+            true,
+            &home,
+        )
+        .unwrap();
+
+        assert!(res.errors.is_empty(), "unexpected errors: {:?}", res.errors);
+        assert_eq!(res.succeeded.len(), 2);
+        // Both moved entries must remain symlinks with is_dir = false
+        assert!(res.succeeded.iter().all(|e| !e.is_dir));
+        assert!(std::fs::symlink_metadata(&file_link).is_err());
+        assert!(std::fs::symlink_metadata(&dir_link).is_err());
+        assert!(std::fs::symlink_metadata(dst_dir.join("link_to_file"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(std::fs::symlink_metadata(dst_dir.join("link_to_dir"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        // Original real targets remain completely untouched
+        assert!(real_file.exists());
+        assert!(real_dir.join("inside.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn case_only_rename_does_not_clobber_distinct_inode_on_case_sensitive_fs() {
+        let root = std::env::temp_dir().join(format!("lindeck_case_rename_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let work = home.join("Downloads");
+        std::fs::create_dir_all(&work).unwrap();
+
+        let upper = work.join("Save.ini");
+        let lower = work.join("save.ini");
+        std::fs::write(&upper, b"UPPER").unwrap();
+        std::fs::write(&lower, b"lower").unwrap();
+
+        // Only if filesystem actually created two distinct files (case-sensitive like ext4/tmpfs)
+        let m_upper = std::fs::symlink_metadata(&upper).unwrap();
+        let m_lower = std::fs::symlink_metadata(&lower).unwrap();
+        if !is_same_filesystem_entry(&m_upper, &m_lower) {
+            let err = rename_entry_safe_with_home(&upper.to_string_lossy(), "save.ini", &home);
+            assert!(err.is_err(), "case-only rename must not clobber distinct file");
+            assert_eq!(std::fs::read(&lower).unwrap(), b"lower");
+            assert_eq!(std::fs::read(&upper).unwrap(), b"UPPER");
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_device_move_fallback_preserves_symlinks_and_rejects_non_exdev_errors() {
+        let root = std::env::temp_dir().join(format!("lindeck_exdev_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let src_file = root.join("src.txt");
+        let dst_file = root.join("dst.txt");
+        std::fs::write(&src_file, b"payload").unwrap();
+
+        // Non-EXDEV error (e.g. PermissionDenied) must NOT trigger copy+remove fallback!
+        let non_exdev = move_with_cross_device_fallback(&src_file, &dst_file, false, 7, |_, _| {
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"))
+        });
+        assert!(non_exdev.is_err());
+        assert!(src_file.exists());
+        assert!(!dst_file.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let real_target = root.join("real_target.txt");
+            std::fs::write(&real_target, b"real").unwrap();
+            let src_link = root.join("src_link");
+            let dst_link = root.join("dst_link");
+            symlink(&real_target, &src_link).unwrap();
+
+            let exdev_res = move_with_cross_device_fallback(&src_link, &dst_link, false, 0, |_, _| {
+                Err(std::io::Error::from_raw_os_error(libc::EXDEV))
+            });
+            assert!(exdev_res.is_ok());
+            assert!(std::fs::symlink_metadata(&src_link).is_err());
+            let dst_meta = std::fs::symlink_metadata(&dst_link).unwrap();
+            assert!(dst_meta.file_type().is_symlink());
+            assert_eq!(std::fs::read_link(&dst_link).unwrap(), real_target);
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

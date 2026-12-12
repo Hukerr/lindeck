@@ -58,20 +58,35 @@ pub const STEAMOS_ATOMIC_KEEP_PATH: &str = "/etc/atomic-update.conf.d/lindeck-po
 /// Compile-time constant privileged helper script for Decky plugin & service operations.
 /// ZERO dynamic string interpolation: all user-provided arguments are validated
 /// both in Rust and inside this static script before any filesystem or systemd mutation.
+/// Tier-1 passwordless-eligible script: ALWAYS rejects `"flags": ["root"]` plugins!
 #[cfg(any(target_os = "linux", test))]
-const DECKY_PLUGIN_HELPER_SCRIPT: &str = r#"#!/usr/bin/bash
+const DECKY_PLUGIN_HELPER_SCRIPT: &str = r##"#!/usr/bin/bash
 set -euo pipefail
+umask 077
+
+WORK_DIR="$(mktemp -d /tmp/lindeck-op.XXXXXX)"
+cleanup() {
+  rm -rf -- "${WORK_DIR}"
+}
+trap cleanup EXIT
 
 if [[ -z "${PKEXEC_UID:-}" ]] || ! [[ "${PKEXEC_UID}" =~ ^[0-9]+$ ]] || [[ "${PKEXEC_UID}" -eq 0 ]]; then
   echo "Must be invoked via pkexec by a non-root user" >&2
   exit 1
 fi
 
-USER_HOME="$(getent passwd "${PKEXEC_UID}" | cut -d: -f6)"
-if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" ]]; then
-  echo "Failed to resolve valid user home directory" >&2
+PASSWD_LINE="$(getent passwd "${PKEXEC_UID}")"
+USER_GID="$(printf '%s' "${PASSWD_LINE}" | cut -d: -f4)"
+USER_HOME="$(printf '%s' "${PASSWD_LINE}" | cut -d: -f6)"
+if ! [[ "${USER_GID}" =~ ^[0-9]+$ ]]; then
+  echo "Failed to resolve valid user GID" >&2
   exit 1
 fi
+if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" || -L "${USER_HOME}" ]]; then
+  echo "Failed to resolve valid non-symlink user home directory" >&2
+  exit 1
+fi
+REAL_HOME="$(realpath -e -- "${USER_HOME}")"
 
 ACTION="${1:-}"
 
@@ -108,8 +123,76 @@ check_homebrew_dirs() {
   done
 }
 
+verify_plugin_loader_before_start() {
+  python3 - "${USER_HOME}" "${REAL_HOME}" <<'PY'
+import os, stat, sys
+
+user_home, real_home = sys.argv[1], sys.argv[2]
+if os.path.islink(user_home):
+    raise SystemExit(f"Refusing symlink home directory: {user_home}")
+
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        svc_fd = os.open("services", dir_flags, dir_fd=hb_fd)
+        try:
+            svc_st = os.fstat(svc_fd)
+            if not stat.S_ISDIR(svc_st.st_mode) or svc_st.st_uid != 0 or svc_st.st_gid != 0 or (svc_st.st_mode & 0o022) != 0:
+                raise SystemExit("Unsafe ~/homebrew/services directory ownership or permissions")
+            bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=svc_fd)
+            try:
+                bin_st = os.fstat(bin_fd)
+                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != 0 or (bin_st.st_mode & 0o022) != 0:
+                    raise SystemExit("Unsafe PluginLoader binary ownership or permissions")
+            finally:
+                os.close(bin_fd)
+        finally:
+            os.close(svc_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+
+sys_dir_fd = os.open("/etc/systemd/system", dir_flags)
+try:
+    unit_fd = os.open("plugin_loader.service", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=sys_dir_fd)
+    try:
+        unit_st = os.fstat(unit_fd)
+        if not stat.S_ISREG(unit_st.st_mode) or unit_st.st_uid != 0 or (unit_st.st_mode & 0o022) != 0:
+            raise SystemExit("Unsafe plugin_loader.service unit file ownership or permissions")
+        with os.fdopen(unit_fd, "r", encoding="utf-8", errors="strict") as f:
+            unit_text = f.read(65536)
+    except Exception:
+        try:
+            os.close(unit_fd)
+        except OSError:
+            pass
+        raise
+finally:
+    os.close(sys_dir_fd)
+
+allowed_exec = {
+    f"{user_home}/homebrew/services/PluginLoader",
+    f"{real_home}/homebrew/services/PluginLoader",
+}
+exec_starts = []
+for raw_line in unit_text.splitlines():
+    line = raw_line.strip()
+    if not line or line.startswith("#") or line.startswith(";"):
+        continue
+    if line.startswith("ExecStart="):
+        exec_starts.append(line.split("=", 1)[1].strip())
+
+if not exec_starts or any(val not in allowed_exec for val in exec_starts):
+    raise SystemExit("plugin_loader.service ExecStart mismatch; refusing to start service")
+PY
+}
+
 restart_decky() {
   if systemctl list-unit-files plugin_loader.service --no-legend 2>/dev/null | grep -q "plugin_loader.service"; then
+    verify_plugin_loader_before_start
     systemctl restart plugin_loader.service
   fi
 }
@@ -122,8 +205,12 @@ case "${ACTION}" in
   service)
     SVC_ACT="${2:-}"
     case "${SVC_ACT}" in
-      start|stop|restart)
+      start|restart)
+        verify_plugin_loader_before_start
         systemctl "${SVC_ACT}" plugin_loader.service
+        ;;
+      stop)
+        systemctl stop plugin_loader.service
         ;;
       *)
         echo "Unsupported Decky service action: ${SVC_ACT}" >&2
@@ -152,7 +239,6 @@ case "${ACTION}" in
       exit 1
     fi
     REAL_SRC="$(realpath -e -- "${STAGING_SRC}")"
-    REAL_HOME="$(realpath -e -- "${USER_HOME}")"
     case "${REAL_SRC}" in
       "${REAL_HOME}/"*"/lindeck/plugins/staging/"*)
         ;;
@@ -161,36 +247,279 @@ case "${ACTION}" in
         exit 1
         ;;
     esac
-    if [[ ! -f "${REAL_SRC}/plugin.json" || -L "${REAL_SRC}/plugin.json" ]]; then
-      echo "Staging directory missing regular plugin.json" >&2
-      exit 1
-    fi
 
-    mkdir -p -- "${PLUGINS_DIR}"
-    REAL_PLUGINS="$(realpath -e -- "${PLUGINS_DIR}")"
-    TARGET="${REAL_PLUGINS}/${DIR_NAME}"
-    TMP_TARGET="${REAL_PLUGINS}/.${DIR_NAME}.lindeck_new.$$"
-    OLD_TARGET="${REAL_PLUGINS}/.${DIR_NAME}.lindeck_old.$$"
+    # Strictly copy, validate, harden, and atomically commit via O_NOFOLLOW + dir_fd (zero pathname TOCTOU)
+    python3 - "${REAL_HOME}" "${DIR_NAME}" "${REAL_SRC}" "${WORK_DIR}" "${PKEXEC_UID}" "${USER_GID}" "0" <<'PY'
+import json, os, secrets, shutil, stat, subprocess, sys
 
-    if [[ -L "${TARGET}" ]]; then
-      echo "Refusing to overwrite symlink target" >&2
-      exit 1
-    fi
+real_home, dir_name, real_src, work_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+uid, gid, allow_root = int(sys.argv[5]), int(sys.argv[6]), sys.argv[7] == "1"
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
-    rm -rf -- "${TMP_TARGET}" "${OLD_TARGET}"
-    cp -a --no-dereference -- "${REAL_SRC}" "${TMP_TARGET}"
-    chown -R root:root -- "${TMP_TARGET}"
-    chmod -R a+rX -- "${TMP_TARGET}"
+def strip_acl_fd(fd):
+    if hasattr(os, "removexattr"):
+        proc_fd = f"/proc/self/fd/{fd}"
+        for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                os.removexattr(proc_fd, attr)
+            except OSError:
+                pass
 
-    if [[ -e "${TARGET}" ]]; then
-      mv -- "${TARGET}" "${OLD_TARGET}"
-    fi
-    mv -- "${TMP_TARGET}" "${TARGET}"
-    rm -rf -- "${OLD_TARGET}"
+def lexical_under_root(parent_rel, target):
+    if not target or os.path.isabs(target) or "\0" in target:
+        return None
+    parts = list(parent_rel)
+    for comp in target.split("/"):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(comp)
+    return parts
 
-    if [[ -d "${DISABLED_DIR}/${DIR_NAME}" && ! -L "${DISABLED_DIR}/${DIR_NAME}" ]]; then
-      rm -rf -- "${DISABLED_DIR}/${DIR_NAME}"
-    fi
+def copy_nofollow_dir_to_work(src_fd, dst_dir, rel_parts, symlinks):
+    for entry in os.listdir(src_fd):
+        if entry in (".", ".."):
+            continue
+        st = os.lstat(entry, dir_fd=src_fd)
+        dst_path = os.path.join(dst_dir, entry)
+        if stat.S_ISLNK(st.st_mode):
+            tgt = os.readlink(entry, dir_fd=src_fd)
+            resolved_parts = lexical_under_root(rel_parts, tgt)
+            if resolved_parts is None:
+                raise SystemExit(f"Absolute or escaping symlink rejected: {'/'.join(rel_parts + [entry])}")
+            os.symlink(tgt, dst_path)
+            symlinks.append((rel_parts + [entry], tgt))
+        elif stat.S_ISDIR(st.st_mode):
+            os.mkdir(dst_path, 0o755)
+            sub_fd = os.open(entry, dir_flags, dir_fd=src_fd)
+            try:
+                copy_nofollow_dir_to_work(sub_fd, dst_path, rel_parts + [entry], symlinks)
+            finally:
+                os.close(sub_fd)
+            try:
+                os.utime(dst_path, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+            except OSError:
+                pass
+        elif stat.S_ISREG(st.st_mode):
+            norm_mode = 0o755 if (st.st_mode & 0o111) else 0o644
+            rfd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=src_fd)
+            try:
+                rst = os.fstat(rfd)
+                if not stat.S_ISREG(rst.st_mode):
+                    raise SystemExit(f"Non-regular file rejected: {entry}")
+                wfd = os.open(dst_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, norm_mode)
+                try:
+                    while True:
+                        chunk = os.read(rfd, 131072)
+                        if not chunk:
+                            break
+                        mv = memoryview(chunk)
+                        off = 0
+                        while off < len(mv):
+                            off += os.write(wfd, mv[off:])
+                    os.fchmod(wfd, norm_mode)
+                finally:
+                    os.close(wfd)
+            finally:
+                os.close(rfd)
+            try:
+                os.utime(dst_path, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+            except OSError:
+                pass
+        else:
+            raise SystemExit(f"Unsupported special file rejected: {'/'.join(rel_parts + [entry])}")
+
+safe_stage = os.path.join(work_dir, "staged_plugin")
+os.mkdir(safe_stage, 0o755)
+symlinks = []
+src_fd = os.open(real_src, dir_flags)
+try:
+    copy_nofollow_dir_to_work(src_fd, safe_stage, [], symlinks)
+finally:
+    os.close(src_fd)
+
+# Validate plugin.json and symlinks inside root-owned 0700 WORK_DIR
+pj_fd = os.open(os.path.join(safe_stage, "plugin.json"), os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    pj_st = os.fstat(pj_fd)
+    if not stat.S_ISREG(pj_st.st_mode) or pj_st.st_size > 1048576:
+        raise SystemExit("Staging directory missing regular plugin.json")
+    with os.fdopen(pj_fd, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+except Exception:
+    try:
+        os.close(pj_fd)
+    except OSError:
+        pass
+    raise
+
+flags = manifest.get("flags") or []
+if isinstance(flags, list) and not allow_root:
+    if any(isinstance(x, str) and x.strip().lower() == "root" for x in flags):
+        raise SystemExit("Refusing root-flagged plugin in passwordless helper; explicit authorization required")
+
+safe_real = os.path.realpath(safe_stage)
+for rel_parts, _ in symlinks:
+    full = os.path.join(safe_stage, *rel_parts)
+    resolved = os.path.realpath(full)
+    if not (resolved == safe_real or resolved.startswith(safe_real + os.sep)):
+        raise SystemExit(f"Escaping symlink rejected: {'/'.join(rel_parts)}")
+
+if shutil.which("setfacl"):
+    subprocess.run(["setfacl", "-RPb", "--", safe_stage], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def harden_work_dir(cur_dir):
+    dfd = os.open(cur_dir, dir_flags)
+    try:
+        strip_acl_fd(dfd)
+        os.fchown(dfd, 0, 0)
+        os.fchmod(dfd, 0o755)
+        for entry in os.listdir(dfd):
+            full = os.path.join(cur_dir, entry)
+            st = os.lstat(entry, dir_fd=dfd)
+            if stat.S_ISLNK(st.st_mode):
+                os.chown(entry, 0, 0, dir_fd=dfd, follow_symlinks=False)
+            elif stat.S_ISDIR(st.st_mode):
+                harden_work_dir(full)
+            elif stat.S_ISREG(st.st_mode):
+                norm_mode = 0o755 if (st.st_mode & 0o111) else 0o644
+                ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+                try:
+                    strip_acl_fd(ffd)
+                    os.fchown(ffd, 0, 0)
+                    os.fchmod(ffd, norm_mode)
+                finally:
+                    os.close(ffd)
+    finally:
+        os.close(dfd)
+
+harden_work_dir(safe_stage)
+
+def copy_work_to_dir_fd(src_dir, dst_fd):
+    for entry in os.listdir(src_dir):
+        full = os.path.join(src_dir, entry)
+        st = os.lstat(full)
+        if stat.S_ISLNK(st.st_mode):
+            tgt = os.readlink(full)
+            os.symlink(tgt, entry, dir_fd=dst_fd)
+            os.chown(entry, 0, 0, dir_fd=dst_fd, follow_symlinks=False)
+        elif stat.S_ISDIR(st.st_mode):
+            os.mkdir(entry, 0o755, dir_fd=dst_fd)
+            sub_fd = os.open(entry, dir_flags, dir_fd=dst_fd)
+            try:
+                strip_acl_fd(sub_fd)
+                os.fchown(sub_fd, 0, 0)
+                os.fchmod(sub_fd, 0o755)
+                copy_work_to_dir_fd(full, sub_fd)
+            finally:
+                os.close(sub_fd)
+        elif stat.S_ISREG(st.st_mode):
+            norm_mode = 0o755 if (st.st_mode & 0o111) else 0o644
+            wfd = os.open(entry, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, norm_mode, dir_fd=dst_fd)
+            try:
+                with open(full, "rb") as rf:
+                    while True:
+                        chunk = rf.read(131072)
+                        if not chunk:
+                            break
+                        mv = memoryview(chunk)
+                        off = 0
+                        while off < len(mv):
+                            off += os.write(wfd, mv[off:])
+                strip_acl_fd(wfd)
+                os.fchown(wfd, 0, 0)
+                os.fchmod(wfd, norm_mode)
+            finally:
+                os.close(wfd)
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing to remove symlink: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+rand_hex = secrets.token_hex(8)
+tmp_name = f".{dir_name}.lindeck_new.{rand_hex}"
+old_name = f".{dir_name}.lindeck_old.{rand_hex}"
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    try:
+        hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    except FileNotFoundError:
+        os.mkdir("homebrew", 0o755, dir_fd=home_fd)
+        hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+        os.fchown(hb_fd, uid, gid)
+        os.fchmod(hb_fd, 0o755)
+    try:
+        try:
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+        except FileNotFoundError:
+            os.mkdir("plugins", 0o755, dir_fd=hb_fd)
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            os.fchown(pl_fd, 0, 0)
+            os.fchmod(pl_fd, 0o755)
+        try:
+            os.mkdir(tmp_name, 0o700, dir_fd=pl_fd)
+            tmp_fd = os.open(tmp_name, dir_flags, dir_fd=pl_fd)
+            try:
+                strip_acl_fd(tmp_fd)
+                os.fchown(tmp_fd, 0, 0)
+                os.fchmod(tmp_fd, 0o755)
+                copy_work_to_dir_fd(safe_stage, tmp_fd)
+            finally:
+                os.close(tmp_fd)
+
+            had_old = False
+            try:
+                tst = os.lstat(dir_name, dir_fd=pl_fd)
+                if stat.S_ISLNK(tst.st_mode):
+                    raise SystemExit("Refusing to overwrite symlink target")
+                os.rename(dir_name, old_name, src_dir_fd=pl_fd, dst_dir_fd=pl_fd)
+                had_old = True
+            except FileNotFoundError:
+                pass
+            os.rename(tmp_name, dir_name, src_dir_fd=pl_fd, dst_dir_fd=pl_fd)
+            if had_old:
+                rmtree_at(pl_fd, old_name)
+        finally:
+            os.close(pl_fd)
+
+        try:
+            dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+            try:
+                try:
+                    dst = os.lstat(dir_name, dir_fd=dis_fd)
+                    if stat.S_ISDIR(dst.st_mode) and not stat.S_ISLNK(dst.st_mode):
+                        rmtree_at(dis_fd, dir_name)
+                except FileNotFoundError:
+                    pass
+            finally:
+                os.close(dis_fd)
+        except FileNotFoundError:
+            pass
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
 
     if [[ "${ACTION}" == "install" ]]; then
       restart_decky
@@ -202,13 +531,21 @@ case "${ACTION}" in
     STATE="${3:-}"
     STAGING_I18N="${4:-}"
     RESTART_MODE="${5:-}"
+    REFRESH_MODE="${6:-keep-orig}"
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
     case "${STATE}" in
-      enabled) PARENT_DIR="${PLUGINS_DIR}" ;;
-      disabled) PARENT_DIR="${DISABLED_DIR}" ;;
+      enabled) PARENT_SUB="plugins" ;;
+      disabled) PARENT_SUB="plugins_disabled" ;;
       *)
         echo "Invalid plugin state for i18n-apply: ${STATE}" >&2
+        exit 1
+        ;;
+    esac
+    case "${REFRESH_MODE}" in
+      ""|keep-orig|refresh-orig) ;;
+      *)
+        echo "Invalid refresh mode for i18n-apply: ${REFRESH_MODE}" >&2
         exit 1
         ;;
     esac
@@ -217,7 +554,6 @@ case "${ACTION}" in
       exit 1
     fi
     REAL_I18N="$(realpath -e -- "${STAGING_I18N}")"
-    REAL_HOME="$(realpath -e -- "${USER_HOME}")"
     case "${REAL_I18N}" in
       "${REAL_HOME}/"*"/lindeck/plugins/staging/i18n-"*)
         ;;
@@ -227,58 +563,137 @@ case "${ACTION}" in
         ;;
     esac
 
-    SRC_JS="${REAL_I18N}/dist/index.js"
-    SRC_META="${REAL_I18N}/.lindeck-i18n.json"
-    if [[ ! -f "${SRC_JS}" || -L "${SRC_JS}" ]]; then
-      echo "Missing regular staged dist/index.js" >&2
-      exit 1
-    fi
-    if [[ ! -f "${SRC_META}" || -L "${SRC_META}" ]]; then
-      echo "Missing regular staged .lindeck-i18n.json" >&2
-      exit 1
-    fi
-    JS_SIZE="$(stat -c '%s' -- "${SRC_JS}")"
-    META_SIZE="$(stat -c '%s' -- "${SRC_META}")"
-    if [[ "${JS_SIZE}" -gt 10485760 || "${META_SIZE}" -gt 65536 ]]; then
-      echo "Staged i18n payload exceeds size limit" >&2
-      exit 1
-    fi
+    python3 - "${REAL_HOME}" "${PARENT_SUB}" "${DIR_NAME}" "${REAL_I18N}" "${WORK_DIR}" "${REFRESH_MODE}" <<'PY'
+import hashlib, json, os, secrets, stat, sys
 
-    TARGET_DIR="${PARENT_DIR}/${DIR_NAME}"
-    TARGET_DIST="${TARGET_DIR}/dist"
-    TARGET_JS="${TARGET_DIST}/index.js"
-    TARGET_BACKUP="${TARGET_DIST}/index.js.lindeck-orig"
-    TARGET_META="${TARGET_DIR}/.lindeck-i18n.json"
-    for p in "${TARGET_DIR}" "${TARGET_DIST}" "${TARGET_JS}" "${TARGET_BACKUP}" "${TARGET_META}"; do
-      if [[ -L "${p}" ]]; then
-        echo "Refusing to operate on symlink path: ${p}" >&2
-        exit 1
-      fi
-    done
-    if [[ ! -d "${TARGET_DIR}" || ! -f "${TARGET_JS}" ]]; then
-      echo "Target plugin dist/index.js not found: ${DIR_NAME}" >&2
-      exit 1
-    fi
+real_home, parent_sub, dir_name, real_i18n, work_dir, refresh_mode = sys.argv[1:7]
 
-    if [[ ! -f "${TARGET_BACKUP}" ]]; then
-      TMP_BAK="${TARGET_DIST}/.index.js.bak.tmp.$$"
-      cp -- "${TARGET_JS}" "${TMP_BAK}"
-      chown root:root -- "${TMP_BAK}"
-      chmod 0644 -- "${TMP_BAK}"
-      mv -f -- "${TMP_BAK}" "${TARGET_BACKUP}"
-    fi
+def read_regular_nofollow(path_or_name, max_bytes, dir_fd=None):
+    fd = os.open(path_or_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SystemExit(f"Refusing non-regular file: {path_or_name}")
+        if st.st_size > max_bytes:
+            raise SystemExit(f"File exceeds size limit ({st.st_size} > {max_bytes}): {path_or_name}")
+        chunks = []
+        total = 0
+        while True:
+            b = os.read(fd, 65536)
+            if not b:
+                break
+            total += len(b)
+            if total > max_bytes:
+                raise SystemExit(f"File grew beyond size limit: {path_or_name}")
+            chunks.append(b)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 
-    TMP_JS="${TARGET_DIST}/.index.js.i18n.tmp.$$"
-    cp -- "${SRC_JS}" "${TMP_JS}"
-    chown root:root -- "${TMP_JS}"
-    chmod 0644 -- "${TMP_JS}"
-    mv -f -- "${TMP_JS}" "${TARGET_JS}"
+def atomic_write_dir_fd(parent_fd, target_name, data):
+    try:
+        st = os.lstat(target_name, dir_fd=parent_fd)
+        if stat.S_ISLNK(st.st_mode):
+            raise SystemExit(f"Refusing symlink target: {target_name}")
+    except FileNotFoundError:
+        pass
+    tmp_name = f".{target_name}.lindeck.{secrets.token_hex(8)}"
+    fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent_fd)
+    try:
+        mv = memoryview(data)
+        off = 0
+        while off < len(mv):
+            off += os.write(fd, mv[off:])
+        os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o644)
+        os.fsync(fd)
+    except Exception:
+        os.close(fd)
+        try:
+            os.unlink(tmp_name, dir_fd=parent_fd)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    os.replace(tmp_name, target_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
 
-    TMP_META="${TARGET_DIR}/.lindeck-i18n.json.tmp.$$"
-    cp -- "${SRC_META}" "${TMP_META}"
-    chown root:root -- "${TMP_META}"
-    chmod 0644 -- "${TMP_META}"
-    mv -f -- "${TMP_META}" "${TARGET_META}"
+# Step 1: Copy staged user files into root-owned 0700 WORK_DIR via O_NOFOLLOW BEFORE validation/destination writes
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+i18n_fd = os.open(real_i18n, dir_flags)
+try:
+    i18n_dist_fd = os.open("dist", dir_flags, dir_fd=i18n_fd)
+    try:
+        staged_js_bytes = read_regular_nofollow("index.js", 10485760, dir_fd=i18n_dist_fd)
+    finally:
+        os.close(i18n_dist_fd)
+    staged_meta_bytes = read_regular_nofollow(".lindeck-i18n.json", 65536, dir_fd=i18n_fd)
+finally:
+    os.close(i18n_fd)
+
+# Persist inside root 0700 WORK_DIR for tamper-proof validation
+work_js = os.path.join(work_dir, "index.js")
+work_meta = os.path.join(work_dir, "meta.json")
+with open(work_js, "wb") as f:
+    f.write(staged_js_bytes)
+with open(work_meta, "wb") as f:
+    f.write(staged_meta_bytes)
+
+# Step 2: Pin target plugin & dist directories step-by-step via O_NOFOLLOW
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        parent_fd = os.open(parent_sub, dir_flags, dir_fd=hb_fd)
+        try:
+            plug_fd = os.open(dir_name, dir_flags, dir_fd=parent_fd)
+            try:
+                dist_fd = os.open("dist", dir_flags, dir_fd=plug_fd)
+                try:
+                    cur_js_bytes = read_regular_nofollow("index.js", 16777216, dir_fd=dist_fd)
+                    backup_exists = False
+                    try:
+                        bst = os.lstat("index.js.lindeck-orig", dir_fd=dist_fd)
+                        if stat.S_ISLNK(bst.st_mode):
+                            raise SystemExit("Refusing symlink index.js.lindeck-orig")
+                        backup_exists = stat.S_ISREG(bst.st_mode)
+                    except FileNotFoundError:
+                        pass
+
+                    should_refresh = (refresh_mode == "refresh-orig") or (not backup_exists)
+                    if not should_refresh:
+                        try:
+                            old_meta_bytes = read_regular_nofollow(".lindeck-i18n.json", 65536, dir_fd=plug_fd)
+                            old_meta = json.loads(old_meta_bytes.decode("utf-8"))
+                            old_patched_sha = str(old_meta.get("patched_sha256") or "").strip().lower()
+                            cur_sha = hashlib.sha256(cur_js_bytes).hexdigest().lower()
+                            if old_patched_sha and cur_sha != old_patched_sha:
+                                should_refresh = True
+                        except FileNotFoundError:
+                            should_refresh = True
+                        except Exception:
+                            pass
+
+                    if should_refresh:
+                        atomic_write_dir_fd(dist_fd, "index.js.lindeck-orig", cur_js_bytes)
+
+                    with open(work_js, "rb") as f:
+                        safe_js = f.read()
+                    atomic_write_dir_fd(dist_fd, "index.js", safe_js)
+                finally:
+                    os.close(dist_fd)
+
+                with open(work_meta, "rb") as f:
+                    safe_meta = f.read()
+                atomic_write_dir_fd(plug_fd, ".lindeck-i18n.json", safe_meta)
+            finally:
+                os.close(plug_fd)
+        finally:
+            os.close(parent_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
 
     if [[ "${STATE}" == "enabled" && "${RESTART_MODE}" != "no-restart" ]]; then
       restart_decky
@@ -292,35 +707,99 @@ case "${ACTION}" in
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
     case "${STATE}" in
-      enabled) PARENT_DIR="${PLUGINS_DIR}" ;;
-      disabled) PARENT_DIR="${DISABLED_DIR}" ;;
+      enabled) PARENT_SUB="plugins" ;;
+      disabled) PARENT_SUB="plugins_disabled" ;;
       *)
         echo "Invalid plugin state for i18n-restore: ${STATE}" >&2
         exit 1
         ;;
     esac
-    TARGET_DIR="${PARENT_DIR}/${DIR_NAME}"
-    TARGET_DIST="${TARGET_DIR}/dist"
-    TARGET_JS="${TARGET_DIST}/index.js"
-    TARGET_BACKUP="${TARGET_DIST}/index.js.lindeck-orig"
-    TARGET_META="${TARGET_DIR}/.lindeck-i18n.json"
-    for p in "${TARGET_DIR}" "${TARGET_DIST}" "${TARGET_JS}" "${TARGET_BACKUP}" "${TARGET_META}"; do
-      if [[ -L "${p}" ]]; then
-        echo "Refusing to operate on symlink path: ${p}" >&2
-        exit 1
-      fi
-    done
-    if [[ ! -f "${TARGET_BACKUP}" ]]; then
-      echo "Backup file dist/index.js.lindeck-orig not found for ${DIR_NAME}" >&2
-      exit 1
-    fi
 
-    TMP_RESTORE="${TARGET_DIST}/.index.js.restore.tmp.$$"
-    cp -- "${TARGET_BACKUP}" "${TMP_RESTORE}"
-    chown root:root -- "${TMP_RESTORE}"
-    chmod 0644 -- "${TMP_RESTORE}"
-    mv -f -- "${TMP_RESTORE}" "${TARGET_JS}"
-    rm -f -- "${TARGET_BACKUP}" "${TARGET_META}"
+    python3 - "${REAL_HOME}" "${PARENT_SUB}" "${DIR_NAME}" <<'PY'
+import os, secrets, stat, sys
+
+real_home, parent_sub, dir_name = sys.argv[1:4]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def read_regular_nofollow(name, max_bytes, dir_fd):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            raise SystemExit(f"Invalid file {name}")
+        chunks = []
+        total = 0
+        while True:
+            b = os.read(fd, 65536)
+            if not b:
+                break
+            total += len(b)
+            if total > max_bytes:
+                raise SystemExit(f"File exceeds size limit: {name}")
+            chunks.append(b)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+def atomic_write_dir_fd(parent_fd, target_name, data):
+    try:
+        st = os.lstat(target_name, dir_fd=parent_fd)
+        if stat.S_ISLNK(st.st_mode):
+            raise SystemExit(f"Refusing symlink target: {target_name}")
+    except FileNotFoundError:
+        pass
+    tmp_name = f".{target_name}.lindeck.{secrets.token_hex(8)}"
+    fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent_fd)
+    try:
+        mv = memoryview(data)
+        off = 0
+        while off < len(mv):
+            off += os.write(fd, mv[off:])
+        os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o644)
+        os.fsync(fd)
+    except Exception:
+        os.close(fd)
+        try:
+            os.unlink(tmp_name, dir_fd=parent_fd)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    os.replace(tmp_name, target_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        parent_fd = os.open(parent_sub, dir_flags, dir_fd=hb_fd)
+        try:
+            plug_fd = os.open(dir_name, dir_flags, dir_fd=parent_fd)
+            try:
+                dist_fd = os.open("dist", dir_flags, dir_fd=plug_fd)
+                try:
+                    bak_bytes = read_regular_nofollow("index.js.lindeck-orig", 16777216, dist_fd)
+                    atomic_write_dir_fd(dist_fd, "index.js", bak_bytes)
+                    os.unlink("index.js.lindeck-orig", dir_fd=dist_fd)
+                finally:
+                    os.close(dist_fd)
+
+                try:
+                    mst = os.lstat(".lindeck-i18n.json", dir_fd=plug_fd)
+                    if stat.S_ISLNK(mst.st_mode):
+                        raise SystemExit("Refusing symlink .lindeck-i18n.json")
+                    os.unlink(".lindeck-i18n.json", dir_fd=plug_fd)
+                except FileNotFoundError:
+                    pass
+            finally:
+                os.close(plug_fd)
+        finally:
+            os.close(parent_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
 
     if [[ "${STATE}" == "enabled" && "${RESTART_MODE}" != "no-restart" ]]; then
       restart_decky
@@ -330,8 +809,6 @@ case "${ACTION}" in
   safe-mode-enable)
     MANIFEST_ARG="${2:-none}"
     check_homebrew_dirs
-    mkdir -p -- "${DISABLED_DIR}"
-    REAL_HOME="$(realpath -e -- "${USER_HOME}")"
     STAGED_MANIFEST=""
     if [[ "${MANIFEST_ARG}" != "none" ]]; then
       if [[ ! -f "${MANIFEST_ARG}" || -L "${MANIFEST_ARG}" ]]; then
@@ -347,11 +824,6 @@ case "${ACTION}" in
           exit 1
           ;;
       esac
-      M_SIZE="$(stat -c '%s' -- "${STAGED_MANIFEST}")"
-      if [[ "${M_SIZE}" -gt 65536 ]]; then
-        echo "Safe-mode manifest exceeds size limit" >&2
-        exit 1
-      fi
     fi
 
     shift 2 || true
@@ -362,59 +834,293 @@ case "${ACTION}" in
     for d in "$@"; do
       validate_dir_name "${d}"
     done
-    for d in "$@"; do
-      SRC="${PLUGINS_DIR}/${d}"
-      DST="${DISABLED_DIR}/${d}"
-      if [[ -L "${SRC}" || -L "${DST}" ]]; then
-        echo "Refusing symlink during safe-mode-enable: ${d}" >&2
-        exit 1
-      fi
-      if [[ -d "${SRC}" ]]; then
-        rm -rf -- "${DST}"
-        mv -- "${SRC}" "${DST}"
-      fi
-    done
 
-    if [[ -n "${STAGED_MANIFEST}" ]]; then
-      MANIFEST_DST="${DISABLED_DIR}/.lindeck-safemode.json"
-      if [[ -L "${MANIFEST_DST}" ]]; then
-        echo "Refusing symlink safe-mode manifest destination" >&2
-        exit 1
-      fi
-      TMP_SM="${DISABLED_DIR}/.lindeck-safemode.tmp.$$"
-      cp -- "${STAGED_MANIFEST}" "${TMP_SM}"
-      chown root:root -- "${TMP_SM}"
-      chmod 0644 -- "${TMP_SM}"
-      mv -f -- "${TMP_SM}" "${MANIFEST_DST}"
-    fi
+    python3 - "${REAL_HOME}" "${STAGED_MANIFEST}" "${WORK_DIR}" "$@" <<'PY'
+import os, secrets, stat, sys
+
+real_home, staged_manifest, work_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+dirs = sys.argv[4:]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink during safe-mode-enable: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+manifest_bytes = None
+if staged_manifest:
+    mfd = os.open(staged_manifest, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        mst = os.fstat(mfd)
+        if not stat.S_ISREG(mst.st_mode) or mst.st_size > 65536:
+            raise SystemExit("Safe-mode manifest invalid or exceeds size limit")
+        chunks = []
+        total = 0
+        while True:
+            b = os.read(mfd, 65536)
+            if not b:
+                break
+            total += len(b)
+            if total > 65536:
+                raise SystemExit("Safe-mode manifest exceeds size limit")
+            chunks.append(b)
+        manifest_bytes = b"".join(chunks)
+    finally:
+        os.close(mfd)
+    with open(os.path.join(work_dir, "safemode.json"), "wb") as f:
+        f.write(manifest_bytes)
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        try:
+            dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+        except FileNotFoundError:
+            os.mkdir("plugins_disabled", 0o755, dir_fd=hb_fd)
+            dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+        try:
+            try:
+                pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                pl_fd = None
+            try:
+                if pl_fd is not None:
+                    for d in dirs:
+                        try:
+                            sst = os.lstat(d, dir_fd=pl_fd)
+                            if stat.S_ISLNK(sst.st_mode):
+                                raise SystemExit(f"Refusing symlink during safe-mode-enable: {d}")
+                            if stat.S_ISDIR(sst.st_mode):
+                                try:
+                                    rmtree_at(dis_fd, d)
+                                except FileNotFoundError:
+                                    pass
+                                os.rename(d, d, src_dir_fd=pl_fd, dst_dir_fd=dis_fd)
+                        except FileNotFoundError:
+                            pass
+            finally:
+                if pl_fd is not None:
+                    os.close(pl_fd)
+
+            if manifest_bytes is not None:
+                try:
+                    mst = os.lstat(".lindeck-safemode.json", dir_fd=dis_fd)
+                    if stat.S_ISLNK(mst.st_mode):
+                        raise SystemExit("Refusing symlink safe-mode manifest destination")
+                except FileNotFoundError:
+                    pass
+                with open(os.path.join(work_dir, "safemode.json"), "rb") as f:
+                    safe_manifest = f.read()
+                tmp_name = f".lindeck-safemode.{secrets.token_hex(8)}"
+                ofd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dis_fd)
+                try:
+                    mv = memoryview(safe_manifest)
+                    off = 0
+                    while off < len(mv):
+                        off += os.write(ofd, mv[off:])
+                    os.fchown(ofd, 0, 0)
+                    os.fchmod(ofd, 0o644)
+                    os.fsync(ofd)
+                except Exception:
+                    os.close(ofd)
+                    try:
+                        os.unlink(tmp_name, dir_fd=dis_fd)
+                    except OSError:
+                        pass
+                    raise
+                os.close(ofd)
+                os.replace(tmp_name, ".lindeck-safemode.json", src_dir_fd=dis_fd, dst_dir_fd=dis_fd)
+        finally:
+            os.close(dis_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
     restart_decky
     ;;
 
   safe-mode-restore)
     check_homebrew_dirs
-    mkdir -p -- "${PLUGINS_DIR}"
     shift 1 || true
     for d in "$@"; do
       validate_dir_name "${d}"
     done
-    for d in "$@"; do
-      SRC="${DISABLED_DIR}/${d}"
-      DST="${PLUGINS_DIR}/${d}"
-      if [[ -L "${SRC}" || -L "${DST}" ]]; then
-        echo "Refusing symlink during safe-mode-restore: ${d}" >&2
-        exit 1
-      fi
-      if [[ -d "${SRC}" ]]; then
-        rm -rf -- "${DST}"
-        mv -- "${SRC}" "${DST}"
-        chown -R root:root -- "${DST}"
-        chmod -R a+rX -- "${DST}"
-      fi
-    done
-    MANIFEST_DST="${DISABLED_DIR}/.lindeck-safemode.json"
-    if [[ -f "${MANIFEST_DST}" && ! -L "${MANIFEST_DST}" ]]; then
-      rm -f -- "${MANIFEST_DST}"
-    fi
+
+    python3 - "${REAL_HOME}" "0" "$@" <<'PY'
+import json, os, stat, sys
+
+real_home, allow_root = sys.argv[1], sys.argv[2] == "1"
+dirs = sys.argv[3:]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink during safe-mode-restore: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+def check_not_root_plugin(parent_fd, name):
+    p_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+    try:
+        pj_fd = os.open("plugin.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=p_fd)
+        try:
+            st = os.fstat(pj_fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+                raise SystemExit(f"Invalid plugin.json in {name}")
+            with os.fdopen(pj_fd, "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+        except Exception:
+            try:
+                os.close(pj_fd)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(p_fd)
+    flags = manifest.get("flags") or []
+    if isinstance(flags, list) and not allow_root:
+        if any(isinstance(x, str) and x.strip().lower() == "root" for x in flags):
+            raise SystemExit(f"Refusing root-flagged plugin in passwordless safe-mode-restore: {name}")
+
+def strip_acl_fd(fd):
+    if hasattr(os, "removexattr"):
+        proc_fd = f"/proc/self/fd/{fd}"
+        for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                os.removexattr(proc_fd, attr)
+            except OSError:
+                pass
+
+def lexical_under_root(parent_rel, target):
+    if not target or os.path.isabs(target) or "\0" in target:
+        return None
+    parts = list(parent_rel)
+    for comp in target.split("/"):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(comp)
+    return parts
+
+def harden_plugin_fd_recursive(cur_fd, rel_parts):
+    strip_acl_fd(cur_fd)
+    os.fchown(cur_fd, 0, 0)
+    os.fchmod(cur_fd, 0o755)
+    for entry in os.listdir(cur_fd):
+        if entry in (".", ".."):
+            continue
+        st = os.lstat(entry, dir_fd=cur_fd)
+        if stat.S_ISLNK(st.st_mode):
+            tgt = os.readlink(entry, dir_fd=cur_fd)
+            if lexical_under_root(rel_parts, tgt) is None:
+                raise SystemExit(f"Absolute or escaping symlink rejected: {'/'.join(rel_parts + [entry])}")
+            os.chown(entry, 0, 0, dir_fd=cur_fd, follow_symlinks=False)
+        elif stat.S_ISDIR(st.st_mode):
+            sub_fd = os.open(entry, dir_flags, dir_fd=cur_fd)
+            try:
+                harden_plugin_fd_recursive(sub_fd, rel_parts + [entry])
+            finally:
+                os.close(sub_fd)
+        elif stat.S_ISREG(st.st_mode):
+            ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            try:
+                fst = os.fstat(ffd)
+                if not stat.S_ISREG(fst.st_mode):
+                    raise SystemExit(f"Non-regular file rejected: {entry}")
+                strip_acl_fd(ffd)
+                os.fchown(ffd, 0, 0)
+                os.fchmod(ffd, 0o755 if (fst.st_mode & 0o111) else 0o644)
+            finally:
+                os.close(ffd)
+        else:
+            raise SystemExit(f"Unsupported special file rejected: {'/'.join(rel_parts + [entry])}")
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        try:
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+        except FileNotFoundError:
+            os.mkdir("plugins", 0o755, dir_fd=hb_fd)
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            os.fchown(pl_fd, 0, 0)
+            os.fchmod(pl_fd, 0o755)
+        try:
+            try:
+                dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                dis_fd = None
+            try:
+                if dis_fd is not None:
+                    for d in dirs:
+                        try:
+                            sst = os.lstat(d, dir_fd=dis_fd)
+                            if stat.S_ISLNK(sst.st_mode):
+                                raise SystemExit(f"Refusing symlink during safe-mode-restore: {d}")
+                            if stat.S_ISDIR(sst.st_mode):
+                                check_not_root_plugin(dis_fd, d)
+                                d_fd = os.open(d, dir_flags, dir_fd=dis_fd)
+                                try:
+                                    harden_plugin_fd_recursive(d_fd, [])
+                                finally:
+                                    os.close(d_fd)
+                                try:
+                                    rmtree_at(pl_fd, d)
+                                except FileNotFoundError:
+                                    pass
+                                os.rename(d, d, src_dir_fd=dis_fd, dst_dir_fd=pl_fd)
+                        except FileNotFoundError:
+                            pass
+                    try:
+                        mst = os.lstat(".lindeck-safemode.json", dir_fd=dis_fd)
+                        if stat.S_ISREG(mst.st_mode) and not stat.S_ISLNK(mst.st_mode):
+                            os.unlink(".lindeck-safemode.json", dir_fd=dis_fd)
+                    except FileNotFoundError:
+                        pass
+            finally:
+                if dis_fd is not None:
+                    os.close(dis_fd)
+        finally:
+            os.close(pl_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
     restart_decky
     ;;
 
@@ -429,23 +1135,77 @@ case "${ACTION}" in
         ;;
     esac
     check_homebrew_dirs
-    SERVICES_DIR="${HOMEBREW_DIR}/services"
-    LOADER_BIN="${SERVICES_DIR}/PluginLoader"
-    if [[ -L "${SERVICES_DIR}" || -L "${LOADER_BIN}" ]]; then
-      echo "Refusing symlink services directory or PluginLoader binary" >&2
-      exit 1
-    fi
-    if [[ ! -f "${LOADER_BIN}" ]]; then
-      echo "PluginLoader binary not found at ${LOADER_BIN}" >&2
-      exit 1
-    fi
-    LOADER_UID="$(stat -c '%u' -- "${LOADER_BIN}")"
-    if [[ "${LOADER_UID}" != "0" ]]; then
-      echo "Refusing to start non-root-owned PluginLoader (uid=${LOADER_UID}); please run explicit installer" >&2
-      exit 1
-    fi
-    chown root:root -- "${SERVICES_DIR}" "${LOADER_BIN}"
-    chmod 0755 -- "${SERVICES_DIR}" "${LOADER_BIN}"
+    python3 - "${REAL_HOME}" "${PKEXEC_UID}" "${USER_GID}" <<'PY'
+import os, stat, sys
+
+real_home, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def chown_tree_nofollow(cur_fd, target_uid, target_gid):
+    os.fchown(cur_fd, target_uid, target_gid)
+    for entry in os.listdir(cur_fd):
+        if entry in (".", ".."):
+            continue
+        st = os.lstat(entry, dir_fd=cur_fd)
+        if stat.S_ISLNK(st.st_mode):
+            os.chown(entry, target_uid, target_gid, dir_fd=cur_fd, follow_symlinks=False)
+        elif stat.S_ISDIR(st.st_mode):
+            sub_fd = os.open(entry, dir_flags, dir_fd=cur_fd)
+            try:
+                chown_tree_nofollow(sub_fd, target_uid, target_gid)
+            finally:
+                os.close(sub_fd)
+        elif stat.S_ISREG(st.st_mode):
+            ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            try:
+                os.fchown(ffd, target_uid, target_gid)
+            finally:
+                os.close(ffd)
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        svc_fd = os.open("services", dir_flags, dir_fd=hb_fd)
+        try:
+            try:
+                bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=svc_fd)
+            except FileNotFoundError:
+                raise SystemExit(f"PluginLoader binary not found at {real_home}/homebrew/services/PluginLoader")
+            try:
+                bin_st = os.fstat(bin_fd)
+                if not stat.S_ISREG(bin_st.st_mode):
+                    raise SystemExit("Refusing non-regular PluginLoader binary")
+                LOADER_UID = bin_st.st_uid
+                if LOADER_UID != 0:
+                    raise SystemExit(f"Refusing to start non-root-owned PluginLoader (uid={LOADER_UID}); please run explicit installer")
+                os.fchown(hb_fd, uid, gid)
+                os.fchmod(hb_fd, 0o755)
+                os.fchown(svc_fd, 0, 0)
+                os.fchmod(svc_fd, 0o755)
+                os.fchown(bin_fd, 0, 0)
+                os.fchmod(bin_fd, 0o755)
+            finally:
+                os.close(bin_fd)
+        finally:
+            os.close(svc_fd)
+
+        for sub in ("settings", "data", "logs"):
+            try:
+                ust = os.lstat(sub, dir_fd=hb_fd)
+                if stat.S_ISDIR(ust.st_mode) and not stat.S_ISLNK(ust.st_mode):
+                    ufd = os.open(sub, dir_flags, dir_fd=hb_fd)
+                    try:
+                        chown_tree_nofollow(ufd, uid, gid)
+                    finally:
+                        os.close(ufd)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
 
     UNIT_DST="/etc/systemd/system/plugin_loader.service"
     if [[ -L "${UNIT_DST}" ]]; then
@@ -458,7 +1218,7 @@ case "${ACTION}" in
       fi
     fi
 
-    TMP_UNIT="/etc/systemd/system/.plugin_loader.service.tmp.$$"
+    TMP_UNIT="$(mktemp /etc/systemd/system/.plugin_loader.service.XXXXXX)"
     cat > "${TMP_UNIT}" <<EOF
 [Unit]
 Description=SteamDeck Plugin Loader
@@ -481,7 +1241,7 @@ WantedBy=multi-user.target
 EOF
     chown root:root -- "${TMP_UNIT}"
     chmod 0644 -- "${TMP_UNIT}"
-    mv -f -- "${TMP_UNIT}" "${UNIT_DST}"
+    mv -fT -- "${TMP_UNIT}" "${UNIT_DST}"
 
     ATOMIC_DIR="/etc/atomic-update.conf.d"
     ATOMIC_DST="${ATOMIC_DIR}/lindeck-decky-loader.conf"
@@ -490,7 +1250,7 @@ EOF
         mkdir -p -- "${ATOMIC_DIR}"
         chown root:root -- "${ATOMIC_DIR}"
         chmod 0755 -- "${ATOMIC_DIR}"
-        TMP_AT="${ATOMIC_DIR}/.lindeck-decky-loader.conf.tmp.$$"
+        TMP_AT="$(mktemp "${ATOMIC_DIR}/.lindeck-decky-loader.conf.XXXXXX")"
         cat > "${TMP_AT}" <<'EOF'
 # Preserve Decky Loader systemd service across SteamOS RAUC atomic updates
 /etc/systemd/system/plugin_loader.service
@@ -498,20 +1258,12 @@ EOF
 EOF
         chown root:root -- "${TMP_AT}"
         chmod 0644 -- "${TMP_AT}"
-        mv -f -- "${TMP_AT}" "${ATOMIC_DST}"
+        mv -fT -- "${TMP_AT}" "${ATOMIC_DST}"
       fi
     fi
 
-    USER_GID="$(getent passwd "${PKEXEC_UID}" | cut -d: -f4)"
-    if [[ "${USER_GID}" =~ ^[0-9]+$ ]]; then
-      for udir in "${HOMEBREW_DIR}/settings" "${HOMEBREW_DIR}/data" "${HOMEBREW_DIR}/logs"; do
-        if [[ -d "${udir}" && ! -L "${udir}" ]]; then
-          chown -R -- "${PKEXEC_UID}:${USER_GID}" "${udir}"
-        fi
-      done
-    fi
-
     systemctl daemon-reload
+    verify_plugin_loader_before_start
     systemctl enable --now plugin_loader.service
     systemctl restart plugin_loader.service
     ;;
@@ -520,19 +1272,60 @@ EOF
     DIR_NAME="${2:-}"
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
-    mkdir -p -- "${DISABLED_DIR}"
-    SRC="${PLUGINS_DIR}/${DIR_NAME}"
-    DST="${DISABLED_DIR}/${DIR_NAME}"
-    if [[ ! -d "${SRC}" || -L "${SRC}" ]]; then
-      echo "Enabled plugin directory not found: ${DIR_NAME}" >&2
-      exit 1
-    fi
-    if [[ -L "${DST}" ]]; then
-      echo "Refusing symlink destination" >&2
-      exit 1
-    fi
-    rm -rf -- "${DST}"
-    mv -- "${SRC}" "${DST}"
+    python3 - "${REAL_HOME}" "${DIR_NAME}" <<'PY'
+import os, stat, sys
+
+real_home, dir_name = sys.argv[1], sys.argv[2]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink destination: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+        try:
+            sst = os.lstat(dir_name, dir_fd=pl_fd)
+            if stat.S_ISLNK(sst.st_mode) or not stat.S_ISDIR(sst.st_mode):
+                raise SystemExit(f"Enabled plugin directory not found: {dir_name}")
+            try:
+                dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                os.mkdir("plugins_disabled", 0o755, dir_fd=hb_fd)
+                dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+            try:
+                try:
+                    rmtree_at(dis_fd, dir_name)
+                except FileNotFoundError:
+                    pass
+                os.rename(dir_name, dir_name, src_dir_fd=pl_fd, dst_dir_fd=dis_fd)
+            finally:
+                os.close(dis_fd)
+        finally:
+            os.close(pl_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
     restart_decky
     ;;
 
@@ -540,21 +1333,148 @@ EOF
     DIR_NAME="${2:-}"
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
-    mkdir -p -- "${PLUGINS_DIR}"
-    SRC="${DISABLED_DIR}/${DIR_NAME}"
-    DST="${PLUGINS_DIR}/${DIR_NAME}"
-    if [[ ! -d "${SRC}" || -L "${SRC}" ]]; then
-      echo "Disabled plugin directory not found: ${DIR_NAME}" >&2
-      exit 1
-    fi
-    if [[ -L "${DST}" ]]; then
-      echo "Refusing symlink destination" >&2
-      exit 1
-    fi
-    rm -rf -- "${DST}"
-    mv -- "${SRC}" "${DST}"
-    chown -R root:root -- "${DST}"
-    chmod -R a+rX -- "${DST}"
+    python3 - "${REAL_HOME}" "${DIR_NAME}" "0" <<'PY'
+import json, os, stat, sys
+
+real_home, dir_name, allow_root = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink destination: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+        try:
+            sst = os.lstat(dir_name, dir_fd=dis_fd)
+            if stat.S_ISLNK(sst.st_mode) or not stat.S_ISDIR(sst.st_mode):
+                raise SystemExit(f"Disabled plugin directory not found: {dir_name}")
+
+            p_fd = os.open(dir_name, dir_flags, dir_fd=dis_fd)
+            try:
+                pj_fd = os.open("plugin.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=p_fd)
+                try:
+                    pst = os.fstat(pj_fd)
+                    if not stat.S_ISREG(pst.st_mode) or pst.st_size > 1048576:
+                        raise SystemExit("Invalid plugin.json")
+                    with os.fdopen(pj_fd, "r", encoding="utf-8") as f:
+                        manifest = json.load(f)
+                except Exception:
+                    try:
+                        os.close(pj_fd)
+                    except OSError:
+                        pass
+                    raise
+            finally:
+                os.close(p_fd)
+
+            flags = manifest.get("flags") or []
+            if isinstance(flags, list) and not allow_root:
+                if any(isinstance(x, str) and x.strip().lower() == "root" for x in flags):
+                    raise SystemExit("Refusing root-flagged plugin in passwordless enable; explicit authorization required")
+
+            try:
+                pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                os.mkdir("plugins", 0o755, dir_fd=hb_fd)
+                pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+                os.fchown(pl_fd, 0, 0)
+                os.fchmod(pl_fd, 0o755)
+            try:
+                def strip_acl_fd(fd):
+                    if hasattr(os, "removexattr"):
+                        proc_fd = f"/proc/self/fd/{fd}"
+                        for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+                            try:
+                                os.removexattr(proc_fd, attr)
+                            except OSError:
+                                pass
+
+                def lexical_under_root(parent_rel, target):
+                    if not target or os.path.isabs(target) or "\0" in target:
+                        return None
+                    parts = list(parent_rel)
+                    for comp in target.split("/"):
+                        if comp in ("", "."):
+                            continue
+                        if comp == "..":
+                            if not parts:
+                                return None
+                            parts.pop()
+                        else:
+                            parts.append(comp)
+                    return parts
+
+                def harden_plugin_fd_recursive(cur_fd, rel_parts):
+                    strip_acl_fd(cur_fd)
+                    os.fchown(cur_fd, 0, 0)
+                    os.fchmod(cur_fd, 0o755)
+                    for entry in os.listdir(cur_fd):
+                        if entry in (".", ".."):
+                            continue
+                        st = os.lstat(entry, dir_fd=cur_fd)
+                        if stat.S_ISLNK(st.st_mode):
+                            tgt = os.readlink(entry, dir_fd=cur_fd)
+                            if lexical_under_root(rel_parts, tgt) is None:
+                                raise SystemExit(f"Absolute or escaping symlink rejected: {'/'.join(rel_parts + [entry])}")
+                            os.chown(entry, 0, 0, dir_fd=cur_fd, follow_symlinks=False)
+                        elif stat.S_ISDIR(st.st_mode):
+                            sub_fd = os.open(entry, dir_flags, dir_fd=cur_fd)
+                            try:
+                                harden_plugin_fd_recursive(sub_fd, rel_parts + [entry])
+                            finally:
+                                os.close(sub_fd)
+                        elif stat.S_ISREG(st.st_mode):
+                            ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                            try:
+                                fst = os.fstat(ffd)
+                                if not stat.S_ISREG(fst.st_mode):
+                                    raise SystemExit(f"Non-regular file rejected: {entry}")
+                                strip_acl_fd(ffd)
+                                os.fchown(ffd, 0, 0)
+                                os.fchmod(ffd, 0o755 if (fst.st_mode & 0o111) else 0o644)
+                            finally:
+                                os.close(ffd)
+                        else:
+                            raise SystemExit(f"Unsupported special file rejected: {'/'.join(rel_parts + [entry])}")
+
+                d_fd = os.open(dir_name, dir_flags, dir_fd=dis_fd)
+                try:
+                    harden_plugin_fd_recursive(d_fd, [])
+                finally:
+                    os.close(d_fd)
+                try:
+                    rmtree_at(pl_fd, dir_name)
+                except FileNotFoundError:
+                    pass
+                os.rename(dir_name, dir_name, src_dir_fd=dis_fd, dst_dir_fd=pl_fd)
+            finally:
+                os.close(pl_fd)
+        finally:
+            os.close(dis_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
     restart_decky
     ;;
 
@@ -562,19 +1482,61 @@ EOF
     DIR_NAME="${2:-}"
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
-    REMOVED=0
-    if [[ -d "${PLUGINS_DIR}/${DIR_NAME}" && ! -L "${PLUGINS_DIR}/${DIR_NAME}" ]]; then
-      rm -rf -- "${PLUGINS_DIR}/${DIR_NAME}"
-      REMOVED=1
-    fi
-    if [[ -d "${DISABLED_DIR}/${DIR_NAME}" && ! -L "${DISABLED_DIR}/${DIR_NAME}" ]]; then
-      rm -rf -- "${DISABLED_DIR}/${DIR_NAME}"
-      REMOVED=1
-    fi
-    if [[ "${REMOVED}" -eq 0 ]]; then
-      echo "Plugin directory not found: ${DIR_NAME}" >&2
-      exit 1
-    fi
+    python3 - "${REAL_HOME}" "${DIR_NAME}" <<'PY'
+import os, stat, sys
+
+real_home, dir_name = sys.argv[1], sys.argv[2]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink target: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+removed = 0
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        for sub in ("plugins", "plugins_disabled"):
+            try:
+                p_fd = os.open(sub, dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                continue
+            try:
+                try:
+                    st = os.lstat(dir_name, dir_fd=p_fd)
+                    if stat.S_ISLNK(st.st_mode):
+                        raise SystemExit(f"Refusing symlink plugin directory: {sub}/{dir_name}")
+                    if stat.S_ISDIR(st.st_mode):
+                        rmtree_at(p_fd, dir_name)
+                        removed += 1
+                except FileNotFoundError:
+                    pass
+            finally:
+                os.close(p_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+
+if removed == 0:
+    raise SystemExit(f"Plugin directory not found: {dir_name}")
+PY
     restart_decky
     ;;
 
@@ -583,7 +1545,722 @@ EOF
     exit 1
     ;;
 esac
-"#;
+"##;
+
+/// Tier-2 privileged script for plugins declaring `"flags": ["root"]`.
+/// CRITICAL SECURITY BOUNDARY: NEVER placed in `/etc/lindeck/` or referenced in
+/// `/etc/polkit-1/rules.d/49-lindeck-decky.rules` — ALWAYS invoked via stdin-piped
+/// explicit-password `pkexec /usr/bin/bash -s -- ...`.
+#[cfg(any(target_os = "linux", test))]
+const DECKY_ROOT_PLUGIN_SCRIPT: &str = r##"#!/usr/bin/bash
+set -euo pipefail
+umask 077
+
+WORK_DIR="$(mktemp -d /tmp/lindeck-root-op.XXXXXX)"
+cleanup() {
+  rm -rf -- "${WORK_DIR}"
+}
+trap cleanup EXIT
+
+if [[ -z "${PKEXEC_UID:-}" ]] || ! [[ "${PKEXEC_UID}" =~ ^[0-9]+$ ]] || [[ "${PKEXEC_UID}" -eq 0 ]]; then
+  echo "Must be invoked via pkexec by a non-root user" >&2
+  exit 1
+fi
+
+PASSWD_LINE="$(getent passwd "${PKEXEC_UID}")"
+USER_GID="$(printf '%s' "${PASSWD_LINE}" | cut -d: -f4)"
+USER_HOME="$(printf '%s' "${PASSWD_LINE}" | cut -d: -f6)"
+if ! [[ "${USER_GID}" =~ ^[0-9]+$ ]]; then
+  echo "Failed to resolve valid user GID" >&2
+  exit 1
+fi
+if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" || -L "${USER_HOME}" ]]; then
+  echo "Failed to resolve valid non-symlink user home directory" >&2
+  exit 1
+fi
+REAL_HOME="$(realpath -e -- "${USER_HOME}")"
+
+ACTION="${1:-}"
+
+validate_dir_name() {
+  local name="${1:-}"
+  if [[ -z "${name}" || "${#name}" -gt 96 ]]; then
+    echo "Invalid plugin directory name length" >&2
+    exit 1
+  fi
+  if [[ "${name}" != "${name## }" || "${name}" != "${name%% }" ]]; then
+    echo "Leading or trailing whitespace rejected in plugin directory name" >&2
+    exit 1
+  fi
+  if [[ "${name}" == */* || "${name}" == *".."* || "${name}" == -* || "${name}" == .* ]]; then
+    echo "Unsafe plugin directory name rejected" >&2
+    exit 1
+  fi
+  if ! [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9._\ -]*$ ]]; then
+    echo "Plugin directory name contains disallowed characters" >&2
+    exit 1
+  fi
+}
+
+HOMEBREW_DIR="${USER_HOME}/homebrew"
+PLUGINS_DIR="${HOMEBREW_DIR}/plugins"
+DISABLED_DIR="${HOMEBREW_DIR}/plugins_disabled"
+
+check_homebrew_dirs() {
+  for d in "${HOMEBREW_DIR}" "${PLUGINS_DIR}" "${DISABLED_DIR}"; do
+    if [[ -L "${d}" ]]; then
+      echo "Refusing to operate on symlink directory: ${d}" >&2
+      exit 1
+    fi
+  done
+}
+
+verify_plugin_loader_before_start() {
+  python3 - "${USER_HOME}" "${REAL_HOME}" <<'PY'
+import os, stat, sys
+
+user_home, real_home = sys.argv[1], sys.argv[2]
+if os.path.islink(user_home):
+    raise SystemExit(f"Refusing symlink home directory: {user_home}")
+
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        svc_fd = os.open("services", dir_flags, dir_fd=hb_fd)
+        try:
+            svc_st = os.fstat(svc_fd)
+            if not stat.S_ISDIR(svc_st.st_mode) or svc_st.st_uid != 0 or svc_st.st_gid != 0 or (svc_st.st_mode & 0o022) != 0:
+                raise SystemExit("Unsafe ~/homebrew/services directory ownership or permissions")
+            bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=svc_fd)
+            try:
+                bin_st = os.fstat(bin_fd)
+                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != 0 or (bin_st.st_mode & 0o022) != 0:
+                    raise SystemExit("Unsafe PluginLoader binary ownership or permissions")
+            finally:
+                os.close(bin_fd)
+        finally:
+            os.close(svc_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+
+sys_dir_fd = os.open("/etc/systemd/system", dir_flags)
+try:
+    unit_fd = os.open("plugin_loader.service", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=sys_dir_fd)
+    try:
+        unit_st = os.fstat(unit_fd)
+        if not stat.S_ISREG(unit_st.st_mode) or unit_st.st_uid != 0 or (unit_st.st_mode & 0o022) != 0:
+            raise SystemExit("Unsafe plugin_loader.service unit file ownership or permissions")
+        with os.fdopen(unit_fd, "r", encoding="utf-8", errors="strict") as f:
+            unit_text = f.read(65536)
+    except Exception:
+        try:
+            os.close(unit_fd)
+        except OSError:
+            pass
+        raise
+finally:
+    os.close(sys_dir_fd)
+
+allowed_exec = {
+    f"{user_home}/homebrew/services/PluginLoader",
+    f"{real_home}/homebrew/services/PluginLoader",
+}
+exec_starts = []
+for raw_line in unit_text.splitlines():
+    line = raw_line.strip()
+    if not line or line.startswith("#") or line.startswith(";"):
+        continue
+    if line.startswith("ExecStart="):
+        exec_starts.append(line.split("=", 1)[1].strip())
+
+if not exec_starts or any(val not in allowed_exec for val in exec_starts):
+    raise SystemExit("plugin_loader.service ExecStart mismatch; refusing to start service")
+PY
+}
+
+restart_decky() {
+  if systemctl list-unit-files plugin_loader.service --no-legend 2>/dev/null | grep -q "plugin_loader.service"; then
+    verify_plugin_loader_before_start
+    systemctl restart plugin_loader.service
+  fi
+}
+
+case "${ACTION}" in
+  install|install-no-restart)
+    DIR_NAME="${2:-}"
+    validate_dir_name "${DIR_NAME}"
+    check_homebrew_dirs
+    STAGING_SRC="${3:-}"
+    if [[ -z "${STAGING_SRC}" || ! -d "${STAGING_SRC}" || -L "${STAGING_SRC}" ]]; then
+      echo "Invalid staging directory" >&2
+      exit 1
+    fi
+    REAL_SRC="$(realpath -e -- "${STAGING_SRC}")"
+    case "${REAL_SRC}" in
+      "${REAL_HOME}/"*"/lindeck/plugins/staging/"*)
+        ;;
+      *)
+        echo "Staging path outside allowed lindeck staging directory" >&2
+        exit 1
+        ;;
+    esac
+
+    # Strictly copy, validate, harden, and atomically commit via O_NOFOLLOW + dir_fd (zero pathname TOCTOU)
+    python3 - "${REAL_HOME}" "${DIR_NAME}" "${REAL_SRC}" "${WORK_DIR}" "${PKEXEC_UID}" "${USER_GID}" "1" <<'PY'
+import json, os, secrets, shutil, stat, subprocess, sys
+
+real_home, dir_name, real_src, work_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+uid, gid, allow_root = int(sys.argv[5]), int(sys.argv[6]), sys.argv[7] == "1"
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def strip_acl_fd(fd):
+    if hasattr(os, "removexattr"):
+        proc_fd = f"/proc/self/fd/{fd}"
+        for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                os.removexattr(proc_fd, attr)
+            except OSError:
+                pass
+
+def lexical_under_root(parent_rel, target):
+    if not target or os.path.isabs(target) or "\0" in target:
+        return None
+    parts = list(parent_rel)
+    for comp in target.split("/"):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(comp)
+    return parts
+
+def copy_nofollow_dir_to_work(src_fd, dst_dir, rel_parts, symlinks):
+    for entry in os.listdir(src_fd):
+        if entry in (".", ".."):
+            continue
+        st = os.lstat(entry, dir_fd=src_fd)
+        dst_path = os.path.join(dst_dir, entry)
+        if stat.S_ISLNK(st.st_mode):
+            tgt = os.readlink(entry, dir_fd=src_fd)
+            resolved_parts = lexical_under_root(rel_parts, tgt)
+            if resolved_parts is None:
+                raise SystemExit(f"Absolute or escaping symlink rejected: {'/'.join(rel_parts + [entry])}")
+            os.symlink(tgt, dst_path)
+            symlinks.append((rel_parts + [entry], tgt))
+        elif stat.S_ISDIR(st.st_mode):
+            os.mkdir(dst_path, 0o755)
+            sub_fd = os.open(entry, dir_flags, dir_fd=src_fd)
+            try:
+                copy_nofollow_dir_to_work(sub_fd, dst_path, rel_parts + [entry], symlinks)
+            finally:
+                os.close(sub_fd)
+            try:
+                os.utime(dst_path, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+            except OSError:
+                pass
+        elif stat.S_ISREG(st.st_mode):
+            norm_mode = 0o755 if (st.st_mode & 0o111) else 0o644
+            rfd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=src_fd)
+            try:
+                rst = os.fstat(rfd)
+                if not stat.S_ISREG(rst.st_mode):
+                    raise SystemExit(f"Non-regular file rejected: {entry}")
+                wfd = os.open(dst_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, norm_mode)
+                try:
+                    while True:
+                        chunk = os.read(rfd, 131072)
+                        if not chunk:
+                            break
+                        mv = memoryview(chunk)
+                        off = 0
+                        while off < len(mv):
+                            off += os.write(wfd, mv[off:])
+                    os.fchmod(wfd, norm_mode)
+                finally:
+                    os.close(wfd)
+            finally:
+                os.close(rfd)
+            try:
+                os.utime(dst_path, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+            except OSError:
+                pass
+        else:
+            raise SystemExit(f"Unsupported special file rejected: {'/'.join(rel_parts + [entry])}")
+
+safe_stage = os.path.join(work_dir, "staged_plugin")
+os.mkdir(safe_stage, 0o755)
+symlinks = []
+src_fd = os.open(real_src, dir_flags)
+try:
+    copy_nofollow_dir_to_work(src_fd, safe_stage, [], symlinks)
+finally:
+    os.close(src_fd)
+
+pj_fd = os.open(os.path.join(safe_stage, "plugin.json"), os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    pj_st = os.fstat(pj_fd)
+    if not stat.S_ISREG(pj_st.st_mode) or pj_st.st_size > 1048576:
+        raise SystemExit("Staging directory missing regular plugin.json")
+    with os.fdopen(pj_fd, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+except Exception:
+    try:
+        os.close(pj_fd)
+    except OSError:
+        pass
+    raise
+
+flags = manifest.get("flags") or []
+if isinstance(flags, list) and not allow_root:
+    if any(isinstance(x, str) and x.strip().lower() == "root" for x in flags):
+        raise SystemExit("Refusing root-flagged plugin in passwordless helper")
+
+safe_real = os.path.realpath(safe_stage)
+for rel_parts, _ in symlinks:
+    full = os.path.join(safe_stage, *rel_parts)
+    resolved = os.path.realpath(full)
+    if not (resolved == safe_real or resolved.startswith(safe_real + os.sep)):
+        raise SystemExit(f"Escaping symlink rejected: {'/'.join(rel_parts)}")
+
+if shutil.which("setfacl"):
+    subprocess.run(["setfacl", "-RPb", "--", safe_stage], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def harden_work_dir(cur_dir):
+    dfd = os.open(cur_dir, dir_flags)
+    try:
+        strip_acl_fd(dfd)
+        os.fchown(dfd, 0, 0)
+        os.fchmod(dfd, 0o755)
+        for entry in os.listdir(dfd):
+            full = os.path.join(cur_dir, entry)
+            st = os.lstat(entry, dir_fd=dfd)
+            if stat.S_ISLNK(st.st_mode):
+                os.chown(entry, 0, 0, dir_fd=dfd, follow_symlinks=False)
+            elif stat.S_ISDIR(st.st_mode):
+                harden_work_dir(full)
+            elif stat.S_ISREG(st.st_mode):
+                norm_mode = 0o755 if (st.st_mode & 0o111) else 0o644
+                ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+                try:
+                    strip_acl_fd(ffd)
+                    os.fchown(ffd, 0, 0)
+                    os.fchmod(ffd, norm_mode)
+                finally:
+                    os.close(ffd)
+    finally:
+        os.close(dfd)
+
+harden_work_dir(safe_stage)
+
+def copy_work_to_dir_fd(src_dir, dst_fd):
+    for entry in os.listdir(src_dir):
+        full = os.path.join(src_dir, entry)
+        st = os.lstat(full)
+        if stat.S_ISLNK(st.st_mode):
+            tgt = os.readlink(full)
+            os.symlink(tgt, entry, dir_fd=dst_fd)
+            os.chown(entry, 0, 0, dir_fd=dst_fd, follow_symlinks=False)
+        elif stat.S_ISDIR(st.st_mode):
+            os.mkdir(entry, 0o755, dir_fd=dst_fd)
+            sub_fd = os.open(entry, dir_flags, dir_fd=dst_fd)
+            try:
+                strip_acl_fd(sub_fd)
+                os.fchown(sub_fd, 0, 0)
+                os.fchmod(sub_fd, 0o755)
+                copy_work_to_dir_fd(full, sub_fd)
+            finally:
+                os.close(sub_fd)
+        elif stat.S_ISREG(st.st_mode):
+            norm_mode = 0o755 if (st.st_mode & 0o111) else 0o644
+            wfd = os.open(entry, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, norm_mode, dir_fd=dst_fd)
+            try:
+                with open(full, "rb") as rf:
+                    while True:
+                        chunk = rf.read(131072)
+                        if not chunk:
+                            break
+                        mv = memoryview(chunk)
+                        off = 0
+                        while off < len(mv):
+                            off += os.write(wfd, mv[off:])
+                strip_acl_fd(wfd)
+                os.fchown(wfd, 0, 0)
+                os.fchmod(wfd, norm_mode)
+            finally:
+                os.close(wfd)
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing to remove symlink: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+rand_hex = secrets.token_hex(8)
+tmp_name = f".{dir_name}.lindeck_new.{rand_hex}"
+old_name = f".{dir_name}.lindeck_old.{rand_hex}"
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    try:
+        hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    except FileNotFoundError:
+        os.mkdir("homebrew", 0o755, dir_fd=home_fd)
+        hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+        os.fchown(hb_fd, uid, gid)
+        os.fchmod(hb_fd, 0o755)
+    try:
+        try:
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+        except FileNotFoundError:
+            os.mkdir("plugins", 0o755, dir_fd=hb_fd)
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            os.fchown(pl_fd, 0, 0)
+            os.fchmod(pl_fd, 0o755)
+        try:
+            os.mkdir(tmp_name, 0o700, dir_fd=pl_fd)
+            tmp_fd = os.open(tmp_name, dir_flags, dir_fd=pl_fd)
+            try:
+                strip_acl_fd(tmp_fd)
+                os.fchown(tmp_fd, 0, 0)
+                os.fchmod(tmp_fd, 0o755)
+                copy_work_to_dir_fd(safe_stage, tmp_fd)
+            finally:
+                os.close(tmp_fd)
+
+            had_old = False
+            try:
+                tst = os.lstat(dir_name, dir_fd=pl_fd)
+                if stat.S_ISLNK(tst.st_mode):
+                    raise SystemExit("Refusing to overwrite symlink target")
+                os.rename(dir_name, old_name, src_dir_fd=pl_fd, dst_dir_fd=pl_fd)
+                had_old = True
+            except FileNotFoundError:
+                pass
+            os.rename(tmp_name, dir_name, src_dir_fd=pl_fd, dst_dir_fd=pl_fd)
+            if had_old:
+                rmtree_at(pl_fd, old_name)
+        finally:
+            os.close(pl_fd)
+
+        try:
+            dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+            try:
+                try:
+                    dst = os.lstat(dir_name, dir_fd=dis_fd)
+                    if stat.S_ISDIR(dst.st_mode) and not stat.S_ISLNK(dst.st_mode):
+                        rmtree_at(dis_fd, dir_name)
+                except FileNotFoundError:
+                    pass
+            finally:
+                os.close(dis_fd)
+        except FileNotFoundError:
+            pass
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
+
+    if [[ "${ACTION}" == "install" ]]; then
+      restart_decky
+    fi
+    ;;
+
+  enable)
+    DIR_NAME="${2:-}"
+    validate_dir_name "${DIR_NAME}"
+    check_homebrew_dirs
+    python3 - "${REAL_HOME}" "${DIR_NAME}" <<'PY'
+import os, stat, sys
+
+real_home, dir_name = sys.argv[1], sys.argv[2]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink destination: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+        try:
+            sst = os.lstat(dir_name, dir_fd=dis_fd)
+            if stat.S_ISLNK(sst.st_mode) or not stat.S_ISDIR(sst.st_mode):
+                raise SystemExit(f"Disabled plugin directory not found: {dir_name}")
+            try:
+                pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                os.mkdir("plugins", 0o755, dir_fd=hb_fd)
+                pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+                os.fchown(pl_fd, 0, 0)
+                os.fchmod(pl_fd, 0o755)
+            try:
+                def strip_acl_fd(fd):
+                    if hasattr(os, "removexattr"):
+                        proc_fd = f"/proc/self/fd/{fd}"
+                        for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+                            try:
+                                os.removexattr(proc_fd, attr)
+                            except OSError:
+                                pass
+
+                def lexical_under_root(parent_rel, target):
+                    if not target or os.path.isabs(target) or "\0" in target:
+                        return None
+                    parts = list(parent_rel)
+                    for comp in target.split("/"):
+                        if comp in ("", "."):
+                            continue
+                        if comp == "..":
+                            if not parts:
+                                return None
+                            parts.pop()
+                        else:
+                            parts.append(comp)
+                    return parts
+
+                def harden_plugin_fd_recursive(cur_fd, rel_parts):
+                    strip_acl_fd(cur_fd)
+                    os.fchown(cur_fd, 0, 0)
+                    os.fchmod(cur_fd, 0o755)
+                    for entry in os.listdir(cur_fd):
+                        if entry in (".", ".."):
+                            continue
+                        st = os.lstat(entry, dir_fd=cur_fd)
+                        if stat.S_ISLNK(st.st_mode):
+                            tgt = os.readlink(entry, dir_fd=cur_fd)
+                            if lexical_under_root(rel_parts, tgt) is None:
+                                raise SystemExit(f"Absolute or escaping symlink rejected: {'/'.join(rel_parts + [entry])}")
+                            os.chown(entry, 0, 0, dir_fd=cur_fd, follow_symlinks=False)
+                        elif stat.S_ISDIR(st.st_mode):
+                            sub_fd = os.open(entry, dir_flags, dir_fd=cur_fd)
+                            try:
+                                harden_plugin_fd_recursive(sub_fd, rel_parts + [entry])
+                            finally:
+                                os.close(sub_fd)
+                        elif stat.S_ISREG(st.st_mode):
+                            ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                            try:
+                                fst = os.fstat(ffd)
+                                if not stat.S_ISREG(fst.st_mode):
+                                    raise SystemExit(f"Non-regular file rejected: {entry}")
+                                strip_acl_fd(ffd)
+                                os.fchown(ffd, 0, 0)
+                                os.fchmod(ffd, 0o755 if (fst.st_mode & 0o111) else 0o644)
+                            finally:
+                                os.close(ffd)
+                        else:
+                            raise SystemExit(f"Unsupported special file rejected: {'/'.join(rel_parts + [entry])}")
+
+                d_fd = os.open(dir_name, dir_flags, dir_fd=dis_fd)
+                try:
+                    harden_plugin_fd_recursive(d_fd, [])
+                finally:
+                    os.close(d_fd)
+                try:
+                    rmtree_at(pl_fd, dir_name)
+                except FileNotFoundError:
+                    pass
+                os.rename(dir_name, dir_name, src_dir_fd=dis_fd, dst_dir_fd=pl_fd)
+            finally:
+                os.close(pl_fd)
+        finally:
+            os.close(dis_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
+    restart_decky
+    ;;
+
+  safe-mode-restore)
+    check_homebrew_dirs
+    shift 1 || true
+    for d in "$@"; do
+      validate_dir_name "${d}"
+    done
+    python3 - "${REAL_HOME}" "$@" <<'PY'
+import os, stat, sys
+
+real_home = sys.argv[1]
+dirs = sys.argv[2:]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def rmtree_at(parent_fd, name):
+    st = os.lstat(name, dir_fd=parent_fd)
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Refusing symlink during safe-mode-restore: {name}")
+    if stat.S_ISDIR(st.st_mode):
+        sub_fd = os.open(name, dir_flags, dir_fd=parent_fd)
+        try:
+            for entry in os.listdir(sub_fd):
+                est = os.lstat(entry, dir_fd=sub_fd)
+                if stat.S_ISDIR(est.st_mode) and not stat.S_ISLNK(est.st_mode):
+                    rmtree_at(sub_fd, entry)
+                else:
+                    os.unlink(entry, dir_fd=sub_fd)
+        finally:
+            os.close(sub_fd)
+        os.rmdir(name, dir_fd=parent_fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
+
+def strip_acl_fd(fd):
+    if hasattr(os, "removexattr"):
+        proc_fd = f"/proc/self/fd/{fd}"
+        for attr in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                os.removexattr(proc_fd, attr)
+            except OSError:
+                pass
+
+def lexical_under_root(parent_rel, target):
+    if not target or os.path.isabs(target) or "\0" in target:
+        return None
+    parts = list(parent_rel)
+    for comp in target.split("/"):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(comp)
+    return parts
+
+def harden_plugin_fd_recursive(cur_fd, rel_parts):
+    strip_acl_fd(cur_fd)
+    os.fchown(cur_fd, 0, 0)
+    os.fchmod(cur_fd, 0o755)
+    for entry in os.listdir(cur_fd):
+        if entry in (".", ".."):
+            continue
+        st = os.lstat(entry, dir_fd=cur_fd)
+        if stat.S_ISLNK(st.st_mode):
+            tgt = os.readlink(entry, dir_fd=cur_fd)
+            if lexical_under_root(rel_parts, tgt) is None:
+                raise SystemExit(f"Absolute or escaping symlink rejected: {'/'.join(rel_parts + [entry])}")
+            os.chown(entry, 0, 0, dir_fd=cur_fd, follow_symlinks=False)
+        elif stat.S_ISDIR(st.st_mode):
+            sub_fd = os.open(entry, dir_flags, dir_fd=cur_fd)
+            try:
+                harden_plugin_fd_recursive(sub_fd, rel_parts + [entry])
+            finally:
+                os.close(sub_fd)
+        elif stat.S_ISREG(st.st_mode):
+            ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            try:
+                fst = os.fstat(ffd)
+                if not stat.S_ISREG(fst.st_mode):
+                    raise SystemExit(f"Non-regular file rejected: {entry}")
+                strip_acl_fd(ffd)
+                os.fchown(ffd, 0, 0)
+                os.fchmod(ffd, 0o755 if (fst.st_mode & 0o111) else 0o644)
+            finally:
+                os.close(ffd)
+        else:
+            raise SystemExit(f"Unsupported special file rejected: {'/'.join(rel_parts + [entry])}")
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = os.open("homebrew", dir_flags, dir_fd=home_fd)
+    try:
+        try:
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+        except FileNotFoundError:
+            os.mkdir("plugins", 0o755, dir_fd=hb_fd)
+            pl_fd = os.open("plugins", dir_flags, dir_fd=hb_fd)
+            os.fchown(pl_fd, 0, 0)
+            os.fchmod(pl_fd, 0o755)
+        try:
+            try:
+                dis_fd = os.open("plugins_disabled", dir_flags, dir_fd=hb_fd)
+            except FileNotFoundError:
+                dis_fd = None
+            try:
+                if dis_fd is not None:
+                    for d in dirs:
+                        try:
+                            sst = os.lstat(d, dir_fd=dis_fd)
+                            if stat.S_ISLNK(sst.st_mode):
+                                raise SystemExit(f"Refusing symlink during safe-mode-restore: {d}")
+                            if stat.S_ISDIR(sst.st_mode):
+                                d_fd = os.open(d, dir_flags, dir_fd=dis_fd)
+                                try:
+                                    harden_plugin_fd_recursive(d_fd, [])
+                                finally:
+                                    os.close(d_fd)
+                                try:
+                                    rmtree_at(pl_fd, d)
+                                except FileNotFoundError:
+                                    pass
+                                os.rename(d, d, src_dir_fd=dis_fd, dst_dir_fd=pl_fd)
+                        except FileNotFoundError:
+                            pass
+                    try:
+                        mst = os.lstat(".lindeck-safemode.json", dir_fd=dis_fd)
+                        if stat.S_ISREG(mst.st_mode) and not stat.S_ISLNK(mst.st_mode):
+                            os.unlink(".lindeck-safemode.json", dir_fd=dis_fd)
+                    except FileNotFoundError:
+                        pass
+            finally:
+                if dis_fd is not None:
+                    os.close(dis_fd)
+        finally:
+            os.close(pl_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
+    restart_decky
+    ;;
+
+  *)
+    echo "Unsupported root plugin action: ${ACTION}" >&2
+    exit 1
+    ;;
+esac
+"##;
 
 /// Compile-time constant setup script invoked via ONE user-approved `pkexec` prompt
 /// to install or cleanly remove the root-owned helper (`/etc/lindeck/decky-plugin-op.sh`),
@@ -593,6 +2270,13 @@ esac
 #[cfg(any(target_os = "linux", test))]
 const DECKY_POLKIT_SETUP_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
+umask 077
+
+WORK_DIR="$(mktemp -d /tmp/lindeck-polkit-setup.XXXXXX)"
+cleanup() {
+  rm -rf -- "${WORK_DIR}"
+}
+trap cleanup EXIT
 
 if [[ -z "${PKEXEC_UID:-}" ]] || ! [[ "${PKEXEC_UID}" =~ ^[0-9]+$ ]] || [[ "${PKEXEC_UID}" -eq 0 ]]; then
   echo "Must be invoked via pkexec by a non-root user" >&2
@@ -607,8 +2291,8 @@ if ! [[ "${USER_NAME}" =~ ^[a-zA-Z_][a-zA-Z0-9._-]{0,31}$ ]]; then
   echo "Unsafe username rejected: ${USER_NAME}" >&2
   exit 1
 fi
-if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" ]]; then
-  echo "Failed to resolve valid user home directory" >&2
+if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" || -L "${USER_HOME}" ]]; then
+  echo "Failed to resolve valid non-symlink user home directory" >&2
   exit 1
 fi
 
@@ -652,7 +2336,35 @@ case "${ACTION}" in
         ;;
     esac
 
-    ACTUAL_SHA="$(sha256sum -- "${REAL_SRC}" | awk '{print $1}')"
+    # Copy user-staged script into root-owned 0700 WORK_DIR via O_NOFOLLOW BEFORE SHA-256 verification
+    SAFE_HELPER="${WORK_DIR}/decky-plugin-op.sh"
+    python3 - "${REAL_SRC}" "${SAFE_HELPER}" <<'PY'
+import os, stat, sys
+
+src, dst = sys.argv[1], sys.argv[2]
+fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+        raise SystemExit("Helper source invalid or exceeds size limit")
+    chunks = []
+    total = 0
+    while True:
+        b = os.read(fd, 65536)
+        if not b:
+            break
+        total += len(b)
+        if total > 1048576:
+            raise SystemExit("Helper source grew beyond size limit")
+        chunks.append(b)
+    data = b"".join(chunks)
+finally:
+    os.close(fd)
+with open(dst, "wb") as f:
+    f.write(data)
+PY
+
+    ACTUAL_SHA="$(sha256sum -- "${SAFE_HELPER}" | awk '{print $1}')"
     if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
       echo "Helper script SHA-256 verification failed" >&2
       exit 1
@@ -667,11 +2379,11 @@ case "${ACTION}" in
     chown root:root -- "${HELPER_DIR}"
     chmod 0755 -- "${HELPER_DIR}"
 
-    TMP_HELPER="${HELPER_DIR}/.decky-plugin-op.tmp.$$"
-    cp -- "${REAL_SRC}" "${TMP_HELPER}"
+    TMP_HELPER="$(mktemp "${HELPER_DIR}/.decky-plugin-op.XXXXXX")"
+    cp -- "${SAFE_HELPER}" "${TMP_HELPER}"
     chown root:root -- "${TMP_HELPER}"
     chmod 0755 -- "${TMP_HELPER}"
-    mv -f -- "${TMP_HELPER}" "${HELPER_DST}"
+    mv -fT -- "${TMP_HELPER}" "${HELPER_DST}"
 
     if ! "${HELPER_DST}" ping >/dev/null 2>&1; then
       rm -f -- "${HELPER_DST}"
@@ -680,7 +2392,7 @@ case "${ACTION}" in
       exit 1
     fi
 
-    TMP_RULE="${POLKIT_DIR}/.49-lindeck-decky.rules.tmp.$$"
+    TMP_RULE="$(mktemp "${POLKIT_DIR}/.49-lindeck-decky.rules.XXXXXX")"
     cat > "${TMP_RULE}" <<EOF
 /* Managed by LinDeck: allow local active desktop user to run root-owned Decky plugin helper without repeated password prompts */
 polkit.addRule(function(action, subject) {
@@ -696,14 +2408,14 @@ polkit.addRule(function(action, subject) {
 EOF
     chown root:root -- "${TMP_RULE}"
     chmod 0644 -- "${TMP_RULE}"
-    mv -f -- "${TMP_RULE}" "${RULE_DST}"
+    mv -fT -- "${TMP_RULE}" "${RULE_DST}"
 
     STEAMOS_PERSIST="false"
     if [[ -d "${ATOMIC_DIR}" || -d "/usr/lib/atomic-update.conf.d" ]] || grep -qi '^ID=steamos' /etc/os-release 2>/dev/null; then
       mkdir -p -- "${ATOMIC_DIR}"
       chown root:root -- "${ATOMIC_DIR}"
       chmod 0755 -- "${ATOMIC_DIR}"
-      TMP_ATOMIC="${ATOMIC_DIR}/.lindeck-polkit.conf.tmp.$$"
+      TMP_ATOMIC="$(mktemp "${ATOMIC_DIR}/.lindeck-polkit.conf.XXXXXX")"
       cat > "${TMP_ATOMIC}" <<'EOF'
 # Preserve LinDeck passwordless Decky plugin helper and Polkit rule across SteamOS atomic updates
 /etc/lindeck
@@ -711,17 +2423,17 @@ EOF
 EOF
       chown root:root -- "${TMP_ATOMIC}"
       chmod 0644 -- "${TMP_ATOMIC}"
-      mv -f -- "${TMP_ATOMIC}" "${ATOMIC_DST}"
+      mv -fT -- "${TMP_ATOMIC}" "${ATOMIC_DST}"
       STEAMOS_PERSIST="true"
     fi
 
-    TMP_MARKER="${HELPER_DIR}/.polkit-enabled.json.tmp.$$"
+    TMP_MARKER="$(mktemp "${HELPER_DIR}/.polkit-enabled.json.XXXXXX")"
     cat > "${TMP_MARKER}" <<EOF
 {"schema_version":1,"user":"${USER_NAME}","helper_sha256":"${ACTUAL_SHA}","rule_path":"${RULE_DST}","steamos_persist":${STEAMOS_PERSIST}}
 EOF
     chown root:root -- "${TMP_MARKER}"
     chmod 0644 -- "${TMP_MARKER}"
-    mv -f -- "${TMP_MARKER}" "${MARKER_DST}"
+    mv -fT -- "${TMP_MARKER}" "${MARKER_DST}"
 
     sleep 0.4
     ;;
@@ -748,6 +2460,13 @@ esac
 #[cfg(any(target_os = "linux", test))]
 const DECKY_LOADER_INSTALL_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
+umask 077
+
+WORK_DIR="$(mktemp -d /tmp/lindeck-loader.XXXXXX)"
+cleanup() {
+  rm -rf -- "${WORK_DIR}"
+}
+trap cleanup EXIT
 
 if [[ -z "${PKEXEC_UID:-}" ]] || ! [[ "${PKEXEC_UID}" =~ ^[0-9]+$ ]] || [[ "${PKEXEC_UID}" -eq 0 ]]; then
   echo "Must be invoked via pkexec by a non-root user" >&2
@@ -762,8 +2481,8 @@ if ! [[ "${USER_GID}" =~ ^[0-9]+$ ]]; then
   echo "Failed to resolve valid user GID" >&2
   exit 1
 fi
-if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" ]]; then
-  echo "Failed to resolve valid user home directory" >&2
+if [[ -z "${USER_HOME}" || "${USER_HOME}" == "/" || ! -d "${USER_HOME}" || -L "${USER_HOME}" ]]; then
+  echo "Failed to resolve valid non-symlink user home directory" >&2
   exit 1
 fi
 
@@ -805,14 +2524,40 @@ case "${REAL_SRC}" in
     ;;
 esac
 
-# Re-verify SHA-256 and ELF magic inside root to prevent TOCTOU swaps
-ACTUAL_SHA="$(sha256sum -- "${REAL_SRC}" | awk '{print $1}')"
+# Copy staged binary into root-owned 0700 WORK_DIR via O_NOFOLLOW BEFORE SHA-256 & ELF checks
+SAFE_BIN="${WORK_DIR}/PluginLoader"
+python3 - "${REAL_SRC}" "${SAFE_BIN}" <<'PY'
+import os, stat, sys
+
+src, dst = sys.argv[1], sys.argv[2]
+max_bytes = 268435456
+fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+        raise SystemExit("Staged PluginLoader invalid or exceeds size limit")
+    total = 0
+    with open(dst, "wb") as out:
+        while True:
+            b = os.read(fd, 131072)
+            if not b:
+                break
+            total += len(b)
+            if total > max_bytes:
+                raise SystemExit("Staged PluginLoader grew beyond size limit")
+            out.write(b)
+finally:
+    os.close(fd)
+PY
+
+# Verify SHA-256 and ELF magic strictly on root-owned WORK_DIR copy
+ACTUAL_SHA="$(sha256sum -- "${SAFE_BIN}" | awk '{print $1}')"
 if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
   echo "PluginLoader SHA-256 verification failed inside root" >&2
   exit 1
 fi
 
-ELF_MAGIC="$(od -An -tx1 -N4 -- "${REAL_SRC}" | tr -d ' \t\r\n')"
+ELF_MAGIC="$(od -An -tx1 -N4 -- "${SAFE_BIN}" | tr -d ' \t\r\n')"
 if [[ "${ELF_MAGIC}" != "7f454c46" ]]; then
   echo "Staged PluginLoader is not a valid ELF binary" >&2
   exit 1
@@ -848,28 +2593,143 @@ if systemctl is-active --quiet plugin_loader.service 2>/dev/null; then
   systemctl stop plugin_loader.service || true
 fi
 
-mkdir -p -- "${HOMEBREW_DIR}" "${SERVICES_DIR}" "${HOMEBREW_DIR}/plugins" "${HOMEBREW_DIR}/settings" "${HOMEBREW_DIR}/data" "${HOMEBREW_DIR}/logs"
-chown root:root -- "${SERVICES_DIR}"
-chmod 0755 -- "${SERVICES_DIR}"
+# All ~/homebrew operations pinned step-by-step via O_NOFOLLOW + dir_fd (zero pathname TOCTOU)
+python3 - "${REAL_HOME}" "${PKEXEC_UID}" "${USER_GID}" "${SAFE_BIN}" "${VERSION}" <<'PY'
+import os, secrets, shutil, stat, subprocess, sys
 
-TMP_BIN="${SERVICES_DIR}/.PluginLoader.tmp.$$"
-cp -- "${REAL_SRC}" "${TMP_BIN}"
-chown root:root -- "${TMP_BIN}"
-chmod 0755 -- "${TMP_BIN}"
-if command -v chcon >/dev/null 2>&1 && command -v getenforce >/dev/null 2>&1; then
-  if [[ "$(getenforce 2>/dev/null || true)" == "Enforcing" ]]; then
-    chcon -t bin_t -- "${TMP_BIN}" || true
-  fi
-fi
-mv -f -- "${TMP_BIN}" "${LOADER_DST}"
+real_home, uid, gid, safe_bin, version = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5]
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
-TMP_VER="${SERVICES_DIR}/.loader.version.tmp.$$"
-printf '%s\n' "${VERSION}" > "${TMP_VER}"
-chown root:root -- "${TMP_VER}"
-chmod 0644 -- "${TMP_VER}"
-mv -f -- "${TMP_VER}" "${VERSION_DST}"
+def open_or_mkdir_fd(parent_fd, name, mode, owner_uid=None, owner_gid=None):
+    try:
+        st = os.lstat(name, dir_fd=parent_fd)
+        if stat.S_ISLNK(st.st_mode):
+            raise SystemExit(f"Refusing symlink directory: {name}")
+    except FileNotFoundError:
+        os.mkdir(name, mode, dir_fd=parent_fd)
+    fd = os.open(name, dir_flags, dir_fd=parent_fd)
+    if owner_uid is not None and owner_gid is not None:
+        os.fchown(fd, owner_uid, owner_gid)
+    os.fchmod(fd, mode)
+    return fd
 
-TMP_UNIT="/etc/systemd/system/.plugin_loader.service.tmp.$$"
+def chown_tree_nofollow(cur_fd, target_uid, target_gid):
+    os.fchown(cur_fd, target_uid, target_gid)
+    for entry in os.listdir(cur_fd):
+        if entry in (".", ".."):
+            continue
+        st = os.lstat(entry, dir_fd=cur_fd)
+        if stat.S_ISLNK(st.st_mode):
+            os.chown(entry, target_uid, target_gid, dir_fd=cur_fd, follow_symlinks=False)
+        elif stat.S_ISDIR(st.st_mode):
+            sub_fd = os.open(entry, dir_flags, dir_fd=cur_fd)
+            try:
+                chown_tree_nofollow(sub_fd, target_uid, target_gid)
+            finally:
+                os.close(sub_fd)
+        elif stat.S_ISREG(st.st_mode):
+            ffd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            try:
+                os.fchown(ffd, target_uid, target_gid)
+            finally:
+                os.close(ffd)
+
+selinux_enforcing = False
+if shutil.which("getenforce") and shutil.which("chcon"):
+    try:
+        res = subprocess.run(["getenforce"], capture_output=True, text=True, timeout=3)
+        selinux_enforcing = res.stdout.strip() == "Enforcing"
+    except Exception:
+        selinux_enforcing = False
+
+home_fd = os.open(real_home, dir_flags)
+try:
+    hb_fd = open_or_mkdir_fd(home_fd, "homebrew", 0o755, uid, gid)
+    try:
+        pl_fd = open_or_mkdir_fd(hb_fd, "plugins", 0o755)
+        os.close(pl_fd)
+
+        for udir in ("settings", "data", "logs"):
+            ufd = open_or_mkdir_fd(hb_fd, udir, 0o755, uid, gid)
+            try:
+                chown_tree_nofollow(ufd, uid, gid)
+            finally:
+                os.close(ufd)
+
+        svc_fd = open_or_mkdir_fd(hb_fd, "services", 0o755, 0, 0)
+        try:
+            for target in ("PluginLoader", ".loader.version"):
+                try:
+                    st = os.lstat(target, dir_fd=svc_fd)
+                    if stat.S_ISLNK(st.st_mode):
+                        raise SystemExit(f"Refusing symlink target: {target}")
+                except FileNotFoundError:
+                    pass
+
+            tmp_bin = f".PluginLoader.{secrets.token_hex(8)}"
+            bfd = os.open(tmp_bin, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755, dir_fd=svc_fd)
+            try:
+                with open(safe_bin, "rb") as rf:
+                    while True:
+                        chunk = rf.read(131072)
+                        if not chunk:
+                            break
+                        mv = memoryview(chunk)
+                        off = 0
+                        while off < len(mv):
+                            off += os.write(bfd, mv[off:])
+                os.fchown(bfd, 0, 0)
+                os.fchmod(bfd, 0o755)
+                os.fsync(bfd)
+                if selinux_enforcing:
+                    try:
+                        subprocess.run(
+                            ["chcon", "-t", "bin_t", f"/proc/self/fd/{bfd}"],
+                            pass_fds=(bfd,),
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    except Exception:
+                        pass
+            except Exception:
+                os.close(bfd)
+                try:
+                    os.unlink(tmp_bin, dir_fd=svc_fd)
+                except OSError:
+                    pass
+                raise
+            os.close(bfd)
+            os.replace(tmp_bin, "PluginLoader", src_dir_fd=svc_fd, dst_dir_fd=svc_fd)
+
+            tmp_ver = f".loader.version.{secrets.token_hex(8)}"
+            ver_bytes = (version + "\n").encode("utf-8")
+            vfd = os.open(tmp_ver, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=svc_fd)
+            try:
+                mv = memoryview(ver_bytes)
+                off = 0
+                while off < len(mv):
+                    off += os.write(vfd, mv[off:])
+                os.fchown(vfd, 0, 0)
+                os.fchmod(vfd, 0o644)
+                os.fsync(vfd)
+            except Exception:
+                os.close(vfd)
+                try:
+                    os.unlink(tmp_ver, dir_fd=svc_fd)
+                except OSError:
+                    pass
+                raise
+            os.close(vfd)
+            os.replace(tmp_ver, ".loader.version", src_dir_fd=svc_fd, dst_dir_fd=svc_fd)
+        finally:
+            os.close(svc_fd)
+    finally:
+        os.close(hb_fd)
+finally:
+    os.close(home_fd)
+PY
+
+TMP_UNIT="$(mktemp /etc/systemd/system/.plugin_loader.service.XXXXXX)"
 cat > "${TMP_UNIT}" <<EOF
 [Unit]
 Description=SteamDeck Plugin Loader
@@ -892,13 +2752,13 @@ WantedBy=multi-user.target
 EOF
 chown root:root -- "${TMP_UNIT}"
 chmod 0644 -- "${TMP_UNIT}"
-mv -f -- "${TMP_UNIT}" "${UNIT_DST}"
+mv -fT -- "${TMP_UNIT}" "${UNIT_DST}"
 
 if [[ -d "${ATOMIC_DIR}" || -d "/usr/lib/atomic-update.conf.d" ]] || grep -qi '^ID=steamos' /etc/os-release 2>/dev/null; then
   mkdir -p -- "${ATOMIC_DIR}"
   chown root:root -- "${ATOMIC_DIR}"
   chmod 0755 -- "${ATOMIC_DIR}"
-  TMP_AT="${ATOMIC_DIR}/.lindeck-decky-loader.conf.tmp.$$"
+  TMP_AT="$(mktemp "${ATOMIC_DIR}/.lindeck-decky-loader.conf.XXXXXX")"
   cat > "${TMP_AT}" <<'EOF'
 # Preserve Decky Loader systemd service across SteamOS RAUC atomic updates
 /etc/systemd/system/plugin_loader.service
@@ -906,15 +2766,8 @@ if [[ -d "${ATOMIC_DIR}" || -d "/usr/lib/atomic-update.conf.d" ]] || grep -qi '^
 EOF
   chown root:root -- "${TMP_AT}"
   chmod 0644 -- "${TMP_AT}"
-  mv -f -- "${TMP_AT}" "${ATOMIC_DST}"
+  mv -fT -- "${TMP_AT}" "${ATOMIC_DST}"
 fi
-
-# Strictly preserve plugins/, settings/, data/, logs/; repair user ownership on user-owned dirs
-for udir in "${HOMEBREW_DIR}/settings" "${HOMEBREW_DIR}/data" "${HOMEBREW_DIR}/logs"; do
-  if [[ -d "${udir}" && ! -L "${udir}" ]]; then
-    chown -R -- "${PKEXEC_UID}:${USER_GID}" "${udir}"
-  fi
-done
 
 systemctl daemon-reload
 systemctl enable --now plugin_loader.service
@@ -1696,8 +3549,8 @@ pub fn validate_plugin_download_url(url: &str, source: &str) -> CoreResult<Strin
             trimmed
         )));
     };
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
         return Err(CoreError::SecurityViolation(
             "插件下载地址主机无效或包含内嵌凭据".into(),
         ));
@@ -1750,6 +3603,11 @@ pub fn validate_plugin_download_url(url: &str, source: &str) -> CoreResult<Strin
         )));
     }
     Ok(host)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_gitcode_token_host(host: &str) -> bool {
+    matches!(host, "gitcode.com" | "api.gitcode.com" | "raw.gitcode.com")
 }
 
 fn normalize_plugin_match_key(raw: &str) -> String {
@@ -3463,10 +5321,53 @@ pub fn locate_and_validate_staged_plugin(staging_dir: &Path) -> CoreResult<Stage
     })
 }
 
+fn lexical_resolve_under_root(
+    parent_rel: &Path,
+    target: &Path,
+) -> Option<PathBuf> {
+    use std::path::Component;
+
+    if target.as_os_str().is_empty() || target.is_absolute() {
+        return None;
+    }
+    let raw_bytes = target.to_string_lossy();
+    if raw_bytes.contains('\0') || raw_bytes.contains('\\') {
+        return None;
+    }
+
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    for comp in parent_rel.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(s) => stack.push(s.to_os_string()),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+
+    for comp in target.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                stack.pop()?;
+            }
+            Component::Normal(s) => stack.push(s.to_os_string()),
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+
+    let mut out = PathBuf::new();
+    for s in stack {
+        out.push(s);
+    }
+    Some(out)
+}
+
 fn verify_no_escaping_symlinks(root: &Path) -> CoreResult<()> {
     let root_canon = std::fs::canonicalize(root)?;
-    let mut stack = vec![root_canon.clone()];
+    let mut stack = vec![root.to_path_buf()];
     let mut visited = 0usize;
+    let mut symlinks: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
+
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir)?;
         for entry in entries.flatten() {
@@ -3486,6 +5387,16 @@ fn verify_no_escaping_symlinks(root: &Path) -> CoreResult<()> {
                         p.display()
                     )));
                 }
+                let rel_path = p.strip_prefix(root).map_err(|_| {
+                    CoreError::SecurityViolation("符号链接路径超出根目录范围".into())
+                })?;
+                let parent_rel = rel_path.parent().unwrap_or_else(|| Path::new(""));
+                if lexical_resolve_under_root(parent_rel, &target).is_none() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "插件/归档内相对符号链接越界逃逸出根目录，已拒绝：{}",
+                        p.display()
+                    )));
+                }
                 let resolved = std::fs::canonicalize(&p).map_err(|_| {
                     CoreError::SecurityViolation(format!(
                         "插件包内包含悬空或不可解析的符号链接：{}",
@@ -3498,9 +5409,33 @@ fn verify_no_escaping_symlinks(root: &Path) -> CoreResult<()> {
                         p.display()
                     )));
                 }
+                symlinks.insert(rel_path.to_path_buf(), target);
             } else if meta.is_dir() {
                 stack.push(p);
             }
+        }
+    }
+
+    // Verify chained symlink hops do not escape root or form cycles
+    for start_rel in symlinks.keys() {
+        let mut cur = start_rel.clone();
+        let mut hops = 0usize;
+        while let Some(target) = symlinks.get(&cur) {
+            hops += 1;
+            if hops > 16 {
+                return Err(CoreError::SecurityViolation(format!(
+                    "插件/归档内检测到过深或循环的符号链接链：{}",
+                    start_rel.display()
+                )));
+            }
+            let parent_rel = cur.parent().unwrap_or_else(|| Path::new(""));
+            let Some(next_rel) = lexical_resolve_under_root(parent_rel, target) else {
+                return Err(CoreError::SecurityViolation(format!(
+                    "插件/归档内链式符号链接越界逃逸出根目录：{}",
+                    start_rel.display()
+                )));
+            };
+            cur = next_rel;
         }
     }
     Ok(())
@@ -4377,6 +6312,7 @@ pub fn scan_decky_plugins_in_homebrew(homebrew_dir: &Path) -> Vec<InstalledDecky
     let settings_root = homebrew_dir.join("settings");
     let packs = load_runtime_i18n_packs();
     let mut plugins = Vec::new();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
 
     for (subdir, enabled) in [("plugins", true), ("plugins_disabled", false)] {
         let parent = homebrew_dir.join(subdir);
@@ -4387,7 +6323,9 @@ pub fn scan_decky_plugins_in_homebrew(homebrew_dir: &Path) -> Vec<InstalledDecky
             if let Some(item) =
                 read_single_decky_plugin(&entry.path(), &settings_root, enabled, &packs)
             {
-                plugins.push(item);
+                if seen_dirs.insert(item.dir_name.clone()) {
+                    plugins.push(item);
+                }
             }
         }
     }
@@ -4691,6 +6629,7 @@ pub fn find_lsfg_payload_root(staging_dir: &Path) -> PathBuf {
 fn copy_lsfg_subdir_recursive(
     src_dir: &Path,
     dst_dir: &Path,
+    payload_root: &Path,
     make_exec_by_default: bool,
     copied_count: &mut usize,
 ) -> CoreResult<()> {
@@ -4710,6 +6649,28 @@ fn copy_lsfg_subdir_recursive(
                     src_path.display()
                 )));
             }
+            let parent_rel = src_dir.strip_prefix(payload_root).map_err(|_| {
+                CoreError::SecurityViolation("lsfg-vk 源目录超出负载根目录".into())
+            })?;
+            if lexical_resolve_under_root(parent_rel, &link_target).is_none() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "lsfg-vk 压缩包包含越界逃逸的相对符号链接，已拒绝：{}",
+                    src_path.display()
+                )));
+            }
+            let resolved = std::fs::canonicalize(&src_path).map_err(|_| {
+                CoreError::SecurityViolation(format!(
+                    "lsfg-vk 压缩包包含悬空符号链接，已拒绝：{}",
+                    src_path.display()
+                ))
+            })?;
+            let payload_canon = std::fs::canonicalize(payload_root)?;
+            if !resolved.starts_with(&payload_canon) {
+                return Err(CoreError::SecurityViolation(format!(
+                    "lsfg-vk 符号链接逃逸出负载根目录，已拒绝：{}",
+                    src_path.display()
+                )));
+            }
             #[cfg(unix)]
             {
                 if std::fs::symlink_metadata(&dst_path).is_ok() {
@@ -4722,7 +6683,13 @@ fn copy_lsfg_subdir_recursive(
         }
 
         if meta.is_dir() {
-            copy_lsfg_subdir_recursive(&src_path, &dst_path, make_exec_by_default, copied_count)?;
+            copy_lsfg_subdir_recursive(
+                &src_path,
+                &dst_path,
+                payload_root,
+                make_exec_by_default,
+                copied_count,
+            )?;
         } else if meta.is_file() {
             if let Ok(dst_meta) = std::fs::symlink_metadata(&dst_path) {
                 if dst_meta.file_type().is_symlink() {
@@ -4765,6 +6732,9 @@ fn copy_lsfg_subdir_recursive(
 pub fn install_extracted_lsfg_tree(staging_dir: &Path, local_root: &Path) -> CoreResult<usize> {
     verify_no_escaping_symlinks(staging_dir)?;
     let payload_root = find_lsfg_payload_root(staging_dir);
+    if payload_root != staging_dir {
+        verify_no_escaping_symlinks(&payload_root)?;
+    }
     let mut copied = 0usize;
 
     for (src_name, dst_name, exec_default) in [
@@ -4775,7 +6745,13 @@ pub fn install_extracted_lsfg_tree(staging_dir: &Path, local_root: &Path) -> Cor
     ] {
         let src_sub = payload_root.join(src_name);
         if src_sub.is_dir() {
-            copy_lsfg_subdir_recursive(&src_sub, &local_root.join(dst_name), exec_default, &mut copied)?;
+            copy_lsfg_subdir_recursive(
+                &src_sub,
+                &local_root.join(dst_name),
+                &payload_root,
+                exec_default,
+                &mut copied,
+            )?;
         }
     }
 
@@ -5384,7 +7360,7 @@ fn download_plugin_with_hop_validation(
         if source == "gitcode" {
             cmd.args(["--noproxy", "*"]);
             let tok = gitcode_token.trim();
-            if !tok.is_empty() && cur_host == initial_host {
+            if !tok.is_empty() && cur_host == initial_host && is_gitcode_token_host(&cur_host) {
                 let auth_header = format!("Authorization: Bearer {}", tok);
                 cmd.args(["-H", auth_header.as_str()]);
             }
@@ -5465,26 +7441,39 @@ fn probe_catalog_source_linux(
     out
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub fn verify_i18n_packs_bytes_sha256(bytes: &[u8], expected_sha: &str) -> bool {
+    let trimmed = expected_sha.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Some(expected_digest) = decode_hex_32(trimmed) else {
+        return false;
+    };
+    let actual_digest: [u8; 32] = Sha256::digest(bytes).into();
+    bool::from(actual_digest.ct_eq(&expected_digest))
+}
+
 #[cfg(target_os = "linux")]
 fn refresh_i18n_packs_cache_linux(
     meta: &I18nPacksMeta,
     preferred_source: &str,
     gitcode_token: &str,
 ) {
+    let expected_sha = meta.sha256.trim().to_lowercase();
+    if expected_sha.is_empty() || decode_hex_32(&expected_sha).is_none() {
+        return;
+    }
     let cache_dir = resolve_plugin_cache_dir();
     if std::fs::create_dir_all(&cache_dir).is_err() {
         return;
     }
     let cache_path = cache_dir.join(I18N_PACKS_CACHE_FILE);
-    let expected_sha = meta.sha256.trim().to_lowercase();
 
     // Skip download if local cache already matches remote SHA-256
-    if !expected_sha.is_empty() {
-        if let Ok(existing_bytes) = std::fs::read(&cache_path) {
-            let digest: [u8; 32] = Sha256::digest(&existing_bytes).into();
-            if encode_hex(&digest).eq_ignore_ascii_case(&expected_sha) {
-                return;
-            }
+    if let Ok(existing_bytes) = std::fs::read(&cache_path) {
+        if verify_i18n_packs_bytes_sha256(&existing_bytes, &expected_sha) {
+            return;
         }
     }
 
@@ -5508,12 +7497,7 @@ fn refresh_i18n_packs_cache_linux(
         let tok = if src == "gitcode" { gitcode_token } else { "" };
         if download_plugin_with_hop_validation(url, src, &tmp_path, tok, 15).is_ok() {
             if let Ok(bytes) = std::fs::read(&tmp_path) {
-                let sha_ok = if let Some(expected_digest) = decode_hex_32(&expected_sha) {
-                    let actual_digest: [u8; 32] = Sha256::digest(&bytes).into();
-                    bool::from(actual_digest.ct_eq(&expected_digest))
-                } else {
-                    expected_sha.is_empty()
-                };
+                let sha_ok = verify_i18n_packs_bytes_sha256(&bytes, &expected_sha);
                 let json_ok = sha_ok
                     && std::str::from_utf8(&bytes)
                         .ok()
@@ -5734,6 +7718,11 @@ struct RootHelperFileFacts {
 #[cfg(any(target_os = "linux", test))]
 pub fn normalized_decky_helper_script() -> String {
     DECKY_PLUGIN_HELPER_SCRIPT.replace("\r\n", "\n")
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn normalized_decky_root_plugin_script() -> String {
+    DECKY_ROOT_PLUGIN_SCRIPT.replace("\r\n", "\n")
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -6039,15 +8028,47 @@ fn ensure_static_decky_helper_script() -> CoreResult<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn ensure_static_polkit_setup_script() -> CoreResult<PathBuf> {
-    let script = normalized_polkit_setup_script();
-    write_static_script_to_bin("decky-polkit-setup.sh", &script)
-}
+fn run_pkexec_stdin_script(script: &str, args: &[&str], cancel_hint: &str) -> CoreResult<()> {
+    use std::io::Write;
+    use std::process::Stdio;
 
-#[cfg(target_os = "linux")]
-fn ensure_static_decky_loader_install_script() -> CoreResult<PathBuf> {
-    let script = normalized_decky_loader_install_script();
-    write_static_script_to_bin("decky-loader-install.sh", &script)
+    let mut cmd = host_command("pkexec");
+    cmd.arg("/usr/bin/bash").arg("-s").arg("--");
+    for a in args {
+        cmd.arg(a);
+    }
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| CoreError::CommandFailed(format!("无法调用 pkexec: {}", e)))?;
+
+    let stdin_pipe = child.stdin.take();
+    let out = std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            if let Some(mut pipe) = stdin_pipe {
+                let _ = pipe.write_all(script.as_bytes());
+                let _ = pipe.flush();
+                drop(pipe);
+            }
+        });
+        let wait_res = child.wait_with_output();
+        let _ = writer.join();
+        wait_res
+    })
+    .map_err(|e| CoreError::CommandFailed(format!("等待 pkexec 执行结果失败: {}", e)))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(CoreError::CommandFailed(if stderr.is_empty() {
+            cancel_hint.to_string()
+        } else {
+            stderr
+        }));
+    }
+    Ok(())
 }
 
 /// Enable (or refresh) or cleanly disable Polkit passwordless management for Decky plugins & service.
@@ -6062,28 +8083,15 @@ pub fn set_decky_passwordless_mode(enable: bool) -> CoreResult<DeckyPasswordless
     {
         if enable {
             let helper_src = ensure_static_decky_helper_script()?;
-            let setup_src = ensure_static_polkit_setup_script()?;
             let expected_sha = decky_helper_script_sha256();
             let helper_src_str = helper_src.to_string_lossy().into_owned();
+            let setup_script = normalized_polkit_setup_script();
 
-            let out = host_command("pkexec")
-                .arg("/usr/bin/bash")
-                .arg(&setup_src)
-                .args(["enable", &helper_src_str, &expected_sha])
-                .output()
-                .map_err(|e| {
-                    CoreError::CommandFailed(format!("无法调用 pkexec 开启免密管理: {}", e))
-                })?;
-
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(CoreError::CommandFailed(if stderr.is_empty() {
-                    "管理员授权已取消或开启免密失败（如未设置 deck 用户密码，请先在终端执行 passwd）"
-                        .into()
-                } else {
-                    stderr
-                }));
-            }
+            run_pkexec_stdin_script(
+                &setup_script,
+                &["enable", &helper_src_str, &expected_sha],
+                "管理员授权已取消或开启免密失败（如未设置 deck 用户密码，请先在终端执行 passwd）",
+            )?;
 
             let status = inspect_decky_passwordless_status();
             if !status.enabled {
@@ -6121,23 +8129,12 @@ pub fn set_decky_passwordless_mode(enable: bool) -> CoreResult<DeckyPasswordless
             }
 
             if !revoked_via_self {
-                let setup_src = ensure_static_polkit_setup_script()?;
-                let out = host_command("pkexec")
-                    .arg("/usr/bin/bash")
-                    .arg(&setup_src)
-                    .arg("disable")
-                    .output()
-                    .map_err(|e| {
-                        CoreError::CommandFailed(format!("无法调用 pkexec 关闭免密管理: {}", e))
-                    })?;
-                if !out.status.success() {
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Err(CoreError::CommandFailed(if stderr.is_empty() {
-                        "管理员授权已取消或关闭免密失败".into()
-                    } else {
-                        stderr
-                    }));
-                }
+                let setup_script = normalized_polkit_setup_script();
+                run_pkexec_stdin_script(
+                    &setup_script,
+                    &["disable"],
+                    "管理员授权已取消或关闭免密失败",
+                )?;
             }
 
             let status = inspect_decky_passwordless_status();
@@ -6163,28 +8160,41 @@ pub fn set_decky_passwordless_mode(enable: bool) -> CoreResult<DeckyPasswordless
 #[cfg(target_os = "linux")]
 fn run_static_decky_helper(args: &[&str]) -> CoreResult<()> {
     let pw_status = inspect_decky_passwordless_status();
-    let mut cmd = host_command("pkexec");
     if pw_status.enabled && !pw_status.needs_refresh {
+        let mut cmd = host_command("pkexec");
         cmd.arg(ROOT_DECKY_HELPER_PATH);
-    } else {
-        let helper_path = ensure_static_decky_helper_script()?;
-        cmd.arg("/usr/bin/bash").arg(&helper_path);
+        for a in args {
+            cmd.arg(a);
+        }
+        let out = cmd
+            .output()
+            .map_err(|e| CoreError::CommandFailed(format!("无法调用 pkexec 执行插件操作: {}", e)))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(CoreError::CommandFailed(if stderr.is_empty() {
+                "管理员授权已取消或操作失败（如未设置 deck 用户密码，请先在终端执行 passwd）".into()
+            } else {
+                stderr
+            }));
+        }
+        return Ok(());
     }
-    for a in args {
-        cmd.arg(a);
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| CoreError::CommandFailed(format!("无法调用 pkexec 执行插件操作: {}", e)))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(CoreError::CommandFailed(if stderr.is_empty() {
-            "管理员授权已取消或操作失败（如未设置 deck 用户密码，请先在终端执行 passwd）".into()
-        } else {
-            stderr
-        }));
-    }
-    Ok(())
+    let script = normalized_decky_helper_script();
+    run_pkexec_stdin_script(
+        &script,
+        args,
+        "管理员授权已取消或操作失败（如未设置 deck 用户密码，请先在终端执行 passwd）",
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn run_tier2_root_plugin_helper(args: &[&str]) -> CoreResult<()> {
+    let script = normalized_decky_root_plugin_script();
+    run_pkexec_stdin_script(
+        &script,
+        args,
+        "该插件声明了 root 权限，必须通过管理员密码授权后才能安装或启用（如未设置 deck 用户密码，请先在终端执行 passwd）",
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -6248,7 +8258,11 @@ fn stage_and_deploy_plugin_zip_linux(
     } else {
         "install-no-restart"
     };
-    run_static_decky_helper(&[install_action, &staged.dir_name, &staged_root_str])?;
+    if staged.manifest.requires_root {
+        run_tier2_root_plugin_helper(&[install_action, &staged.dir_name, &staged_root_str])?;
+    } else {
+        run_static_decky_helper(&[install_action, &staged.dir_name, &staged_root_str])?;
+    }
     let restarted_decky = restart_after && is_systemd_unit_active("plugin_loader.service");
 
     let ver_display = if staged.manifest.version.is_empty() {
@@ -6428,10 +8442,23 @@ pub fn toggle_decky_plugin(dir_name: &str, enable: bool) -> CoreResult<Installed
 
     #[cfg(target_os = "linux")]
     {
-        let action = if enable { "enable" } else { "disable" };
-        run_static_decky_helper(&[action, &safe_dir])?;
-
         let homebrew = resolve_home_dir().join("homebrew");
+        let action = if enable { "enable" } else { "disable" };
+        let mut needs_root_prompt = false;
+        if enable {
+            let disabled_plugin = homebrew.join("plugins_disabled").join(&safe_dir);
+            if let Ok(pj) = std::fs::read_to_string(disabled_plugin.join("plugin.json")) {
+                if let Ok(manifest) = parse_plugin_manifest(&safe_dir, &pj, None) {
+                    needs_root_prompt = manifest.requires_root;
+                }
+            }
+        }
+        if enable && needs_root_prompt {
+            run_tier2_root_plugin_helper(&[action, &safe_dir])?;
+        } else {
+            run_static_decky_helper(&[action, &safe_dir])?;
+        }
+
         let target_parent = if enable {
             homebrew.join("plugins")
         } else {
@@ -6660,15 +8687,21 @@ pub fn localize_installed_plugins(dir_names: Vec<String>) -> CoreResult<BatchI18
                         message: det.detail,
                     });
                 }
-                Ok((_, Some(meta))) => {
+                Ok((det, Some(meta))) => {
                     let state_str = if plugin.enabled { "enabled" } else { "disabled" };
                     let stage_str = staging_i18n.to_string_lossy().into_owned();
+                    let refresh_mode = if det.needs_repatch {
+                        "refresh-orig"
+                    } else {
+                        "keep-orig"
+                    };
                     match run_static_decky_helper(&[
                         "i18n-apply",
                         &plugin.dir_name,
                         state_str,
                         &stage_str,
                         "no-restart",
+                        refresh_mode,
                     ]) {
                         Ok(()) => {
                             patched_count += 1;
@@ -6946,7 +8979,9 @@ pub fn sync_loader_json_branch_in(settings_dir: &Path, channel: &str) -> CoreRes
 }
 
 /// Detect any non-PluginLoader process occupying Decky's backend port `1337`.
-pub fn parse_ss_port_1337_conflict(ss_output: &str) -> Option<String> {
+/// When `plugin_loader_active == true`, empty `p.process` (hidden by non-root `ss -tulpnH`
+/// for root-owned `PluginLoader`) is NOT flagged as a conflict.
+pub fn parse_ss_port_1337_conflict(ss_output: &str, plugin_loader_active: bool) -> Option<String> {
     let ports = parse_ss_listening(ss_output);
     for p in ports {
         if p.port != 1337 {
@@ -6966,6 +9001,9 @@ pub fn parse_ss_port_1337_conflict(ss_output: &str) -> Option<String> {
                 ));
             }
             return Some(format!("{} 占用 {}:1337", p.process.trim(), p.local_addr));
+        }
+        if plugin_loader_active {
+            continue;
         }
         return Some(format!(
             "未知进程占用 {}:1337（可能阻止 Decky Loader 启动）",
@@ -7491,13 +9529,25 @@ pub fn diagnose_decky_recovery(
 
         let cur_uid = unsafe { libc::getuid() };
         let mut perm_issues = Vec::new();
+        if let Ok(hm) = std::fs::symlink_metadata(&homebrew_dir) {
+            if hm.file_type().is_symlink() {
+                perm_issues.push("~/homebrew 目录为符号链接，存在安全或权限异常".into());
+            } else if hm.is_dir() && hm.uid() != cur_uid {
+                perm_issues.push(format!(
+                    "~/homebrew 目录归属异常（uid={}，应为当前用户）",
+                    hm.uid()
+                ));
+            }
+        }
         if loader_binary_exists && !loader_binary_root_owned {
             perm_issues.push("PluginLoader 二进制文件归属非 root，受保护服务将拒绝直接拉起".into());
         }
         for sub in ["settings", "data", "logs"] {
             let p = homebrew_dir.join(sub);
             if let Ok(m) = std::fs::symlink_metadata(&p) {
-                if !m.file_type().is_symlink() && m.is_dir() && m.uid() != cur_uid {
+                if m.file_type().is_symlink() {
+                    perm_issues.push(format!("~/homebrew/{} 目录为符号链接，存在权限或安全异常", sub));
+                } else if m.is_dir() && m.uid() != cur_uid {
                     perm_issues.push(format!(
                         "~/homebrew/{} 目录归属异常（uid={}，应为当前用户）",
                         sub,
@@ -7514,7 +9564,7 @@ pub fn diagnose_decky_recovery(
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
         let p8080 = parse_ss_port_8080_conflict(&ss_out);
-        let p1337 = parse_ss_port_1337_conflict(&ss_out);
+        let p1337 = parse_ss_port_1337_conflict(&ss_out, unit_active);
 
         let os_branch = host_command("steamos-select-branch")
             .arg("-c")
@@ -8120,32 +10170,19 @@ pub fn install_or_switch_decky_loader(
         let verified_sha = verify_elf64_x86_64_and_sha256(&staged_bin, &expected_digest)?;
         let cef_enabled = toggle_cef_marker_in_steam_dir(&home.join(".local/share/Steam"), true)?;
 
-        // Tier-2 explicit `pkexec` prompt (NEVER in Polkit passwordless rules!)
-        let installer_script = ensure_static_decky_loader_install_script()?;
+        // Tier-2 explicit `pkexec` prompt via stdin-piped static script (NEVER in Polkit passwordless rules!)
+        let installer_script = normalized_decky_loader_install_script();
         let staged_bin_str = staged_bin.to_string_lossy().into_owned();
-        let out = host_command("pkexec")
-            .arg("/usr/bin/bash")
-            .arg(&installer_script)
-            .args([
+        run_pkexec_stdin_script(
+            &installer_script,
+            &[
                 clean_channel.as_str(),
                 &staged_bin_str,
                 &verified_sha,
                 clean_version,
-            ])
-            .output()
-            .map_err(|e| {
-                CoreError::CommandFailed(format!("无法调用 pkexec 安装 Decky Loader: {}", e))
-            })?;
-
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(CoreError::CommandFailed(if stderr.is_empty() {
-                "管理员授权已取消或 Decky Loader 安装失败（如未设置 deck 密码请先执行 passwd）"
-                    .into()
-            } else {
-                stderr
-            }));
-        }
+            ],
+            "管理员授权已取消或 Decky Loader 安装失败（如未设置 deck 密码请先执行 passwd）",
+        )?;
 
         // Sync user-owned ~/homebrew/settings/loader.json["branch"] in userspace
         let _ = sync_loader_json_branch_in(&home.join("homebrew/settings"), &clean_channel);
@@ -8514,10 +10551,23 @@ pub fn set_decky_safe_mode(
 
             let mut argv: Vec<&str> = Vec::with_capacity(1 + dirs_to_restore.len());
             argv.push("safe-mode-restore");
+            let mut any_requires_root = false;
             for d in &dirs_to_restore {
+                let pj_path = homebrew.join("plugins_disabled").join(d).join("plugin.json");
+                if let Ok(pj) = std::fs::read_to_string(&pj_path) {
+                    if let Ok(manifest) = parse_plugin_manifest(d, &pj, None) {
+                        if manifest.requires_root {
+                            any_requires_root = true;
+                        }
+                    }
+                }
                 argv.push(d.as_str());
             }
-            run_static_decky_helper(&argv)?;
+            if any_requires_root {
+                run_tier2_root_plugin_helper(&argv)?;
+            } else {
+                run_static_decky_helper(&argv)?;
+            }
 
             let restarted_decky = is_systemd_unit_active("plugin_loader.service");
             Ok(DeckySafeModeResult {
@@ -8789,13 +10839,36 @@ tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("syncthing",pid=2411,fd=19))
         )
         .is_ok());
 
-        // Reject HTTP downgrade, non-443 port, rogue host, cross-source host, and credentials
+        // Reject HTTP downgrade, non-443 port, rogue host, cross-source host, query/fragment tricks, and credentials
         assert!(validate_plugin_download_url("http://gitcode.com/a.zip", "gitcode").is_err());
         assert!(validate_plugin_download_url("https://github.com:8443/a.zip", "github").is_err());
         assert!(validate_plugin_download_url("https://evil.example.com/a.zip", "github").is_err());
         assert!(validate_plugin_download_url("https://evil.example.com/a.zip", "gitcode").is_err());
         assert!(validate_plugin_download_url("https://user@github.com/a.zip", "github").is_err());
         assert!(validate_plugin_download_url("https://gitcode.com/a.zip", "github").is_err());
+        assert!(validate_plugin_download_url("https://evil.example.com?gitcode.com", "gitcode").is_err());
+        assert!(validate_plugin_download_url("https://evil.example.com#gitcode.com", "gitcode").is_err());
+        assert!(validate_plugin_download_url("https://gitcode.com:8443?foo", "gitcode").is_err());
+        assert!(validate_plugin_download_url("https://evil.example.com\\@gitcode.com/a.zip", "gitcode").is_err());
+        assert_eq!(
+            validate_plugin_download_url("https://gitcode.com?foo=bar", "gitcode").unwrap(),
+            "gitcode.com"
+        );
+        assert!(is_gitcode_token_host("gitcode.com"));
+        assert!(is_gitcode_token_host("api.gitcode.com"));
+        assert!(is_gitcode_token_host("raw.gitcode.com"));
+        assert!(!is_gitcode_token_host("obs.myhuaweicloud.com"));
+        assert!(!is_gitcode_token_host("github.com"));
+
+        // P1-01: empty or invalid sha256 MUST NEVER pass i18n-packs.json verification
+        let sample = br#"{"schema_version":1,"packs":[]}"#;
+        let sample_digest: [u8; 32] = Sha256::digest(sample).into();
+        let sample_sha = encode_hex(&sample_digest);
+        assert!(!verify_i18n_packs_bytes_sha256(sample, ""));
+        assert!(!verify_i18n_packs_bytes_sha256(sample, "   "));
+        assert!(!verify_i18n_packs_bytes_sha256(sample, "not-hex"));
+        assert!(!verify_i18n_packs_bytes_sha256(sample, &"0".repeat(64)));
+        assert!(verify_i18n_packs_bytes_sha256(sample, &sample_sha));
     }
 
     #[test]
@@ -9105,12 +11178,15 @@ multiplier = 2
     #[test]
     fn polkit_passwordless_scripts_and_status_evaluation_enforce_security_invariants() {
         let helper = normalized_decky_helper_script();
+        let root_helper = normalized_decky_root_plugin_script();
         let setup = normalized_polkit_setup_script();
 
         // Strict LF line endings so Linux shebang execution never fails with CRLF
         assert!(helper.starts_with("#!/usr/bin/bash\n"));
+        assert!(root_helper.starts_with("#!/usr/bin/bash\n"));
         assert!(setup.starts_with("#!/usr/bin/bash\n"));
         assert!(!helper.contains('\r'));
+        assert!(!root_helper.contains('\r'));
         assert!(!setup.contains('\r'));
 
         let expected_sha = decky_helper_script_sha256();
@@ -9134,27 +11210,84 @@ multiplier = 2
             "plugin_loader.service",
             "LOADER_UID",
             "lindeck-decky-loader.conf",
+            "mktemp -d",
+            "umask 077",
+            "trap cleanup EXIT",
+            "O_NOFOLLOW",
+            "os.replace",
+            "mv -fT",
+            "REAL_HOME",
+            "verify_plugin_loader_before_start",
+            "\"-RPb\"",
+            "system.posix_acl_access",
+            "copy_nofollow_dir_to_work",
+            "harden_plugin_fd_recursive",
+            "chown_tree_nofollow",
+            "refresh-orig",
         ] {
             assert!(helper.contains(required), "helper missing {}", required);
         }
 
-        // CRITICAL SECURITY INVARIANT: passwordless helper MUST NEVER overwrite PluginLoader binary
+        // CRITICAL SECURITY INVARIANT:
+        // - passwordless helper MUST NEVER overwrite PluginLoader binary
+        // - NO predictable .tmp.$$ temp filenames, NO cp -a --no-dereference, NO chmod -R a+rX
+        // - NO post-dir_fd pathname harden_plugin_tree, NO setfacl -Rb (without -P),
+        //   NO pathname chown/chmod/cp/mktemp on user-owned ~/homebrew/*
         assert!(!helper.contains("install-loader"));
         assert!(!helper.contains("PluginLoader.tmp"));
+        assert!(!helper.contains(".tmp.$$"));
+        assert!(!helper.contains(".lindeck_new.$$"));
+        assert!(!helper.contains("cp -a --no-dereference"));
+        assert!(!helper.contains("cp -r --no-dereference"));
+        assert!(!helper.contains("chmod -R a+rX"));
+        assert!(!helper.contains("harden_plugin_tree"));
+        assert!(!helper.contains("setfacl -Rb"));
+        assert!(!helper.contains("chown root:root -- \"${SERVICES_DIR}\""));
+        assert!(!helper.contains("chown \"${PKEXEC_UID}:${USER_GID}\" -- \"${HOMEBREW_DIR}\""));
+        assert!(!helper.contains("chown -R -- \"${PKEXEC_UID}:${USER_GID}\" \"${udir}\""));
 
-        // Explicit non-passwordless loader installer MUST use LF, re-verify SHA-256 + ELF magic inside root,
-        // lock services dir to root:root 0755, write atomic-update keep list, and NEVER touch Polkit rules
+        assert!(!root_helper.contains(".tmp.$$"));
+        assert!(!root_helper.contains("cp -a --no-dereference"));
+        assert!(!root_helper.contains("cp -r --no-dereference"));
+        assert!(!root_helper.contains("chmod -R a+rX"));
+        assert!(!root_helper.contains("harden_plugin_tree"));
+        assert!(!root_helper.contains("setfacl -Rb"));
+        assert!(root_helper.contains("copy_nofollow_dir_to_work"));
+        assert!(root_helper.contains("harden_plugin_fd_recursive"));
+        assert!(root_helper.contains("\"-RPb\""));
+        assert!(!setup.contains(".tmp.$$"));
+
+        // Tier-2 root plugin script is NEVER referenced in Polkit setup rules
+        assert!(!setup.contains("lindeck-root-op"));
+        assert!(!setup.contains("decky-root-plugin"));
+
+        // Explicit non-passwordless loader installer MUST use LF, copy via O_NOFOLLOW to root 0700 WORK_DIR
+        // BEFORE SHA-256 + ELF checks, and operate on ~/homebrew/* strictly via dir_fd + O_NOFOLLOW,
+        // write atomic-update keep list, and NEVER touch Polkit rules
         let loader_installer = normalized_decky_loader_install_script();
         assert!(loader_installer.starts_with("#!/usr/bin/bash\n"));
         assert!(!loader_installer.contains('\r'));
+        assert!(!loader_installer.contains(".tmp.$$"));
+        assert!(!loader_installer.contains("chown root:root -- \"${SERVICES_DIR}\""));
+        assert!(!loader_installer.contains("chmod 0755 -- \"${SERVICES_DIR}\""));
+        assert!(!loader_installer.contains("chown \"${PKEXEC_UID}:${USER_GID}\" -- \"${HOMEBREW_DIR}\""));
+        assert!(!loader_installer.contains("chown -R -- \"${PKEXEC_UID}:${USER_GID}\" \"${udir}\""));
+        assert!(!loader_installer.contains("mktemp \"${SERVICES_DIR}"));
         for required in [
+            "mktemp -d /tmp/lindeck-loader.XXXXXX",
+            "O_NOFOLLOW",
             "sha256sum",
             "7f454c46",
-            "chown root:root -- \"${SERVICES_DIR}\"",
-            "chmod 0755 -- \"${SERVICES_DIR}\"",
+            "open_or_mkdir_fd",
+            "chown_tree_nofollow",
+            "open_or_mkdir_fd(home_fd, \"homebrew\", 0o755, uid, gid)",
+            "open_or_mkdir_fd(hb_fd, \"services\", 0o755, 0, 0)",
+            "os.fchown(bfd, 0, 0)",
+            "os.replace(tmp_bin, \"PluginLoader\"",
             "lindeck-decky-loader.conf",
             "plugin_loader.service",
             "staging/loader-",
+            "mv -fT",
         ] {
             assert!(
                 loader_installer.contains(required),
@@ -9174,7 +11307,9 @@ multiplier = 2
             "subject.user ===",
             "/etc/polkit-1/rules.d",
             "/etc/atomic-update.conf.d",
+            "O_NOFOLLOW",
             "sha256sum",
+            "mv -fT",
         ] {
             assert!(setup.contains(required), "setup script missing {}", required);
         }
@@ -9398,9 +11533,14 @@ multiplier = 2
         assert_eq!(disabled, vec!["CSS Loader"]);
 
         let ss_conflict = r#"tcp LISTEN 0 128 127.0.0.1:1337 0.0.0.0:* users:(("python3",pid=4444,fd=9))"#;
-        assert!(parse_ss_port_1337_conflict(ss_conflict).is_some());
+        assert!(parse_ss_port_1337_conflict(ss_conflict, true).is_some());
         let ss_ok = r#"tcp LISTEN 0 128 127.0.0.1:1337 0.0.0.0:* users:(("PluginLoader",pid=900,fd=9))"#;
-        assert!(parse_ss_port_1337_conflict(ss_ok).is_none());
+        assert!(parse_ss_port_1337_conflict(ss_ok, true).is_none());
+
+        // P1-03: non-root `ss -tulpnH` hides root-owned PluginLoader's process name (p.process == "")
+        let ss_hidden_proc = "tcp LISTEN 0 128 127.0.0.1:1337 0.0.0.0:*\n";
+        assert!(parse_ss_port_1337_conflict(ss_hidden_proc, true).is_none());
+        assert!(parse_ss_port_1337_conflict(ss_hidden_proc, false).is_some());
     }
 
     #[test]
@@ -9446,5 +11586,81 @@ multiplier = 2
         assert!(updated.contains("\"developer\": true"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deduplicates_decky_plugins_across_enabled_and_disabled_preferring_enabled() {
+        let hb = std::env::temp_dir().join(format!("lindeck_dedup_plugins_{}", Uuid::new_v4()));
+        let en_dir = hb.join("plugins").join("DemoPlugin");
+        let dis_dir = hb.join("plugins_disabled").join("DemoPlugin");
+        std::fs::create_dir_all(&en_dir).unwrap();
+        std::fs::create_dir_all(&dis_dir).unwrap();
+
+        std::fs::write(
+            en_dir.join("plugin.json"),
+            r#"{"name":"Demo Plugin","author":"LinDeck","version":"2.0.0","flags":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dis_dir.join("plugin.json"),
+            r#"{"name":"Demo Plugin","author":"LinDeck","version":"1.0.0","flags":[]}"#,
+        )
+        .unwrap();
+
+        let plugins = scan_decky_plugins_in_homebrew(&hb);
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].dir_name, "DemoPlugin");
+        assert!(plugins[0].enabled);
+        assert_eq!(plugins[0].version, "2.0.0");
+
+        let _ = std::fs::remove_dir_all(&hb);
+    }
+
+    #[test]
+    fn rejects_escaping_and_dangling_relative_symlinks_in_lsfg_and_plugins() {
+        // Pure lexical containment check for relative symlinks
+        assert!(lexical_resolve_under_root(Path::new("lib"), Path::new("libfoo.so.1")).is_some());
+        assert!(lexical_resolve_under_root(Path::new("lib"), Path::new("../share/x")).is_some());
+        assert!(lexical_resolve_under_root(Path::new("lib"), Path::new("../../etc/passwd")).is_none());
+        assert!(lexical_resolve_under_root(Path::new("lib"), Path::new("/etc/passwd")).is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            // Case 1: relative symlink inside payload_root/lib pointing to ../../secret.txt
+            // (target exists inside staging_dir, outside payload_root -> MUST be rejected!)
+            let staging = std::env::temp_dir().join(format!("lindeck_lsfg_esc_{}", Uuid::new_v4()));
+            let payload = staging.join("lsfg-vk-2.0.0");
+            std::fs::create_dir_all(payload.join("lib")).unwrap();
+            std::fs::write(staging.join("secret.txt"), b"secret").unwrap();
+            symlink("../../secret.txt", payload.join("lib/leak.so")).unwrap();
+
+            let local_dest = staging.join("local_dest");
+            let err = install_extracted_lsfg_tree(&staging, &local_dest).unwrap_err();
+            assert!(matches!(err, CoreError::SecurityViolation(_)));
+            let _ = std::fs::remove_dir_all(&staging);
+
+            // Case 2: dangling relative symlink MUST be rejected
+            let staging2 = std::env::temp_dir().join(format!("lindeck_lsfg_dang_{}", Uuid::new_v4()));
+            let payload2 = staging2.join("lsfg-vk-2.0.0");
+            std::fs::create_dir_all(payload2.join("lib")).unwrap();
+            symlink("../../nonexistent", payload2.join("lib/dangling.so")).unwrap();
+            assert!(matches!(
+                install_extracted_lsfg_tree(&staging2, &staging2.join("local_dest")),
+                Err(CoreError::SecurityViolation(_))
+            ));
+            let _ = std::fs::remove_dir_all(&staging2);
+
+            // Case 3: valid intra-payload relative symlink SUCCEEDS
+            let staging3 = std::env::temp_dir().join(format!("lindeck_lsfg_ok_{}", Uuid::new_v4()));
+            let payload3 = staging3.join("lsfg-vk-2.0.0");
+            std::fs::create_dir_all(payload3.join("lib")).unwrap();
+            std::fs::write(payload3.join("lib/liblsfg.so.2"), b"so").unwrap();
+            symlink("liblsfg.so.2", payload3.join("lib/liblsfg.so")).unwrap();
+            let copied = install_extracted_lsfg_tree(&staging3, &staging3.join("local_dest")).unwrap();
+            assert_eq!(copied, 2);
+            let _ = std::fs::remove_dir_all(&staging3);
+        }
     }
 }

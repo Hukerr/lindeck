@@ -395,6 +395,112 @@ class TestWifiNmcliClient(unittest.TestCase):
         self.assertIn(["device", "disconnect", "wlan0"], calls)
         self.assertIn(["connection", "delete", "uuid", valid_uuid], calls)
 
+    def test_6ghz_band_boundaries_and_scan_parsing(self) -> None:
+        self.assertEqual(parse_frequency_band("5885 MHz"), "5G")
+        self.assertEqual(parse_frequency_band("5925 MHz"), "6G")
+        self.assertEqual(parse_frequency_band("6115 MHz"), "6G")
+        self.assertEqual(parse_frequency_band("7125 MHz"), "6G")
+        self.assertEqual(parse_frequency_band("7126 MHz"), "")
+
+        out = "\n".join(
+            [
+                r" :11\:22\:33\:44\:55\:66:TriBand6E:6:2437 MHz:144 Mbit/s:60:▂▄__:WPA2",
+                r" :22\:33\:44\:55\:66\:77:TriBand6E:36:5180 MHz:866 Mbit/s:75:▂▄▆_:WPA2 WPA3",
+                r"*:33\:44\:55\:66\:77\:88:TriBand6E:37:6135 MHz:2400 Mbit/s:92:▂▄▆█:WPA3 SAE",
+            ]
+        )
+        nets = parse_wifi_scan_list(out)
+        self.assertEqual(len(nets), 1)
+        self.assertEqual(nets[0]["band"], "6G")
+        self.assertEqual(nets[0]["bands"], ["2.4G", "5G", "6G"])
+        self.assertEqual(nets[0]["security_type"], "wpa3")
+
+    def test_wpa3_sae_preserved_on_saved_profile_and_used_for_new_6ghz_and_wpa3(self) -> None:
+        # 1. Existing saved profile with key-mgmt=sae and security=None preserves 'sae' on password update
+        sae_uuid = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+        saved_calls: list[list[str]] = []
+
+        async def fake_saved_runner(args: list[str], _timeout: float) -> NmcliResult:
+            saved_calls.append(args)
+            if args == ["-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]:
+                return NmcliResult(0, "wlan0:wifi:disconnected\n", "")
+            if args == ["-t", "-f", "NAME,UUID,TYPE,TIMESTAMP", "connection", "show"]:
+                return NmcliResult(0, f"Home6E:{sae_uuid}:802-11-wireless:1730000000\n", "")
+            if args[-1] == sae_uuid and "802-11-wireless.ssid" in args[2]:
+                return NmcliResult(
+                    0,
+                    "802-11-wireless.ssid:Home6E\n"
+                    "802-11-wireless.hidden:no\n"
+                    "802-11-wireless-security.key-mgmt:sae\n",
+                    "",
+                )
+            if args[:4] == ["connection", "modify", "uuid", sae_uuid]:
+                return NmcliResult(0, "", "")
+            if args == ["--wait", "20", "connection", "up", "uuid", sae_uuid]:
+                return NmcliResult(0, "Connection successfully activated\n", "")
+            raise AssertionError(f"Unexpected call: {args}")
+
+        client_saved = WifiNmcliClient(runner=fake_saved_runner)
+        res_saved = self._run(client_saved.connect_wifi("Home6E", password="NewSAEPassword", security=None))
+        self.assertTrue(res_saved["ok"])
+        modify_calls = [c for c in saved_calls if c[:4] == ["connection", "modify", "uuid", sae_uuid]]
+        self.assertEqual(len(modify_calls), 1)
+        idx_km = modify_calls[0].index("wifi-sec.key-mgmt")
+        self.assertEqual(modify_calls[0][idx_km + 1], "sae")
+
+        # 2. Brand-new profile with security=None and cached 6 GHz AP uses wifi-sec.key-mgmt=sae
+        new_6g_uuid = "cccccccc-1111-2222-3333-444444444444"
+        calls_6g: list[list[str]] = []
+
+        async def fake_6g_runner(args: list[str], _timeout: float) -> NmcliResult:
+            calls_6g.append(args)
+            if args == ["-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]:
+                return NmcliResult(0, "wlan0:wifi:disconnected\n", "")
+            if args == ["-t", "-f", "NAME,UUID,TYPE,TIMESTAMP", "connection", "show"]:
+                return NmcliResult(0, "", "")
+            if "wifi" in args and "list" in args:
+                return NmcliResult(
+                    0,
+                    r" :AA\:BB\:CC\:DD\:EE\:FF:Wifi6E_AP:37:6115 MHz:2400 Mbit/s:88:▂▄▆█:WPA2" + "\n",
+                    "",
+                )
+            if args[:4] == ["connection", "add", "type", "wifi"]:
+                return NmcliResult(0, f"Connection 'Wifi6E_AP' ({new_6g_uuid}) successfully added.\n", "")
+            if args == ["--wait", "20", "connection", "up", "uuid", new_6g_uuid]:
+                return NmcliResult(0, "Connection successfully activated\n", "")
+            raise AssertionError(f"Unexpected call: {args}")
+
+        client_6g = WifiNmcliClient(runner=fake_6g_runner)
+        res_6g = self._run(client_6g.connect_wifi("Wifi6E_AP", password="Password6E!", security=None))
+        self.assertTrue(res_6g["ok"])
+        add_6g = next(c for c in calls_6g if c[:4] == ["connection", "add", "type", "wifi"])
+        self.assertEqual(add_6g[add_6g.index("wifi-sec.key-mgmt") + 1], "sae")
+
+        # 3. Brand-new hidden WPA3 network uses wifi-sec.key-mgmt=sae
+        hidden_uuid = "dddddddd-1111-2222-3333-444444444444"
+        calls_wpa3: list[list[str]] = []
+
+        async def fake_wpa3_runner(args: list[str], _timeout: float) -> NmcliResult:
+            calls_wpa3.append(args)
+            if args == ["-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]:
+                return NmcliResult(0, "wlan0:wifi:disconnected\n", "")
+            if args == ["-t", "-f", "NAME,UUID,TYPE,TIMESTAMP", "connection", "show"]:
+                return NmcliResult(0, "", "")
+            if args[:4] == ["connection", "add", "type", "wifi"]:
+                return NmcliResult(0, f"Connection 'HiddenWPA3' ({hidden_uuid}) successfully added.\n", "")
+            if args == ["--wait", "20", "connection", "up", "uuid", hidden_uuid]:
+                return NmcliResult(0, "Connection successfully activated\n", "")
+            raise AssertionError(f"Unexpected call: {args}")
+
+        client_wpa3 = WifiNmcliClient(runner=fake_wpa3_runner)
+        res_wpa3 = self._run(
+            client_wpa3.connect_wifi("HiddenWPA3", password="SecretWPA3!", hidden=True, security="WPA3 SAE")
+        )
+        self.assertTrue(res_wpa3["ok"])
+        add_wpa3 = next(c for c in calls_wpa3 if c[:4] == ["connection", "add", "type", "wifi"])
+        self.assertEqual(add_wpa3[add_wpa3.index("wifi-sec.key-mgmt") + 1], "sae")
+        self.assertIn("802-11-wireless.hidden", add_wpa3)
+
 
 if __name__ == "__main__":
     unittest.main()

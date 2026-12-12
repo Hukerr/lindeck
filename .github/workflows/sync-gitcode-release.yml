@@ -33,10 +33,16 @@ jobs:
           gh release download "$TAG" --repo "${{ github.repository }}" --dir sync-assets --pattern "*.AppImage" --pattern "SHA256SUMS.txt"
           ls -lh sync-assets/
 
+      - name: Extract Chinese release notes from CHANGELOG.md
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 scripts/extract_changelog.py "$TAG" --out release_notes.md
+
       - name: Upload assets to GitCode Release
         env:
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
           GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
           TAG: ${{ inputs.tag }}
         run: |
-          python3 scripts/sync_gitcode_release.py "$GITCODE_REPO" "$TAG" sync-assets/*.AppImage sync-assets/SHA256SUMS.txt
+          python3 scripts/sync_gitcode_release.py --notes-file release_notes.md "$GITCODE_REPO" "$TAG" sync-assets/*.AppImage sync-assets/SHA256SUMS.txt

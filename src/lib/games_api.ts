@@ -582,7 +582,7 @@ let mockDwProtonInstalled = false;
 let mockProtonLogsFiles = 2;
 let mockProtonLogsBytes = 40_580_000;
 
-function buildMockOverview(): GameHubOverview {
+function buildMockOverview(accountId?: string | null): GameHubOverview {
   return {
     checked_at: new Date().toISOString(),
     steam_root: "/home/deck/.local/share/Steam",
@@ -597,7 +597,7 @@ function buildMockOverview(): GameHubOverview {
         shortcuts_exists: true,
       },
     ],
-    active_account_id: "102938475",
+    active_account_id: accountId || "102938475",
     proton_tools: [
       ...(mockDwProtonInstalled
         ? [
@@ -778,12 +778,14 @@ function mockHashAppId(seed: string): number {
 
 // ==================== Public IPC Wrappers ====================
 
-export async function inspectGameHub(): Promise<GameHubOverview> {
+export async function inspectGameHub(accountId?: string | null): Promise<GameHubOverview> {
   if (isTauriRuntime()) {
-    return invoke<GameHubOverview>("inspect_game_hub");
+    return invoke<GameHubOverview>("inspect_game_hub", {
+      accountId: accountId ?? null,
+    });
   }
   await delay(140);
-  return buildMockOverview();
+  return buildMockOverview(accountId);
 }
 
 export async function openGameOfficialUrl(params: {

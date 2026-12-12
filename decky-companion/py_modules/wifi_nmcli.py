@@ -125,7 +125,7 @@ def split_nmcli_terse_fields(line: str) -> list[str]:
 
 
 def parse_frequency_band(freq_text: str) -> str:
-    """Map nmcli frequency string (e.g. '5180 MHz') to '2.4G' / '5G' / '6G'."""
+    """Map nmcli frequency string (e.g. '5180 MHz', '6115 MHz') to '2.4G' / '5G' / '6G'."""
     match = FREQ_NUM_RE.search(freq_text or "")
     if not match:
         return ""
@@ -136,7 +136,31 @@ def parse_frequency_band(freq_text: str) -> str:
         return "2.4G"
     if freq_mhz < 5925:
         return "5G"
-    return "6G"
+    if freq_mhz <= 7125:
+        return "6G"
+    return ""
+
+
+def _resolve_wifi_key_mgmt(
+    security: str | None,
+    *,
+    existing: Mapping[str, Any] | None = None,
+    matched_ap: Mapping[str, Any] | None = None,
+) -> str:
+    """Determine NetworkManager `wifi-sec.key-mgmt` ('sae' for WPA3/6 GHz, else 'wpa-psk')."""
+    if security and security.strip():
+        sec_info = classify_security(security)
+        if sec_info["type"] == "wpa3":
+            return "sae"
+    elif existing is not None:
+        if str(existing.get("key_mgmt") or "").strip().lower() == "sae":
+            return "sae"
+    if matched_ap is not None:
+        if matched_ap.get("security_type") == "wpa3":
+            return "sae"
+        if matched_ap.get("band") == "6G" or "6G" in (matched_ap.get("bands") or ()):
+            return "sae"
+    return "wpa-psk"
 
 
 def classify_security(security_raw: str) -> dict[str, Any]:
@@ -879,7 +903,8 @@ class WifiNmcliClient:
             saved_profiles = await self._get_saved_profiles()
             existing = next((p for p in saved_profiles if p["ssid"] == clean_ssid), None)
 
-            # Double-check cached scan for Enterprise 802.1X if security was not supplied
+            # Double-check cached scan for Enterprise 802.1X / WPA3 / 6 GHz if security was not supplied
+            matched_ap: dict[str, Any] | None = None
             if not security and existing is None and not hidden:
                 cached_nets, _ = await self._scan_networks(iface, rescan=False)
                 matched_ap = next((n for n in cached_nets if n["ssid"] == clean_ssid), None)
@@ -899,13 +924,16 @@ class WifiNmcliClient:
                         "message": "企业 802.1X 网络请在 SteamOS 设置 -> 互联网 中配置。",
                     }
                 if clean_pw is not None and clean_pw != "":
+                    key_mgmt = _resolve_wifi_key_mgmt(
+                        security, existing=existing, matched_ap=matched_ap
+                    )
                     mod_args = [
                         "connection",
                         "modify",
                         "uuid",
                         existing_uuid,
                         "wifi-sec.key-mgmt",
-                        "wpa-psk",
+                        key_mgmt,
                         "802-11-wireless-security.psk",
                         clean_pw,
                     ]
@@ -962,8 +990,10 @@ class WifiNmcliClient:
                     ),
                 }
 
-            # Brand-new profile path: hidden SSID or leading-dash SSID uses `connection add`
-            if hidden or clean_ssid.startswith("-"):
+            key_mgmt = _resolve_wifi_key_mgmt(security, matched_ap=matched_ap)
+
+            # Brand-new profile path: hidden SSID, leading-dash SSID, or WPA3-SAE / 6 GHz uses `connection add`
+            if hidden or clean_ssid.startswith("-") or (key_mgmt == "sae" and bool(clean_pw)):
                 con_name = clean_ssid if not clean_ssid.startswith("-") else f"wifi-{clean_ssid.lstrip('-')}"
                 add_args = [
                     "connection",
@@ -981,7 +1011,7 @@ class WifiNmcliClient:
                     add_args.extend(["802-11-wireless.hidden", "yes"])
                 if clean_pw:
                     add_args.extend(
-                        ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", clean_pw]
+                        ["wifi-sec.key-mgmt", key_mgmt, "wifi-sec.psk", clean_pw]
                     )
 
                 before_uuids = {p["uuid"] for p in saved_profiles}

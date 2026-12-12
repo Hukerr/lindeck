@@ -1764,7 +1764,7 @@
           </div>
         {:else}
           <div class="divide-y divide-border">
-            {#each filteredInstalledPlugins as plugin (plugin.dir_name)}
+            {#each filteredInstalledPlugins as plugin, idx (`${plugin.dir_name}:${plugin.enabled ? 1 : 0}:${idx}`)}
               {@const busyToggle = togglingPluginDir === plugin.dir_name}
               {@const busyI18n = busyI18nPluginDir === plugin.dir_name || busyBatchI18n}
               {@const i18nSt = plugin.i18n_status ?? "english_only"}

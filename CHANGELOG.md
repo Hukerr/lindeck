@@ -4,6 +4,29 @@
 
 ---
 
+## [v0.9.3] - 2026-12-13
+
+### 全栈深度安全加固与稳定性重构（10 项 P0 缺陷 + 25 项 P1 高危缺陷全量闭环）
+
+- **Steam 存储清理、进程生命周期与《原神》/游戏专区数据防线（P0-01 · P0-02 · P1-07 · P1-08 · P1-09 · P1-10 · P1-20 · P1-21 · P1-22 · P1-25）**：
+  - **非 Steam 游戏与未挂载 TF 卡存档防误删**：合并 `userdata/*/config/shortcuts.vdf` 的 `appid_u32` 与全部 `libraryfolders.vdf` `"apps"` 登记项，不再将《原神》等非 Steam 游戏前缀或拔出 TF 卡时的游戏存档误判为孤立 `compatdata`；单项与批量清理统一强制执行受保护游戏文件扫描（覆盖 `drive_c/users`、突破 depth=5 上限至 32 层、扩展常见游戏可执行文件与大型 `.pck`/`.pak` 资源包识别，并新增 10 GiB 大体积前缀自动删除安全熔断）。
+  - **Steam 进程防僵尸与准确探测**：所有 `steam -shutdown` / `-silent` / `rungameid` 子进程统一由回收线程 `wait()` 回收；`is_steam_running` 严格解析 `/proc/<pid>/stat` 与 `status` 并剔除 `'Z'`/`'X'` 僵尸与已退出进程，移除误判僵尸进程的 `pgrep` 回退。
+  - **兼容层/注册表/下载器/账户切换全面加固**：新增独立的 Proton `.tar.xz` 逐项安全校验（允许包内合法 `.so` 符号链接链的同时拦截设备节点、多根目录及逃逸链接）；Wine `user.reg` 改用字节容错解码并在未初始化前缀时自动补全 `#arch=win64` 与 Shell Folders 头部、全量更新重复节与键值（杜绝非 UTF-8 字符导致注册表被清空为 0 字节）；官方安装器下载改用 `m.len() >= total_bytes` 防 HTTP 416 死循环、`HEAD` 失败不复用残片、`-r 0-0` 探测防止 302 跳转与整包误下载；`inspect_game_hub` 支持按所选 Steam 账号实时刷新托管快捷方式，修复 `GenshinSection` Proton 选择回弹/路径清空回填与轮询定时器泄漏，并将《原神》闪退诊断与快捷标签严格限定于原神配方。
+
+- **Game Mode、Polkit 提权安全与 Decky 插件汉化引擎（P0-03 · P0-04 · P0-05 · P1-01 · P1-03 · P1-04 · P1-05 · P1-06 · P1-14 · P1-15 · P1-16）**：
+  - **消除 Root 提权 TOCTOU 与符号链接攻击面**：Polkit 提权脚本与安装器改用 `std::thread::scope` 通过 `stdin` 管道向 `pkexec /usr/bin/bash -s` 注入静态脚本（消除用户目录脚本被篡改窗口）；所有特权文件操作先以 `O_NOFOLLOW` 无解引用复制到 root `0700` 临时目录内完成 SHA-256 / ELF 魔数 / `flags` 校验，再通过 `dir_fd` 逐级 `O_NOFOLLOW`、`mktemp` 与 `mv -fT` 原子提交，杜绝 `.tmp.$$` 与 `check_homebrew_dirs` 父目录替换竞态；严格禁止 `"flags": ["root"]` 插件通过免密 `install`/`enable`/`safe-mode-restore` 路径安装启用（自动升阶至 Tier-2 密码授权 `pkexec`），重启 `plugin_loader.service` 前严格核验 `REAL_HOME`（兼容 `/var/home`）至 `PluginLoader` 链路无符号链接及 `ExecStart` 一致性；修正新建 `~/homebrew` 属主为当前用户而非 `root:root`，并用 `cp -r --no-dereference` + `chmod`/`setfacl` 剥离 `0777` 与 ACL 权限隐患；完善非 root `ss -tulpnH` 对 `:1337` 端口的误报识别、`?`/`#` 域名白名单绕过拦截及空 `sha256` 拒收。
+  - **JS AST/词法级插件汉化引擎修复与词库提纯**：彻底区分经典 `createElement` 与现代 `jsx`/`jsxs`/`jsxDEV`（绝不改写第 3 参数 React `key`），收敛单字母 `h`/`t` 误匹配并支持 `(0, api.call)(...)` 间接调用；修复词法分析器对 `U+00A0`/`U+2028`/`U+FEFF` 等 Unicode 空白字符的拼接 bug 与 `if (...) /re/`、`obj.default / 2` 正则判定；升级插件重汉化时同步传递 `refresh-orig` 刷新 `.lindeck-orig` 备份；清理 30 套词库中高误伤通用词。
+
+- **文件管理器、归档安全、Mod 管理器与伴侣插件（P0-06 · P0-07 · P0-08 · P1-11 · P1-12 · P1-13 · P1-17 · P1-19）**：
+  - **归档安全解析与防死锁**：立即透传 `SecurityViolation` 不再静默回落其他解压器；强制列表与解压使用同一工具并补齐 `unrar lt` 元数据解析、`-p-` 非交互密码拒绝、8 GiB 炸弹体积上限、进程超时控制、`zip -y` 保留符号链接（防打包 Proton `z: -> /`）以及并发 `stderr` 排空防管道死锁；拦截所有 `p`/`c`/`b` 设备/FIFO 节点、多 `" -> "` 伪造文件名、链接链穿透与根相对硬链接逃逸；`files.rs` 移动叶节点符号链接时仅规范化父目录而不解引用目标，完善 `ext4/btrfs` 大小写重命名冲突与 `EXDEV` 跨盘移动/回收站回滚。
+  - **Mod 管理器原子调度与伴侣插件权限收敛**：Rust（`mods.rs`）与 Python（`mod_worker.py`）统一先捕获全量 `.orig` 原版备份并落盘预提交检查点，待 `registry.json` 原子写入成功后再清理已还原 `.orig`，部署改用同目录临时文件原子 `rename`（不再先删后写）；统一双方大小写折叠冲突键、SHA-256 内容比对与符号链接拒绝逻辑；修复 `walk_folder_files_bounded` 深层 `break` 误弃兄弟目录；`decky-companion` 降权执行严格拒绝 `gid == 0` 并通过 `os.getgrouplist` + `extra_groups` 剥离 root 附属组同时保留 `deck` 权限组；`wifi_nmcli.py` 新增完整 **WPA3-SAE** 与 **6 GHz Wi-Fi 6E** 频段支持。
+
+- **前端渲染稳定性、自更新锁竞态、SQLite 与 CI/镜像流水线（P0-09 · P0-10 · P1-02 · P1-18 · P1-23 · P1-24）**：
+  - **消除 Svelte 5 `each_key_duplicate` 与竞态问题**：在后端对网络监听端口、Decky 双目录插件、归档条目、非 Steam 快捷方式及 SSD/microSD 双盘重复 `appid` 进行去重/规范化，前端全部 `{#each}` 绑定复合唯一索引键；`FilesView` 面包屑下拉与右键菜单接入 `use:portal` 解决 `.ld-main-glass` 滚动偏移与视口裁切；为 `FilesView`、`NetworkView` Ping 轮询补齐单调请求令牌、并发互斥锁、`onDestroy` 清理与翻页失败回滚。
+  - **自更新与基础设施加固**：AppImage 原地更新重启改为脱离式 `setsid` 等待旧进程释放 `tauri-plugin-single-instance` D-Bus 锁，并在新进程启动入口解析 `--relaunch-wait-pid` 校验 `/proc/<pid>/stat` 后再获取单实例锁；`db.rs` 先设 `busy_timeout=5000` 再启 WAL，`import_config` 改为单锁单事务原子导入并保留本地 `gitcode_token`；`network.rs`/`hardware.rs` 统一显式注入 `LC_ALL=C`/`C.UTF-8` 并全量接入命令超时控制；`sync_proton_runtimes.py`、`sync_decky_plugins.py`、`sync_gitcode_release.py`、`extract_changelog.py` 与 GitHub Actions 工作流全面落实 `lstrip("./")` 精准前缀剥离、硬链接根相对校验、设备节点拦截、`try/finally` 恢复 `/releases/latest`、先上传分片/最后发布索引清单后清理旧资产、Decky Loader 瞬断保护、30 KiB UTF-8 字节安全截断及 Tag 与清单版本一致性强校验。
+
+---
+
 ## [v0.9.2] - 2026-12-13
 
 ### 信息架构精简与《原神》三阶段清晰分层（移除星穹铁道 · 新手零困惑）
