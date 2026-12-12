@@ -43,29 +43,23 @@ use subtle::ConstantTimeEq;
 /// Recommended minimum free disk space for 《原神》 installation & unpacking (140 GiB).
 pub const GENSHIN_REQUIRED_BYTES: u64 = 140 * 1024 * 1024 * 1024;
 pub const GENSHIN_REQUIRED_GB: u64 = 140;
-/// Recommended minimum free disk space for 《崩坏：星穹铁道》 installation & unpacking (100 GiB).
-pub const HSR_REQUIRED_GB: u64 = 100;
 
 /// Strict HTTPS host allowlist for opening official game download/portal pages.
 pub const ALLOWED_OFFICIAL_GAME_HOSTS: &[&str] = &[
     "ys.mihoyo.com",
     "genshin.hoyoverse.com",
-    "sr.mihoyo.com",
-    "hsr.hoyoverse.com",
     "www.biligame.com",
 ];
 
-/// Strict HTTPS host allowlist for direct official HoYoPlay / Genshin / HSR installer downloads (every hop validated!).
+/// Strict HTTPS host allowlist for direct official HoYoPlay / Genshin installer downloads (every hop validated!).
 pub const ALLOWED_OFFICIAL_INSTALLER_CDN_HOSTS: &[&str] = &[
     "ys-api.mihoyo.com",
     "api-takumi.mihoyo.com",
     "autopatchcn.yuanshen.com",
-    "autopatchcn.bhsr.com",
     "hyp-webstatic.mihoyo.com",
     "sg-public-api.hoyoverse.com",
     "download-porter.hoyoverse.com",
     "autopatchhk.yuanshen.com",
-    "autopatchos.starrails.com",
 ];
 
 /// Official MiHoYo / HoYoverse download-porter endpoints (HTTP 302 -> signed official CDN `.exe`).
@@ -73,8 +67,6 @@ pub const GENSHIN_CN_OFFICIAL_PORTER_URL: &str =
     "https://ys-api.mihoyo.com/event/download_porter/link/ys_cn/official/pc_default";
 pub const GENSHIN_GLOBAL_OFFICIAL_PORTER_URL: &str =
     "https://sg-public-api.hoyoverse.com/event/download_porter/link/ys_global/genshinimpactpc/default";
-pub const HSR_CN_OFFICIAL_PORTER_URL: &str =
-    "https://api-takumi.mihoyo.com/event/download_porter/link/hkrpg_cn/official/pc_default";
 
 /// Minimum plausible size for official HoYoPlay setup `.exe` (5 MiB) to reject error pages.
 #[cfg(target_os = "linux")]
@@ -197,8 +189,6 @@ pub struct StorageVolumeCheck {
 pub struct DetectedGameBinary {
     /// "installer" | "launcher" | "game_exe"
     pub kind: String,
-    /// "genshin-impact" | "honkai-star-rail" | "hoyoplay"
-    pub recipe_hint: String,
     /// "cn-official" | "global" | "generic"
     pub edition_hint: String,
     pub label: String,
@@ -240,7 +230,6 @@ pub struct ManagedGameShortcut {
     pub wine_borderless_applied: bool,
     pub has_borderless_window_args: bool,
     pub needs_dwproton_for_cn_genshin: bool,
-    pub needs_dwproton_for_hsr: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -707,119 +696,6 @@ pub fn build_game_catalog() -> Vec<GameRecipe> {
             ],
             caveats: vec![
                 "米哈游尚未提供官方 Linux 原生版本，重大版本更新偶尔会出现短暂 Proton 回归，可通过一键切换 Proton 版本干净解决。".into(),
-            ],
-        },
-        GameRecipe {
-            id: "honkai-star-rail".into(),
-            name: "《崩坏：星穹铁道》".into(),
-            subtitle: "米哈游启动器复用 + 开源 DW-Proton 实机方案 · 含官方零风险《云·星穹铁道》".into(),
-            featured: true,
-            roadmap_only: false,
-            compat_tier: CompatTier::StockProtonCaveats,
-            compat_label: "DW-Proton 可玩 · 含云游戏".into(),
-            disk_required_gb: HSR_REQUIRED_GB,
-            default_edition_id: "cn-official".into(),
-            recommended_proton_order: vec![
-                "dwproton".into(),
-                "proton_experimental".into(),
-                "proton_10".into(),
-                "GE-Proton".into(),
-            ],
-            recommended_install_subpath: "Games/StarRail".into(),
-            editions: vec![
-                GameEdition {
-                    id: "cn-official".into(),
-                    label: "国服官服 · 星穹列车".into(),
-                    badge: "复用米哈游启动器 · DW-Proton".into(),
-                    recommended: true,
-                    compat_tier: CompatTier::StockProtonCaveats,
-                    official_url: "https://sr.mihoyo.com/".into(),
-                    expected_exe_names: vec!["launcher.exe".into(), "StarRail.exe".into()],
-                    recommended_shortcut_name: "崩坏：星穹铁道 (国服官服)".into(),
-                    disk_required_gb: HSR_REQUIRED_GB,
-                    network_note: "国内 Wi-Fi 直连满速下载与登录（官方国内 CDN；与《原神》共用米哈游启动器）".into(),
-                    summary: "Steam 商店目前未上架《崩坏：星穹铁道》。若已按《原神》流程安装好米哈游启动器（HoYoPlay）与开源 DW-Proton（11.0-10+），可直接复用已有启动器把游戏本体下载至 Z:\\home\\deck\\Games\\StarRail，再将 StarRail.exe 独立接入 Steam 游戏模式。".into(),
-                    caveats: vec![
-                        "【诚实兼容风险告知】与《原神》不同，Valve 原版 Proton 无法直接通过《星穹铁道》客户端校验；开源 DW-Proton（11.0-10+）内置了 Wine 层签名兼容机制（零修改游戏本体文件、无第三方魔改启动器），但仍属非官方社区兼容方案，理论上存在版本大更新短暂失效或协议风险。零风险玩家建议优先选右侧《云·星穹铁道》。".into(),
-                        "安装本体约需 85–100 GB 可用空间，务必在米哈游启动器里把安装目录改到外置路径 Z:\\home\\deck\\Games\\StarRail，切勿装在默认 C 盘（compatdata 前缀内）！".into(),
-                        "装完后日常将 Steam 快捷方式指向 StarRail.exe 直启；每 6 周大版本更新时在本页「大版本更新中心」一键原前缀拉起 launcher.exe 更新即可，免改游戏模式直启配置。".into(),
-                    ],
-                    supports_proton_install: true,
-                    supports_cloud_shortcut: false,
-                },
-                GameEdition {
-                    id: "cn-cloud".into(),
-                    label: "《云·星穹铁道》 · 零风险免 100 GB".into(),
-                    badge: "官方零风险 · 官服通行证".into(),
-                    recommended: false,
-                    compat_tier: CompatTier::CloudWebAlternative,
-                    official_url: "https://sr.mihoyo.com/cloud/".into(),
-                    expected_exe_names: vec![],
-                    recommended_shortcut_name: "云·星穹铁道 (官方云游戏)".into(),
-                    disk_required_gb: 1,
-                    network_note: "米哈游官方云端直连，完全共享官服星穹列车账号与存档（不支持 B 服），零封号风险".into(),
-                    summary: "完全免占 100 GB 硬盘、且零任何兼容层协议顾虑的官方方案：一键将官方《云·星穹铁道》网页版注册为 Steam 非 Steam 快捷方式（自动调用 Chrome/Edge Flatpak 应用窗口模式）。".into(),
-                    caveats: [
-                        "官方免费时长规则：每个大版本更新均赠 10 小时免费时长；购买 128 元大月卡「无名客的奖章」另赠 42 天畅玩卡。",
-                        "回合制玩法对网络延迟极度宽容，日常清体力、打模拟宇宙在 5GHz Wi-Fi 下体验极佳。",
-                    ]
-                    .into_iter()
-                    .map(String::from)
-                    .collect(),
-                    supports_proton_install: false,
-                    supports_cloud_shortcut: true,
-                },
-                GameEdition {
-                    id: "global".into(),
-                    label: "国际服 (Global)".into(),
-                    badge: "HoYoPlay Global".into(),
-                    recommended: false,
-                    compat_tier: CompatTier::StockProtonCaveats,
-                    official_url: "https://hsr.hoyoverse.com/".into(),
-                    expected_exe_names: vec!["launcher.exe".into(), "StarRail.exe".into()],
-                    recommended_shortcut_name: "Honkai: Star Rail (国际服)".into(),
-                    disk_required_gb: HSR_REQUIRED_GB,
-                    network_note: "使用统一国际服 HoYoPlay 启动器；国内直连海外节点较慢，需依赖用户自有合规网络环境".into(),
-                    summary: "使用官方 HoYoPlay 国际服启动器配合开源 DW-Proton（11.0-10+）运行，推荐同样安装至外置目录 Z:\\home\\deck\\Games\\StarRail，并将 StarRail.exe 单独接入 Steam。".into(),
-                    caveats: vec![
-                        "与国服官服账号不互通；请同样留意 DW-Proton Wine 层非官方兼容风险提示。".into(),
-                        "安装解压同样建议预留 100 GB 可用空间。".into(),
-                    ],
-                    supports_proton_install: true,
-                    supports_cloud_shortcut: false,
-                },
-                GameEdition {
-                    id: "cn-bilibili".into(),
-                    label: "国服 B 服".into(),
-                    badge: "原生 Proton 兼容受限".into(),
-                    recommended: false,
-                    compat_tier: CompatTier::StockProtonCaveats,
-                    official_url: "https://www.biligame.com/detail/?id=108340".into(),
-                    expected_exe_names: vec![],
-                    recommended_shortcut_name: "崩坏：星穹铁道 (B 服)".into(),
-                    disk_required_gb: HSR_REQUIRED_GB,
-                    network_note: "独立 B 站账号体系，与官服米哈游通行证不互通".into(),
-                    summary: "诚实提醒：官方米哈游启动器不包含 B 服。B 站渠道客户端依赖 B 站登录 SDK 与验证码组件，在 SteamOS Proton 下极易闪退或无法登录。".into(),
-                    caveats: vec![
-                        "LinDeck 严格遵守合规红线，绝不提供任何 DLL 替换、反作弊绕过或第三方魔改启动器。".into(),
-                        "B 服玩家建议使用 Windows 双系统，或通过 Steam Remote Play / Moonlight 从 PC 串流至 Steam Deck。".into(),
-                    ],
-                    supports_proton_install: false,
-                    supports_cloud_shortcut: false,
-                },
-            ],
-            first_boot_checklist: vec![
-                "【60 帧流畅画质预设】设置 → 图像：帧率改为 60、垂直同步关闭（游戏模式由 Gamescope 接管，避免双层同步腰斩锁 30 帧）、渲染精度 0.8–1.0、阴影质量低、光效/反射中、泛光低；星铁回合制负载低于大世界，内置 SSD 可稳跑 60 帧。".into(),
-                "【复用米哈游启动器 + 大版本无损更新】若本机已因《原神》安装过米哈游启动器（launcher.exe），直接在本页拉起该启动器切到《星穹铁道》下载到 Z:\\home\\deck\\Games\\StarRail 即可；日常保持 StarRail.exe 直启，每 6 周大版本更新再一键原前缀拉起 launcher.exe 更新。".into(),
-                "【保护 100 GB 游戏本体】切勿把游戏装在默认 C 盘（compatdata 前缀内），务必改到外置路径 Z:\\home\\deck\\Games\\StarRail；LinDeck 已将 StarRail.exe 纳入前缀重置防误删白名单，绝不会误删本体。".into(),
-            ],
-            gamepad_checklist: vec![
-                "【首次进游戏切换手柄（必看）】PC 版首次启动默认键鼠模式；进主界面后按机身组合键 STEAM + 十字键左 (←)（即 Esc）打开手机菜单 → 点右侧齿轮「设置」→「其他设置」→ 将「控制模式」切换为「手柄」，重启或切回画面即生效！".into(),
-                "【游戏模式原生 Xbox 键位】日常在【游戏模式】从 Steam 库启动 StarRail.exe，控制器布局保持默认「游戏手柄与摇杆触控板」即可完美适配原生手柄键位（LB/RB 切角色、Y 放秘技、LT/RT 调倍速与自动战斗）。".into(),
-                "【自动战斗 + 原生背键省按键】回合制日常清体力可开启游戏内二倍速与自动战斗；如需过剧情自动慢速确认，可沿用 Steam 控制器原生背键 R4 绑定 A 键 + 开启「切换」与「按住以重复（Turbo 400ms）」，零插件护按键。".into(),
-            ],
-            caveats: vec![
-                "《崩坏：星穹铁道》暂无官方 Linux / Steam 原生版；本地直玩依赖开源 DW-Proton（11.0-10+），大版本更新后若出现短暂失效可同步更新 DW-Proton 或临时使用官方《云·星穹铁道》。".into(),
             ],
         },
         GameRecipe {
@@ -1333,8 +1209,6 @@ fn is_installer_filename(file_name: &str) -> bool {
         || (lower.starts_with("ys_") && lower.contains("setup"))
         || (lower.contains("yuanshen") && (lower.contains("setup") || lower.contains("install")))
         || (lower.contains("genshin") && (lower.contains("setup") || lower.contains("install")))
-        || (lower.contains("starrail") && (lower.contains("setup") || lower.contains("install")))
-        || (lower.contains("hkrpg") && (lower.contains("setup") || lower.contains("install")))
 }
 
 fn is_generic_installer_exe_name(exe_path: &str) -> bool {
@@ -1415,31 +1289,13 @@ pub fn scan_downloads_for_installers(home_dir: &Path) -> Vec<DetectedGameBinary>
                 continue;
             }
             let edition_hint = classify_edition_hint(&fname, &path_str);
-            let lower_fname = fname.to_ascii_lowercase();
-            let recipe_hint = if lower_fname.contains("starrail") || lower_fname.contains("hkrpg") {
-                "honkai-star-rail".to_string()
-            } else if lower_fname.contains("yuanshen")
-                || lower_fname.contains("genshin")
-                || lower_fname.starts_with("ys_")
-            {
-                "genshin-impact".to_string()
-            } else {
-                "hoyoplay".to_string()
-            };
-            let recommended_shortcut_name = if recipe_hint == "honkai-star-rail" {
-                if edition_hint == "global" {
-                    "Honkai: Star Rail (国际服)".into()
-                } else {
-                    "崩坏：星穹铁道 (国服官服)".into()
-                }
-            } else if edition_hint == "global" {
+            let recommended_shortcut_name = if edition_hint == "global" {
                 "Genshin Impact (国际服)".into()
             } else {
                 "原神 (国服官服)".into()
             };
             found.push(DetectedGameBinary {
                 kind: "installer".into(),
-                recipe_hint,
                 edition_hint,
                 label: format!("检测到官方安装包 · {}", fname),
                 file_name: fname,
@@ -1475,23 +1331,10 @@ fn check_candidate_game_binary(
         return;
     };
     let lower = fname.to_ascii_lowercase();
-    let (kind, recipe_hint, role_label) = match lower.as_str() {
-        "launcher.exe" => ("launcher", "hoyoplay", "官方米哈游启动器 (launcher.exe)"),
-        "yuanshen.exe" => (
-            "game_exe",
-            "genshin-impact",
-            "国服官服本体直启 (YuanShen.exe)",
-        ),
-        "genshinimpact.exe" => (
-            "game_exe",
-            "genshin-impact",
-            "国际服本体直启 (GenshinImpact.exe)",
-        ),
-        "starrail.exe" => (
-            "game_exe",
-            "honkai-star-rail",
-            "星穹铁道本体直启 (StarRail.exe)",
-        ),
+    let (kind, role_label) = match lower.as_str() {
+        "launcher.exe" => ("launcher", "官方启动器 (launcher.exe)"),
+        "yuanshen.exe" => ("game_exe", "国服官服本体直启 (YuanShen.exe)"),
+        "genshinimpact.exe" => ("game_exe", "国际服本体直启 (GenshinImpact.exe)"),
         _ => return,
     };
 
@@ -1500,13 +1343,7 @@ fn check_candidate_game_binary(
         return;
     }
     let edition_hint = classify_edition_hint(fname, &path_str);
-    let recommended_shortcut_name = if recipe_hint == "honkai-star-rail" {
-        if edition_hint == "global" {
-            "Honkai: Star Rail (国际服)".into()
-        } else {
-            "崩坏：星穹铁道 (国服官服)".into()
-        }
-    } else if edition_hint == "global" {
+    let recommended_shortcut_name = if edition_hint == "global" {
         "Genshin Impact (国际服)".into()
     } else {
         "原神 (国服官服)".into()
@@ -1514,7 +1351,6 @@ fn check_candidate_game_binary(
 
     out.push(DetectedGameBinary {
         kind: kind.into(),
-        recipe_hint: recipe_hint.into(),
         edition_hint,
         label: if inside_compatdata {
             format!("{} [位于 compatdata 前缀内]", role_label)
@@ -1578,14 +1414,12 @@ pub fn scan_installed_genshin_binaries(
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 
-    // 1. Recommended external install dirs under $HOME/Games, $HOME/HoYoPlay, and <removable>/Games|HoYoPlay|GenshinImpact|StarRail
+    // 1. Recommended external install dirs under $HOME/Games, $HOME/HoYoPlay, and <removable>/Games|HoYoPlay|GenshinImpact
     let mut external_roots = vec![home_dir.join("Games"), home_dir.join("HoYoPlay")];
     for r in removable_dirs {
         external_roots.push(r.join("Games"));
         external_roots.push(r.join("HoYoPlay"));
         external_roots.push(r.join("GenshinImpact"));
-        external_roots.push(r.join("StarRail"));
-        external_roots.push(r.join("HonkaiStarRail"));
     }
     for root in external_roots {
         scan_dir_shallow_for_game_exes(&root, 4, false, &mut seen, &mut out);
@@ -1597,9 +1431,6 @@ pub fn scan_installed_genshin_binaries(
         "Program Files/HoYoPlay/games",
         "Program Files/Genshin Impact",
         "Program Files/Genshin Impact/Genshin Impact game",
-        "Program Files/Star Rail",
-        "Program Files/Star Rail/Games",
-        "Program Files/Honkai Star Rail",
         "Program Files (x86)/HoYoPlay",
         "Program Files/miHoYo Launcher",
     ];
@@ -1674,39 +1505,11 @@ fn classify_shortcut_recipe(entry: &SteamShortcutEntry) -> (Option<String>, Opti
     )
     .to_ascii_lowercase();
 
-    let is_hsr_cloud = combined.contains("sr.mihoyo.com/cloud")
-        || entry.app_name.contains("云·星穹铁道")
-        || entry.app_name.contains("云星穹铁道");
-    if is_hsr_cloud {
-        return (Some("honkai-star-rail".into()), Some("cn-cloud".into()), true);
-    }
-
-    let is_genshin_cloud = combined.contains("ys.mihoyo.com/cloud")
+    let is_cloud = combined.contains("ys.mihoyo.com/cloud")
         || entry.app_name.contains("云·原神")
         || entry.app_name.contains("云原神");
-    if is_genshin_cloud {
+    if is_cloud {
         return (Some("genshin-impact".into()), Some("cn-cloud".into()), true);
-    }
-
-    let is_hsr = entry.app_name.contains("星穹铁道")
-        || entry.app_name.contains("崩铁")
-        || combined.contains("starrail")
-        || combined.contains("star rail")
-        || combined.contains("hkrpg");
-    if is_hsr {
-        let edition = if entry.app_name.contains("国际服")
-            || combined.contains("global")
-            || combined.contains("hoyoverse")
-        {
-            "global"
-        } else {
-            "cn-official"
-        };
-        return (
-            Some("honkai-star-rail".into()),
-            Some(edition.into()),
-            false,
-        );
     }
 
     let is_genshin = entry.app_name.contains("原神")
@@ -1934,12 +1737,6 @@ pub fn inspect_game_hub_with_roots(
                     .as_deref()
                     .map(is_dwproton_tool_id)
                     .unwrap_or(false);
-            let needs_dwproton_for_hsr = !is_cloud_shortcut
-                && recipe_id.as_deref() == Some("honkai-star-rail")
-                && !proton_tool
-                    .as_deref()
-                    .map(is_dwproton_tool_id)
-                    .unwrap_or(false);
 
             ManagedGameShortcut {
                 appid_u32: s.appid_u32,
@@ -1969,24 +1766,21 @@ pub fn inspect_game_hub_with_roots(
                 wine_borderless_applied,
                 has_borderless_window_args,
                 needs_dwproton_for_cn_genshin,
-                needs_dwproton_for_hsr,
             }
         })
         .collect();
 
-    // Sort: Genshin Impact & Honkai: Star Rail shortcuts first, then LinDeck-tagged custom games, then other Non-Steam shortcuts
+    // Sort: Genshin Impact shortcuts first, then LinDeck-tagged custom games, then other Non-Steam shortcuts
     managed_shortcuts.sort_by(|a, b| {
         let rank = |s: &ManagedGameShortcut| -> u8 {
             if s.recipe_id.as_deref() == Some("genshin-impact") {
                 0
-            } else if s.recipe_id.as_deref() == Some("honkai-star-rail") {
-                1
             } else if s.recipe_id.is_some()
                 || s.tags.iter().any(|t| t.eq_ignore_ascii_case("LinDeck"))
             {
-                2
+                1
             } else {
-                3
+                2
             }
         };
         rank(a)
@@ -2135,8 +1929,6 @@ pub fn register_non_steam_game_with_roots_and_mounts(
     let mut tags = vec!["LinDeck".to_string()];
     if req.recipe_id.as_deref() == Some("genshin-impact") {
         tags.push("原神".to_string());
-    } else if req.recipe_id.as_deref() == Some("honkai-star-rail") {
-        tags.push("星穹铁道".to_string());
     }
 
     let exe_str = resolved_exe.to_string_lossy().into_owned();
@@ -2248,7 +2040,7 @@ pub fn register_non_steam_game_with_roots(
 }
 
 /// Inspect whether a `compatdata/<appid>` directory contains a large installed game binary (`YuanShen.exe` /
-/// `GenshinImpact.exe` / `StarRail.exe`) so prefix reset can NEVER accidentally wipe a 100+ GB game install!
+/// `GenshinImpact.exe`) so prefix reset can NEVER accidentally wipe a 120 GB game install!
 fn compatdata_contains_protected_game_binaries(compat_dir: &Path) -> bool {
     let drive_c = compat_dir.join("pfx/drive_c");
     if !drive_c.is_dir() {
@@ -2269,10 +2061,7 @@ fn compatdata_contains_protected_game_binaries(compat_dir: &Path) -> bool {
             }
             if meta.is_file() {
                 let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if matches!(
-                    lower.as_str(),
-                    "yuanshen.exe" | "genshinimpact.exe" | "starrail.exe"
-                ) {
+                if matches!(lower.as_str(), "yuanshen.exe" | "genshinimpact.exe") {
                     return true;
                 }
             } else if meta.is_dir() && depth < 5 {
@@ -2603,14 +2392,8 @@ pub fn register_cloud_web_shortcut_with_roots(
     manage_live_steam: bool,
 ) -> CoreResult<CloudShortcutResult> {
     let url = resolve_official_url(recipe_id, "cn-cloud")?;
-    let (default_cloud_name, cloud_short_title, saved_gb_label) =
-        if recipe_id == "honkai-star-rail" {
-            ("云·星穹铁道 (官方云游戏)", "《云·星穹铁道》", "免 100 GB 存储")
-        } else {
-            ("云·原神 (官方云游戏)", "《云·原神》", "免 120 GB 存储")
-        };
     let name = if display_name.trim().is_empty() {
-        default_cloud_name
+        "云·原神 (官方云游戏)"
     } else {
         display_name.trim()
     };
@@ -2631,10 +2414,7 @@ pub fn register_cloud_web_shortcut_with_roots(
             steam_restarted: false,
             needs_steam_restart: false,
             desktop_shortcut_path: None,
-            message: format!(
-                "未检测到 Chrome / Edge / Chromium Flatpak，已在默认浏览器打开官方{}页面；如需加入 Steam 库请先在 Discover 安装 Chrome 或 Edge",
-                cloud_short_title
-            ),
+            message: "未检测到 Chrome / Edge / Chromium Flatpak，已在默认浏览器打开官方《云·原神》页面；如需加入 Steam 库请先在 Discover 安装 Chrome 或 Edge".into(),
         });
     };
 
@@ -2690,8 +2470,8 @@ pub fn register_cloud_web_shortcut_with_roots(
         needs_steam_restart,
         desktop_shortcut_path,
         message: format!(
-            "已通过 {} 将「{}」注册为 Steam 非 Steam 云游戏快捷方式（{}）",
-            browser.display_name, entry.app_name, saved_gb_label
+            "已通过 {} 将「{}」注册为 Steam 非 Steam 云游戏快捷方式（免 120 GB 存储）",
+            browser.display_name, entry.app_name
         ),
     })
 }
@@ -2843,8 +2623,6 @@ pub fn resolve_official_installer_porter_url(
     match (recipe_id.trim(), edition_id.trim()) {
         ("genshin-impact", "cn-official") => Ok(GENSHIN_CN_OFFICIAL_PORTER_URL),
         ("genshin-impact", "global") => Ok(GENSHIN_GLOBAL_OFFICIAL_PORTER_URL),
-        ("honkai-star-rail", "cn-official") => Ok(HSR_CN_OFFICIAL_PORTER_URL),
-        ("honkai-star-rail", "global") => Ok(GENSHIN_GLOBAL_OFFICIAL_PORTER_URL),
         _ => Err(CoreError::InvalidInput(format!(
             "当前版本（{}/{}）暂不支持内置直连下载官方安装包",
             recipe_id, edition_id
@@ -4404,19 +4182,13 @@ pub fn diagnose_genshin_crash_logs_with_roots(
     let mut combined = String::new();
 
     if let Some(compat_str) = find_compatdata_dir(steam_libraries, appid_u32) {
-        let local_low = PathBuf::from(&compat_str)
-            .join("pfx/drive_c/users/steamuser/AppData/LocalLow");
-        let base = local_low.join("miHoYo");
-        let cogno = local_low.join("Cognosphere");
+        let base = PathBuf::from(&compat_str)
+            .join("pfx/drive_c/users/steamuser/AppData/LocalLow/miHoYo");
         let candidate_files = [
             base.join("原神/output_log.txt"),
             base.join("原神/output_log.txt.last"),
             base.join("Genshin Impact/output_log.txt"),
             base.join("Genshin Impact/output_log.txt.last"),
-            base.join("崩坏：星穹铁道/Player.log"),
-            base.join("崩坏：星穹铁道/Player-prev.log"),
-            cogno.join("Star Rail/Player.log"),
-            cogno.join("Star Rail/Player-prev.log"),
         ];
         for f in &candidate_files {
             if f.is_file() {
@@ -6280,87 +6052,6 @@ mod tests {
             .first_boot_checklist
             .iter()
             .any(|s| s.contains("垂直同步关闭")));
-
-        // 7. Honkai: Star Rail catalog, URL allowlist, StarRail.exe detection, prefix protection & Cloud HSR
-        let hsr = catalog.iter().find(|r| r.id == "honkai-star-rail").unwrap();
-        assert!(!hsr.roadmap_only);
-        assert!(hsr.featured);
-        assert_eq!(
-            resolve_official_url("honkai-star-rail", "cn-official").unwrap(),
-            "https://sr.mihoyo.com/"
-        );
-        assert_eq!(
-            resolve_official_url("honkai-star-rail", "cn-cloud").unwrap(),
-            "https://sr.mihoyo.com/cloud/"
-        );
-        assert_eq!(
-            resolve_official_url("honkai-star-rail", "global").unwrap(),
-            "https://hsr.hoyoverse.com/"
-        );
-        assert_eq!(
-            resolve_official_installer_porter_url("honkai-star-rail", "cn-official").unwrap(),
-            HSR_CN_OFFICIAL_PORTER_URL
-        );
-        assert!(validate_official_installer_cdn_url(
-            "https://autopatchcn.bhsr.com/client/4.7.0/launcher/StarRail_setup_1.20.exe"
-        )
-        .is_ok());
-
-        // StarRail.exe inside compatdata MUST be protected against accidental prefix wipe
-        let protected_hsr_compat = root.join("compat_hsr_protect");
-        let hsr_c_dir = protected_hsr_compat.join("pfx/drive_c/Program Files/Star Rail/Games");
-        std::fs::create_dir_all(&hsr_c_dir).unwrap();
-        std::fs::write(hsr_c_dir.join("StarRail.exe"), b"MZ").unwrap();
-        assert!(compatdata_contains_protected_game_binaries(
-            &protected_hsr_compat
-        ));
-
-        // External StarRail.exe detection + recipe_hint classification
-        let ext_hsr_dir = root.join("Games/StarRail/Games");
-        std::fs::create_dir_all(&ext_hsr_dir).unwrap();
-        std::fs::write(ext_hsr_dir.join("StarRail.exe"), b"MZ").unwrap();
-        let detected = scan_installed_genshin_binaries(&root, &[], &[]);
-        let hsr_bin = detected
-            .iter()
-            .find(|b| b.file_name.eq_ignore_ascii_case("StarRail.exe"))
-            .expect("StarRail.exe should be auto-detected under ~/Games/StarRail");
-        assert_eq!(hsr_bin.recipe_hint, "honkai-star-rail");
-        assert_eq!(hsr_bin.kind, "game_exe");
-
-        // Cloud HSR shortcut classification & registration
-        let hsr_cloud_entry = SteamShortcutEntry {
-            appid_u32: 999999,
-            rungameid: compute_shortcut_rungameid(999999),
-            app_name: "云·星穹铁道 (官方云游戏)".into(),
-            exe_unquoted: "/usr/bin/flatpak".into(),
-            start_dir_unquoted: "/usr/bin".into(),
-            launch_options: "run com.google.Chrome --app=https://sr.mihoyo.com/cloud/".into(),
-            allow_desktop_config: false,
-            allow_overlay: true,
-            tags: vec!["LinDeck".into(), "CloudGame".into()],
-            ..Default::default()
-        };
-        let (rid, eid, is_cloud) = classify_shortcut_recipe(&hsr_cloud_entry);
-        assert_eq!(rid.as_deref(), Some("honkai-star-rail"));
-        assert_eq!(eid.as_deref(), Some("cn-cloud"));
-        assert!(is_cloud);
-
-        let hsr_local_entry = SteamShortcutEntry {
-            appid_u32: 999998,
-            rungameid: compute_shortcut_rungameid(999998),
-            app_name: "崩坏：星穹铁道 (国服官服)".into(),
-            exe_unquoted: "/home/deck/Games/StarRail/Games/StarRail.exe".into(),
-            start_dir_unquoted: "/home/deck/Games/StarRail/Games/".into(),
-            launch_options: "%command%".into(),
-            allow_desktop_config: false,
-            allow_overlay: true,
-            tags: vec!["LinDeck".into(), "星穹铁道".into()],
-            ..Default::default()
-        };
-        let (rid2, eid2, is_cloud2) = classify_shortcut_recipe(&hsr_local_entry);
-        assert_eq!(rid2.as_deref(), Some("honkai-star-rail"));
-        assert_eq!(eid2.as_deref(), Some("cn-official"));
-        assert!(!is_cloud2);
 
         let _ = std::fs::remove_dir_all(&root);
     }
