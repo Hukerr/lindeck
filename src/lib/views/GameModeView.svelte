@@ -5,6 +5,8 @@
     Archive,
     Check,
     CheckCircle2,
+    ChevronDown,
+    ChevronUp,
     Copy,
     Download,
     FolderUp,
@@ -12,6 +14,7 @@
     Globe,
     KeyRound,
     Layers,
+    LifeBuoy,
     Package,
     Play,
     Plug,
@@ -33,6 +36,7 @@
   import { formatBytes, formatTimeShort } from "../format";
   import {
     backupDeckySettings,
+    deployLsfgVkV2,
     diagnoseSteamLogin,
     fetchPluginCatalog,
     inspectDeckyEnvironment,
@@ -55,7 +59,7 @@
   import { toast } from "../toast.svelte";
 
   type GameModeSubTab = "store" | "login_fix" | "installed";
-  type StoreCategoryFilter = "all" | "framegen" | "appearance" | "performance" | "utility";
+  type StoreCategoryFilter = "all" | "gameplay" | "appearance" | "performance" | "utility";
   type InstalledFilter = "all" | "enabled" | "disabled";
 
   let subTab = $state<GameModeSubTab>("store");
@@ -74,10 +78,15 @@
   // Store filters
   let storeCategory = $state<StoreCategoryFilter>("all");
   let storeSearch = $state("");
+  let directOnly = $state(false);
   let installedFilter = $state<InstalledFilter>("all");
+
+  // Login stuck 3-step guide collapsible state
+  let showStuckGuide = $state(false);
 
   // Busy states
   let installingPluginId = $state<string | null>(null);
+  let deployingLsfg = $state(false);
   let busyWifiMode = $state<WifiOptimizeMode | null>(null);
   let busyCacheRepair = $state(false);
   let busyDeckyAction = $state<DeckyServiceAction | null>(null);
@@ -100,25 +109,62 @@
 
   const STORE_CATEGORIES: { id: StoreCategoryFilter; label: string }[] = [
     { id: "all", label: "全部" },
-    { id: "framegen", label: "插帧与超分" },
-    { id: "appearance", label: "美化与信息" },
+    { id: "gameplay", label: "玩法与补帧" },
+    { id: "appearance", label: "美化与音乐" },
     { id: "performance", label: "性能与存储" },
-    { id: "utility", label: "实用工具" },
+    { id: "utility", label: "传文件与实用" },
   ];
 
   function categoryLabel(cat: string): string {
     switch (cat) {
-      case "framegen":
-        return "插帧与超分";
+      case "gameplay":
+        return "玩法与补帧";
       case "appearance":
-        return "美化与信息";
+        return "美化与音乐";
       case "performance":
         return "性能与存储";
       case "utility":
-        return "实用工具";
+        return "传文件与实用";
       default:
         return cat;
     }
+  }
+
+  function normalizeNetworkTier(tier: string | null | undefined): "direct" | "partial" | "overseas" {
+    if (tier === "partial") return "partial";
+    if (tier === "overseas") return "overseas";
+    return "direct";
+  }
+
+  function networkTierMeta(tier: string | null | undefined): {
+    label: string;
+    pillClass: string;
+    dotClass: string;
+    defaultNote: string;
+  } {
+    const normalized = normalizeNetworkTier(tier);
+    if (normalized === "partial") {
+      return {
+        label: "商店需外网",
+        pillClass: "bg-amber-500/12 border-amber-500/30 text-warn",
+        dotClass: "bg-warn",
+        defaultNote: "本地核心功能可离线使用，在线浏览商店/下载素材需外网",
+      };
+    }
+    if (normalized === "overseas") {
+      return {
+        label: "运行需外网",
+        pillClass: "bg-rose-500/12 border-rose-500/30 text-danger",
+        dotClass: "bg-danger",
+        defaultNote: "运行时需请求海外接口，国内直连 Wi-Fi 可能超时",
+      };
+    }
+    return {
+      label: "国内直连可用",
+      pillClass: "bg-emerald-500/12 border-emerald-500/30 text-ok",
+      dotClass: "bg-ok",
+      defaultNote: "国内 Wi-Fi 直连或离线满血可用",
+    };
   }
 
   function formatVer(ver: string | null | undefined): string {
@@ -200,7 +246,21 @@
     }
   }
 
-  async function copyLaunchOption(key: string, value: string, label: string) {
+  async function handleDeployLsfgVkV2() {
+    if (deployingLsfg) return;
+    deployingLsfg = true;
+    try {
+      const res = await deployLsfgVkV2();
+      toast.ok(res.message || "已成功部署 lsfg-vk v2.0 底层并写入 conf.toml");
+      await refreshDeckyEnv(true);
+    } catch (e) {
+      toast.error(`部署 lsfg-vk v2.0 底层失败：${String(e)}`);
+    } finally {
+      deployingLsfg = false;
+    }
+  }
+
+  async function copyCommandSnippet(key: string, value: string, label: string) {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(value);
@@ -215,7 +275,7 @@
         document.body.removeChild(el);
       }
       copiedKey = key;
-      toast.ok(`已复制 ${label} 启动项：${value}`);
+      toast.ok(`已复制${label}：${value}`);
       setTimeout(() => {
         if (copiedKey === key) copiedKey = null;
       }, 2200);
@@ -426,17 +486,25 @@
 
   // ==================== Derived Computed Values ====================
 
+  let directPluginCount = $derived.by(() => {
+    return (catalog?.plugins ?? []).filter(
+      (p) => normalizeNetworkTier(p.cn_network_tier) === "direct",
+    ).length;
+  });
+
   let filteredStorePlugins = $derived.by(() => {
     const list = catalog?.plugins ?? [];
     const q = storeSearch.trim().toLowerCase();
     return list.filter((p) => {
+      if (directOnly && normalizeNetworkTier(p.cn_network_tier) !== "direct") return false;
       if (storeCategory !== "all" && p.category !== storeCategory) return false;
       if (!q) return true;
       return (
         p.zh_name.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
         p.summary.toLowerCase().includes(q) ||
-        p.author.toLowerCase().includes(q)
+        p.author.toLowerCase().includes(q) ||
+        (p.cn_network_note ?? "").toLowerCase().includes(q)
       );
     });
   });
@@ -444,14 +512,15 @@
   let categoryCounts = $derived.by(() => {
     const counts: Record<StoreCategoryFilter, number> = {
       all: 0,
-      framegen: 0,
+      gameplay: 0,
       appearance: 0,
       performance: 0,
       utility: 0,
     };
     for (const p of catalog?.plugins ?? []) {
+      if (directOnly && normalizeNetworkTier(p.cn_network_tier) !== "direct") continue;
       counts.all += 1;
-      if (p.category === "framegen") counts.framegen += 1;
+      if (p.category === "gameplay") counts.gameplay += 1;
       else if (p.category === "appearance") counts.appearance += 1;
       else if (p.category === "performance") counts.performance += 1;
       else if (p.category === "utility") counts.utility += 1;
@@ -497,11 +566,16 @@
     return installedPlugins;
   });
 
-  let framegenCatalogItem = $derived(
-    catalog?.plugins.find((p) => p.id === "decky-framegen") ?? null,
-  );
   let lsfgCatalogItem = $derived(
     catalog?.plugins.find((p) => p.id === "decky-lsfg-vk") ?? null,
+  );
+
+  let lsfgStep4Ready = $derived(
+    Boolean(
+      deckyEnv?.framegen.lsfg_vk_layer_found &&
+        deckyEnv?.framegen.lsfg_vk_config_found &&
+        (deckyEnv?.framegen.legacy_v1_leftovers?.length ?? 0) === 0,
+    ),
   );
 
   function latencyToneClass(ok: boolean, ms: number): string {
@@ -556,7 +630,7 @@
         {/if}
       </div>
       <p class="text-xs text-ink-muted mt-0.5">
-        国内双源精选 Decky 开源插件、直连 Wi-Fi 卡登录无损急救、以及 OptiScaler / 小黄鸭插帧助手
+        国内双源精选 Decky 开源插件、直连 Wi-Fi 卡登录无损急救、以及小黄鸭 (LSFG-VK v2.0) 补帧助手
       </p>
     </div>
 
@@ -603,7 +677,7 @@
           : 'text-ink-muted hover:text-ink'}"
       >
         <Layers class="h-3.5 w-3.5 {subTab === 'installed' ? 'text-accent' : ''}" />
-        <span>已装管理与插帧助手</span>
+        <span>已装管理与小黄鸭</span>
         <span class="rounded-full bg-panel-alt px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
           {installedPlugins.length}
         </span>
@@ -678,26 +752,44 @@
         </div>
       {/if}
 
-      <!-- Category Pills + Search Bar -->
+      <!-- Category Pills + Direct-Only Toggle + Search Bar -->
       <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <div class="ld-seg flex flex-wrap items-center gap-1">
-          {#each STORE_CATEGORIES as cat}
-            <button
-              type="button"
-              onclick={() => (storeCategory = cat.id)}
-              class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {storeCategory === cat.id
-                ? 'ld-seg-active text-ink'
-                : 'text-ink-muted hover:text-ink'}"
-            >
-              <span>{cat.label}</span>
-              <span class="font-mono text-[10px] opacity-70 tabular-nums">
-                {categoryCounts[cat.id]}
-              </span>
-            </button>
-          {/each}
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="ld-seg flex flex-wrap items-center gap-1">
+            {#each STORE_CATEGORIES as cat}
+              <button
+                type="button"
+                onclick={() => (storeCategory = cat.id)}
+                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {storeCategory === cat.id
+                  ? 'ld-seg-active text-ink'
+                  : 'text-ink-muted hover:text-ink'}"
+              >
+                <span>{cat.label}</span>
+                <span class="font-mono text-[10px] opacity-70 tabular-nums">
+                  {categoryCounts[cat.id]}
+                </span>
+              </button>
+            {/each}
+          </div>
+
+          <button
+            type="button"
+            aria-pressed={directOnly}
+            onclick={() => (directOnly = !directOnly)}
+            title="仅显示国内直连 Wi-Fi 满血可用的开源插件"
+            class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition-colors {directOnly
+              ? 'bg-emerald-500/15 border-emerald-500/40 text-ok shadow-xs'
+              : 'border-border bg-panel-alt text-ink-muted hover:text-ink hover:border-border-strong'}"
+          >
+            <span
+              class="h-2 w-2 rounded-full shrink-0 {directOnly ? 'bg-ok' : 'bg-emerald-500/75'}"
+            ></span>
+            <span>仅看国内直连满血</span>
+            <span class="font-mono text-[10px] opacity-80 tabular-nums">{directPluginCount}</span>
+          </button>
         </div>
 
-        <div class="relative w-full sm:w-60">
+        <div class="relative w-full sm:w-56">
           <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
           <input
             type="text"
@@ -726,15 +818,20 @@
         </div>
       {:else if filteredStorePlugins.length === 0}
         <div class="ld-glass-card p-10 text-center space-y-2">
-          <div class="text-xs text-ink-muted">没有找到匹配「{storeSearch}」的插件</div>
+          <div class="text-xs text-ink-muted">
+            {storeSearch.trim()
+              ? `没有找到匹配「${storeSearch.trim()}」的插件`
+              : "当前筛选条件下暂无插件"}
+          </div>
           <div class="text-[11px] text-ink-subtle">
-            未收录在精选列表中的社区插件（如 SimpleDeckyTDP / MAKO）可直接通过右上角「导入本地 .zip」安全安装
+            可尝试关闭「仅看国内直连满血」或切换分类；未收录的社区插件可通过右上角「导入本地 .zip」安全安装
           </div>
         </div>
       {:else}
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
           {#each filteredStorePlugins as plugin (plugin.id)}
             {@const isInstalling = installingPluginId === plugin.id}
+            {@const netMeta = networkTierMeta(plugin.cn_network_tier)}
             <article class="ld-glass-card p-4 flex flex-col justify-between gap-3 min-w-0">
               <div class="space-y-2.5 min-w-0">
                 <!-- Title & English Name -->
@@ -755,15 +852,25 @@
                       {/if}
                     </div>
                   </div>
-                  <span class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted shrink-0">
+                  <span
+                    class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted shrink-0 max-w-[116px] truncate"
+                    title={plugin.license}
+                  >
                     {plugin.license}
                   </span>
                 </div>
 
-                <!-- Category + Root Badges -->
+                <!-- Category + Honest CN Network Tier Pill + Root Badge -->
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
                     {categoryLabel(plugin.category)}
+                  </span>
+                  <span
+                    class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium {netMeta.pillClass}"
+                    title={plugin.cn_network_note || netMeta.defaultNote}
+                  >
+                    <span class="h-1.5 w-1.5 rounded-full shrink-0 {netMeta.dotClass}"></span>
+                    {netMeta.label}
                   </span>
                   {#if plugin.requires_root}
                     <span
@@ -1077,6 +1184,107 @@
         </section>
       </div>
 
+      <!-- Collapsible 3-Step Stuck-in-Steam-Spinner Escape Guide -->
+      <section class="ld-glass-card overflow-hidden border-accent/25">
+        <button
+          type="button"
+          aria-expanded={showStuckGuide}
+          onclick={() => (showStuckGuide = !showStuckGuide)}
+          class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-panel-alt/40 transition-colors cursor-pointer"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="h-7 w-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+              <LifeBuoy class="h-4 w-4" />
+            </span>
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-ink">
+                已经卡在 Steam 转圈界面进不了桌面？3 步脱困指南
+              </div>
+              <div class="text-[11px] text-ink-muted truncate mt-0.5">
+                {showStuckGuide
+                  ? "点击收起脱困指南"
+                  : "断网跳离线模式 · 外接键盘硬切桌面 · 提前开 SSH 留隔空逃生通道"}
+              </div>
+            </div>
+          </div>
+
+          <span class="inline-flex items-center gap-1 rounded-lg bg-panel-alt border border-border px-2.5 py-1 text-[11px] font-medium text-ink-muted shrink-0">
+            {showStuckGuide ? "收起" : "展开指南"}
+            {#if showStuckGuide}
+              <ChevronUp class="h-3.5 w-3.5" />
+            {:else}
+              <ChevronDown class="h-3.5 w-3.5" />
+            {/if}
+          </span>
+        </button>
+
+        {#if showStuckGuide}
+          <div class="px-4 pb-4 pt-1 border-t border-border/70 space-y-2.5">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2">
+              <div class="ld-sub-tile p-3 space-y-1.5">
+                <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent-soft font-mono text-[10px] font-bold text-accent shrink-0">
+                    1
+                  </span>
+                  <span>断网跳离线模式</span>
+                </div>
+                <p class="text-[11px] text-ink-muted leading-relaxed">
+                  断开路由器 Wi-Fi 或关闭手机热点等待 <strong class="text-ink">15–30 秒</strong>，Steam 会自动弹出「离线进入」→ 进入游戏模式主界面后再按电源菜单切换至桌面。
+                </p>
+              </div>
+
+              <div class="ld-sub-tile p-3 space-y-1.5">
+                <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent-soft font-mono text-[10px] font-bold text-accent shrink-0">
+                    2
+                  </span>
+                  <span>外接键盘硬切桌面</span>
+                </div>
+                <p class="text-[11px] text-ink-muted leading-relaxed">
+                  外接 USB/蓝牙键盘按 <code class="font-mono text-ink px-1 rounded bg-panel">Ctrl + Alt + F3</code> 进入终端，用账号 <code class="font-mono text-ink">deck</code> 登录后执行 <code class="font-mono text-accent">steamos-session-select plasma</code>。
+                </p>
+              </div>
+
+              <div class="ld-sub-tile p-3 space-y-1.5">
+                <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/15 font-mono text-[10px] font-bold text-ok shrink-0">
+                    3
+                  </span>
+                  <span>留隔空逃生通道</span>
+                </div>
+                <p class="text-[11px] text-ink-muted leading-relaxed">
+                  现在就去「系统总览」开启 <strong class="text-ink">SSH 服务</strong>，以后卡死时电脑 <code class="font-mono text-ink">ssh</code> 连掌机跑一行 <code class="font-mono text-accent">steamos-session-select plasma</code> 即可隔空拉回桌面。
+                </p>
+              </div>
+            </div>
+
+            <div class="ld-sub-tile px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div class="text-[11px] text-ink-muted min-w-0">
+                桌面切换急救命令：<code class="font-mono text-accent font-semibold">steamos-session-select plasma</code>
+              </div>
+              <button
+                type="button"
+                onclick={() =>
+                  copyCommandSnippet(
+                    "plasma_rescue",
+                    "steamos-session-select plasma",
+                    "桌面急救命令",
+                  )}
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                {#if copiedKey === "plasma_rescue"}
+                  <Check class="h-3.5 w-3.5 text-ok" />
+                  <span class="text-ok">已复制</span>
+                {:else}
+                  <Copy class="h-3.5 w-3.5" />
+                  <span>复制命令</span>
+                {/if}
+              </button>
+            </div>
+          </div>
+        {/if}
+      </section>
+
       <!-- Steam Endpoint Connectivity Comparison Strip -->
       <section class="ld-glass-card p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1181,7 +1389,7 @@
       </section>
     </div>
 
-  <!-- ==================== SUB-TAB 3: 已装管理与插帧助手 ==================== -->
+  <!-- ==================== SUB-TAB 3: 已装管理与小黄鸭 ==================== -->
   {:else}
     <div class="space-y-4 min-w-0">
       <!-- Decky Loader Control Strip -->
@@ -1276,207 +1484,246 @@
         {/if}
       </section>
 
-      <!-- Two FrameGen Helper Bento Cards -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        <!-- Route 1: OptiScaler / Decky-Framegen -->
-        <section class="ld-glass-card p-4 flex flex-col justify-between gap-3.5 min-w-0">
-          <div class="space-y-2.5 min-w-0">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="h-7 w-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
-                  <Sparkles class="h-4 w-4" />
+      <!-- Dedicated 小黄鸭补帧助手 (LSFG-VK v2.0) Card -->
+      <section class="ld-glass-card p-4 space-y-3.5 min-w-0">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex items-start gap-2.5 min-w-0 flex-1">
+            <span class="h-9 w-9 rounded-xl bg-amber-500/15 text-warn flex items-center justify-center shrink-0">
+              <Gamepad2 class="h-5 w-5" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold text-ink">
+                  小黄鸭补帧助手 (LSFG-VK v2.0)
+                </h2>
+                <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                  仅用本机正版
                 </span>
-                <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-ink truncate">
-                    路线 1：OptiScaler / Decky-Framegen
-                  </h3>
-                </div>
-              </div>
-              <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-ok shrink-0">
-                免购软件 · 开源免费
-              </span>
-            </div>
-
-            <p class="text-xs text-ink-muted leading-relaxed">
-              适合支持 DLSS 的 DX12 游戏，通过 OptiScaler 将游戏内 DLSS 选项直接转换为 <strong class="text-ink">FSR 3/4 与 XeSS 插帧及超分</strong>，无需额外购买付费软件。
-            </p>
-
-            <!-- Detection Status -->
-            <div class="ld-sub-tile p-3 flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2 text-xs">
-                {#if deckyEnv?.framegen.decky_framegen_installed}
-                  <CheckCircle2 class="h-4 w-4 text-ok shrink-0" />
-                  <span class="font-medium text-ink">Decky-Framegen 已安装并启用</span>
+                {#if deckyEnv?.framegen.decky_lsfg_vk_installed}
+                  <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-medium text-ok">
+                    <CheckCircle2 class="h-3 w-3 shrink-0" />
+                    面板已装{formatVer(deckyEnv.framegen.decky_lsfg_vk_version) ? ` ${formatVer(deckyEnv.framegen.decky_lsfg_vk_version)}` : ""}
+                  </span>
                 {:else}
-                  <AlertTriangle class="h-4 w-4 text-warn shrink-0" />
-                  <span class="font-medium text-ink">尚未安装 Decky-Framegen 插件</span>
+                  <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-[10px] font-medium text-warn">
+                    面板未安装
+                  </span>
                 {/if}
               </div>
+              <p class="mt-1 text-xs text-ink-muted leading-relaxed">
+                {deckyEnv?.framegen.summary ??
+                  "正在检测 Steam 正版 Lossless Scaling (993090)、lsfg-vk 测试分支与 v2.0 底层状态..."}
+              </p>
+            </div>
+          </div>
 
-              {#if framegenCatalogItem?.update_available}
-                <button
-                  type="button"
-                  disabled={Boolean(installingPluginId)}
-                  onclick={() => framegenCatalogItem && handleInstallCatalogPlugin(framegenCatalogItem)}
-                  class="ld-btn-pri rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-55"
-                >
-                  {formatVer(framegenCatalogItem.version)
-                    ? `更新至 ${formatVer(framegenCatalogItem.version)}`
-                    : "一键更新"}
-                </button>
-              {:else if !deckyEnv?.framegen.decky_framegen_installed}
-                <button
-                  type="button"
-                  onclick={() => jumpToStoreCategory("framegen")}
-                  class="ld-btn-pri rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
-                >
-                  去商店一键安装
-                </button>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            {#if !deckyEnv?.framegen.decky_lsfg_vk_installed}
+              <button
+                type="button"
+                disabled={Boolean(installingPluginId)}
+                onclick={() =>
+                  lsfgCatalogItem
+                    ? handleInstallCatalogPlugin(lsfgCatalogItem)
+                    : jumpToStoreCategory("gameplay")}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
+              >
+                {#if installingPluginId === "decky-lsfg-vk"}
+                  <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                  安装面板中...
+                {:else}
+                  <Download class="h-3.5 w-3.5 text-accent" />
+                  安装小黄鸭面板
+                {/if}
+              </button>
+            {:else if lsfgCatalogItem?.update_available}
+              <button
+                type="button"
+                disabled={Boolean(installingPluginId)}
+                onclick={() => lsfgCatalogItem && handleInstallCatalogPlugin(lsfgCatalogItem)}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-accent cursor-pointer disabled:opacity-55"
+              >
+                <Download class="h-3.5 w-3.5" />
+                更新面板至 {formatVer(lsfgCatalogItem.version)}
+              </button>
+            {/if}
+
+            <button
+              type="button"
+              disabled={deployingLsfg}
+              onclick={handleDeployLsfgVkV2}
+              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-55"
+            >
+              {#if deployingLsfg}
+                <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                正在离线部署 v2.0...
+              {:else}
+                <Sparkles class="h-3.5 w-3.5" />
+                一键部署 / 修复 v2.0 底层
+              {/if}
+            </button>
+          </div>
+        </div>
+
+        <!-- 4-Step Live Checklist Pills -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          <!-- Step 1: Steam Lossless Scaling (993090) -->
+          <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                  1
+                </span>
+                <span class="text-xs font-semibold text-ink truncate">
+                  Steam 正版 Lossless Scaling (993090)
+                </span>
+              </div>
+              <span
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {deckyEnv?.framegen.lossless_scaling_installed
+                  ? 'bg-emerald-500/12 text-ok'
+                  : 'bg-amber-500/12 text-warn'}"
+              >
+                {#if deckyEnv?.framegen.lossless_scaling_installed}
+                  <CheckCircle2 class="h-3 w-3" />
+                  已安装
+                {:else}
+                  <AlertTriangle class="h-3 w-3" />
+                  未安装
+                {/if}
+              </span>
+            </div>
+            <div class="text-[11px] text-ink-muted leading-snug break-all">
+              {#if deckyEnv?.framegen.lossless_scaling_path}
+                <code class="font-mono text-[10px] text-ink-subtle">
+                  {deckyEnv.framegen.lossless_scaling_path}
+                </code>
+              {:else}
+                请在 Steam 商店购买并安装正版 Lossless Scaling（AppID 993090）后点击刷新。
               {/if}
             </div>
           </div>
 
-          <!-- Launch Option Copy Strip -->
-          <div class="space-y-1.5">
-            <div class="text-[11px] text-ink-muted">Steam 游戏属性 → 启动选项：</div>
-            <div class="ld-sub-tile px-3 py-2 flex items-center justify-between gap-2 min-w-0">
-              <code class="font-mono text-xs font-semibold text-accent truncate">
-                {deckyEnv?.framegen.launch_option_framegen ?? "~/fgmod/fgmod %command%"}
-              </code>
-              <button
-                type="button"
-                onclick={() =>
-                  copyLaunchOption(
-                    "framegen",
-                    deckyEnv?.framegen.launch_option_framegen ?? "~/fgmod/fgmod %command%",
-                    "OptiScaler / Decky-Framegen",
-                  )}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium shrink-0 cursor-pointer"
-              >
-                {#if copiedKey === "framegen"}
-                  <Check class="h-3.5 w-3.5 text-ok" />
-                  <span class="text-ok">已复制</span>
-                {:else}
-                  <Copy class="h-3.5 w-3.5" />
-                  <span>复制启动项</span>
-                {/if}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Route 2: Lossless Scaling LSFG-VK -->
-        <section class="ld-glass-card p-4 flex flex-col justify-between gap-3.5 min-w-0">
-          <div class="space-y-2.5 min-w-0">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+          <!-- Step 2: lsfg-vk Beta Branch -->
+          <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
+            <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="h-7 w-7 rounded-lg bg-amber-500/15 text-warn flex items-center justify-center shrink-0">
-                  <Gamepad2 class="h-4 w-4" />
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                  2
                 </span>
-                <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-ink truncate">
-                    路线 2：小黄鸭 LSFG-VK (Lossless Scaling)
-                  </h3>
-                </div>
+                <span class="text-xs font-semibold text-ink truncate">
+                  切换至 <code class="font-mono text-accent">lsfg-vk</code> 测试分支
+                </span>
               </div>
-              <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 text-[10px] font-medium text-ink-muted shrink-0">
-                仅用本机正版
+              <span
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {deckyEnv?.framegen.lossless_beta_ready
+                  ? 'bg-emerald-500/12 text-ok'
+                  : 'bg-amber-500/12 text-warn'}"
+              >
+                {#if deckyEnv?.framegen.lossless_beta_ready}
+                  <CheckCircle2 class="h-3 w-3" />
+                  已切换 ({deckyEnv.framegen.lossless_beta_key || "lsfg-vk"})
+                {:else}
+                  <AlertTriangle class="h-3 w-3" />
+                  待切换
+                {/if}
               </span>
             </div>
-
-            <!-- 4-Item Detection Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div class="ld-sub-tile px-2.5 py-2 flex items-center justify-between gap-2 min-w-0">
-                <span class="text-[11px] text-ink-muted truncate">正版 Steam (993090) & DLL</span>
-                <span
-                  class="text-[11px] font-semibold shrink-0 {deckyEnv?.framegen.lossless_scaling_installed && deckyEnv?.framegen.lossless_dll_found
-                    ? 'text-ok'
-                    : 'text-warn'}"
-                >
-                  {deckyEnv?.framegen.lossless_scaling_installed && deckyEnv?.framegen.lossless_dll_found
-                    ? "已检测到"
-                    : "未检测到"}
-                </span>
-              </div>
-
-              <div class="ld-sub-tile px-2.5 py-2 flex items-center justify-between gap-2 min-w-0">
-                <span class="text-[11px] text-ink-muted truncate">lsfg-vk Vulkan 隐式层</span>
-                <span
-                  class="text-[11px] font-semibold shrink-0 {deckyEnv?.framegen.lsfg_vk_layer_found
-                    ? 'text-ok'
-                    : 'text-warn'}"
-                >
-                  {deckyEnv?.framegen.lsfg_vk_layer_found ? "已就绪" : "未部署"}
-                </span>
-              </div>
-
-              <div class="ld-sub-tile px-2.5 py-2 flex items-center justify-between gap-2 min-w-0">
-                <span class="text-[11px] text-ink-muted truncate">配置 & ~/lsfg 启动包装</span>
-                <span
-                  class="text-[11px] font-semibold shrink-0 {deckyEnv?.framegen.lsfg_wrapper_found && deckyEnv?.framegen.lsfg_vk_config_found
-                    ? 'text-ok'
-                    : 'text-warn'}"
-                >
-                  {deckyEnv?.framegen.lsfg_wrapper_found && deckyEnv?.framegen.lsfg_vk_config_found
-                    ? "已就绪"
-                    : "待配置"}
-                </span>
-              </div>
-
-              <div class="ld-sub-tile px-2.5 py-2 flex items-center justify-between gap-2 min-w-0">
-                <span class="text-[11px] text-ink-muted truncate">decky-lsfg-vk 面板插件</span>
-                {#if deckyEnv?.framegen.decky_lsfg_vk_installed}
-                  <span class="text-[11px] font-semibold text-ok shrink-0">已安装</span>
-                {:else}
-                  <button
-                    type="button"
-                    onclick={() =>
-                      lsfgCatalogItem
-                        ? handleInstallCatalogPlugin(lsfgCatalogItem)
-                        : jumpToStoreCategory("framegen")}
-                    disabled={Boolean(installingPluginId)}
-                    class="text-[11px] font-semibold text-accent hover:underline cursor-pointer shrink-0 disabled:opacity-50"
-                  >
-                    {installingPluginId === "decky-lsfg-vk" ? "安装中..." : "一键安装"}
-                  </button>
-                {/if}
-              </div>
+            <div class="text-[11px] text-ink-muted leading-snug">
+              {#if deckyEnv?.framegen.lossless_beta_ready}
+                已从 <code class="font-mono text-ink">appmanifest_993090.acf</code> 确认当前处于 <code class="font-mono text-ok">lsfg-vk</code> 分支。
+              {:else}
+                指引：<strong class="text-ink">Steam 库右键 Lossless Scaling → 属性 → 测试版 → lsfg-vk</strong>
+              {/if}
             </div>
-
-            <p class="text-[11px] text-ink-subtle leading-snug">
-              合规提示：仅自动检测本机 Steam 正版 Lossless Scaling (<code class="font-mono">AppID 993090</code>) 的 <code class="font-mono">Lossless.dll</code>，LinDeck 绝不附带或分发闭源盗版文件。
-            </p>
           </div>
 
-          <!-- Launch Option Copy Strip -->
-          <div class="space-y-1.5">
-            <div class="text-[11px] text-ink-muted">Steam 游戏属性 → 启动选项：</div>
-            <div class="ld-sub-tile px-3 py-2 flex items-center justify-between gap-2 min-w-0">
-              <code class="font-mono text-xs font-semibold text-accent truncate">
-                {deckyEnv?.framegen.launch_option_lsfg ?? "~/lsfg %command%"}
-              </code>
-              <button
-                type="button"
-                onclick={() =>
-                  copyLaunchOption(
-                    "lsfg",
-                    deckyEnv?.framegen.launch_option_lsfg ?? "~/lsfg %command%",
-                    "小黄鸭 LSFG-VK",
-                  )}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium shrink-0 cursor-pointer"
+          <!-- Step 3: lsfg-vk.dll Core File -->
+          <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                  3
+                </span>
+                <span class="text-xs font-semibold text-ink truncate">
+                  找到本机 <code class="font-mono text-accent">lsfg-vk.dll</code> 核心文件
+                </span>
+              </div>
+              <span
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {deckyEnv?.framegen.lsfg_vk_dll_found
+                  ? 'bg-emerald-500/12 text-ok'
+                  : 'bg-amber-500/12 text-warn'}"
               >
-                {#if copiedKey === "lsfg"}
-                  <Check class="h-3.5 w-3.5 text-ok" />
-                  <span class="text-ok">已复制</span>
+                {#if deckyEnv?.framegen.lsfg_vk_dll_found}
+                  <CheckCircle2 class="h-3 w-3" />
+                  已找到正版
                 {:else}
-                  <Copy class="h-3.5 w-3.5" />
-                  <span>复制启动项</span>
+                  <AlertTriangle class="h-3 w-3" />
+                  未找到
                 {/if}
-              </button>
+              </span>
+            </div>
+            <div class="text-[11px] text-ink-muted leading-snug">
+              {#if deckyEnv?.framegen.lsfg_vk_dll_found}
+                仅读取本机正版核心文件（绝不附带或分发任何盗版文件），部署时将自动写入配置。
+              {:else if deckyEnv?.framegen.lossless_dll_found}
+                仅检测到稳定版 <code class="font-mono text-ink">Lossless.dll</code>；按步骤 2 切至 <code class="font-mono text-accent">lsfg-vk</code> 测试分支后即可获得 v2.0 所需 <code class="font-mono text-ink">lsfg-vk.dll</code>（绝不附带盗版）。
+              {:else}
+                仅自动检测本机 Steam 正版文件，绝不附带盗版 DLL。
+              {/if}
             </div>
           </div>
-        </section>
-      </div>
+
+          <!-- Step 4: lsfg-vk v2.0 Layer & Legacy v1 Cleanup -->
+          <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                  4
+                </span>
+                <span class="text-xs font-semibold text-ink truncate">
+                  <code class="font-mono text-accent">lsfg-vk</code> v2.0 底层已部署
+                </span>
+              </div>
+              <span
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {lsfgStep4Ready
+                  ? 'bg-emerald-500/12 text-ok'
+                  : 'bg-amber-500/12 text-warn'}"
+              >
+                {#if lsfgStep4Ready}
+                  <CheckCircle2 class="h-3 w-3" />
+                  v2.0 已就绪
+                {:else if (deckyEnv?.framegen.legacy_v1_leftovers?.length ?? 0) > 0}
+                  <AlertTriangle class="h-3 w-3" />
+                  发现 {deckyEnv?.framegen.legacy_v1_leftovers.length} 项 v1 残留
+                {:else}
+                  <AlertTriangle class="h-3 w-3" />
+                  待部署
+                {/if}
+              </span>
+            </div>
+            <div class="text-[11px] text-ink-muted leading-snug break-words">
+              {#if (deckyEnv?.framegen.legacy_v1_leftovers?.length ?? 0) > 0}
+                检测到旧版 v1 残留（<code class="font-mono text-[10px] text-warn break-all">{deckyEnv?.framegen.legacy_v1_leftovers.join(", ")}</code>）；点击右上角「一键部署 / 修复 v2.0 底层」将自动清理并零密码离线解压内置 <code class="font-mono">lsfg-vk-2.0.0.tar.xz</code> 写入 <code class="font-mono">conf.toml</code>。
+              {:else if lsfgStep4Ready}
+                Vulkan 隐式层与 <code class="font-mono text-ink">~/.config/lsfg-vk/conf.toml</code> 均已就绪，无旧版 v1 残留。
+              {:else if deckyEnv?.framegen.bundled_lsfg_tar_found}
+                已检测到插件内置 <code class="font-mono text-ink">lsfg-vk-2.0.0.tar.xz</code>，点击「一键部署 / 修复 v2.0 底层」即可零密码离线完成解压与 <code class="font-mono">conf.toml</code> 写入。
+              {:else}
+                请先安装「小黄鸭补帧面板 (Decky LSFG-VK)」，再一键零密码离线部署内置的 <code class="font-mono">lsfg-vk-2.0.0.tar.xz</code>。
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean v2.0 Game Mode Usage Note -->
+        <div class="rounded-xl border border-accent/25 bg-accent-soft/45 px-3.5 py-2.5 flex items-start gap-2 text-xs text-ink">
+          <Sparkles class="h-4 w-4 text-accent mt-0.5 shrink-0" />
+          <p class="leading-relaxed">
+            <strong class="font-semibold">v2.0 免启动项畅玩：</strong>
+            部署完成后，在游戏模式按右侧 <code class="font-mono font-semibold text-accent px-1 rounded bg-panel">...</code> 快捷面板即可直接为每款游戏一键开关 2X/3X 补帧，无需再像旧版一样手动复制粘贴 <code class="font-mono text-ink-muted line-through">~/lsfg %command%</code>！
+          </p>
+        </div>
+      </section>
 
       <!-- Installed & Disabled Plugins Management List -->
       <section class="ld-glass-card overflow-hidden">
@@ -1639,7 +1886,7 @@
           <div class="min-w-0">
             <h3 class="text-sm font-semibold text-ink">导入本地 Decky 插件 (.zip)</h3>
             <p class="mt-1 text-xs text-ink-muted leading-relaxed">
-              支持安装任何未在商店镜像的第三方开源插件（如 <strong class="text-ink">SimpleDeckyTDP</strong>、<strong class="text-ink">MAKO</strong> 等）。导入前会自动在用户态完成 Zip-Slip 路径防逃逸审查与 <code class="font-mono">plugin.json</code> 校验。
+              支持安装任何未在商店镜像的第三方开源插件（如 <strong class="text-ink">MAKO</strong> 或社区测试版插件）。导入前会自动在用户态完成 Zip-Slip 路径防逃逸审查与 <code class="font-mono">plugin.json</code> 校验。
             </p>
           </div>
         </div>

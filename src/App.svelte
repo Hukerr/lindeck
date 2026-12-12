@@ -4,6 +4,7 @@
     ArrowUpCircle,
     Download,
     FileClock,
+    FileText,
     FolderOpen,
     Gamepad2,
     Globe,
@@ -41,7 +42,7 @@
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.6.0");
+  let appVersion = $state("0.7.0");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -50,6 +51,7 @@
   let checkingUpdate = $state(false);
   let applyingUpdate = $state(false);
   let bannerDismissed = $state(false);
+  let showReleaseNotesModal = $state(false);
 
   let env = $state<EnvironmentInfo>({
     os_name: "SteamOS",
@@ -140,6 +142,7 @@
       });
       toast.ok(res.message);
       bannerDismissed = true;
+      showReleaseNotesModal = false;
     } catch (e) {
       toast.error(`更新失败（已保护当前版本未改动）：${String(e)}`);
     } finally {
@@ -196,6 +199,12 @@
     }
   }
 
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape" && showReleaseNotesModal) {
+      showReleaseNotesModal = false;
+    }
+  }
+
   let showUpdateBanner = $derived(
     Boolean(
       updateReport &&
@@ -207,6 +216,8 @@
     ),
   );
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="ld-shell h-full w-full p-2.5 sm:p-3 flex gap-2.5 sm:gap-3 select-none">
   <!-- Floating Liquid Glass Sidebar -->
@@ -370,6 +381,14 @@
         <div class="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onclick={() => (showReleaseNotesModal = true)}
+            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink hover:text-accent cursor-pointer"
+          >
+            <FileText class="h-3 w-3 text-accent" />
+            更新日志
+          </button>
+          <button
+            type="button"
             disabled={applyingUpdate}
             onclick={handleApplyUpdate}
             class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-60"
@@ -426,6 +445,87 @@
     {/if}
   </main>
 </div>
+
+<!-- Release Notes Liquid Glass Modal -->
+{#if showReleaseNotesModal && updateReport}
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-label="版本更新日志"
+  >
+    <button
+      type="button"
+      aria-label="关闭更新日志弹窗"
+      onclick={() => (showReleaseNotesModal = false)}
+      class="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
+    ></button>
+
+    <div class="ld-glass-card relative z-10 w-full max-w-xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-start gap-3 min-w-0">
+          <div class="rounded-xl p-2 bg-accent-soft text-accent shrink-0">
+            <ArrowUpCircle class="h-5 w-5" />
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-sm font-semibold text-ink">
+                LinDeck v{updateReport.latest_version} 更新日志
+              </h3>
+              {#if updateReport.selected_label}
+                <span class="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-medium text-accent">
+                  已择优：{updateReport.selected_label}
+                </span>
+              {/if}
+            </div>
+            <p class="mt-0.5 text-[11px] text-ink-muted">
+              当前版本 <code class="font-mono text-ink">v{appVersion}</code> → 新版本 <code class="font-mono text-ok">v{updateReport.latest_version}</code>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick={() => (showReleaseNotesModal = false)}
+          aria-label="关闭"
+          class="rounded-lg p-1 text-ink-subtle hover:bg-panel-alt hover:text-ink cursor-pointer shrink-0"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <div class="ld-sub-tile p-3.5 max-h-[52vh] overflow-y-auto whitespace-pre-line text-xs text-ink leading-relaxed select-text">
+        {updateReport.release_notes?.trim() || "该版本暂未附带详细更新说明，可直接通过下方按钮安全更新。"}
+      </div>
+
+      {#if updateReport.decision_reason}
+        <div class="text-[11px] text-ink-subtle leading-snug">
+          {updateReport.decision_reason}
+        </div>
+      {/if}
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          type="button"
+          onclick={() => (showReleaseNotesModal = false)}
+          class="ld-btn-ghost rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+        >
+          关闭
+        </button>
+        {#if updateReport.appimage_url && updateReport.checksum_url}
+          <button
+            type="button"
+            disabled={applyingUpdate}
+            onclick={handleApplyUpdate}
+            class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+          >
+            <Download class="h-3.5 w-3.5" />
+            {applyingUpdate ? "下载校验中..." : "立即更新"}
+          </button>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
 
 <!-- Toast Stack -->
 {#if toast.items.length > 0}

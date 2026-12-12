@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod daemon;
 pub mod db;
+pub mod desktop_shortcut;
 pub mod env;
 pub mod error;
 pub mod files;

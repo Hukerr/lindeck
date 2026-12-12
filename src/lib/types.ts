@@ -443,3 +443,23 @@ export interface ApplyUpdateResult {
   size_bytes: number;
   message: string;
 }
+
+export interface DesktopShortcutStatus {
+  is_appimage: boolean;
+  current_exec_path: string;
+  desktop_file_path: string;
+  menu_file_path: string;
+  icon_file_path: string;
+  desktop_exists: boolean;
+  menu_exists: boolean;
+  desktop_exec_matches: boolean;
+}
+
+export interface DesktopShortcutResult {
+  desktop_path: string;
+  menu_path: string | null;
+  icon_path: string | null;
+  exec_target: string;
+  trusted_applied: boolean;
+  message: string;
+}

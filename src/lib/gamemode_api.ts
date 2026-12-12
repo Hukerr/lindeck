@@ -79,16 +79,28 @@ export interface InstalledDeckyPlugin {
 export interface FramegenEnvStatus {
   lossless_scaling_installed: boolean;
   lossless_scaling_path: string | null;
+  lossless_beta_key: string | null;
+  lossless_beta_ready: boolean;
+  lsfg_vk_dll_found: boolean;
+  lsfg_vk_dll_path: string | null;
   lossless_dll_found: boolean;
   lossless_dll_path: string | null;
   lsfg_vk_layer_found: boolean;
   lsfg_vk_config_found: boolean;
-  lsfg_wrapper_found: boolean;
+  bundled_lsfg_tar_found: boolean;
+  bundled_lsfg_tar_path: string | null;
+  legacy_v1_leftovers: string[];
   decky_lsfg_vk_installed: boolean;
-  decky_framegen_installed: boolean;
-  launch_option_lsfg: string;
-  launch_option_framegen: string;
+  decky_lsfg_vk_version: string | null;
   summary: string;
+}
+
+export interface LsfgDeployResult {
+  extracted_from: string;
+  cleaned_legacy_items: string[];
+  config_path: string;
+  dll_configured: string | null;
+  message: string;
 }
 
 export interface DeckyEnvironmentStatus {
@@ -114,7 +126,8 @@ export interface DeckyServiceResult {
   message: string;
 }
 
-export type PluginCategory = "framegen" | "appearance" | "performance" | "utility";
+export type PluginCategory = "gameplay" | "appearance" | "performance" | "utility";
+export type CnNetworkTier = "direct" | "partial" | "overseas";
 
 export interface CatalogPluginItem {
   id: string;
@@ -122,6 +135,8 @@ export interface CatalogPluginItem {
   name: string;
   zh_name: string;
   category: PluginCategory | string;
+  cn_network_tier: CnNetworkTier | string;
+  cn_network_note: string;
   summary: string;
   description: string;
   author: string;
@@ -178,6 +193,8 @@ interface MockCatalogSeed {
   name: string;
   zh_name: string;
   category: PluginCategory;
+  cn_network_tier: CnNetworkTier;
+  cn_network_note: string;
   summary: string;
   description: string;
   author: string;
@@ -190,56 +207,217 @@ interface MockCatalogSeed {
 }
 
 const MOCK_CATALOG_SEEDS: MockCatalogSeed[] = [
-  {
-    id: "decky-framegen",
-    plugin_dir: "Decky-Framegen",
-    name: "Decky-Framegen",
-    zh_name: "Decky-Framegen 插帧 (OptiScaler)",
-    category: "framegen",
-    summary: "无需购买小黄鸭，通过 OptiScaler 将游戏 DLSS 转为 FSR 3/4 与 XeSS 插帧及超分",
-    description:
-      "自动部署 OptiScaler / fgmod 到 ~/fgmod，支持在游戏属性添加 ~/fgmod/fgmod %command% 后为支持 DLSS 的 DX12 游戏开启 FSR 3.1/4 或 XeSS 插帧与超分辨率。",
-    author: "xXJSONDeruloXx",
-    license: "BSD-3-Clause",
-    upstream_url: "https://github.com/xXJSONDeruloXx/Decky-Framegen",
-    version: "0.11.0",
-    size_bytes: 18_420_000,
-    requires_root: false,
-    sha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
-  },
+  // ---- gameplay: 玩法与补帧 ----
   {
     id: "decky-lsfg-vk",
-    plugin_dir: "decky-lsfg-vk",
+    plugin_dir: "Decky LSFG-VK",
     name: "Decky LSFG-VK",
-    zh_name: "小黄鸭补帧面板 (LSFG-VK)",
-    category: "framegen",
-    summary: "Lossless Scaling (lsfg-vk) 游戏模式 2X/3X 插帧控制面板（需配合 Steam 正版 Lossless Scaling）",
+    zh_name: "小黄鸭补帧面板 (LSFG-VK v2.0)",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地运行，内置 lsfg-vk 2.0.0 底层并配合本机 Steam 正版 Lossless Scaling 离线使用",
+    summary: "小黄鸭 v2.0 游戏模式 2X/3X 补帧控制面板，支持 ... 菜单分游戏免启动项一键开关",
     description:
-      "为开源 lsfg-vk Vulkan 补帧层提供游戏模式快捷菜单 (...) 控制面板，支持实时调节 2X/3X 倍率、流式倍率与性能模式。",
+      "为开源 lsfg-vk v2.0 Vulkan 补帧层提供游戏模式快捷菜单 (...) 控制面板，自动读取本机正版 Lossless Scaling (lsfg-vk 测试分支) 的 lsfg-vk.dll，支持实时调节 2X/3X 倍率、流式缩放与性能模式。",
     author: "xXJSONDeruloXx",
-    license: "BSD-3-Clause",
+    license: "BSD-3-Clause (含未修改 lsfg-vk 2.0.0 CC BY-NC-ND 4.0)",
     upstream_url: "https://github.com/xXJSONDeruloXx/decky-lsfg-vk",
-    version: "0.9.4",
-    size_bytes: 1_940_000,
+    version: "0.12.0",
+    size_bytes: 3_480_000,
     requires_root: false,
     sha256: "b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a",
   },
   {
-    id: "steamgriddb",
-    plugin_dir: "SteamGridDB",
-    name: "SteamGridDB",
-    zh_name: "SteamGridDB 封面美化",
-    category: "appearance",
-    summary: "一键更换游戏库封面、背景横幅、Logo 与图标",
+    id: "cheatdeck",
+    plugin_dir: "CheatDeck",
+    name: "CheatDeck",
+    zh_name: "CheatDeck 修改器 / 风灵月影",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "完全本地运行，可在游戏启动时挂接本机风灵月影/单机修改器，无需外网",
+    summary: "在游戏模式为单机游戏一键挂载风灵月影等 Windows 修改器并快捷键呼出",
     description:
-      "在游戏模式中直接接入 SteamGridDB 社区图库，为 Steam 游戏与非 Steam 游戏快速替换高清竖版封面、胶囊图与 Hero 横幅。",
-    author: "SteamGridDB",
-    license: "GPL-3.0-or-later",
-    upstream_url: "https://github.com/SteamGridDB/decky-steamgriddb",
-    version: "1.6.1",
-    size_bytes: 2_680_000,
+      "在游戏属性页为任意 Proton 游戏配置本机修改器 .exe 路径，与游戏同前缀启动并在 Steam 菜单中无缝切窗操作。",
+    author: "SheffeyG",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/SheffeyG/CheatDeck",
+    version: "1.3.2",
+    size_bytes: 1_240_000,
     requires_root: false,
-    sha256: "c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b",
+    sha256: "c1d2e3f405162738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f11",
+  },
+  {
+    id: "decky-guide",
+    plugin_dir: "decky-guide",
+    name: "Decky Guide",
+    zh_name: "Decky Guide 游民中文攻略",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "直连国内游民星空图文攻略源，国内 Wi-Fi 免代理秒开查卡关攻略",
+    summary: "玩游戏时按 ... 键直接翻阅当前游戏的游民星空中文图文流程与全收集攻略",
+    description:
+      "专为中文掌机玩家打造的攻略插件，自动识别正在运行的游戏并检索国内游民星空图文攻略，无需切出游戏或掏手机。",
+    author: "Logic-mle",
+    license: "MIT",
+    upstream_url: "https://github.com/Logic-mle/decky-guide",
+    version: "1.2.0",
+    size_bytes: 1_680_000,
+    requires_root: false,
+    sha256: "d2e3f405162738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f1122",
+  },
+  {
+    id: "decky-llm-translator",
+    plugin_dir: "Decky-LLM-Translator",
+    name: "Decky-LLM-Translator",
+    zh_name: "大模型游戏截屏实时翻译",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "配置 DeepSeek / 智谱 / 通义千问等国内大模型 API 即可直连翻译生肉游戏",
+    summary: "一键截屏调用视觉/文本大模型实时翻译日英生肉剧情与道具说明",
+    description:
+      "支持自定义 OpenAI 兼容接口（可配 DeepSeek、智谱 GLM、硅基流动等国内直连模型），按快捷键即可悬浮显示中文翻译结果。",
+    author: "Raindropx",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/Raindropx/Decky-LLM-Translator",
+    version: "0.9.6",
+    size_bytes: 2_310_000,
+    requires_root: false,
+    sha256: "e3f405162738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f112233",
+  },
+  {
+    id: "playtime",
+    plugin_dir: "PlayTime",
+    name: "PlayTime",
+    zh_name: "PlayTime 全游戏时长统计",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地 SQLite 记录 Steam 与非 Steam / 模拟器游戏时长，完全离线可用",
+    summary: "精准统计非 Steam、模拟器与离线模式游玩时长，生成日/周/月游戏报告",
+    description:
+      "弥补 Steam 无法记录非 Steam 游戏与离线时长的痛点，在游戏模式内展示详尽的游玩时段分布与总耗时排行榜。",
+    author: "0u73r-h34v3n",
+    license: "BSD-3-Clause",
+    upstream_url: "https://github.com/0u73r-h34v3n/SDH-PlayTime",
+    version: "1.4.0",
+    size_bytes: 1_960_000,
+    requires_root: false,
+    sha256: "f405162738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f11223344",
+  },
+  {
+    id: "game-sync",
+    plugin_dir: "Game Sync",
+    name: "Game Sync",
+    zh_name: "Game Sync 云存档同步",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "配置坚果云 WebDAV 或局域网 NAS 即可国内直连同步非 Steam 存档",
+    summary: "为学习版/非 Steam 游戏与模拟器存档自动同步至坚果云 WebDAV 或 NAS",
+    description:
+      "在进入与退出游戏时自动触发存档上传/拉取，支持坚果云、Alist 等国内直连 WebDAV，多设备续玩不怕丢档。",
+    author: "AkazaRenn",
+    license: "BSD-3-Clause",
+    upstream_url: "https://github.com/AkazaRenn/SDH-GameSync",
+    version: "1.5.1",
+    size_bytes: 1_450_000,
+    requires_root: false,
+    sha256: "05162738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f1122334455",
+  },
+  {
+    id: "pause-games",
+    plugin_dir: "Pause Games",
+    name: "Pause Games",
+    zh_name: "Pause Games 游戏暂停",
+    category: "gameplay",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地进程冻结与恢复，完全离线运行",
+    summary: "一键冻结/恢复运行中的游戏进程，切后台查攻略或临时挂机大幅省电",
+    description:
+      "通过 SIGSTOP/SIGCONT 安全挂起前台或后台游戏进程，多开切换或临时查攻略时显著降低功耗与风扇噪声。",
+    author: "wynn1212",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/wynn1212/SDH-PauseGames",
+    version: "1.2.3",
+    size_bytes: 1_120_000,
+    requires_root: true,
+    sha256: "5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f708192a3b4",
+  },
+  {
+    id: "protondb-badges",
+    plugin_dir: "ProtonDB Badges",
+    name: "ProtonDB Badges",
+    zh_name: "ProtonDB 兼容性徽章",
+    category: "gameplay",
+    cn_network_tier: "overseas",
+    cn_network_note: "运行时需实时请求 ProtonDB 国际站接口获取评分，国内直连可能超时",
+    summary: "在游戏详情页直接显示白金/黄金兼容评级与社区实测启动参数建议",
+    description:
+      "自动在游戏模式详情页叠加 ProtonDB 兼容等级徽章，点按即可快速查阅社区实测的 Proton 版本与启动项建议。",
+    author: "bschelst",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/bschelst/protondb-decky",
+    version: "1.0.15",
+    size_bytes: 820_000,
+    requires_root: false,
+    sha256: "e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d",
+  },
+  {
+    id: "hltb-for-deck",
+    plugin_dir: "HLTB for Deck",
+    name: "HLTB for Deck",
+    zh_name: "HLTB 通关时长",
+    category: "gameplay",
+    cn_network_tier: "overseas",
+    cn_network_note: "需访问 HowLongToBeat 国际接口查询通关耗时，国内直连较易失败",
+    summary: "直接在游戏详情页显示主线/全收集平均通关时长，方便安排通关计划",
+    description:
+      "在游戏库详情页展示 HowLongToBeat 统计的主线流程、主线+支线与全成就预计耗时。",
+    author: "morwy",
+    license: "MIT",
+    upstream_url: "https://github.com/morwy/hltb-for-deck",
+    version: "1.4.2",
+    size_bytes: 690_000,
+    requires_root: false,
+    sha256: "f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e",
+  },
+
+  // ---- appearance: 美化与音乐 ----
+  {
+    id: "tabmaster",
+    plugin_dir: "TabMaster",
+    name: "TabMaster",
+    zh_name: "TabMaster 游戏库标签整理",
+    category: "appearance",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地自定义游戏库分页与多条件筛选规则，完全离线可用",
+    summary: "自由增删、排序游戏库顶部标签页，按已装/非 Steam/合集精准整理大游戏库",
+    description:
+      "彻底接管 Steam 游戏库分页栏，支持隐藏自带无用标签、创建按标签/大小/兼容度组合的自定义分页。",
+    author: "Tormak9970",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/Tormak9970/TabMaster",
+    version: "2.8.1",
+    size_bytes: 1_540_000,
+    requires_root: false,
+    sha256: "162738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f112233445566",
+  },
+  {
+    id: "decky-music",
+    plugin_dir: "decky-music",
+    name: "Decky Music",
+    zh_name: "Decky Music QQ/网易云音乐",
+    category: "appearance",
+    cn_network_tier: "direct",
+    cn_network_note: "直连国内网易云音乐 / QQ 音乐歌单与歌词服务，国内 Wi-Fi 满血可用",
+    summary: "游戏模式内边玩边听网易云/QQ 音乐，支持歌单搜索、切歌与桌面歌词",
+    description:
+      "专为国内玩家开发的掌机背景音乐播放器，无需切桌面开浏览器即可在 ... 侧边栏畅听个人收藏歌单。",
+    author: "jinzhongjia",
+    license: "MIT",
+    upstream_url: "https://github.com/jinzhongjia/decky-music",
+    version: "1.3.4",
+    size_bytes: 2_890_000,
+    requires_root: false,
+    sha256: "2738495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f11223344556677",
   },
   {
     id: "css-loader",
@@ -247,7 +425,9 @@ const MOCK_CATALOG_SEEDS: MockCatalogSeed[] = [
     name: "CSS Loader",
     zh_name: "CSS Loader 界面主题",
     category: "appearance",
-    summary: "海量游戏模式 UI 主题、圆角布局与状态栏样式美化",
+    cn_network_tier: "partial",
+    cn_network_note: "本地加载与切换已装主题完全离线；在线浏览 DeckThemes 商店下载新主题需外网",
+    summary: "海量游戏模式 UI 主题、圆角布局、底部导航与状态栏样式深度美化",
     description:
       "安全加载社区 CSS 主题包，支持 Art Hero、Round、Clean Gameview、Switch Like Home 等高人气界面主题组合。",
     author: "DeckThemes",
@@ -259,50 +439,18 @@ const MOCK_CATALOG_SEEDS: MockCatalogSeed[] = [
     sha256: "d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c",
   },
   {
-    id: "protondb-badges",
-    plugin_dir: "ProtonDB Badges",
-    name: "ProtonDB Badges",
-    zh_name: "ProtonDB 兼容性徽章",
-    category: "appearance",
-    summary: "在游戏详情页直接显示白金/黄金兼容评级与社区调优建议",
-    description:
-      "自动在游戏模式详情页叠加 ProtonDB 兼容等级徽章，点按即可快速查阅社区实测的 Proton 版本与启动项建议。",
-    author: "OMGDuke",
-    license: "GPL-3.0",
-    upstream_url: "https://github.com/OMGDuke/protondb-decky",
-    version: "1.0.15",
-    size_bytes: 820_000,
-    requires_root: false,
-    sha256: "e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d",
-  },
-  {
-    id: "hltb-for-deck",
-    plugin_dir: "HLTB for Deck",
-    name: "HLTB for Deck",
-    zh_name: "HLTB 通关时长",
-    category: "appearance",
-    summary: "直接在游戏详情页显示主线/全收集平均通关时长",
-    description:
-      "在游戏库详情页展示 HowLongToBeat 统计的主线流程、主线+支线与全成就预计耗时，轻松安排游玩计划。",
-    author: "hulkrelax",
-    license: "MIT",
-    upstream_url: "https://github.com/hulkrelax/hltb-for-deck",
-    version: "1.4.2",
-    size_bytes: 690_000,
-    requires_root: false,
-    sha256: "f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e",
-  },
-  {
     id: "animation-changer",
     plugin_dir: "Animation Changer",
     name: "Animation Changer",
     zh_name: "开机动画切换",
     category: "appearance",
-    summary: "自由更换 Steam Deck 开机动画与休眠唤醒动画",
+    cn_network_tier: "partial",
+    cn_network_note: "切换本机存放的开机视频完全离线；在插件商店在线浏览社区动画需外网",
+    summary: "自由更换 Steam Deck 开机动画、休眠唤醒动画并支持随机轮播",
     description:
-      "浏览与管理社区精选启动视频，支持自定义随机轮换开机、待机唤醒与游戏模式切换过场动画。",
+      "管理本地或社区精选启动视频，支持自定义随机轮换开机、待机唤醒与游戏模式切换过场动画。",
     author: "TheLogicMaster",
-    license: "GPL-3.0",
+    license: "BSD-3-Clause",
     upstream_url: "https://github.com/TheLogicMaster/SDH-AnimationChanger",
     version: "1.4.0",
     size_bytes: 1_240_000,
@@ -310,45 +458,110 @@ const MOCK_CATALOG_SEEDS: MockCatalogSeed[] = [
     sha256: "0718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f",
   },
   {
+    id: "steamgriddb",
+    plugin_dir: "SteamGridDB",
+    name: "SteamGridDB",
+    zh_name: "SteamGridDB 封面美化",
+    category: "appearance",
+    cn_network_tier: "overseas",
+    cn_network_note: "需实时连接 SteamGridDB 国际图库搜索下载封面，国内直连加载较慢或超时",
+    summary: "一键更换 Steam 与非 Steam 游戏竖版封面、背景横幅、Logo 与图标",
+    description:
+      "在游戏模式中直接接入 SteamGridDB 社区图库，为游戏库快速替换高清竖版封面、胶囊图与 Hero 横幅。",
+    author: "SteamGridDB",
+    license: "GPL-3.0-or-later",
+    upstream_url: "https://github.com/SteamGridDB/decky-steamgriddb",
+    version: "1.6.1",
+    size_bytes: 2_680_000,
+    requires_root: false,
+    sha256: "c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b",
+  },
+
+  // ---- performance: 性能与存储 ----
+  {
     id: "powertools",
     plugin_dir: "PowerTools",
     name: "PowerTools",
     zh_name: "PowerTools 性能调校",
     category: "performance",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地硬件参数控制，无任何外网依赖",
     summary: "深度调节 CPU 核心开关、SMT 超线程、频率上限与电池充电限制",
     description:
       "针对模拟器与吃单核游戏提供细粒度硬件调校，支持按游戏独立保存 SMT 开关、GPU 频率区间与充电上限策略。",
     author: "NGnius",
-    license: "GPL-3.0",
-    upstream_url: "https://github.com/NGnius/PowerTools",
+    license: "GPL-3.0-or-later",
+    upstream_url: "https://gitlab.com/NGnius/PowerTools",
     version: "1.4.4",
     size_bytes: 5_460_000,
     requires_root: true,
     sha256: "18293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f70",
   },
   {
-    id: "wine-cellar",
-    plugin_dir: "Wine Cellar",
-    name: "Wine Cellar",
-    zh_name: "Wine Cellar 兼容层",
+    id: "simple-decky-tdp",
+    plugin_dir: "SimpleDeckyTDP",
+    name: "SimpleDeckyTDP",
+    zh_name: "SimpleDeckyTDP 分游戏功耗",
     category: "performance",
-    summary: "在游戏模式快捷管理与切换 Proton-GE 等兼容层版本",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地 TDP 功耗与调度策略控制，完全离线运行",
+    summary: "比系统自带更精细的分游戏 TDP 功耗墙、CPU 睿频与插电/电池双方案切换",
     description:
-      "免切桌面即可查看已安装的 GE-Proton / Luxtorpeda 兼容层并清理冗余版本，辅助解决老游戏视频解码问题。",
-    author: "FlashyReese",
-    license: "MIT",
-    upstream_url: "https://github.com/FlashyReese/decky-wine-cellar",
-    version: "0.1.7",
-    size_bytes: 1_510_000,
+      "支持为插电与电池模式分别预设 TDP 与 GPU 频率策略，游戏切换时自动应用，兼顾续航静音与满血帧率。",
+    author: "aarron-lee",
+    license: "BSD-3-Clause",
+    upstream_url: "https://github.com/aarron-lee/SimpleDeckyTDP",
+    version: "0.10.2",
+    size_bytes: 2_120_000,
+    requires_root: true,
+    sha256: "38495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f1122334455667788",
+  },
+  {
+    id: "mangopeel",
+    plugin_dir: "MangoPeel",
+    name: "MangoPeel",
+    zh_name: "MangoPeel 监控浮层美化",
+    category: "performance",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地读写 MangoHud 配置，零网络依赖",
+    summary: "自由定制性能监控浮层字体、透明度、布局位置与显示的传感器项目",
+    description:
+      "可视化调整 SteamOS 内置 MangoHud 性能浮层，打造精简横条或自定义角落布局，不再遮挡游戏血条。",
+    author: "Gawah",
+    license: "BSD-3-Clause",
+    upstream_url: "https://github.com/Gawah/MangoPeel",
+    version: "1.1.3",
+    size_bytes: 1_040_000,
     requires_root: false,
-    sha256: "293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f7081",
+    sha256: "495a6b7c8d9e0f102132435465768798a9bacbdcedfe0f112233445566778899",
+  },
+  {
+    id: "muradeck",
+    plugin_dir: "MuraDeck",
+    name: "MuraDeck",
+    zh_name: "MuraDeck OLED 抹布屏校准",
+    category: "performance",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地 OLED 屏幕灰阶与 Mura 补偿微调，完全离线可用",
+    summary: "针对 Steam Deck OLED 暗部颗粒感/抹布屏的一键灰阶补偿与色彩微调",
+    description:
+      "在游戏模式实时切换与微调 OLED Mura 校准方案，显著改善暗场绿偏与颗粒感，随时无损还原出厂设置。",
+    author: "Moonveil-Kanata",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/Moonveil-Kanata/MuraDeck",
+    version: "1.2.1",
+    size_bytes: 920_000,
+    requires_root: false,
+    sha256: "5a6b7c8d9e0f102132435465768798a9bacbdcedfe0f112233445566778899aa",
   },
   {
     id: "storage-cleaner",
     plugin_dir: "Storage Cleaner",
     name: "Storage Cleaner",
-    zh_name: "Storage Cleaner 清理",
+    zh_name: "Storage Cleaner 着色器清理",
     category: "performance",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地扫描与清理游戏缓存目录，完全离线运行",
     summary: "在游戏模式快速查看并清理各游戏的着色器缓存与兼容前缀",
     description:
       "游戏模式快捷抽屉内直观查看各游戏 Shader Cache 与 Compatdata 空间占用，配合 LinDeck 桌面端清理更顺手。",
@@ -361,16 +574,115 @@ const MOCK_CATALOG_SEEDS: MockCatalogSeed[] = [
     sha256: "3a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f708192",
   },
   {
+    id: "wine-cellar",
+    plugin_dir: "Wine Cellar",
+    name: "Wine Cellar",
+    zh_name: "Wine Cellar 兼容层管理",
+    category: "performance",
+    cn_network_tier: "partial",
+    cn_network_note: "本地切换与清理已装兼容层离线可用；在线下载新 GE-Proton 需访问 GitHub",
+    summary: "在游戏模式快捷管理、清理与在线更新 GE-Proton 等兼容层版本",
+    description:
+      "免切桌面即可查看已安装的 GE-Proton / Luxtorpeda 兼容层并清理冗余版本，辅助解决老游戏视频解码问题。",
+    author: "FlashyReese",
+    license: "MIT",
+    upstream_url: "https://github.com/FlashyReese/decky-wine-cellar",
+    version: "0.1.7",
+    size_bytes: 1_510_000,
+    requires_root: false,
+    sha256: "293a4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f7081",
+  },
+
+  // ---- utility: 传文件与实用 ----
+  {
+    id: "volume-mixer",
+    plugin_dir: "Volume Mixer",
+    name: "Volume Mixer",
+    zh_name: "Volume Mixer 音量合成器",
+    category: "utility",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地 PipeWire 音轨独立混音控制，完全离线可用",
+    summary: "像 Windows 音量合成器一样分别调节游戏、后台音乐与语音软件音量",
+    description:
+      "在游戏模式侧边栏实时列出所有发声进程，支持单独静音或拉低背景音乐音量，联机开黑与挂歌必备。",
+    author: "isiah-lloyd",
+    license: "MIT",
+    upstream_url: "https://github.com/isiah-lloyd/VolumeMixer-decky",
+    version: "1.1.0",
+    size_bytes: 860_000,
+    requires_root: false,
+    sha256: "6b7c8d9e0f102132435465768798a9bacbdcedfe0f112233445566778899aabb",
+  },
+  {
+    id: "deckmtp",
+    plugin_dir: "DeckMTP",
+    name: "DeckMTP",
+    zh_name: "DeckMTP USB 手机模式传文件",
+    category: "utility",
+    cn_network_tier: "direct",
+    cn_network_note: "插 Type-C 数据线直连电脑传文件，完全不依赖网络",
+    summary: "把 Steam Deck 变成安卓手机一样插 USB 线直连 Windows 电脑拷 Mod 和游戏",
+    description:
+      "一键开启 USB MTP 传输模式，无需 U 盘中转或配 SSH，直接通过数据线把大体积 ROM/Mod/存档拖进内置盘或 SD 卡。",
+    author: "dafta",
+    license: "BSD-3-Clause",
+    upstream_url: "https://github.com/dafta/DeckMTP",
+    version: "0.9.1",
+    size_bytes: 1_180_000,
+    requires_root: true,
+    sha256: "7c8d9e0f102132435465768798a9bacbdcedfe0f112233445566778899aabbcc",
+  },
+  {
+    id: "friendeck",
+    plugin_dir: "Friendeck",
+    name: "Friendeck",
+    zh_name: "Friendeck 局域网免线互传",
+    category: "utility",
+    cn_network_tier: "direct",
+    cn_network_note: "局域网 Wi-Fi 直传文件与文本，国内网络满速直连",
+    summary: "手机/电脑浏览器扫码直连掌机，免数据线高速互传压缩包、Mod 与剪贴板",
+    description:
+      "启动轻量局域网传书页，手机或 PC 同一 Wi-Fi 下扫码即可上传下载文件，免切桌面即可完成补丁与存档导入。",
+    author: "panyiwei-home",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/panyiwei-home/Friendeck",
+    version: "1.1.2",
+    size_bytes: 1_320_000,
+    requires_root: false,
+    sha256: "8d9e0f102132435465768798a9bacbdcedfe0f112233445566778899aabbccdd",
+  },
+  {
+    id: "moondeck",
+    plugin_dir: "MoonDeck",
+    name: "MoonDeck",
+    zh_name: "MoonDeck 电脑串流 3A",
+    category: "utility",
+    cn_network_tier: "direct",
+    cn_network_note: "局域网内直连台式机 Sunshine / Apollo 串流，无需外网",
+    summary: "与台式机 Sunshine / Moonlight 深度集成，在游戏库直接一键串流 3A 大作",
+    description:
+      "在每个游戏详情页直接添加串流按钮，自动匹配掌机分辨率并唤醒电脑，躺床上以低功耗畅玩 PC 满画质 3A。",
+    author: "MoonDeckTeam",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/MoonDeckTeam/moondeck",
+    version: "1.9.4",
+    size_bytes: 2_460_000,
+    requires_root: false,
+    sha256: "9e0f102132435465768798a9bacbdcedfe0f112233445566778899aabbccddee",
+  },
+  {
     id: "bluetooth",
     plugin_dir: "Bluetooth",
     name: "Bluetooth",
-    zh_name: "蓝牙快切面板",
+    zh_name: "Bluetooth 蓝牙快切面板",
     category: "utility",
-    summary: "按 ... 键极速连接、断开和切换蓝牙耳机与无线手柄",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地蓝牙设备连接与电量读取，完全离线",
+    summary: "按 ... 键极速连接、断开和切换蓝牙耳机与无线手柄并实时查看电量",
     description:
       "无需退出游戏进入系统设置层层翻找，在右侧快捷菜单中一键重连蓝牙耳机、手柄并显示设备电量。",
     author: "Outpox",
-    license: "MIT",
+    license: "BSD-3-Clause",
     upstream_url: "https://github.com/Outpox/Bluetooth",
     version: "2.3.1",
     size_bytes: 940_000,
@@ -378,34 +690,19 @@ const MOCK_CATALOG_SEEDS: MockCatalogSeed[] = [
     sha256: "4b5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f708192a3",
   },
   {
-    id: "pause-games",
-    plugin_dir: "Pause Games",
-    name: "Pause Games",
-    zh_name: "Pause Games 游戏暂停",
-    category: "utility",
-    summary: "一键冻结/恢复运行中的游戏进程，切后台省电防掉帧",
-    description:
-      "通过 SIGSTOP/SIGCONT 挂起前台或后台游戏进程，多开切换或临时查攻略时显著降低功耗与风扇噪声。",
-    author: "popsUlfr",
-    license: "GPL-3.0",
-    upstream_url: "https://github.com/popsUlfr/SDH-PauseGames",
-    version: "1.2.3",
-    size_bytes: 1_120_000,
-    requires_root: true,
-    sha256: "5c6d7e8f90123456789abcdef0123456789abcdef01a2b3c4d5e6f708192a3b4",
-  },
-  {
     id: "magicblack",
     plugin_dir: "MagicBlack",
     name: "MagicBlack",
-    zh_name: "MagicBlack OLED 息屏",
+    zh_name: "MagicBlack OLED 熄屏下载",
     category: "utility",
-    summary: "一键纯黑屏幕挂机下载游戏，保护 OLED 面板并省电",
+    cn_network_tier: "direct",
+    cn_network_note: "纯本地 OLED 纯黑熄屏遮罩，完全离线可用",
+    summary: "一键纯黑熄屏挂机下载大游戏，保护 OLED 面板防烧屏并大幅省电",
     description:
       "挂机下载大型 3A 游戏时一键将屏幕置为纯黑，OLED 机型像素完全关闭以防烧屏并大幅降低待机耗电。",
-    author: "V10lator",
-    license: "MIT",
-    upstream_url: "https://github.com/V10lator/MagicBlack",
+    author: "steam3d",
+    license: "GPL-3.0",
+    upstream_url: "https://github.com/steam3d/MagicBlackDecky",
     version: "1.0.5",
     size_bytes: 580_000,
     requires_root: false,
@@ -453,19 +750,36 @@ let mockInstalledPlugins: InstalledDeckyPlugin[] = [
     path: "/home/deck/homebrew/plugins/CSS Loader",
   },
   {
-    dir_name: "Decky-Framegen",
-    name: "Decky-Framegen",
+    dir_name: "Decky LSFG-VK",
+    name: "Decky LSFG-VK",
     author: "xXJSONDeruloXx",
-    version: "0.10.4",
-    description: "通过 OptiScaler 将游戏 DLSS 转为 FSR 3/4 与 XeSS 插帧及超分",
+    version: "0.11.4",
+    description: "小黄鸭 v2.0 游戏模式 2X/3X 补帧控制面板，支持 ... 菜单分游戏一键开关",
     enabled: true,
     requires_root: false,
     flags: [],
-    size_bytes: 17_950_000,
-    settings_bytes: 128_000,
-    path: "/home/deck/homebrew/plugins/Decky-Framegen",
+    size_bytes: 3_420_000,
+    settings_bytes: 96_000,
+    path: "/home/deck/homebrew/plugins/Decky LSFG-VK",
   },
 ];
+
+let mockLsfgV2State = {
+  lossless_scaling_installed: true,
+  lossless_scaling_path: "/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling" as string | null,
+  lossless_beta_key: "lsfg-vk" as string | null,
+  lossless_beta_ready: true,
+  lsfg_vk_dll_found: true,
+  lsfg_vk_dll_path: "/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling/lsfg-vk.dll" as string | null,
+  lossless_dll_found: true,
+  lossless_dll_path: "/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll" as string | null,
+  lsfg_vk_layer_found: false,
+  lsfg_vk_config_found: false,
+  legacy_v1_leftovers: [
+    "/home/deck/lsfg",
+    "/home/deck/.local/share/vulkan/implicit_layer.d/VkLayer_LS_frame_generation.json",
+  ],
+};
 
 let mockWifiState = {
   active_wifi_name: "HomeWiFi-5G" as string | null,
@@ -495,31 +809,50 @@ function compareSemverLoose(a: string, b: string): number {
 }
 
 function buildMockFramegenStatus(): FramegenEnvStatus {
-  const hasFramegen = mockInstalledPlugins.some(
-    (p) => p.dir_name.toLowerCase() === "decky-framegen" && p.enabled,
+  const lsfgPlugin = mockInstalledPlugins.find(
+    (p) =>
+      (p.dir_name.toLowerCase().includes("lsfg") || p.name.toLowerCase().includes("lsfg")) &&
+      p.enabled,
   );
-  const hasLsfgPlugin = mockInstalledPlugins.some(
-    (p) => p.dir_name.toLowerCase() === "decky-lsfg-vk" && p.enabled,
-  );
-  const summary =
-    hasFramegen && hasLsfgPlugin
-      ? "OptiScaler (Decky-Framegen) 与小黄鸭 LSFG-VK 双路线均已就绪"
-      : hasFramegen
-        ? "已检测到正版 Lossless.dll 与 Decky-Framegen；可在商店安装小黄鸭 LSFG-VK 控制面板"
-        : "已检测到本机正版 Lossless Scaling (993090)，可从商店一键部署插帧插件";
+  const deckyInstalled = Boolean(lsfgPlugin);
+  const bundledTarFound = deckyInstalled;
+  const bundledTarPath = deckyInstalled
+    ? `/home/deck/homebrew/plugins/${lsfgPlugin!.dir_name}/bin/lsfg-vk-2.0.0.tar.xz`
+    : null;
+
+  let summary = "";
+  if (!mockLsfgV2State.lossless_scaling_installed) {
+    summary = "未检测到本机正版 Lossless Scaling (AppID 993090)，请先在 Steam 安装正版";
+  } else if (!mockLsfgV2State.lossless_beta_ready || !mockLsfgV2State.lsfg_vk_dll_found) {
+    summary = "已检测到正版 Lossless Scaling，请在 Steam 属性将测试版切换为 lsfg-vk 以获取 lsfg-vk.dll";
+  } else if (
+    mockLsfgV2State.lsfg_vk_layer_found &&
+    mockLsfgV2State.lsfg_vk_config_found &&
+    mockLsfgV2State.legacy_v1_leftovers.length === 0
+  ) {
+    summary = "小黄鸭 LSFG-VK v2.0 环境已全部就绪，游戏模式按 ... 即可分游戏一键开关补帧";
+  } else if (mockLsfgV2State.legacy_v1_leftovers.length > 0) {
+    summary = `正版 lsfg-vk.dll 已就绪，但检测到 ${mockLsfgV2State.legacy_v1_leftovers.length} 项旧版 v1 残留，建议点击「一键部署/修复 v2.0 底层」`;
+  } else {
+    summary = "正版 lsfg-vk.dll 已就绪，点击「一键部署/修复 v2.0 底层」即可完成免密码离线部署";
+  }
 
   return {
-    lossless_scaling_installed: true,
-    lossless_scaling_path: "/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling",
-    lossless_dll_found: true,
-    lossless_dll_path: "/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll",
-    lsfg_vk_layer_found: true,
-    lsfg_vk_config_found: true,
-    lsfg_wrapper_found: true,
-    decky_lsfg_vk_installed: hasLsfgPlugin,
-    decky_framegen_installed: hasFramegen,
-    launch_option_lsfg: "~/lsfg %command%",
-    launch_option_framegen: "~/fgmod/fgmod %command%",
+    lossless_scaling_installed: mockLsfgV2State.lossless_scaling_installed,
+    lossless_scaling_path: mockLsfgV2State.lossless_scaling_path,
+    lossless_beta_key: mockLsfgV2State.lossless_beta_key,
+    lossless_beta_ready: mockLsfgV2State.lossless_beta_ready,
+    lsfg_vk_dll_found: mockLsfgV2State.lsfg_vk_dll_found,
+    lsfg_vk_dll_path: mockLsfgV2State.lsfg_vk_dll_path,
+    lossless_dll_found: mockLsfgV2State.lossless_dll_found,
+    lossless_dll_path: mockLsfgV2State.lossless_dll_path,
+    lsfg_vk_layer_found: mockLsfgV2State.lsfg_vk_layer_found,
+    lsfg_vk_config_found: mockLsfgV2State.lsfg_vk_config_found,
+    bundled_lsfg_tar_found: bundledTarFound,
+    bundled_lsfg_tar_path: bundledTarPath,
+    legacy_v1_leftovers: [...mockLsfgV2State.legacy_v1_leftovers],
+    decky_lsfg_vk_installed: deckyInstalled,
+    decky_lsfg_vk_version: lsfgPlugin?.version ?? null,
     summary,
   };
 }
@@ -676,6 +1009,8 @@ function buildMockCatalogReport(): PluginCatalogReport {
       name: seed.name,
       zh_name: seed.zh_name,
       category: seed.category,
+      cn_network_tier: seed.cn_network_tier,
+      cn_network_note: seed.cn_network_note,
       summary: seed.summary,
       description: seed.description,
       author: seed.author,
@@ -1016,5 +1351,35 @@ export async function backupDeckySettings(): Promise<DeckyBackupResult> {
     filename,
     size_bytes: Math.max(128_000, Math.round(totalSettingsBytes * 0.65)),
     plugin_count: mockInstalledPlugins.length,
+  };
+}
+
+export async function deployLsfgVkV2(): Promise<LsfgDeployResult> {
+  if (isTauriRuntime()) return invoke<LsfgDeployResult>("deploy_lsfg_vk_v2");
+  await delay(320);
+  const lsfgPlugin = mockInstalledPlugins.find(
+    (p) =>
+      (p.dir_name.toLowerCase().includes("lsfg") || p.name.toLowerCase().includes("lsfg")) &&
+      p.enabled,
+  );
+  if (!lsfgPlugin) {
+    throw new Error("未检测到已启用的 Decky LSFG-VK 插件，请先在热门插件商店一键安装");
+  }
+  const cleaned = [...mockLsfgV2State.legacy_v1_leftovers];
+  mockLsfgV2State.legacy_v1_leftovers = [];
+  mockLsfgV2State.lsfg_vk_layer_found = true;
+  mockLsfgV2State.lsfg_vk_config_found = true;
+
+  const tarPath = `/home/deck/homebrew/plugins/${lsfgPlugin.dir_name}/bin/lsfg-vk-2.0.0.tar.xz`;
+  const configPath = "/home/deck/.config/lsfg-vk/conf.toml";
+  return {
+    extracted_from: tarPath,
+    cleaned_legacy_items: cleaned,
+    config_path: configPath,
+    dll_configured: mockLsfgV2State.lsfg_vk_dll_path,
+    message:
+      cleaned.length > 0
+        ? `已清理 ${cleaned.length} 项旧版 v1 残留，离线解压部署 lsfg-vk v2.0 底层并写入 conf.toml（零密码）`
+        : "已离线解压部署 lsfg-vk v2.0 底层并写入 conf.toml（零密码）",
   };
 }

@@ -1,0 +1,101 @@
+# LinDeck 更新日志
+
+本文件记录 **LinDeck**（面向 SteamOS 3.5+ / Steam Deck 桌面模式与通用 x86_64 桌面 Linux 的原生系统控制中心）自 `v0.1.0` 起的全部正式版本变更。
+
+---
+
+## [v0.7.0] - 2026-12-12
+
+### 新增与优化
+- **桌面快捷方式 & 开始菜单图标**：
+  - 设置页新增「桌面快捷方式与开始菜单图标」管理卡片，一键创建或刷新 LinDeck 高清桌面图标（`~/Desktop/LinDeck.desktop`）与开始菜单入口（`~/.local/share/applications/lindeck.desktop`），自动设置可执行权限并尝试写入 KDE/GIO 信任标记。
+  - 自更新原子替换 `$APPIMAGE` 后自动检测并保活刷新已有桌面快捷方式，防止更新后图标路径失效。
+  - 文件管理器右键 `.AppImage` 与 `.sh` 文件新增 **「发送到桌面快捷方式」**，自动赋权并在桌面生成可双击启动的 `.desktop` 快捷方式。
+- **正式中文更新日志体系**：
+  - 建立根目录 `CHANGELOG.md` 与 `scripts/extract_changelog.py`，发版流水线按 Tag 自动提取对应版本的中文更新日志并同步至 GitHub Release 与 GitCode Release。
+  - 软件顶部更新横幅新增 **「更新日志」** 弹窗，设置页更新卡片完整展示中文更新日志，升级前即可一目了然。
+- **插帧专区聚焦「小黄鸭 (`Decky LSFG-VK` v2.0)」**：
+  - 移除多余的 `Decky-Framegen`（OptiScaler）入口，插帧专区全面聚焦正版小黄鸭 `Decky LSFG-VK` v2.0 体验。
+  - 自动检测 Steam 正版 `Lossless Scaling (993090)` 的 `lsfg-vk` 测试分支与 `lsfg-vk.dll` 核心文件，识别并清理旧版 v1 残留文件（`~/lsfg`、`liblsfg-vk.so`、`VkLayer_LS_frame_generation.json`）。
+  - 支持零密码一键离线部署插件内置的 `lsfg-vk-2.0.0` Vulkan 底层并自动写入 `~/.config/lsfg-vk/conf.toml`，游戏模式按 `...` 即可一键开关补帧，告别旧版手填 `~/lsfg %command%`。
+- **国内 Decky 插件镜像库大扩充（38 款 2025–2026 热门开源插件）**：
+  - 重新梳理为「玩法与补帧」「美化、音乐与库」「性能、屏幕与存储」「传文件、音频与实用」四大分类，大幅扩充收录 **CheatDeck（风灵月影修改器）**、**Reroll（离线内存修改器）**、**Decky Guide（游民星空中文攻略）**、**Decky Music（QQ/网易云音乐）**、**Decky-LLM-Translator（大模型截屏翻译）**、**TabMaster**、**Deck Shelves**、**ThemeDeck**、**DeckyFontPicker**、**Audio Loader**、**Volume Mixer**、**DeckMTP**、**Friendeck**、**MoonDeck**、**WiFi Locker**、**PlayTime**、**Game Sync**、**Decky Ludusavi**、**Decky-Clipper**、**SimpleDeckyTDP**、**MangoPeel**、**MuraDeck**、**MagicPods**、**AutoSuspend**、**AutoFlatpaks**、**Web Browser** 等热门活跃开源插件。
+  - 为每款插件诚实标注 **`🟢 国内直连可用`** / **`🟡 商店需外网`** / **`🔴 运行需外网`** 运行时网络分级角标与简明说明，并在插件商店筛选栏提供 **「仅看国内直连」** 一键开关。
+  - 全面校正 `MagicBlack`、`Animation Changer`、`Bluetooth`、`ProtonDB Badges`、`HLTB for Deck`、`Pause Games`、`PowerTools` 等 7 项上游仓库与开源协议归属，并为 `Decky LSFG-VK` 内嵌的未修改 `lsfg-vk 2.0.0` 补充清晰的非商业署名说明。
+- **Steam 卡登录急救增强**：
+  - 新增「已卡在 Steam 转圈界面进不了桌面？3 步脱困指南」与 SSH 隔空逃生提示（断网切离线模式、外接键盘切 TTY 拉起 Plasma、`ssh` 远程执行 `steamos-session-select plasma`）。
+
+---
+
+## [v0.6.0] - 2026-12-12
+
+### 新增与优化
+- **游戏模式与 Decky 插件中心**：
+  - 新增「游戏模式与插件」专属视图，支持一键检测 Decky Loader 运行状态、查看/启停/卸载已装插件，以及导入本地 `.zip` 插件包（内置 Zip-Slip 与符号链接安全拦截）。
+  - 上线精选开源 Decky 插件双源镜像商店（GitCode 国内直连镜像优先、GitHub 兜底，全量 `PLUGINS_SHA256SUMS.txt` 校验与 `ATTRIBUTION.md` 开源归属清单）与每周自动同步流水线。
+- **Steam 国内直连卡登录急救工具箱**：
+  - 提供一键排查 Steam 连接与 DNS/代理残留、安全清理 Steam 登录状态缓存、恢复系统网络配置等急救方案，全量记录本地 SQLite 审计日志。
+- **补帧环境检测与引导**：
+  - 初版上线游戏补帧环境状态扫描与小黄鸭插件安装引导。
+- **修复**：
+  - 修复 Linux 端 `toggle_decky_plugin` 回退路径中 `enabled` 参数传递问题。
+
+---
+
+## [v0.5.0] - 2026-12-12
+
+### 新增与优化
+- **完整硬件规格面板（Hardware Spec Sheet）**：
+  - 系统总览新增深度硬件信息抽屉，原生采集并展示 APU/CPU 规格、显卡与驱动、内存、屏幕面板、NVMe/microSD 存储健康、BIOS 与 SteamOS 版本。
+- **类 Windows 压缩包在线预览与解压/打包**：
+  - 文件管理器支持无需切出即可预览 `.zip` / `.tar.*` / `.7z` 归档目录结构（带路径穿越安全校验）、一键解压到当前或指定目录，以及多选右键打包压缩。
+- **详细文件属性弹窗**：
+  - 右键「属性」新增完整路径、占用大小、Unix 权限、时间戳与文件类别信息查看。
+
+---
+
+## [v0.4.0] - 2026-12-12
+
+### 新增与修复
+- **SteamOS AppImage 宿主机环境隔离全链路修复（`core::host_cmd`）**：
+  - 调用宿主机命令时自动剥离 AppImage 注入的 `LD_LIBRARY_PATH` / `LD_PRELOAD` / `QT_PLUGIN_PATH` / `GTK_PATH` / `APPDIR` / `OPENSSL_CONF` 等环境变量，修复 SteamOS（Arch 系）下调用系统二进制库冲突、电池循环数桩值与网络探测异常。
+- **内置类 Windows 11 文件管理器**：
+  - 映射 `C: 用户主盘 (内置 SSD)` 与 `D:/E: microSD` 虚拟盘符，支持面包屑导航、前进/后退、新建文件夹、F2 重命名、多选复制/剪切/粘贴（支持跨盘安全移动）、标准 Freedesktop XDG 回收站，以及 64 KB 文本/配置文件只读预览抽屉。
+- **存储感知（Storage Sense）重构**：
+  - 分盘展示 6 段空间比例堆积条（游戏本体 / 着色器缓存 / Proton 前缀 / 可回收缓存与残留 / 其他已用 / 剩余空间），新增「一键清理全部孤立 Proton 前缀」与「一键清空全部系统/Flatpak 缓存」（含明细二次确认与运行时进程保护）。
+- **发版流水线同步 GitCode**：
+  - 修复 CI 条件判断，自动将构建产物 `AppImage` 与 `SHA256SUMS.txt` 同步至 GitCode 国内镜像源。
+
+---
+
+## [v0.3.0] - 2026-12-12
+
+### 新增与优化
+- **智能双源校验自更新**：
+  - 新增 GitCode 国内直连源（`--noproxy '*'`）与 GitHub 国际源并行测速择优更新机制。
+  - 下载全链路强制 HTTPS-443、逐跳域名白名单、`SHA256SUMS.txt` 常量时间 SHA-256 校验与 ELF 魔数 `7f454c46` 校验，验证通过后原子替换 `$APPIMAGE` 并重启。
+  - 新增 `scripts/sync_gitcode_release.py` 自动对接 GitCode Release API v5。
+
+---
+
+## [v0.2.0] - 2026-12-12
+
+### 新增与优化
+- **类 Windows 极速文件检索与 Steam Proton 存档直达**：
+  - 新增快速文件搜索、Steam 游戏安装目录与 Proton 模拟 `C:\users\steamuser\` 存档快捷定位，支持一键唤起 Dolphin 高亮显示。
+- **`.AppImage` 一键安全赋权与启动**：
+  - 支持在界面内一键为本地 `.AppImage` 添加用户可执行权限（`chmod u+x`）并直接运行，告别终端命令。
+
+---
+
+## [v0.1.0] - 2026-12-11
+
+### 首个版本发布
+- **LinDeck 桌面系统控制中心正式发布**：
+  - 采用单文件便携 `x86_64.AppImage` 分发（基于 `ubuntu-22.04` / glibc 2.35 构建，兼容 SteamOS 3.5+ 与主流桌面 Linux）。
+  - 数据持久化至 `$XDG_DATA_HOME/lindeck/lindeck.db`（SQLite WAL），绝不写入 SteamOS 只读根分区 `/usr`。
+- **首批核心模块**：
+  - **系统总览**：纯 Rust `/proc` + `/sys` 实时 CPU / 内存 / APU 温度 / 风扇 / 电池 / 磁盘遥测、SSH（`sshd`）白名单 `pkexec` 一键启停、临时防休眠（`systemd-inhibit`）与 Bento 自定义快捷卡片。
+  - **存储管理**：Steam 多库解析与游戏空间排行、单游戏着色器缓存清理与物理块设备视图。
+  - **网络诊断**：国内直连与海外/代理出口双通道隔离公网 IP 监测、代理分流核心识别、免 root 连续 Ping SVG 抖动图、逐跳路由追踪、零写盘并发测速与端口监听视图。
+  - **本地可审计与外观**：全量关键操作写入 SQLite 审计日志，内置深/浅/跟随系统主题与 3 套暗色玻璃底调。

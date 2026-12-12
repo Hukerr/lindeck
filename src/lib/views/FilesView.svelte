@@ -49,6 +49,7 @@
     TriangleAlert,
     X,
   } from "lucide-svelte";
+  import { createAppDesktopShortcut } from "../api";
   import {
     explorerChmodAppimage,
     explorerCompressEntries,
@@ -726,6 +727,29 @@
     }
   }
 
+  function isDesktopShortcutCandidate(entry: FileEntry | null): boolean {
+    if (!entry || entry.is_dir) return false;
+    const ext = entry.extension.toLowerCase();
+    const lower = entry.name.toLowerCase();
+    return (
+      entry.category === "appimage" ||
+      ext === "appimage" ||
+      ext === "sh" ||
+      lower.endsWith(".appimage") ||
+      lower.endsWith(".sh")
+    );
+  }
+
+  async function handleSendToDesktopShortcut(entry: FileEntry) {
+    closeContextMenu();
+    try {
+      const res = await createAppDesktopShortcut(entry.path);
+      toast.ok(res.message || `已将「${entry.name}」发送到桌面快捷方式`);
+    } catch (e) {
+      toast.error(`创建桌面快捷方式失败：${String(e)}`);
+    }
+  }
+
   async function handleOpenExternal(path: string) {
     closeContextMenu();
     try {
@@ -977,8 +1001,15 @@
       selectedPaths = [entry.path];
     }
     const isArch = Boolean(entry && !entry.is_dir && isSupportedArchiveName(entry.name));
-    const menuW = 228;
-    const menuH = entry ? (isArch ? 510 : 410) : 165;
+    const isShortcutCandidate = isDesktopShortcutCandidate(entry);
+    const menuW = 232;
+    const menuH = entry
+      ? isArch
+        ? 520
+        : isShortcutCandidate
+          ? 472
+          : 415
+      : 165;
     const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8));
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8));
     ctxMenu = { x, y, entry };
@@ -2412,6 +2443,17 @@
         >
           <Play class="h-3.5 w-3.5" />
           <span>赋权并运行 (.AppImage)</span>
+        </button>
+      {/if}
+
+      {#if isDesktopShortcutCandidate(item)}
+        <button
+          type="button"
+          onclick={() => handleSendToDesktopShortcut(item)}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-accent hover:bg-accent-soft cursor-pointer font-medium"
+        >
+          <Monitor class="h-3.5 w-3.5 shrink-0" />
+          <span>发送到桌面快捷方式</span>
         </button>
       {/if}
 

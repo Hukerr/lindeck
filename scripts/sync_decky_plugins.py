@@ -33,7 +33,7 @@ import zipfile
 
 CATALOG_SCHEMA_VERSION = 1
 DEFAULT_TAG = "plugins-catalog"
-DEFAULT_MIN_PLUGINS = 5
+DEFAULT_MIN_PLUGINS = 15
 MAX_ZIP_BYTES = 200 * 1024 * 1024  # 200 MiB safety ceiling
 
 DECKY_STORE_CATALOG_URL = "https://plugins.deckbrew.xyz/plugins"
@@ -60,6 +60,16 @@ ALLOWED_OSI_LICENSES = frozenset(
     }
 )
 
+# Explicit non-commercial unmodified redistribution allowance for Decky LSFG-VK v0.14.4+:
+# Plugin source is BSD-3-Clause; bundled unmodified lsfg-vk 2.0.0 archive is CC BY-NC-ND 4.0
+# by PancakeTAS (https://lsfg-vk.dev), which permits unmodified non-commercial mirroring with attribution.
+ALLOWED_PLUGIN_LICENSE_EXCEPTIONS: dict[str, str] = {
+    "decky-lsfg-vk": "BSD-3-Clause (含未修改 lsfg-vk 2.0.0 CC BY-NC-ND 4.0)",
+}
+
+ALLOWED_CATEGORIES = frozenset({"gameplay", "appearance", "performance", "utility"})
+ALLOWED_CN_NETWORK_TIERS = frozenset({"direct", "partial", "overseas"})
+
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 SAFE_DIR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}$")
 OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}/[A-Za-z0-9_.-]{1,80}$")
@@ -70,51 +80,244 @@ class CuratedPluginSpec:
     id: str
     name: str
     zh_name: str
-    category: str  # "framegen" | "appearance" | "performance" | "utility"
+    category: str  # "gameplay" | "appearance" | "performance" | "utility"
     source_type: str  # "github" | "decky_store"
-    repo: str  # GitHub owner/repo
+    repo: str  # Upstream owner/repo slug
     license: str
+    cn_network_tier: str  # "direct" | "partial" | "overseas"
+    cn_network_note: str
     summary: str
     store_name: str | None = None
+    upstream_url_override: str | None = None
+    prefer_asset_keyword: str | None = None
 
     @property
     def upstream_url(self) -> str:
-        return f"https://github.com/{self.repo}"
+        return self.upstream_url_override or f"https://github.com/{self.repo}"
 
 
 CURATED_PLUGINS: tuple[CuratedPluginSpec, ...] = (
-    # Category: framegen (插帧与超分)
-    CuratedPluginSpec(
-        id="decky-framegen",
-        name="Decky-Framegen",
-        zh_name="Decky-Framegen 插帧 (OptiScaler)",
-        category="framegen",
-        source_type="github",
-        repo="xXJSONDeruloXx/Decky-Framegen",
-        license="BSD-3-Clause",
-        summary="无需购买小黄鸭，通过 OptiScaler 将游戏 DLSS 转为 FSR 3/4 与 XeSS 插帧及超分",
-    ),
+    # =========================================================================
+    # Category: gameplay (游戏玩法与补帧) — 12 plugins
+    # =========================================================================
     CuratedPluginSpec(
         id="decky-lsfg-vk",
         name="Decky LSFG-VK",
-        zh_name="小黄鸭补帧面板 (LSFG-VK)",
-        category="framegen",
+        zh_name="小黄鸭补帧 LSFG-VK v2",
+        category="gameplay",
         source_type="github",
         repo="xXJSONDeruloXx/decky-lsfg-vk",
-        license="BSD-3-Clause",
-        summary="Lossless Scaling (lsfg-vk) 游戏模式 2X/3X 插帧控制面板（需配合 Steam 正版 Lossless Scaling）",
+        license="BSD-3-Clause (含未修改 lsfg-vk 2.0.0 CC BY-NC-ND 4.0)",
+        cn_network_tier="direct",
+        cn_network_note="内置 v2.0 底层离线解压部署，游戏模式纯离线可用（需正版 Lossless Scaling 切换 lsfg-vk 分支）",
+        summary="正版 Lossless Scaling 小黄鸭 v2.0 补帧面板，支持 2×/3×/4× 补帧与按游戏自动生效，免手填启动项",
     ),
-    # Category: appearance (美化与信息)
     CuratedPluginSpec(
-        id="steamgriddb",
-        name="SteamGridDB",
-        zh_name="SteamGridDB 封面美化",
+        id="cheatdeck",
+        name="CheatDeck",
+        zh_name="CheatDeck 风灵月影修改器",
+        category="gameplay",
+        source_type="github",
+        repo="SheffeyG/CheatDeck",
+        store_name="CheatDeck",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线加载本地风灵月影等 .exe 修改器，零外网依赖",
+        summary="在 Steam 游戏同前缀内伴随启动风灵月影等 Windows 修改器，按 Steam 键随时切换窗口",
+    ),
+    CuratedPluginSpec(
+        id="reroll",
+        name="Reroll",
+        zh_name="Reroll 离线内存修改器",
+        category="gameplay",
+        source_type="decky_store",
+        repo="kayon/decky-reroll",
+        store_name="Reroll",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地内存扫描与数值修改，零外网依赖",
+        summary="高性能单机离线内存扫描修改器，无需外部修改器直接修改金币、血量等游戏数值",
+    ),
+    CuratedPluginSpec(
+        id="decky-guide",
+        name="Decky Guide",
+        zh_name="Decky Guide 游民中文攻略",
+        category="gameplay",
+        source_type="github",
+        repo="Logic-mle/decky-guide",
+        license="MIT",
+        cn_network_tier="direct",
+        cn_network_note="对接游民星空等国内攻略站，国内 Wi-Fi 直连可用",
+        summary="在游戏模式侧边栏自动识别当前游戏并查阅游民星空中文图文攻略，支持分章节阅读",
+    ),
+    CuratedPluginSpec(
+        id="decky-llm-translator",
+        name="Decky-LLM-Translator",
+        zh_name="大模型游戏截屏翻译",
+        category="gameplay",
+        source_type="github",
+        repo="Raindropx/Decky-LLM-Translator",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="配 DeepSeek 等国内 API 可直连",
+        summary="游戏内一键截屏 OCR 识别并浮层翻译，支持接入 DeepSeek 等国内 OpenAI 兼容大模型润色",
+    ),
+    CuratedPluginSpec(
+        id="playtime",
+        name="PlayTime",
+        zh_name="PlayTime 全游戏时长统计",
+        category="gameplay",
+        source_type="decky_store",
+        repo="0u73r-h34v3n/SDH-PlayTime",
+        store_name="PlayTime",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地记录与图表统计，零外网依赖",
+        summary="精准统计 Steam、非 Steam 与模拟器游戏的日/周/总游玩时长与统计图表",
+    ),
+    CuratedPluginSpec(
+        id="game-sync",
+        name="Game Sync",
+        zh_name="Game Sync 云存档同步",
+        category="gameplay",
+        source_type="decky_store",
+        repo="AkazaRenn/SDH-GameSync",
+        store_name="Game Sync",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="配坚果云 WebDAV 国内直连同步",
+        summary="基于 rclone 在进出游戏时自动同步非 Steam 与模拟器存档，配合坚果云 WebDAV 可国内直连",
+    ),
+    CuratedPluginSpec(
+        id="decky-ludusavi",
+        name="Decky Ludusavi",
+        zh_name="Ludusavi 多版本存档备份",
+        category="gameplay",
+        source_type="decky_store",
+        repo="GedasFX/decky-ludusavi",
+        store_name="Decky Ludusavi",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="本地多版本备份纯离线可用，配坚果云 WebDAV 可国内直连云同步",
+        summary="自动识别 Steam、非 Steam 与模拟器存档，支持多版本本地快照备份与一键回滚",
+    ),
+    CuratedPluginSpec(
+        id="pause-games",
+        name="Pause Games",
+        zh_name="Pause Games 游戏暂停",
+        category="gameplay",
+        source_type="decky_store",
+        repo="wynn1212/SDH-PauseGames",
+        store_name="Pause Games",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地进程冻结与恢复，零网络依赖",
+        summary="一键冻结/恢复运行中的游戏进程（含无暂停键游戏与过场动画），切后台省电防掉帧",
+    ),
+    CuratedPluginSpec(
+        id="decky-clipper",
+        name="Decky-Clipper",
+        zh_name="Decky-Clipper 全屏录屏",
+        category="gameplay",
+        source_type="decky_store",
+        repo="Managor/Decky-Clipper",
+        store_name="Decky-Clipper",
+        license="GPL-2.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地 PipeWire 全屏录屏，零网络依赖",
+        summary="基于 Gamescope PipeWire 的现代全屏录屏插件，支持录制 Steam UI 与非游戏界面",
+    ),
+    CuratedPluginSpec(
+        id="protondb-badges",
+        name="ProtonDB Badges",
+        zh_name="ProtonDB 兼容徽章",
+        category="gameplay",
+        source_type="decky_store",
+        repo="bschelst/protondb-decky",
+        store_name="ProtonDB Badges",
+        license="GPL-3.0",
+        cn_network_tier="overseas",
+        cn_network_note="运行时实时请求 protondb.com，国内直连极不稳定或超时",
+        summary="在游戏详情页直接显示白金/黄金兼容评级与社区调优建议",
+    ),
+    CuratedPluginSpec(
+        id="hltb-for-deck",
+        name="HLTB for Deck",
+        zh_name="HLTB 通关时长",
+        category="gameplay",
+        source_type="decky_store",
+        repo="morwy/hltb-for-deck",
+        store_name="HLTB for Deck",
+        license="MIT",
+        cn_network_tier="overseas",
+        cn_network_note="运行时请求 howlongtobeat.com，国内直连常遇防护拦截或空白",
+        summary="直接在游戏详情页显示主线与全收集平均通关时长参考",
+    ),
+    # =========================================================================
+    # Category: appearance (美化、音乐与库) — 9 plugins
+    # =========================================================================
+    CuratedPluginSpec(
+        id="tabmaster",
+        name="TabMaster",
+        zh_name="TabMaster 游戏库标签整理",
         category="appearance",
         source_type="decky_store",
-        repo="SteamGridDB/decky-steamgriddb",
-        store_name="SteamGridDB",
-        license="GPL-3.0-or-later",
-        summary="一键更换游戏库封面、背景横幅、Logo 与图标",
+        repo="Tormak9970/TabMaster",
+        store_name="TabMaster",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地整理游戏库标签页，零网络依赖",
+        summary="自由新建、排序、隐藏游戏库标签页，按条件自动归类非 Steam 与模拟器游戏",
+    ),
+    CuratedPluginSpec(
+        id="deck-shelves",
+        name="Deck Shelves",
+        zh_name="Deck Shelves 首页自定义货架",
+        category="appearance",
+        source_type="decky_store",
+        repo="santojon/Deck-Shelves",
+        store_name="Deck Shelves",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线定制主屏幕游戏货架，零网络依赖",
+        summary="在主屏幕直接注入自定义收藏、标签与筛选游戏货架，大幅提升主页找游戏效率",
+    ),
+    CuratedPluginSpec(
+        id="decky-music",
+        name="Decky Music",
+        zh_name="Decky Music QQ/网易云音乐",
+        category="appearance",
+        source_type="github",
+        repo="jinzhongjia/decky-music",
+        license="MIT",
+        cn_network_tier="direct",
+        cn_network_note="直连 QQ 音乐与网易云音乐，已镜像自包含完整包免额外下载",
+        summary="游戏模式原生大屏音乐播放器，支持 QQ 音乐与网易云音乐扫码登录、歌单与耳机线控",
+        prefer_asset_keyword=".full.zip",
+    ),
+    CuratedPluginSpec(
+        id="themedeck",
+        name="ThemeDeck",
+        zh_name="ThemeDeck 本地游戏主题曲",
+        category="appearance",
+        source_type="github",
+        repo="BrenticusMaximus/ThemeDeck",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="直接播放本地 MP3/FLAC/OGG 音频，100% 纯离线可用",
+        summary="离线优先的游戏主题音乐插件，绑定本地音频即可为游戏详情页与主界面播放专属 BGM",
+    ),
+    CuratedPluginSpec(
+        id="decky-font-picker",
+        name="DeckyFontPicker",
+        zh_name="DeckyFontPicker 中文字体替换",
+        category="appearance",
+        source_type="github",
+        repo="redsoap-blip/DeckyFontPicker",
+        license="MIT",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地字体替换，已镜像内置 fontTools 完整版开箱即用",
+        summary="一键为 SteamOS 大屏模式更换苹方、思源黑体等中文字体，支持西文与 CJK 分槽注入",
     ),
     CuratedPluginSpec(
         id="css-loader",
@@ -125,29 +328,22 @@ CURATED_PLUGINS: tuple[CuratedPluginSpec, ...] = (
         repo="DeckThemes/SDH-CssLoader",
         store_name="CSS Loader",
         license="GPL-3.0",
+        cn_network_tier="partial",
+        cn_network_note="已装主题纯离线生效；内置 deckthemes.com 商店需外网，支持手动放入主题目录",
         summary="海量游戏模式 UI 主题、圆角布局与状态栏样式美化",
     ),
     CuratedPluginSpec(
-        id="protondb-badges",
-        name="ProtonDB Badges",
-        zh_name="ProtonDB 兼容性徽章",
+        id="audio-loader",
+        name="Audio Loader",
+        zh_name="Audio Loader 界面音效与音乐",
         category="appearance",
         source_type="decky_store",
-        repo="OMGDuke/protondb-decky",
-        store_name="ProtonDB Badges",
-        license="GPL-3.0",
-        summary="在游戏详情页直接显示白金/黄金兼容评级与社区调优建议",
-    ),
-    CuratedPluginSpec(
-        id="hltb-for-deck",
-        name="HLTB for Deck",
-        zh_name="HLTB 通关时长",
-        category="appearance",
-        source_type="decky_store",
-        repo="hulkrelax/hltb-for-deck",
-        store_name="HLTB for Deck",
+        repo="DeckThemes/SDH-AudioLoader",
+        store_name="Audio Loader",
         license="MIT",
-        summary="直接在游戏详情页显示主线/全收集平均通关时长",
+        cn_network_tier="partial",
+        cn_network_note="已装音效离线生效；内置在线音效库受海外 CDN 影响，支持手动拷入音频包",
+        summary="替换 SteamOS 菜单按键音效并添加主界面背景音乐（Switch / PS5 等经典音色包）",
     ),
     CuratedPluginSpec(
         id="animation-changer",
@@ -157,10 +353,27 @@ CURATED_PLUGINS: tuple[CuratedPluginSpec, ...] = (
         source_type="decky_store",
         repo="TheLogicMaster/SDH-AnimationChanger",
         store_name="Animation Changer",
-        license="GPL-3.0",
-        summary="自由更换 Steam Deck 开机动画与休眠唤醒动画",
+        license="BSD-3-Clause",
+        cn_network_tier="partial",
+        cn_network_note="已装本地 .webm 动画离线生效；内置 steamdeckrepo.com 在线库直连较慢",
+        summary="自由更换或随机轮播 Steam Deck 开机动画与休眠唤醒动画",
     ),
-    # Category: performance (性能与存储)
+    CuratedPluginSpec(
+        id="steamgriddb",
+        name="SteamGridDB",
+        zh_name="SteamGridDB 封面美化",
+        category="appearance",
+        source_type="decky_store",
+        repo="SteamGridDB/decky-steamgriddb",
+        store_name="SteamGridDB",
+        license="GPL-3.0-or-later",
+        cn_network_tier="overseas",
+        cn_network_note="实时拉取 steamgriddb.com 封面与图片 CDN，国内直连常超时无图",
+        summary="一键更换 Steam 与非 Steam 游戏库封面、背景横幅、Logo 与图标",
+    ),
+    # =========================================================================
+    # Category: performance (性能、屏幕与存储) — 6 plugins
+    # =========================================================================
     CuratedPluginSpec(
         id="powertools",
         name="PowerTools",
@@ -169,64 +382,220 @@ CURATED_PLUGINS: tuple[CuratedPluginSpec, ...] = (
         source_type="decky_store",
         repo="NGnius/PowerTools",
         store_name="PowerTools",
-        license="GPL-3.0",
+        upstream_url_override="https://gitlab.com/NGnius/PowerTools",
+        license="GPL-3.0-or-later",
+        cn_network_tier="direct",
+        cn_network_note="纯离线底层硬件性能调校，零网络依赖",
         summary="深度调节 CPU 核心开关、SMT 超线程、频率上限与电池充电限制",
     ),
     CuratedPluginSpec(
-        id="wine-cellar",
-        name="Wine Cellar",
-        zh_name="Wine Cellar 兼容层",
+        id="simple-decky-tdp",
+        name="SimpleDeckyTDP",
+        zh_name="SimpleDeckyTDP 分游戏功耗",
+        category="performance",
+        source_type="github",
+        repo="aarron-lee/SimpleDeckyTDP",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地功耗与睿频控制，零网络依赖",
+        summary="分游戏及插电/电池模式自动切换 TDP 功耗上限与 CPU 睿频配置，省电降噪",
+    ),
+    CuratedPluginSpec(
+        id="mangopeel",
+        name="MangoPeel",
+        zh_name="MangoPeel 监控浮层美化",
         category="performance",
         source_type="decky_store",
-        repo="FlashyReese/decky-wine-cellar",
-        store_name="Wine Cellar",
-        license="MIT",
-        summary="在游戏模式快捷管理与切换 Proton-GE 等兼容层版本",
+        repo="Gawah/MangoPeel",
+        store_name="MangoPeel",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线自定义系统 MangoHud 监控样式，零网络依赖",
+        summary="深度定制 SteamOS 内置 MangoHud 帧率、功耗与温度监控浮层的排版、字体与显示项",
+    ),
+    CuratedPluginSpec(
+        id="muradeck",
+        name="MuraDeck",
+        zh_name="MuraDeck OLED 抹布屏校准",
+        category="performance",
+        source_type="decky_store",
+        repo="Moonveil-Kanata/MuraDeck",
+        store_name="MuraDeck",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线 OLED 屏幕色彩与 Gamma 校准，零网络依赖",
+        summary="专为 Steam Deck OLED 提供自适应 Mura、Gamma 与抖动校正，改善暗部发绿颗粒感",
     ),
     CuratedPluginSpec(
         id="storage-cleaner",
         name="Storage Cleaner",
-        zh_name="Storage Cleaner 清理",
+        zh_name="Storage Cleaner 着色器清理",
         category="performance",
         source_type="decky_store",
         repo="mcarlucci/decky-storage-cleaner",
         store_name="Storage Cleaner",
         license="GPL-3.0",
-        summary="在游戏模式快速查看并清理各游戏的着色器缓存与兼容前缀",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地扫描并清理游戏缓存，零网络依赖",
+        summary="在游戏模式快速查看并清理各游戏的着色器缓存与兼容前缀，释放 SSD 空间",
     ),
-    # Category: utility (实用工具)
+    CuratedPluginSpec(
+        id="wine-cellar",
+        name="Wine Cellar",
+        zh_name="Wine Cellar 兼容层管理",
+        category="performance",
+        source_type="decky_store",
+        repo="FlashyReese/decky-wine-cellar",
+        store_name="Wine Cellar",
+        license="MIT",
+        cn_network_tier="partial",
+        cn_network_note="切换已装兼容层离线可用；在线下载新版 Proton-GE 走 GitHub 直连易断",
+        summary="在游戏模式快捷管理与切换 Proton-GE 等兼容层版本",
+    ),
+    # =========================================================================
+    # Category: utility (传文件、音频与实用) — 11 plugins
+    # =========================================================================
+    CuratedPluginSpec(
+        id="volume-mixer",
+        name="Volume Mixer",
+        zh_name="Volume Mixer 音量合成器",
+        category="utility",
+        source_type="decky_store",
+        repo="isiah-lloyd/VolumeMixer-decky",
+        store_name="Volume Mixer",
+        license="MIT",
+        cn_network_tier="direct",
+        cn_network_note="纯离线分应用调节系统与蓝牙音频音量，零网络依赖",
+        summary="在游戏模式独立调节运行中的游戏、后台音乐与语音软件各自音量",
+    ),
+    CuratedPluginSpec(
+        id="deckmtp",
+        name="DeckMTP",
+        zh_name="DeckMTP USB 手机模式传文件",
+        category="utility",
+        source_type="decky_store",
+        repo="dafta/DeckMTP",
+        store_name="DeckMTP",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="USB 数据线本地高速直传文件，纯离线可用",
+        summary="插上数据线即变安卓式 MTP 设备，直接从电脑资源管理器拖放 ROM、存档与大文件",
+    ),
+    CuratedPluginSpec(
+        id="friendeck",
+        name="Friendeck",
+        zh_name="Friendeck 局域网免线互传",
+        category="utility",
+        source_type="github",
+        repo="panyiwei-home/Friendeck",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯局域网扫码免线互传文件与截图，零外网依赖",
+        summary="游戏模式一键开启局域网传输，手机或电脑扫码免线互传文件、修改器与游戏截图",
+    ),
+    CuratedPluginSpec(
+        id="moondeck",
+        name="MoonDeck",
+        zh_name="MoonDeck 电脑串流 3A",
+        category="utility",
+        source_type="decky_store",
+        repo="MoonDeckTeam/moondeck",
+        store_name="MoonDeck",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="直连家中局域网 PC 的 Sunshine / Moonlight，零外网依赖",
+        summary="配合 PC 端 Sunshine 与 MoonDeckBuddy，直接在 Steam 游戏库一键串流高配电脑 3A 游戏",
+    ),
+    CuratedPluginSpec(
+        id="wifi-locker",
+        name="WiFi Locker",
+        zh_name="WiFi Locker 锁频防串流卡顿",
+        category="utility",
+        source_type="decky_store",
+        repo="felipejfc/decky-wifi-locker",
+        store_name="WiFi Locker",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地锁定当前 Wi-Fi AP，零外网依赖",
+        summary="锁定当前 Wi-Fi 接入点防止后台扫描切换导致的周期性高延迟与串流卡顿",
+    ),
     CuratedPluginSpec(
         id="bluetooth",
         name="Bluetooth",
-        zh_name="蓝牙快切面板",
+        zh_name="Bluetooth 蓝牙快切",
         category="utility",
         source_type="decky_store",
         repo="Outpox/Bluetooth",
         store_name="Bluetooth",
-        license="MIT",
-        summary="按 ... 键极速连接、断开和切换蓝牙耳机与无线手柄",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地蓝牙设备管理，零网络依赖",
+        summary="按 ... 键极速连接、断开和切换已配对的蓝牙耳机与无线手柄",
     ),
     CuratedPluginSpec(
-        id="pause-games",
-        name="Pause Games",
-        zh_name="Pause Games 游戏暂停",
+        id="magicpods",
+        name="MagicPods",
+        zh_name="MagicPods AirPods 电量面板",
         category="utility",
         source_type="decky_store",
-        repo="popsUlfr/SDH-PauseGames",
-        store_name="Pause Games",
+        repo="steam3d/MagicPodsDecky",
+        store_name="MagicPods",
         license="GPL-3.0",
-        summary="一键冻结/恢复运行中的游戏进程，切后台省电防掉帧",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地蓝牙协议通信，零网络依赖",
+        summary="在游戏模式实时查看 AirPods / Beats / Galaxy Buds 电量并一键切换降噪与通透模式",
     ),
     CuratedPluginSpec(
         id="magicblack",
         name="MagicBlack",
-        zh_name="MagicBlack OLED 息屏",
+        zh_name="MagicBlack OLED 熄屏下载",
         category="utility",
         source_type="decky_store",
-        repo="V10lator/MagicBlack",
+        repo="steam3d/MagicBlackDecky",
         store_name="MagicBlack",
-        license="MIT",
-        summary="一键纯黑屏幕挂机下载游戏，保护 OLED 面板并省电",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="纯离线全黑画面遮罩，零网络依赖",
+        summary="一键纯黑屏幕挂机下载游戏，保护 OLED 面板防烧屏并大幅省电",
+    ),
+    CuratedPluginSpec(
+        id="autosuspend",
+        name="AutoSuspend",
+        zh_name="AutoSuspend 低电量自动休眠",
+        category="utility",
+        source_type="decky_store",
+        repo="jurassicplayer/decky-autosuspend",
+        store_name="AutoSuspend",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="纯离线本地电量检测与安全休眠，零网络依赖",
+        summary="电量低于阈值自动提示并安全休眠防断电丢档，支持高电量提醒",
+    ),
+    CuratedPluginSpec(
+        id="autoflatpaks",
+        name="AutoFlatpaks",
+        zh_name="AutoFlatpaks 自动更新软件",
+        category="utility",
+        source_type="decky_store",
+        repo="jurassicplayer/decky-autoflatpaks",
+        store_name="AutoFlatpaks",
+        license="BSD-3-Clause",
+        cn_network_tier="direct",
+        cn_network_note="可在游戏模式配合国内 Flathub 镜像源一键更新所有 Flatpak 软件",
+        summary="无需切桌面模式，在游戏模式定时检查并一键更新全部 Flatpak 软件",
+    ),
+    CuratedPluginSpec(
+        id="web-browser",
+        name="Web Browser",
+        zh_name="Web Browser 游戏内多标签浏览器",
+        category="utility",
+        source_type="decky_store",
+        repo="jessebofill/DeckWebBrowser",
+        store_name="Web Browser",
+        license="GPL-3.0",
+        cn_network_tier="direct",
+        cn_network_note="访问 B 站、攻略站等国内网站直连畅通",
+        summary="侧边栏随时打开多标签网页查攻略或看视频，支持切回游戏后台播放音频",
     ),
 )
 
@@ -248,12 +617,24 @@ def verify_curated_licenses() -> None:
         if spec.id in seen_ids:
             raise ValueError(f"Duplicate curated plugin id: {spec.id}")
         seen_ids.add(spec.id)
-        if spec.license not in ALLOWED_OSI_LICENSES:
+        if spec.category not in ALLOWED_CATEGORIES:
+            raise ValueError(f"Plugin '{spec.id}' has invalid category '{spec.category}'")
+        if spec.cn_network_tier not in ALLOWED_CN_NETWORK_TIERS:
+            raise ValueError(
+                f"Plugin '{spec.id}' has invalid cn_network_tier '{spec.cn_network_tier}'"
+            )
+        if not spec.cn_network_note.strip():
+            raise ValueError(f"Plugin '{spec.id}' is missing cn_network_note")
+        is_allowed_osi = spec.license in ALLOWED_OSI_LICENSES
+        is_allowed_exc = ALLOWED_PLUGIN_LICENSE_EXCEPTIONS.get(spec.id) == spec.license
+        if not (is_allowed_osi or is_allowed_exc):
             raise ValueError(
                 f"Plugin '{spec.id}' has non-allowlisted license '{spec.license}'"
             )
         if not OWNER_REPO_RE.fullmatch(spec.repo):
             raise ValueError(f"Invalid upstream repo slug for '{spec.id}': {spec.repo}")
+        if spec.upstream_url_override is not None:
+            ensure_https_url(spec.upstream_url_override)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -568,6 +949,8 @@ def resolve_store_plugin(
 def score_github_zip_asset(spec: CuratedPluginSpec, asset_name: str) -> tuple[int, str]:
     lower = asset_name.lower()
     score = 0
+    if spec.prefer_asset_keyword and spec.prefer_asset_keyword.lower() in lower:
+        score += 100
     if "decky" in lower:
         score += 10
     if spec.id.replace("-", "") in lower.replace("-", "").replace("_", ""):
@@ -575,6 +958,10 @@ def score_github_zip_asset(spec: CuratedPluginSpec, asset_name: str) -> tuple[in
     repo_name = spec.repo.split("/")[-1].lower()
     if repo_name in lower:
         score += 12
+    if ".full." in lower or "-full" in lower:
+        score += 8
+    if "-lite" in lower or ".lite." in lower:
+        score -= 25
     for bad in ("source", "src", "debug", "symbol", "windows", "win64", "macos", "darwin"):
         if bad in lower:
             score -= 50
@@ -672,7 +1059,7 @@ def render_attribution_md(
         "",
         f"- **Catalog Tag**: `{tag}`",
         f"- **Generated At (UTC)**: `{generated_at}`",
-        f"- **Mirrored Plugins**: `{len(plugin_entries)}` (strictly OSI-licensed open-source plugins only)",
+        f"- **Mirrored Plugins**: `{len(plugin_entries)}` (OSI-licensed open-source plugins + unmodified `Decky LSFG-VK` v2 with explicit attribution)",
         "",
         "LinDeck mirrors unmodified compiled plugin archives strictly to improve download",
         "reliability for Steam Deck users on direct connections. All copyright, trademarks,",
@@ -680,18 +1067,31 @@ def render_attribution_md(
         "Complete corresponding source code for every GPL/BSD/MIT plugin is available at the",
         "upstream repository links listed below.",
         "",
-        "| Plugin | Version | License | Author | Upstream Repository | Upstream Ref | Mirror Archive | SHA-256 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "> **Special Attribution for `Decky LSFG-VK` (`decky-lsfg-vk`)**:",
+        "> The `xXJSONDeruloXx/decky-lsfg-vk` plugin code is licensed under `BSD-3-Clause`.",
+        "> Its upstream release ZIP bundles the unmodified `lsfg-vk` v2.0.0 Vulkan layer by",
+        "> PancakeTAS ([https://lsfg-vk.dev](https://lsfg-vk.dev)), licensed under `CC BY-NC-ND 4.0`,",
+        "> which permits unmodified non-commercial redistribution with attribution. LinDeck mirrors",
+        "> the upstream release archive strictly unmodified and non-commercially.",
+        "",
+        "| Plugin | Version | CN Network | License | Author | Upstream Repository | Upstream Ref | Mirror Archive | SHA-256 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for item in plugin_entries:
         ref = upstream_refs.get(item["id"], item["version"])
-        repo_short = item["upstream_url"].removeprefix("https://github.com/")
+        upstream_url = str(item["upstream_url"])
+        if upstream_url.startswith("https://github.com/"):
+            repo_short = upstream_url.removeprefix("https://github.com/")
+        else:
+            repo_short = upstream_url.removeprefix("https://")
+        tier = item.get("cn_network_tier", "direct")
         lines.append(
             f"| {item['name']} (`{item['id']}`) "
             f"| `{item['version']}` "
+            f"| `{tier}` "
             f"| `{item['license']}` "
             f"| {item['author']} "
-            f"| [{repo_short}]({item['upstream_url']}) "
+            f"| [{repo_short}]({upstream_url}) "
             f"| `{ref}` "
             f"| `{item['zip_name']}` "
             f"| `{item['sha256'][:16]}…` |"
@@ -743,11 +1143,35 @@ def build_catalog(
     for spec in CURATED_PLUGINS:
         try:
             if spec.source_type == "decky_store":
-                if not store_index:
-                    raise RuntimeError("Decky Store catalog unavailable")
-                zip_bytes, meta, upstream_ref = resolve_store_plugin(spec, store_index)
+                try:
+                    if not store_index:
+                        raise RuntimeError("Decky Store catalog unavailable")
+                    zip_bytes, meta, upstream_ref = resolve_store_plugin(spec, store_index)
+                except Exception as store_err:
+                    if spec.upstream_url_override is None:
+                        print(
+                            f"[warn] {spec.id}: Decky Store failed ({store_err}); falling back to GitHub releases",
+                            file=sys.stderr,
+                        )
+                        zip_bytes, meta, upstream_ref = resolve_github_release_plugin(
+                            spec, github_token
+                        )
+                    else:
+                        raise
             elif spec.source_type == "github":
-                zip_bytes, meta, upstream_ref = resolve_github_release_plugin(spec, github_token)
+                try:
+                    zip_bytes, meta, upstream_ref = resolve_github_release_plugin(
+                        spec, github_token
+                    )
+                except Exception as gh_err:
+                    if spec.store_name and store_index:
+                        print(
+                            f"[warn] {spec.id}: GitHub release failed ({gh_err}); falling back to Decky Store '{spec.store_name}'",
+                            file=sys.stderr,
+                        )
+                        zip_bytes, meta, upstream_ref = resolve_store_plugin(spec, store_index)
+                    else:
+                        raise
             else:
                 raise ValueError(f"Unsupported source_type: {spec.source_type}")
 
@@ -764,6 +1188,8 @@ def build_catalog(
                 "name": spec.name,
                 "zh_name": spec.zh_name,
                 "category": spec.category,
+                "cn_network_tier": spec.cn_network_tier,
+                "cn_network_note": spec.cn_network_note,
                 "summary": spec.summary,
                 "description": meta.description or spec.summary,
                 "author": meta.author,

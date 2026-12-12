@@ -6,6 +6,7 @@
     CheckCircle2,
     Database,
     Download,
+    FileText,
     Globe,
     KeyRound,
     Monitor,
@@ -13,13 +14,18 @@
     Radio,
     RefreshCw,
     ShieldCheck,
+    Sparkles,
+    Trash2,
     Upload,
     XCircle,
   } from "lucide-svelte";
   import {
+    createLindeckDesktopShortcut,
     exportConfigJson,
     getDbStats,
+    getDesktopShortcutStatus,
     importConfigJson,
+    removeLindeckDesktopShortcut,
     saveSettings,
   } from "../api";
   import { formatBytes } from "../format";
@@ -29,6 +35,7 @@
     AppSettings,
     DarkTint,
     DbStats,
+    DesktopShortcutStatus,
     EnvironmentInfo,
     ThemeMode,
     UpdateCheckReport,
@@ -60,6 +67,9 @@
   } = $props();
 
   let dbStats = $state<DbStats | null>(null);
+  let shortcutStatus = $state<DesktopShortcutStatus | null>(null);
+  let loadingShortcut = $state(true);
+  let busyShortcut = $state<"create" | "remove" | null>(null);
   let configText = $state("");
   let showConfigEditor = $state(false);
   let showGitCodeAdvanced = $state(false);
@@ -72,13 +82,67 @@
     gitcodeTokenInput = settings.gitcode_token || "";
   });
 
-  onMount(async () => {
+  async function refreshShortcutStatus() {
+    loadingShortcut = true;
     try {
-      dbStats = await getDbStats();
+      shortcutStatus = await getDesktopShortcutStatus();
     } catch {
       // ignore
+    } finally {
+      loadingShortcut = false;
     }
+  }
+
+  onMount(async () => {
+    await Promise.all([
+      getDbStats()
+        .then((stats) => {
+          dbStats = stats;
+        })
+        .catch(() => {
+          // ignore
+        }),
+      refreshShortcutStatus(),
+    ]);
   });
+
+  async function handleCreateDesktopShortcut() {
+    if (busyShortcut) return;
+    busyShortcut = "create";
+    try {
+      const res = await createLindeckDesktopShortcut();
+      toast.ok(res.message || "已创建并刷新 LinDeck 桌面快捷方式与开始菜单图标");
+      await Promise.all([
+        refreshShortcutStatus(),
+        getDbStats()
+          .then((s) => (dbStats = s))
+          .catch(() => {}),
+      ]);
+    } catch (e) {
+      toast.error(`创建快捷方式失败：${String(e)}`);
+    } finally {
+      busyShortcut = null;
+    }
+  }
+
+  async function handleRemoveDesktopShortcut() {
+    if (busyShortcut) return;
+    busyShortcut = "remove";
+    try {
+      await removeLindeckDesktopShortcut();
+      toast.ok("已移除 LinDeck 桌面快捷方式与开始菜单图标");
+      await Promise.all([
+        refreshShortcutStatus(),
+        getDbStats()
+          .then((s) => (dbStats = s))
+          .catch(() => {}),
+      ]);
+    } catch (e) {
+      toast.error(`移除快捷方式失败：${String(e)}`);
+    } finally {
+      busyShortcut = null;
+    }
+  }
 
   async function applySettings(patch: Partial<AppSettings>, silentToast = false) {
     saving = true;
@@ -149,6 +213,124 @@
       所有配置存入 <code class="font-mono">$XDG_DATA_HOME/lindeck/</code>，免疫 SteamOS 只读根分区大版本更新
     </p>
   </div>
+
+  <!-- Desktop Shortcut & Application Menu Icon -->
+  <section class="ld-glass-card p-4 space-y-3.5">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2 min-w-0">
+        <Monitor class="h-4 w-4 text-accent shrink-0" />
+        <div class="min-w-0">
+          <h2 class="text-sm font-semibold text-ink">桌面快捷方式与开始菜单图标</h2>
+          <p class="text-[11px] text-ink-muted">
+            一键在 KDE 桌面与系统应用菜单生成高清图标，AppImage 原地自更新后将自动同步保持有效
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <button
+          type="button"
+          disabled={busyShortcut !== null}
+          onclick={handleCreateDesktopShortcut}
+          class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+        >
+          {#if busyShortcut === "create"}
+            <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+            正在生成...
+          {:else}
+            <Sparkles class="h-3.5 w-3.5" />
+            一键创建 / 刷新快捷方式
+          {/if}
+        </button>
+
+        <button
+          type="button"
+          disabled={busyShortcut !== null || (!shortcutStatus?.desktop_exists && !shortcutStatus?.menu_exists)}
+          onclick={handleRemoveDesktopShortcut}
+          class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          {#if busyShortcut === "remove"}
+            <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+            移除中...
+          {:else}
+            <Trash2 class="h-3.5 w-3.5" />
+            移除快捷方式
+          {/if}
+        </button>
+      </div>
+    </div>
+
+    {#if loadingShortcut && !shortcutStatus}
+      <div class="ld-sub-tile px-3 py-2.5 text-xs text-ink-subtle">
+        正在检测桌面快捷方式与开始菜单图标状态...
+      </div>
+    {:else if shortcutStatus}
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
+        <div class="ld-sub-tile p-3 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-ink-muted">桌面快捷方式</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              {#if shortcutStatus.desktop_exists}
+                <span class="inline-flex items-center gap-1 font-medium text-ok text-[11px]">
+                  <CheckCircle2 class="h-3.5 w-3.5" />
+                  已创建
+                </span>
+                {#if !shortcutStatus.desktop_exec_matches}
+                  <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                    路径待刷新
+                  </span>
+                {/if}
+              {:else}
+                <span class="inline-flex items-center gap-1 font-medium text-ink-subtle text-[11px]">
+                  <XCircle class="h-3.5 w-3.5" />
+                  未创建
+                </span>
+              {/if}
+            </div>
+          </div>
+          <div class="font-mono text-[10px] text-ink-subtle break-all">
+            {shortcutStatus.desktop_file_path}
+          </div>
+        </div>
+
+        <div class="ld-sub-tile p-3 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-ink-muted">开始菜单图标</span>
+            {#if shortcutStatus.menu_exists}
+              <span class="inline-flex items-center gap-1 font-medium text-ok text-[11px]">
+                <CheckCircle2 class="h-3.5 w-3.5" />
+                已创建
+              </span>
+            {:else}
+              <span class="inline-flex items-center gap-1 font-medium text-ink-subtle text-[11px]">
+                <XCircle class="h-3.5 w-3.5" />
+                未创建
+              </span>
+            {/if}
+          </div>
+          <div class="font-mono text-[10px] text-ink-subtle break-all">
+            {shortcutStatus.menu_file_path}
+          </div>
+        </div>
+      </div>
+
+      <div class="ld-sub-tile px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="text-ink-muted shrink-0">
+            {shortcutStatus.is_appimage ? "当前 AppImage 路径：" : "当前程序路径："}
+          </span>
+          <code class="font-mono text-ink truncate" title={shortcutStatus.current_exec_path}>
+            {shortcutStatus.current_exec_path}
+          </code>
+        </div>
+        {#if shortcutStatus.is_appimage}
+          <span class="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] text-accent shrink-0">
+            自更新自动保活
+          </span>
+        {/if}
+      </div>
+    {/if}
+  </section>
 
   <!-- Smart Dual-Source Self-Updater -->
   <section class="ld-glass-card p-4 space-y-3.5">
@@ -263,6 +445,27 @@
           {updateReport.overlay.summary}
         </span>
       </div>
+
+      {#if updateReport.release_notes?.trim()}
+        <div class="ld-sub-tile p-3 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <FileText class="h-3.5 w-3.5 text-accent shrink-0" />
+              <span>
+                {updateReport.latest_version ? `v${updateReport.latest_version} 更新日志` : "版本更新日志"}
+              </span>
+            </div>
+            {#if updateReport.selected_label}
+              <span class="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                {updateReport.selected_label}
+              </span>
+            {/if}
+          </div>
+          <div class="max-h-48 overflow-y-auto whitespace-pre-line text-[11px] text-ink-muted leading-relaxed select-text pr-1">
+            {updateReport.release_notes.trim()}
+          </div>
+        </div>
+      {/if}
     {:else}
       <div class="ld-sub-tile px-3 py-2.5 text-xs text-ink-subtle">
         点击右上角「检查更新」，将并行探测 GitCode（<code class="font-mono">--noproxy '*'</code> 国内直连）与 GitHub 响应速度并自动选择更快的源。

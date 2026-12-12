@@ -188,6 +188,11 @@ pub fn run() {
             commands::toggle_decky_plugin,
             commands::uninstall_decky_plugin,
             commands::backup_decky_settings,
+            commands::get_desktop_shortcut_status,
+            commands::create_lindeck_desktop_shortcut,
+            commands::remove_lindeck_desktop_shortcut,
+            commands::create_app_desktop_shortcut,
+            commands::deploy_lsfg_vk_v2,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");

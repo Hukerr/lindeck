@@ -33,7 +33,7 @@ const MAX_DIR_WALK_ENTRIES: usize = 25_000;
 const LOSSLESS_SCALING_APPID: u64 = 993090;
 
 #[cfg(target_os = "linux")]
-const GAMEMODE_USER_AGENT: &str = "LinDeck/0.6";
+const GAMEMODE_USER_AGENT: &str = "LinDeck/0.7";
 
 /// Compile-time constant privileged helper script for Decky plugin operations.
 /// ZERO dynamic string interpolation: all user-provided arguments are validated
@@ -290,16 +290,30 @@ pub struct InstalledDeckyPlugin {
 pub struct FramegenEnvStatus {
     pub lossless_scaling_installed: bool,
     pub lossless_scaling_path: Option<String>,
+    pub lossless_beta_key: Option<String>,
+    pub lossless_beta_ready: bool,
+    pub lsfg_vk_dll_found: bool,
+    pub lsfg_vk_dll_path: Option<String>,
     pub lossless_dll_found: bool,
     pub lossless_dll_path: Option<String>,
     pub lsfg_vk_layer_found: bool,
     pub lsfg_vk_config_found: bool,
-    pub lsfg_wrapper_found: bool,
+    pub bundled_lsfg_tar_found: bool,
+    pub bundled_lsfg_tar_path: Option<String>,
+    pub legacy_v1_leftovers: Vec<String>,
     pub decky_lsfg_vk_installed: bool,
-    pub decky_framegen_installed: bool,
-    pub launch_option_lsfg: String,
-    pub launch_option_framegen: String,
+    pub decky_lsfg_vk_version: Option<String>,
     pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LsfgDeployResult {
+    pub extracted_from: String,
+    pub cleaned_legacy_items: Vec<String>,
+    pub config_path: String,
+    pub dll_configured: Option<String>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -345,6 +359,9 @@ pub struct CatalogPluginItem {
     pub sha256: String,
     pub size_bytes: u64,
     pub requires_root: bool,
+    /// "direct" | "partial" | "overseas"
+    pub cn_network_tier: String,
+    pub cn_network_note: String,
     pub download_url_gitcode: String,
     pub download_url_github: String,
     pub installed: bool,
@@ -902,13 +919,17 @@ pub fn parse_plugins_catalog_json(
             .filter(|s| !s.is_empty())
             .unwrap_or(&name)
             .to_string();
-        let category = entry
+        let raw_category = entry
             .get("category")
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("utility")
-            .to_string();
+            .unwrap_or("utility");
+        let category = if raw_category.eq_ignore_ascii_case("framegen") {
+            "gameplay".to_string()
+        } else {
+            raw_category.to_string()
+        };
         let summary = entry
             .get("summary")
             .and_then(|v| v.as_str())
@@ -967,6 +988,23 @@ pub fn parse_plugins_catalog_json(
             .get("requires_root")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let cn_network_tier = match entry
+            .get("cn_network_tier")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("direct") => "direct".to_string(),
+            Some("partial") => "partial".to_string(),
+            Some("overseas") => "overseas".to_string(),
+            _ => "direct".to_string(),
+        };
+        let cn_network_note = entry
+            .get("cn_network_note")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
 
         let safe_zip_for_url = !zip_name.is_empty()
             && !zip_name.contains('/')
@@ -1023,6 +1061,8 @@ pub fn parse_plugins_catalog_json(
             sha256,
             size_bytes,
             requires_root,
+            cn_network_tier,
+            cn_network_note,
             download_url_gitcode,
             download_url_github,
             installed: false,
@@ -1035,44 +1075,263 @@ pub fn parse_plugins_catalog_json(
     Ok((generated_at, items))
 }
 
-/// Curated 13 OSI-licensed Steam Deck Game Mode plugins (built-in fallback when remote mirror is offline).
+/// Curated 2025–2026 popular Steam Deck Game Mode plugins (built-in fallback when remote mirror is offline).
 pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<CatalogPluginItem> {
-    let specs: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str, bool)] = &[
-        (
-            "decky-framegen",
-            "Decky-Framegen",
-            "Decky-Framegen",
-            "Decky-Framegen 插帧 (OptiScaler)",
-            "framegen",
-            "无需购买小黄鸭，通过 OptiScaler 将游戏 DLSS 转为 FSR 3/4 与 XeSS 插帧及超分",
-            "xXJSONDeruloXx",
-            "BSD-3-Clause",
-            "https://github.com/xXJSONDeruloXx/Decky-Framegen",
-            false,
-        ),
+    // Tuple fields:
+    // (id, plugin_dir, name, zh_name, category, summary, author, license, upstream_url, requires_root, cn_network_tier, cn_network_note)
+    let specs: &[(
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+        bool,
+        &str,
+        &str,
+    )] = &[
+        // ===== gameplay (玩法与补帧) =====
         (
             "decky-lsfg-vk",
             "Decky LSFG-VK",
             "Decky LSFG-VK",
-            "小黄鸭补帧面板 (LSFG-VK)",
-            "framegen",
-            "Lossless Scaling (lsfg-vk) 游戏模式 2X/3X 插帧控制面板（需配合 Steam 正版 Lossless Scaling）",
+            "小黄鸭补帧面板 (LSFG-VK v2.0)",
+            "gameplay",
+            "Lossless Scaling (lsfg-vk v2.0) 游戏模式 2X/3X 插帧控制面板，支持内置离线底层部署（需配合 Steam 正版 Lossless Scaling）",
             "xXJSONDeruloXx",
-            "BSD-3-Clause",
+            "BSD-3-Clause (含未修改 lsfg-vk 2.0.0 CC BY-NC-ND 4.0)",
             "https://github.com/xXJSONDeruloXx/decky-lsfg-vk",
             false,
+            "direct",
+            "内置 lsfg-vk v2.0 离线部署包，正版用户国内直连满血可用",
         ),
         (
-            "steamgriddb",
-            "SteamGridDB",
-            "SteamGridDB",
-            "SteamGridDB 封面美化",
-            "appearance",
-            "一键更换游戏库封面、背景横幅、Logo 与图标",
-            "SteamGridDB",
-            "GPL-3.0-or-later",
-            "https://github.com/SteamGridDB/decky-steamgriddb",
+            "cheatdeck",
+            "CheatDeck",
+            "CheatDeck",
+            "CheatDeck 风灵月影修改器",
+            "gameplay",
+            "在游戏模式一键挂载并启动风灵月影等单机修改器，免切桌面折腾 Proton 路径",
+            "SheffeyG",
+            "GPL-3.0",
+            "https://github.com/SheffeyG/CheatDeck",
             false,
+            "direct",
+            "纯本地加载修改器程序，国内直连完全离线可用",
+        ),
+        (
+            "reroll",
+            "Reroll",
+            "Reroll",
+            "Reroll 离线内存修改器",
+            "gameplay",
+            "游戏侧边栏原生内存搜索与数值锁定工具，掌机端轻量化 Cheat Engine",
+            "kayon",
+            "GPL-3.0",
+            "https://github.com/kayon/decky-reroll",
+            true,
+            "direct",
+            "纯本地扫描与修改游戏内存数值，无需联网",
+        ),
+        (
+            "decky-guide",
+            "Decky Guide",
+            "Decky Guide",
+            "Decky Guide 游民中文攻略",
+            "gameplay",
+            "在游戏侧边栏按当前游戏直查游民星空等中文图文攻略，卡关随时翻阅",
+            "Logic-mle",
+            "MIT",
+            "https://github.com/Logic-mle/decky-guide",
+            false,
+            "direct",
+            "直连国内中文攻略站，国内家庭 Wi-Fi 流畅打开",
+        ),
+        (
+            "decky-llm-translator",
+            "Decky-LLM-Translator",
+            "Decky-LLM-Translator",
+            "大模型游戏截屏翻译",
+            "gameplay",
+            "一键截取游戏画面并通过大模型 OCR 翻译生肉对话与界面",
+            "Raindropx",
+            "GPL-3.0",
+            "https://github.com/Raindropx/Decky-LLM-Translator",
+            false,
+            "direct",
+            "配置 DeepSeek / 通义千问等国内 API 即可直连实时翻译",
+        ),
+        (
+            "playtime",
+            "PlayTime",
+            "PlayTime",
+            "PlayTime 全游戏时长统计",
+            "gameplay",
+            "完整记录 Steam、非 Steam 及模拟器游戏游玩时长与日/周统计报表",
+            "0u73r-h34v3n",
+            "BSD-3-Clause",
+            "https://github.com/0u73r-h34v3n/SDH-PlayTime",
+            false,
+            "direct",
+            "纯本地 SQLite 记录游戏时长统计，完全离线可用",
+        ),
+        (
+            "game-sync",
+            "Game Sync",
+            "Game Sync",
+            "Game Sync 云存档同步",
+            "gameplay",
+            "为非 Steam 与模拟器游戏提供跨设备云存档自动同步",
+            "AkazaRenn",
+            "BSD-3-Clause",
+            "https://github.com/AkazaRenn/SDH-GameSync",
+            false,
+            "direct",
+            "配坚果云或自建 WebDAV 即可国内直连同步存档",
+        ),
+        (
+            "decky-ludusavi",
+            "Decky Ludusavi",
+            "Decky Ludusavi",
+            "Ludusavi 多版本存档备份",
+            "gameplay",
+            "一键对游戏存档执行多版本本地快照备份与回滚，防坏档误删",
+            "GedasFX",
+            "BSD-3-Clause",
+            "https://github.com/GedasFX/decky-ludusavi",
+            false,
+            "direct",
+            "纯本地多版本存档备份与还原，无需外网",
+        ),
+        (
+            "pause-games",
+            "Pause Games",
+            "Pause Games",
+            "Pause Games 游戏暂停",
+            "gameplay",
+            "一键冻结/恢复运行中的游戏进程，切后台省电防掉帧",
+            "wynn1212",
+            "GPL-3.0",
+            "https://github.com/wynn1212/SDH-PauseGames",
+            true,
+            "direct",
+            "纯本地信号冻结/恢复进程，无需任何网络",
+        ),
+        (
+            "decky-clipper",
+            "Decky-Clipper",
+            "Decky-Clipper",
+            "Decky-Clipper 全屏录屏",
+            "gameplay",
+            "基于 Gamescope PipeWire 的现代录屏插件，支持录制 Steam UI 与非游戏画面",
+            "Managor",
+            "GPL-2.0",
+            "https://github.com/Managor/Decky-Clipper",
+            false,
+            "direct",
+            "纯本地硬件录屏与回放保存，完全离线可用",
+        ),
+        (
+            "protondb-badges",
+            "ProtonDB Badges",
+            "ProtonDB Badges",
+            "ProtonDB 兼容性徽章",
+            "gameplay",
+            "在游戏详情页直接显示白金/黄金兼容评级与社区调优建议",
+            "bschelst",
+            "GPL-3.0",
+            "https://github.com/bschelst/protondb-decky",
+            false,
+            "overseas",
+            "需访问 ProtonDB 海外接口，国内直连加载较慢或需代理",
+        ),
+        (
+            "hltb-for-deck",
+            "HLTB for Deck",
+            "HLTB for Deck",
+            "HLTB 通关时长",
+            "gameplay",
+            "直接在游戏详情页显示主线/全收集平均通关时长",
+            "morwy",
+            "MIT",
+            "https://github.com/morwy/hltb-for-deck",
+            false,
+            "overseas",
+            "查询 HowLongToBeat 海外接口，国内直连可能超时",
+        ),
+        // ===== appearance (美化与音乐) =====
+        (
+            "tabmaster",
+            "TabMaster",
+            "TabMaster",
+            "TabMaster 游戏库标签",
+            "appearance",
+            "自由新建、排序、隐藏游戏库标签页，按规则自动归类非 Steam 与模拟器游戏",
+            "Tormak9970",
+            "GPL-3.0",
+            "https://github.com/Tormak9970/TabMaster",
+            false,
+            "direct",
+            "纯本地管理游戏库自定义标签页，完全离线可用",
+        ),
+        (
+            "deck-shelves",
+            "Deck Shelves",
+            "Deck Shelves",
+            "Deck Shelves 首页货架",
+            "appearance",
+            "在主屏幕直接注入自定义收藏、标签与筛选游戏货架，大幅提升找游戏效率",
+            "santojon",
+            "BSD-3-Clause",
+            "https://github.com/santojon/Deck-Shelves",
+            false,
+            "direct",
+            "纯本地自定义主页游戏货架布局，完全离线可用",
+        ),
+        (
+            "decky-music",
+            "Decky Music",
+            "Decky Music",
+            "Decky Music QQ/网易云音乐",
+            "appearance",
+            "游戏模式原生大屏听 QQ 音乐与网易云音乐，支持扫码登录与边玩边听",
+            "jinzhongjia",
+            "MIT",
+            "https://github.com/jinzhongjia/decky-music",
+            false,
+            "direct",
+            "直连 QQ 音乐与网易云音乐国内服务，国内 Wi-Fi 满血流畅",
+        ),
+        (
+            "themedeck",
+            "ThemeDeck",
+            "ThemeDeck",
+            "ThemeDeck 本地游戏主题曲",
+            "appearance",
+            "离线优先的游戏背景音乐插件，直接绑定本地 MP3/FLAC/OGG 作游戏详情页 BGM",
+            "BrenticusMaximus",
+            "BSD-3-Clause",
+            "https://github.com/BrenticusMaximus/ThemeDeck",
+            false,
+            "direct",
+            "纯本地播放自备音乐文件，100% 国内离线可用",
+        ),
+        (
+            "decky-font-picker",
+            "DeckyFontPicker",
+            "DeckyFontPicker",
+            "DeckyFontPicker 中文字体",
+            "appearance",
+            "一键替换 SteamOS 游戏模式默认界面字体，提升中文渲染清晰度与美感",
+            "redsoap-blip",
+            "MIT",
+            "https://github.com/redsoap-blip/DeckyFontPicker",
+            false,
+            "direct",
+            "纯本地字体切换与还原，完全离线可用",
         ),
         (
             "css-loader",
@@ -1080,35 +1339,27 @@ pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<Catal
             "CSS Loader",
             "CSS Loader 界面主题",
             "appearance",
-            "海量游戏模式 UI 主题、圆角布局与状态栏样式美化",
+            "动态加载社区 CSS 主题，全面自定义游戏模式界面布局、圆角与状态栏样式",
             "DeckThemes",
             "GPL-3.0",
             "https://github.com/DeckThemes/SDH-CssLoader",
             false,
+            "partial",
+            "已安装主题本地离线生效；在线浏览下载新主题商店可能需外网",
         ),
         (
-            "protondb-badges",
-            "ProtonDB Badges",
-            "ProtonDB Badges",
-            "ProtonDB 兼容性徽章",
+            "audio-loader",
+            "Audio Loader",
+            "Audio Loader",
+            "Audio Loader 界面音效",
             "appearance",
-            "在游戏详情页直接显示白金/黄金兼容评级与社区调优建议",
-            "OMGDuke",
-            "GPL-3.0",
-            "https://github.com/OMGDuke/protondb-decky",
-            false,
-        ),
-        (
-            "hltb-for-deck",
-            "HLTB for Deck",
-            "HLTB for Deck",
-            "HLTB 通关时长",
-            "appearance",
-            "直接在游戏详情页显示主线/全收集平均通关时长",
-            "hulkrelax",
+            "替换 SteamOS 菜单按键音效并添加主界面背景音乐（Switch/PS5 等音色包）",
+            "DeckThemes",
             "MIT",
-            "https://github.com/hulkrelax/hltb-for-deck",
+            "https://github.com/DeckThemes/SDH-AudioLoader",
             false,
+            "partial",
+            "本地音效包离线可用；在线浏览下载社区音效商店可能需外网",
         ),
         (
             "animation-changer",
@@ -1116,12 +1367,29 @@ pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<Catal
             "Animation Changer",
             "开机动画切换",
             "appearance",
-            "自由更换 Steam Deck 开机动画与休眠唤醒动画",
+            "一键更换或随机轮播 Steam Deck 开机动画与休眠唤醒动画",
             "TheLogicMaster",
-            "GPL-3.0",
+            "BSD-3-Clause",
             "https://github.com/TheLogicMaster/SDH-AnimationChanger",
             false,
+            "partial",
+            "本地视频动画离线可用；在线拉取社区动画仓库可能需外网",
         ),
+        (
+            "steamgriddb",
+            "SteamGridDB",
+            "SteamGridDB",
+            "SteamGridDB 封面美化",
+            "appearance",
+            "一键更换 Steam 与非 Steam 游戏封面、背景横幅、Logo 与图标",
+            "SteamGridDB",
+            "GPL-3.0-or-later",
+            "https://github.com/SteamGridDB/decky-steamgriddb",
+            false,
+            "overseas",
+            "封面图床与搜索接口位于海外，国内直连加载较慢或需代理",
+        ),
+        // ===== performance (性能与存储) =====
         (
             "powertools",
             "PowerTools",
@@ -1130,57 +1398,180 @@ pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<Catal
             "performance",
             "深度调节 CPU 核心开关、SMT 超线程、频率上限与电池充电限制",
             "NGnius",
-            "GPL-3.0",
-            "https://github.com/NGnius/PowerTools",
+            "GPL-3.0-or-later",
+            "https://gitlab.com/NGnius/PowerTools",
             true,
+            "direct",
+            "纯本地硬件与电源调校，完全离线可用",
         ),
         (
-            "wine-cellar",
-            "Wine Cellar",
-            "Wine Cellar",
-            "Wine Cellar 兼容层",
+            "simple-decky-tdp",
+            "SimpleDeckyTDP",
+            "SimpleDeckyTDP",
+            "SimpleDeckyTDP 分游戏功耗",
             "performance",
-            "在游戏模式快捷管理与切换 Proton-GE 等兼容层版本",
-            "FlashyReese",
-            "MIT",
-            "https://github.com/FlashyReese/decky-wine-cellar",
+            "支持 Steam Deck 及多款掌机的分游戏 TDP 功耗墙、睿频与 GPU 频率调控",
+            "aarron-lee",
+            "BSD-3-Clause",
+            "https://github.com/aarron-lee/SimpleDeckyTDP",
+            true,
+            "direct",
+            "纯本地功耗与频率控制，完全离线可用",
+        ),
+        (
+            "mangopeel",
+            "MangoPeel",
+            "MangoPeel",
+            "MangoPeel 监控浮层美化",
+            "performance",
+            "在游戏模式可视化自定义 MangoHud 帧率、温度与功耗监控浮层样式",
+            "Gawah",
+            "BSD-3-Clause",
+            "https://github.com/Gawah/MangoPeel",
             false,
+            "direct",
+            "纯本地生成与切换 MangoHud 配置文件，离线可用",
+        ),
+        (
+            "muradeck",
+            "MuraDeck",
+            "MuraDeck",
+            "MuraDeck OLED 抹布屏校准",
+            "performance",
+            "专为 Steam Deck OLED 提供自适应 Mura、Gamma 与低亮度色彩抖动校正",
+            "Moonveil-Kanata",
+            "GPL-3.0",
+            "https://github.com/Moonveil-Kanata/MuraDeck",
+            false,
+            "direct",
+            "纯本地 OLED 屏幕色彩校准，完全离线可用",
         ),
         (
             "storage-cleaner",
             "Storage Cleaner",
             "Storage Cleaner",
-            "Storage Cleaner 清理",
+            "Storage Cleaner 着色器清理",
             "performance",
-            "在游戏模式快速查看并清理各游戏的着色器缓存与兼容前缀",
+            "在游戏模式直观查看并清理各游戏的着色器缓存与兼容前缀，释放 SSD 空间",
             "mcarlucci",
             "GPL-3.0",
             "https://github.com/mcarlucci/decky-storage-cleaner",
             false,
+            "direct",
+            "纯本地磁盘与缓存扫描清理，无需网络",
+        ),
+        (
+            "wine-cellar",
+            "Wine Cellar",
+            "Wine Cellar",
+            "Wine Cellar 兼容层管理",
+            "performance",
+            "在游戏模式快捷管理与切换 GE-Proton 等自定义兼容层版本",
+            "FlashyReese",
+            "MIT",
+            "https://github.com/FlashyReese/decky-wine-cellar",
+            false,
+            "partial",
+            "管理已装兼容层离线可用；在线下载新版 Proton-GE 需连 GitHub",
+        ),
+        // ===== utility (传文件与实用) =====
+        (
+            "volume-mixer",
+            "Volume Mixer",
+            "Volume Mixer",
+            "Volume Mixer 音量合成器",
+            "utility",
+            "像 Windows 音量合成器一样在侧边栏分别调节游戏、语音与后台音乐音量",
+            "isiah-lloyd",
+            "MIT",
+            "https://github.com/isiah-lloyd/VolumeMixer-decky",
+            false,
+            "direct",
+            "纯本地 PipeWire 音轨独立调音，离线可用",
+        ),
+        (
+            "deckmtp",
+            "DeckMTP",
+            "DeckMTP",
+            "DeckMTP USB 传文件",
+            "utility",
+            "插上 USB 线即变身手机/U 盘模式向 Windows/Mac 电脑直接拷文件，免折腾局域网",
+            "dafta",
+            "BSD-3-Clause",
+            "https://github.com/dafta/DeckMTP",
+            false,
+            "direct",
+            "纯本地 USB 有线传输文件，完全离线可用",
+        ),
+        (
+            "friendeck",
+            "Friendeck",
+            "Friendeck",
+            "Friendeck 局域网免线互传",
+            "utility",
+            "国人开源局域网扫码互传文件、剪贴板与安装包，手机电脑浏览器即连即传",
+            "panyiwei-home",
+            "GPL-3.0",
+            "https://github.com/panyiwei-home/Friendeck",
+            false,
+            "direct",
+            "纯局域网高速免线互传，国内直连无需外网",
+        ),
+        (
+            "moondeck",
+            "MoonDeck",
+            "MoonDeck",
+            "MoonDeck 电脑串流 3A",
+            "utility",
+            "无缝联动 Moonlight / Sunshine 局域网高画质串流高配电脑 3A 大作",
+            "MoonDeckTeam",
+            "GPL-3.0",
+            "https://github.com/MoonDeckTeam/moondeck",
+            false,
+            "direct",
+            "纯局域网电脑串流控制，国内直连满血可用",
+        ),
+        (
+            "wifi-locker",
+            "WiFi Locker",
+            "WiFi Locker",
+            "WiFi Locker 锁频防卡顿",
+            "utility",
+            "锁定当前 Wi-Fi 接入点，防止后台周期性扫描导致串流与联机高延迟抖动",
+            "felipejfc",
+            "BSD-3-Clause",
+            "https://github.com/felipejfc/decky-wifi-locker",
+            false,
+            "direct",
+            "纯本地网卡与 NetworkManager 锁频控制，离线可用",
         ),
         (
             "bluetooth",
             "Bluetooth",
             "Bluetooth",
-            "蓝牙快切面板",
+            "Bluetooth 蓝牙快切",
             "utility",
             "按 ... 键极速连接、断开和切换蓝牙耳机与无线手柄",
             "Outpox",
-            "MIT",
+            "BSD-3-Clause",
             "https://github.com/Outpox/Bluetooth",
             false,
+            "direct",
+            "纯本地蓝牙设备快速管理，完全离线可用",
         ),
         (
-            "pause-games",
-            "Pause Games",
-            "Pause Games",
-            "Pause Games 游戏暂停",
+            "magicpods",
+            "MagicPods",
+            "MagicPods",
+            "MagicPods AirPods 面板",
             "utility",
-            "一键冻结/恢复运行中的游戏进程，切后台省电防掉帧",
-            "popsUlfr",
+            "在游戏侧边栏查看 AirPods 等蓝牙耳机精确电量并切换降噪/通透模式",
+            "steam3d",
             "GPL-3.0",
-            "https://github.com/popsUlfr/SDH-PauseGames",
-            true,
+            "https://github.com/steam3d/MagicPodsDecky",
+            false,
+            "direct",
+            "纯本地蓝牙协议通信，完全离线可用",
         ),
         (
             "magicblack",
@@ -1188,11 +1579,55 @@ pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<Catal
             "MagicBlack",
             "MagicBlack OLED 息屏",
             "utility",
-            "一键纯黑屏幕挂机下载游戏，保护 OLED 面板并省电",
-            "V10lator",
-            "MIT",
-            "https://github.com/V10lator/MagicBlack",
+            "一键纯黑屏幕遮罩挂机下载游戏，保护 OLED 面板防烧屏并大幅省电",
+            "steam3d",
+            "GPL-3.0",
+            "https://github.com/steam3d/MagicBlackDecky",
             false,
+            "direct",
+            "纯本地纯黑息屏遮罩，完全离线可用",
+        ),
+        (
+            "autosuspend",
+            "AutoSuspend",
+            "AutoSuspend",
+            "AutoSuspend 低电量休眠",
+            "utility",
+            "电量低于阈值自动提示并安全休眠防断电丢档，支持高电量充电提醒",
+            "jurassicplayer",
+            "BSD-3-Clause",
+            "https://github.com/jurassicplayer/decky-autosuspend",
+            false,
+            "direct",
+            "纯本地电池状态监测与自动休眠，离线可用",
+        ),
+        (
+            "autoflatpaks",
+            "AutoFlatpaks",
+            "AutoFlatpaks",
+            "AutoFlatpaks 自动更新软件",
+            "utility",
+            "无需切桌面模式，在游戏模式一键检查并更新全部 Flatpak 软件",
+            "jurassicplayer",
+            "BSD-3-Clause",
+            "https://github.com/jurassicplayer/decky-autoflatpaks",
+            false,
+            "direct",
+            "调用本机 Flatpak 更新，配置国内镜像后直连流畅",
+        ),
+        (
+            "web-browser",
+            "Web Browser",
+            "Web Browser",
+            "Web Browser 游戏内浏览器",
+            "utility",
+            "游戏侧边栏随时打开多标签网页查攻略、看 B 站视频并支持后台听声",
+            "jessebofill",
+            "GPL-3.0",
+            "https://github.com/jessebofill/DeckWebBrowser",
+            false,
+            "direct",
+            "访问国内攻略与视频站直连可用",
         ),
     ];
 
@@ -1210,6 +1645,8 @@ pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<Catal
                 license,
                 upstream_url,
                 requires_root,
+                cn_network_tier,
+                cn_network_note,
             )| CatalogPluginItem {
                 id: (*id).into(),
                 plugin_dir: (*plugin_dir).into(),
@@ -1226,6 +1663,8 @@ pub fn builtin_fallback_catalog(installed: &[InstalledDeckyPlugin]) -> Vec<Catal
                 sha256: String::new(),
                 size_bytes: 0,
                 requires_root: *requires_root,
+                cn_network_tier: (*cn_network_tier).into(),
+                cn_network_note: (*cn_network_note).into(),
                 download_url_gitcode: String::new(),
                 download_url_github: String::new(),
                 installed: false,
@@ -2388,13 +2827,569 @@ pub fn scan_decky_plugins_in_homebrew(homebrew_dir: &Path) -> Vec<InstalledDecky
     plugins
 }
 
-fn inspect_framegen_environment(
+/// Tokenize Valve KeyValues (ACF/VDF) into quoted strings and `{` / `}` braces, skipping `//` comments.
+fn tokenize_acf_tokens(content: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut chars = content.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'/') {
+            for c in chars.by_ref() {
+                if c == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '{' || ch == '}' {
+            tokens.push(ch.to_string());
+            continue;
+        }
+        if ch == '"' {
+            let mut s = String::new();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    if let Some(esc) = chars.next() {
+                        match esc {
+                            'n' => s.push('\n'),
+                            't' => s.push('\t'),
+                            '\\' => s.push('\\'),
+                            '"' => s.push('"'),
+                            other => s.push(other),
+                        }
+                    }
+                } else if c == '"' {
+                    break;
+                } else {
+                    s.push(c);
+                }
+            }
+            tokens.push(s);
+            continue;
+        }
+        let mut s = String::from(ch);
+        while let Some(&c) = chars.peek() {
+            if c.is_whitespace() || c == '{' || c == '}' || c == '"' {
+                break;
+            }
+            s.push(c);
+            chars.next();
+        }
+        tokens.push(s);
+    }
+
+    tokens
+}
+
+/// Parse `"BetaKey"` inside Steam's `appmanifest_993090.acf` (prefers `UserConfig.BetaKey`,
+/// falling back to `MountedConfig.BetaKey` or any nested section).
+pub fn parse_acf_beta_key(content: &str) -> Option<String> {
+    let tokens = tokenize_acf_tokens(content);
+    let mut section_stack: Vec<String> = Vec::new();
+    let mut user_config_beta: Option<String> = None;
+    let mut mounted_config_beta: Option<String> = None;
+    let mut fallback_beta: Option<String> = None;
+
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok == "}" {
+            section_stack.pop();
+            i += 1;
+            continue;
+        }
+        if tok == "{" {
+            section_stack.push(String::new());
+            i += 1;
+            continue;
+        }
+        if i + 1 < tokens.len() {
+            let next = &tokens[i + 1];
+            if next == "{" {
+                section_stack.push(tok.to_ascii_lowercase());
+                i += 2;
+                continue;
+            }
+            if next != "}" {
+                if tok.eq_ignore_ascii_case("betakey") {
+                    let val = next.trim();
+                    if !val.is_empty() {
+                        let cur_section = section_stack.last().map(String::as_str).unwrap_or("");
+                        if cur_section == "userconfig" {
+                            user_config_beta = Some(val.to_string());
+                        } else if cur_section == "mountedconfig" {
+                            mounted_config_beta = Some(val.to_string());
+                        } else if fallback_beta.is_none() {
+                            fallback_beta = Some(val.to_string());
+                        }
+                    }
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    user_config_beta
+        .or(mounted_config_beta)
+        .or(fallback_beta)
+}
+
+/// Parse top-level `version = <N>` from `~/.config/lsfg-vk/conf.toml`.
+pub fn parse_lsfg_config_version(content: &str) -> Option<u32> {
+    for raw_line in content.lines() {
+        let stripped = raw_line.split('#').next().unwrap_or("").trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        if stripped.starts_with('[') {
+            break;
+        }
+        if let Some((k, v)) = stripped.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("version") {
+                let cleaned = v.trim().trim_matches('"').trim_matches('\'');
+                if let Ok(ver) = cleaned.parse::<u32>() {
+                    return Some(ver);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Strict allowlist of the 3 legacy lsfg-vk v1 leftover file paths inside `$HOME`.
+fn legacy_lsfg_v1_candidate_paths(home: &Path) -> [PathBuf; 3] {
+    [
+        home.join("lsfg"),
+        home.join(".local/lib/liblsfg-vk.so"),
+        home.join(".local/share/vulkan/implicit_layer.d/VkLayer_LS_frame_generation.json"),
+    ]
+}
+
+/// Detect any of the 3 legacy lsfg-vk v1 leftover files strictly inside `$HOME`.
+pub fn detect_legacy_lsfg_v1_leftovers(home: &Path) -> Vec<String> {
+    legacy_lsfg_v1_candidate_paths(home)
+        .into_iter()
+        .filter(|p| {
+            std::fs::symlink_metadata(p)
+                .map(|m| m.is_file() || m.file_type().is_symlink())
+                .unwrap_or(false)
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Safely remove ONLY the strictly allowlisted 3 legacy lsfg-vk v1 leftover files under `$HOME`.
+pub fn clean_legacy_lsfg_v1_leftovers(home: &Path) -> CoreResult<Vec<String>> {
+    let home_canon = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let mut removed = Vec::new();
+
+    for path in legacy_lsfg_v1_candidate_paths(home) {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            let parent_canon = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+            if !parent_canon.starts_with(&home_canon) {
+                return Err(CoreError::SecurityViolation(format!(
+                    "旧版 v1 残留文件路径超出用户主目录范围，已拒绝删除：{}",
+                    path.display()
+                )));
+            }
+        }
+        std::fs::remove_file(&path)?;
+        removed.push(path.to_string_lossy().into_owned());
+    }
+
+    Ok(removed)
+}
+
+/// Locate the bundled `lsfg-vk-*.tar.xz` inside `~/homebrew/plugins/Decky LSFG-VK/bin/`
+/// (or any installed case-insensitive `*lsfg*` plugin directory's `bin/`).
+pub fn find_bundled_lsfg_tar(
+    home: &Path,
+    installed_plugins: &[InstalledDeckyPlugin],
+) -> Option<PathBuf> {
+    let mut bin_dirs: Vec<PathBuf> = Vec::new();
+
+    for p in installed_plugins {
+        let d = p.dir_name.to_ascii_lowercase();
+        let n = p.name.to_ascii_lowercase();
+        if d.contains("lsfg") || n.contains("lsfg") {
+            let candidate = PathBuf::from(&p.path).join("bin");
+            if !bin_dirs.contains(&candidate) {
+                bin_dirs.push(candidate);
+            }
+        }
+    }
+
+    let default_bin = home.join("homebrew/plugins/Decky LSFG-VK/bin");
+    if !bin_dirs.contains(&default_bin) {
+        bin_dirs.push(default_bin);
+    }
+
+    if let Ok(entries) = std::fs::read_dir(home.join("homebrew/plugins")) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if fname.contains("lsfg") {
+                let candidate = entry.path().join("bin");
+                if !bin_dirs.contains(&candidate) {
+                    bin_dirs.push(candidate);
+                }
+            }
+        }
+    }
+
+    let mut matches: Vec<PathBuf> = Vec::new();
+    for dir in bin_dirs {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if lower.starts_with("lsfg-vk-") && lower.ends_with(".tar.xz") {
+                matches.push(p);
+            }
+        }
+    }
+
+    matches.sort();
+    matches.pop()
+}
+
+fn dir_has_lsfg_subdirs(dir: &Path) -> bool {
+    dir.join("bin").is_dir()
+        || dir.join("lib").is_dir()
+        || dir.join("lib64").is_dir()
+        || dir.join("share").is_dir()
+}
+
+/// Find the payload root containing `bin/`, `lib/`, `share/` inside an extracted `lsfg-vk-*.tar.xz` staging tree.
+pub fn find_lsfg_payload_root(staging_dir: &Path) -> PathBuf {
+    if dir_has_lsfg_subdirs(staging_dir) {
+        return staging_dir.to_path_buf();
+    }
+    let usr_dir = staging_dir.join("usr");
+    if dir_has_lsfg_subdirs(&usr_dir) {
+        return usr_dir;
+    }
+    let mut subdirs = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(staging_dir) {
+        for entry in rd.flatten() {
+            let fname = entry.file_name().to_string_lossy().into_owned();
+            if fname.starts_with('.') {
+                continue;
+            }
+            let p = entry.path();
+            if let Ok(m) = std::fs::symlink_metadata(&p) {
+                if !m.file_type().is_symlink() && m.is_dir() {
+                    subdirs.push(p);
+                }
+            }
+        }
+    }
+    if subdirs.len() == 1 {
+        let single = &subdirs[0];
+        if dir_has_lsfg_subdirs(single) {
+            return single.clone();
+        }
+        let single_usr = single.join("usr");
+        if dir_has_lsfg_subdirs(&single_usr) {
+            return single_usr;
+        }
+    }
+    staging_dir.to_path_buf()
+}
+
+fn copy_lsfg_subdir_recursive(
+    src_dir: &Path,
+    dst_dir: &Path,
+    make_exec_by_default: bool,
+    copied_count: &mut usize,
+) -> CoreResult<()> {
+    std::fs::create_dir_all(dst_dir)?;
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let fname = entry.file_name();
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(&fname);
+        let meta = std::fs::symlink_metadata(&src_path)?;
+
+        if meta.file_type().is_symlink() {
+            let link_target = std::fs::read_link(&src_path)?;
+            if link_target.is_absolute() {
+                return Err(CoreError::SecurityViolation(format!(
+                    "lsfg-vk 压缩包包含绝对路径符号链接，已拒绝：{}",
+                    src_path.display()
+                )));
+            }
+            #[cfg(unix)]
+            {
+                if std::fs::symlink_metadata(&dst_path).is_ok() {
+                    let _ = std::fs::remove_file(&dst_path);
+                }
+                std::os::unix::fs::symlink(&link_target, &dst_path)?;
+                *copied_count += 1;
+            }
+            continue;
+        }
+
+        if meta.is_dir() {
+            copy_lsfg_subdir_recursive(&src_path, &dst_path, make_exec_by_default, copied_count)?;
+        } else if meta.is_file() {
+            if let Ok(dst_meta) = std::fs::symlink_metadata(&dst_path) {
+                if dst_meta.file_type().is_symlink() {
+                    let _ = std::fs::remove_file(&dst_path);
+                }
+            }
+            let tmp_path = dst_dir.join(format!(
+                ".{}.{}.tmp",
+                fname.to_string_lossy(),
+                uuid::Uuid::new_v4()
+            ));
+            if let Err(e) = std::fs::copy(&src_path, &tmp_path) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(e.into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let src_mode = meta.permissions().mode();
+                let lower = fname.to_string_lossy().to_ascii_lowercase();
+                let should_exec = make_exec_by_default
+                    || (src_mode & 0o111 != 0)
+                    || lower.ends_with(".so")
+                    || lower.contains(".so.");
+                let mut perms = std::fs::metadata(&tmp_path)?.permissions();
+                perms.set_mode(if should_exec { 0o755 } else { 0o644 });
+                let _ = std::fs::set_permissions(&tmp_path, perms);
+            }
+            if let Err(e) = std::fs::rename(&tmp_path, &dst_path) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(e.into());
+            }
+            *copied_count += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Copy `bin/`, `lib/` (or `lib64/`), and `share/` from an extracted `lsfg-vk` staging tree into `local_root` (`~/.local`).
+pub fn install_extracted_lsfg_tree(staging_dir: &Path, local_root: &Path) -> CoreResult<usize> {
+    verify_no_escaping_symlinks(staging_dir)?;
+    let payload_root = find_lsfg_payload_root(staging_dir);
+    let mut copied = 0usize;
+
+    for (src_name, dst_name, exec_default) in [
+        ("bin", "bin", true),
+        ("lib", "lib", false),
+        ("lib64", "lib", false),
+        ("share", "share", false),
+    ] {
+        let src_sub = payload_root.join(src_name);
+        if src_sub.is_dir() {
+            copy_lsfg_subdir_recursive(&src_sub, &local_root.join(dst_name), exec_default, &mut copied)?;
+        }
+    }
+
+    if copied == 0 {
+        return Err(CoreError::InvalidInput(
+            "lsfg-vk 压缩包内未找到有效的 bin/、lib/ 或 share/ 文件结构".into(),
+        ));
+    }
+    Ok(copied)
+}
+
+fn toml_escape_basic_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' | '\r' | '\0' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn build_fresh_lsfg_v2_toml(dll_path: Option<&str>) -> String {
+    match dll_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(dll) => format!(
+            "version = 2\n\n[global]\ndll = \"{}\"\n",
+            toml_escape_basic_string(dll)
+        ),
+        None => "version = 2\n\n[global]\n# 请在 Steam 中将 Lossless Scaling 切换至 lsfg-vk 测试分支后，重新点击一键部署以自动写入 dll 路径\n"
+            .to_string(),
+    }
+}
+
+/// Update `dll = "..."` inside an existing v2 `conf.toml`, preserving all `[[game]]` / `[[profile]]` sections.
+fn update_v2_toml_dll(existing: &str, dll_path: &str) -> String {
+    let escaped = toml_escape_basic_string(dll_path);
+    let new_dll_line = format!("dll = \"{}\"", escaped);
+    let lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
+
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 3);
+    let mut found_global = false;
+    let mut in_global = false;
+    let mut replaced_dll = false;
+    let mut global_header_out_idx: Option<usize> = None;
+
+    for line in lines {
+        let trimmed = line.trim();
+        let is_section = trimmed.starts_with('[') && trimmed.ends_with(']');
+        if is_section {
+            if in_global && !replaced_dll {
+                out.push(new_dll_line.clone());
+                replaced_dll = true;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            in_global = lower == "[global]";
+            if in_global {
+                found_global = true;
+                global_header_out_idx = Some(out.len());
+            }
+            out.push(line);
+            continue;
+        }
+
+        if in_global {
+            let code_part = line.split('#').next().unwrap_or("").trim();
+            if let Some((k, _)) = code_part.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("dll") {
+                    if !replaced_dll {
+                        out.push(new_dll_line.clone());
+                        replaced_dll = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(line);
+    }
+
+    if in_global && !replaced_dll {
+        out.push(new_dll_line.clone());
+        replaced_dll = true;
+    }
+
+    if !found_global {
+        // Insert [global]\ndll = "..." right after the `version = 2` line (before any [[game]]/[[profile]]).
+        let insert_pos = out
+            .iter()
+            .position(|l| {
+                let s = l.split('#').next().unwrap_or("").trim();
+                s.split_once('=')
+                    .map(|(k, _)| k.trim().eq_ignore_ascii_case("version"))
+                    .unwrap_or(false)
+            })
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        out.insert(insert_pos, String::new());
+        out.insert(insert_pos + 1, "[global]".to_string());
+        out.insert(insert_pos + 2, new_dll_line);
+    } else if !replaced_dll {
+        if let Some(idx) = global_header_out_idx {
+            out.insert(idx + 1, new_dll_line);
+        }
+    }
+
+    let mut joined = out.join("\n");
+    if !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+/// Create or update `<config_dir>/conf.toml` for `lsfg-vk` v2.0.
+///
+/// - If existing `conf.toml` is already `version = 2`, preserves all `[[game]]` and `[[profile]]` sections
+///   while updating `[global] dll = "..."` when `dll_path` is provided.
+/// - If existing `conf.toml` is v1 (or non-v2), backs it up to `conf.toml.v1.bak` before writing v2 config.
+pub fn upsert_lsfg_v2_config(
+    config_dir: &Path,
+    dll_path: Option<&str>,
+) -> CoreResult<(PathBuf, Option<String>)> {
+    std::fs::create_dir_all(config_dir)?;
+    let conf_path = config_dir.join("conf.toml");
+    let bak_path = config_dir.join("conf.toml.v1.bak");
+
+    if let Ok(meta) = std::fs::symlink_metadata(&conf_path) {
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝修改符号链接配置文件：{}",
+                conf_path.display()
+            )));
+        }
+    }
+
+    let clean_dll = dll_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
+    let new_content = if conf_path.is_file() {
+        let existing = std::fs::read_to_string(&conf_path)?;
+        if parse_lsfg_config_version(&existing) == Some(2) {
+            if let Some(ref dll) = clean_dll {
+                update_v2_toml_dll(&existing, dll)
+            } else {
+                existing
+            }
+        } else {
+            if let Ok(bak_meta) = std::fs::symlink_metadata(&bak_path) {
+                if bak_meta.file_type().is_symlink() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "拒绝覆盖符号链接备份文件：{}",
+                        bak_path.display()
+                    )));
+                }
+            }
+            std::fs::write(&bak_path, existing.as_bytes())?;
+            build_fresh_lsfg_v2_toml(clean_dll.as_deref())
+        }
+    } else {
+        build_fresh_lsfg_v2_toml(clean_dll.as_deref())
+    };
+
+    let tmp_path = config_dir.join(format!(".conf.toml.{}.tmp", uuid::Uuid::new_v4()));
+    if let Err(e) = std::fs::write(&tmp_path, new_content.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, &conf_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+
+    Ok((conf_path, clean_dll))
+}
+
+pub fn inspect_framegen_environment(
     home: &Path,
     installed_plugins: &[InstalledDeckyPlugin],
 ) -> FramegenEnvStatus {
     let libs = discover_steam_libraries(home);
     let mut lossless_scaling_installed = false;
     let mut lossless_scaling_path: Option<String> = None;
+    let mut lossless_beta_key: Option<String> = None;
+    let mut lsfg_vk_dll_found = false;
+    let mut lsfg_vk_dll_path: Option<String> = None;
     let mut lossless_dll_found = false;
     let mut lossless_dll_path: Option<String> = None;
 
@@ -2413,8 +3408,14 @@ fn inspect_framegen_environment(
                     candidate_dirs.push(steamapps.join("common").join(manifest.install_dir.trim()));
                 }
             }
+            if lossless_beta_key.is_none() {
+                lossless_beta_key = parse_acf_beta_key(&content);
+            }
         }
-        candidate_dirs.push(steamapps.join("common").join("Lossless Scaling"));
+        let default_dir = steamapps.join("common").join("Lossless Scaling");
+        if !candidate_dirs.contains(&default_dir) {
+            candidate_dirs.push(default_dir);
+        }
 
         for dir in candidate_dirs {
             if dir.is_dir() {
@@ -2422,76 +3423,182 @@ fn inspect_framegen_environment(
                 if lossless_scaling_path.is_none() {
                     lossless_scaling_path = Some(dir.to_string_lossy().into_owned());
                 }
-                let dll = dir.join("Lossless.dll");
-                if dll.is_file() {
+                let v2_dll = dir.join("lsfg-vk.dll");
+                if v2_dll.is_file() && !lsfg_vk_dll_found {
+                    lsfg_vk_dll_found = true;
+                    lsfg_vk_dll_path = Some(v2_dll.to_string_lossy().into_owned());
+                }
+                let legacy_dll = dir.join("Lossless.dll");
+                if legacy_dll.is_file() && !lossless_dll_found {
                     lossless_dll_found = true;
-                    lossless_dll_path = Some(dll.to_string_lossy().into_owned());
-                    break;
+                    lossless_dll_path = Some(legacy_dll.to_string_lossy().into_owned());
                 }
             }
         }
-        if lossless_dll_found {
+        if lsfg_vk_dll_found && lossless_beta_key.is_some() {
             break;
         }
     }
 
+    let lossless_beta_ready = lossless_beta_key
+        .as_deref()
+        .map(|k| k.eq_ignore_ascii_case("lsfg-vk"))
+        .unwrap_or(false);
+
     let implicit_layer_dir = home.join(".local/share/vulkan/implicit_layer.d");
-    let has_user_lsfg_json = std::fs::read_dir(&implicit_layer_dir)
+    let has_user_v2_lsfg_json = std::fs::read_dir(&implicit_layer_dir)
         .ok()
         .map(|rd| {
             rd.flatten().any(|e| {
-                let n = e.file_name().to_string_lossy().to_lowercase();
-                n.contains("lsfg") && n.ends_with(".json")
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                n.contains("lsfgvk") && n.ends_with(".json")
             })
         })
         .unwrap_or(false);
 
     let lsfg_vk_layer_found = home.join(".local/lib/liblsfg-vk-layer.so").is_file()
-        || has_user_lsfg_json
-        || Path::new("/usr/share/vulkan/implicit_layer.d/VkLayer_LS_frame_generation.json")
+        || has_user_v2_lsfg_json
+        || Path::new("/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json")
             .is_file();
-    let lsfg_vk_config_found = home.join(".config/lsfg-vk/conf.toml").is_file();
-    let lsfg_wrapper_found = home.join("lsfg").is_file();
 
-    let decky_lsfg_vk_installed = installed_plugins.iter().any(|p| {
-        let d = p.dir_name.to_lowercase();
-        let n = p.name.to_lowercase();
+    let conf_path = home.join(".config/lsfg-vk/conf.toml");
+    let lsfg_vk_config_found = conf_path.is_file()
+        && std::fs::read_to_string(&conf_path)
+            .ok()
+            .and_then(|c| parse_lsfg_config_version(&c))
+            == Some(2);
+
+    let legacy_v1_leftovers = detect_legacy_lsfg_v1_leftovers(home);
+
+    let matched_plugin = installed_plugins.iter().find(|p| {
+        let d = p.dir_name.to_ascii_lowercase();
+        let n = p.name.to_ascii_lowercase();
         d.contains("lsfg") || n.contains("lsfg")
     });
-    let decky_framegen_installed = installed_plugins.iter().any(|p| {
-        let d = p.dir_name.to_lowercase();
-        let n = p.name.to_lowercase();
-        d.contains("framegen")
-            || n.contains("framegen")
-            || d.contains("optiscaler")
-            || n.contains("optiscaler")
-            || d.contains("deckyscaler")
-            || n.contains("deckyscaler")
-    });
+    let decky_lsfg_vk_installed = matched_plugin.is_some();
+    let decky_lsfg_vk_version = matched_plugin
+        .map(|p| p.version.trim().to_string())
+        .filter(|v| !v.is_empty());
 
-    let summary = if lossless_dll_found && lsfg_vk_layer_found && decky_lsfg_vk_installed {
-        "小黄鸭 LSFG-VK 全链路已就绪：检测到本机正版 Lossless.dll、Vulkan 层与 Decky 控制面板。".into()
-    } else if decky_framegen_installed {
-        "已检测到 Decky-Framegen (OptiScaler)，可在支持 DLSS 的游戏中直接使用免费插帧；小黄鸭方案需另购 Steam 正版 Lossless Scaling。".into()
-    } else if lossless_dll_found {
-        "已检测到本机 Steam 正版 Lossless.dll，可在插件商店安装「小黄鸭补帧面板 (LSFG-VK)」完成配置。".into()
+    let bundled_tar = find_bundled_lsfg_tar(home, installed_plugins);
+    let bundled_lsfg_tar_found = bundled_tar.is_some();
+    let bundled_lsfg_tar_path = bundled_tar.map(|p| p.to_string_lossy().into_owned());
+
+    let summary = if lossless_beta_ready
+        && lsfg_vk_dll_found
+        && lsfg_vk_layer_found
+        && lsfg_vk_config_found
+        && decky_lsfg_vk_installed
+        && legacy_v1_leftovers.is_empty()
+    {
+        "小黄鸭 LSFG-VK v2.0 全链路已就绪：已检测到 lsfg-vk 分支、正版 lsfg-vk.dll、v2.0 底层与 Decky 面板，游戏模式按 ... 即可一键开关补帧。".into()
+    } else if bundled_lsfg_tar_found
+        && (!lsfg_vk_layer_found || !lsfg_vk_config_found || !legacy_v1_leftovers.is_empty())
+    {
+        "已检测到插件内置的 lsfg-vk v2.0 离线部署包，点击「一键部署/修复 v2.0 底层」即可零密码完成解压部署并清理旧版 v1 残留。".into()
+    } else if lossless_scaling_installed && (!lossless_beta_ready || !lsfg_vk_dll_found) {
+        "已检测到正版 Lossless Scaling，但尚未切换至 lsfg-vk 测试分支（缺少 lsfg-vk.dll）：请在 Steam 库右键 Lossless Scaling → 属性 → 测试版 → 选择 lsfg-vk。".into()
+    } else if lsfg_vk_dll_found && !decky_lsfg_vk_installed {
+        "已检测到本机正版 lsfg-vk.dll，请前往插件商店安装「小黄鸭补帧面板 (Decky LSFG-VK)」并一键部署 v2.0 底层。".into()
     } else {
-        "推荐免购软件方案「Decky-Framegen (OptiScaler)」；如需小黄鸭补帧，请先在 Steam 购买安装正版 Lossless Scaling (993090)，LinDeck 绝不附带盗版文件。".into()
+        "小黄鸭补帧需先在 Steam 购买安装正版 Lossless Scaling (993090) 并切换至 lsfg-vk 测试分支；LinDeck 仅使用本机正版文件，绝不附带盗版。".into()
     };
 
     FramegenEnvStatus {
         lossless_scaling_installed,
         lossless_scaling_path,
+        lossless_beta_key,
+        lossless_beta_ready,
+        lsfg_vk_dll_found,
+        lsfg_vk_dll_path,
         lossless_dll_found,
         lossless_dll_path,
         lsfg_vk_layer_found,
         lsfg_vk_config_found,
-        lsfg_wrapper_found,
+        bundled_lsfg_tar_found,
+        bundled_lsfg_tar_path,
+        legacy_v1_leftovers,
         decky_lsfg_vk_installed,
-        decky_framegen_installed,
-        launch_option_lsfg: "~/lsfg %command%".into(),
-        launch_option_framegen: "~/fgmod/fgmod %command%".into(),
+        decky_lsfg_vk_version,
         summary,
+    }
+}
+
+/// Zero-root userspace one-click deployment for `lsfg-vk` v2.0:
+/// 1. Removes strictly allowlisted legacy v1 leftover files in `$HOME`.
+/// 2. Verifies & extracts bundled `lsfg-vk-*.tar.xz` from installed `Decky LSFG-VK/bin/` into `~/.local/`.
+/// 3. Creates/updates `~/.config/lsfg-vk/conf.toml` (`version = 2` + `[global] dll = ...`), backing up v1 config.
+pub fn deploy_lsfg_vk_v2() -> CoreResult<LsfgDeployResult> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = resolve_home_dir();
+        let installed = scan_decky_plugins_in_homebrew(&home.join("homebrew"));
+        let env_before = inspect_framegen_environment(&home, &installed);
+
+        let tar_path = find_bundled_lsfg_tar(&home, &installed).ok_or_else(|| {
+            CoreError::NotFound(
+                "未在 ~/homebrew/plugins/Decky LSFG-VK/bin/ 找到内置的 lsfg-vk-*.tar.xz，请先在插件商店安装或更新「小黄鸭补帧面板 (Decky LSFG-VK)」v0.14.4+"
+                    .into(),
+            )
+        })?;
+        let tar_str = tar_path.to_string_lossy().into_owned();
+
+        // Zip-Slip & symlink-escape safety inspection before extraction
+        let inspection = inspect_archive(&tar_str)?;
+        if !inspection.can_extract {
+            return Err(CoreError::CommandFailed(
+                inspection
+                    .missing_tool_hint
+                    .unwrap_or_else(|| "无法读取或解压内置 lsfg-vk-*.tar.xz 归档".into()),
+            ));
+        }
+
+        let cleaned_legacy_items = clean_legacy_lsfg_v1_leftovers(&home)?;
+
+        let staging_dir =
+            resolve_plugin_staging_base(&home).join(format!("lsfg-v2-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&staging_dir)?;
+        let _staging_guard = TempDirGuard(staging_dir.clone());
+
+        let staging_str = staging_dir.to_string_lossy().into_owned();
+        extract_archive_windows_style(&tar_str, "custom", Some(&staging_str), false)?;
+
+        let copied_count = install_extracted_lsfg_tree(&staging_dir, &home.join(".local"))?;
+
+        let (conf_path, dll_configured) = upsert_lsfg_v2_config(
+            &home.join(".config/lsfg-vk"),
+            env_before.lsfg_vk_dll_path.as_deref(),
+        )?;
+
+        let cleanup_note = if cleaned_legacy_items.is_empty() {
+            String::new()
+        } else {
+            format!("，已清理 {} 项旧版 v1 残留", cleaned_legacy_items.len())
+        };
+        let dll_note = if dll_configured.is_some() {
+            "并已自动写入本机正版 lsfg-vk.dll 路径"
+        } else {
+            "（尚未检测到 lsfg-vk.dll，请在 Steam 将 Lossless Scaling 切至 lsfg-vk 分支后再点一次以自动写入路径）"
+        };
+        let message = format!(
+            "已完成 lsfg-vk v2.0 底层零密码部署（写入 {} 个文件{}），{}",
+            copied_count, cleanup_note, dll_note
+        );
+
+        Ok(LsfgDeployResult {
+            extracted_from: tar_str,
+            cleaned_legacy_items,
+            config_path: conf_path.to_string_lossy().into_owned(),
+            dll_configured,
+            message,
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(CoreError::UnsupportedPlatform(
+            "小黄鸭 lsfg-vk v2.0 底层一键部署仅在 SteamOS / Linux 环境下可用".into(),
+        ))
     }
 }
 
@@ -2873,27 +3980,33 @@ pub fn fetch_plugin_catalog(gitcode_repo_raw: &str, gitcode_token: &str) -> Plug
                 notice: Some("GitCode 国内镜像暂未就绪，已自动切换至 GitHub 国际源".into()),
                 plugins: gh_list,
             },
-            (None, None) => PluginCatalogReport {
-                fetched_at,
-                selected_source: None,
-                selected_label: "内置精选目录（离线回退）".into(),
-                gitcode_ok: false,
-                gitcode_latency_ms: gc_ms,
-                github_ok: false,
-                github_latency_ms: gh_ms,
-                catalog_updated_at: None,
-                notice: Some(
-                    "GitCode 与 GitHub 插件镜像暂未同步或当前网络不可达，已展示 13 款精选插件内置清单；可稍后刷新或点击「导入本地 .zip」离线安装。"
-                        .into(),
-                ),
-                plugins: builtin_fallback_catalog(&installed),
-            },
+            (None, None) => {
+                let fallback = builtin_fallback_catalog(&installed);
+                let count = fallback.len();
+                PluginCatalogReport {
+                    fetched_at,
+                    selected_source: None,
+                    selected_label: "内置精选目录（离线回退）".into(),
+                    gitcode_ok: false,
+                    gitcode_latency_ms: gc_ms,
+                    github_ok: false,
+                    github_latency_ms: gh_ms,
+                    catalog_updated_at: None,
+                    notice: Some(format!(
+                        "GitCode 与 GitHub 插件镜像暂未同步或当前网络不可达，已展示 {} 款精选插件内置清单；可稍后刷新或点击「导入本地 .zip」离线安装。",
+                        count
+                    )),
+                    plugins: fallback,
+                }
+            }
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (gitcode_repo, gitcode_token);
+        let fallback = builtin_fallback_catalog(&installed);
+        let count = fallback.len();
         PluginCatalogReport {
             fetched_at,
             selected_source: None,
@@ -2903,8 +4016,11 @@ pub fn fetch_plugin_catalog(gitcode_repo_raw: &str, gitcode_token: &str) -> Plug
             github_ok: false,
             github_latency_ms: 0,
             catalog_updated_at: None,
-            notice: Some("当前非 Linux 运行环境，已加载 13 款精选插件内置目录。".into()),
-            plugins: builtin_fallback_catalog(&installed),
+            notice: Some(format!(
+                "当前非 Linux 运行环境，已加载 {} 款精选插件内置目录。",
+                count
+            )),
+            plugins: fallback,
         }
     }
 }
@@ -3466,22 +4582,24 @@ tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("syncthing",pid=2411,fd=19))
                     "zip_name": "steamgriddb-1.6.0.zip",
                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "size_bytes": 524288,
-                    "requires_root": false
+                    "requires_root": false,
+                    "cn_network_tier": "overseas",
+                    "cn_network_note": "图床位于海外，国内直连较慢"
                 },
                 {
-                    "id": "decky-framegen",
-                    "plugin_dir": "Decky-Framegen",
-                    "name": "Decky-Framegen",
-                    "zh_name": "Decky-Framegen 插帧",
+                    "id": "decky-lsfg-vk",
+                    "plugin_dir": "Decky LSFG-VK",
+                    "name": "Decky LSFG-VK",
+                    "zh_name": "小黄鸭补帧面板 (LSFG-VK v2.0)",
                     "category": "framegen",
-                    "summary": "OptiScaler 插帧",
+                    "summary": "LSFG-VK v2.0 补帧",
                     "author": "xXJSONDeruloXx",
                     "license": "BSD-3-Clause",
-                    "upstream_url": "https://github.com/xXJSONDeruloXx/Decky-Framegen",
-                    "version": "0.10.0",
-                    "zip_name": "decky-framegen-0.10.0.zip",
+                    "upstream_url": "https://github.com/xXJSONDeruloXx/decky-lsfg-vk",
+                    "version": "0.14.4",
+                    "zip_name": "decky-lsfg-vk-0.14.4.zip",
                     "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                    "size_bytes": 262144,
+                    "size_bytes": 5242880,
                     "requires_root": false
                 }
             ]
@@ -3504,6 +4622,8 @@ tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("syncthing",pid=2411,fd=19))
         assert!(sgdb.installed);
         assert_eq!(sgdb.installed_version.as_deref(), Some("1.5.1"));
         assert!(sgdb.update_available);
+        assert_eq!(sgdb.cn_network_tier, "overseas");
+        assert_eq!(sgdb.cn_network_note, "图床位于海外，国内直连较慢");
         assert_eq!(
             sgdb.download_url_gitcode,
             "https://gitcode.com/alltogether/lindeck/releases/download/plugins-catalog/steamgriddb-1.6.0.zip"
@@ -3513,9 +4633,37 @@ tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("syncthing",pid=2411,fd=19))
             "https://github.com/Hukerr/lindeck/releases/download/plugins-catalog/steamgriddb-1.6.0.zip"
         );
 
-        let fg = &list[1];
-        assert!(!fg.installed);
-        assert!(!fg.update_available);
+        // Legacy catalog omitting cn_network_tier defaults to "direct", and legacy "framegen" maps to "gameplay"
+        let lsfg = &list[1];
+        assert!(!lsfg.installed);
+        assert!(!lsfg.update_available);
+        assert_eq!(lsfg.category, "gameplay");
+        assert_eq!(lsfg.cn_network_tier, "direct");
+        assert!(lsfg.cn_network_note.is_empty());
+
+        // Builtin fallback catalog excludes decky-framegen and assigns valid tiers & categories
+        let fallback = builtin_fallback_catalog(&installed);
+        assert!(fallback.len() >= 30);
+        assert!(!fallback.iter().any(|p| p.id == "decky-framegen"));
+        assert!(fallback.iter().any(|p| p.id == "decky-lsfg-vk" && p.category == "gameplay"));
+        for item in &fallback {
+            assert!(
+                matches!(item.cn_network_tier.as_str(), "direct" | "partial" | "overseas"),
+                "unexpected tier {} for {}",
+                item.cn_network_tier,
+                item.id
+            );
+            assert!(
+                matches!(
+                    item.category.as_str(),
+                    "gameplay" | "appearance" | "performance" | "utility"
+                ),
+                "unexpected category {} for {}",
+                item.category,
+                item.id
+            );
+            assert!(!item.cn_network_note.is_empty());
+        }
     }
 
     #[test]
@@ -3660,5 +4808,192 @@ tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("syncthing",pid=2411,fd=19))
         assert!(root.join("loader.json").is_file());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_acf_beta_key_across_userconfig_and_mountedconfig() {
+        let acf_user = r#"
+"AppState"
+{
+    "appid"     "993090"
+    "name"      "Lossless Scaling"
+    "installdir"    "Lossless Scaling"
+    "UserConfig"
+    {
+        "language"      "schinese"
+        "BetaKey"       "lsfg-vk"
+    }
+    "MountedConfig"
+    {
+        "BetaKey"       "old-beta"
+    }
+}
+"#;
+        assert_eq!(parse_acf_beta_key(acf_user).as_deref(), Some("lsfg-vk"));
+
+        // Falls back to MountedConfig if UserConfig omits BetaKey
+        let acf_mounted = r#"
+"AppState"
+{
+    "appid" "993090"
+    "UserConfig"
+    {
+        "language" "english"
+    }
+    "MountedConfig"
+    {
+        "betakey" "lsfg-vk"
+    }
+}
+"#;
+        assert_eq!(parse_acf_beta_key(acf_mounted).as_deref(), Some("lsfg-vk"));
+
+        // Empty BetaKey or comment-only returns None
+        let acf_stable = r#"
+"AppState"
+{
+    "appid" "993090"
+    // "BetaKey" "lsfg-vk"
+    "UserConfig"
+    {
+        "BetaKey" ""
+    }
+}
+"#;
+        assert!(parse_acf_beta_key(acf_stable).is_none());
+    }
+
+    #[test]
+    fn detects_and_cleans_legacy_lsfg_v1_leftovers_and_generates_v2_config() {
+        let home = std::env::temp_dir().join(format!("lindeck_lsfg_v2_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(home.join(".local/lib")).unwrap();
+        std::fs::create_dir_all(home.join(".local/share/vulkan/implicit_layer.d")).unwrap();
+        std::fs::create_dir_all(home.join(".config/lsfg-vk")).unwrap();
+
+        // Plant all 3 allowlisted legacy v1 files + an unrelated file that MUST remain untouched
+        std::fs::write(home.join("lsfg"), "#!/bin/sh\n").unwrap();
+        std::fs::write(home.join(".local/lib/liblsfg-vk.so"), b"old_so").unwrap();
+        std::fs::write(
+            home.join(".local/share/vulkan/implicit_layer.d/VkLayer_LS_frame_generation.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(home.join(".local/lib/keep_me.so"), b"keep").unwrap();
+
+        let detected = detect_legacy_lsfg_v1_leftovers(&home);
+        assert_eq!(detected.len(), 3);
+
+        let cleaned = clean_legacy_lsfg_v1_leftovers(&home).unwrap();
+        assert_eq!(cleaned.len(), 3);
+        assert!(detect_legacy_lsfg_v1_leftovers(&home).is_empty());
+        assert!(home.join(".local/lib/keep_me.so").is_file());
+
+        // Test v1 conf.toml -> backed up to conf.toml.v1.bak and replaced with v2
+        let conf_dir = home.join(".config/lsfg-vk");
+        std::fs::write(conf_dir.join("conf.toml"), "version = 1\n[global]\n").unwrap();
+        let (conf_path, dll_out) = upsert_lsfg_v2_config(
+            &conf_dir,
+            Some("/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling/lsfg-vk.dll"),
+        )
+        .unwrap();
+        assert!(conf_dir.join("conf.toml.v1.bak").is_file());
+        assert_eq!(
+            dll_out.as_deref(),
+            Some("/home/deck/.local/share/Steam/steamapps/common/Lossless Scaling/lsfg-vk.dll")
+        );
+        let v2_text = std::fs::read_to_string(&conf_path).unwrap();
+        assert_eq!(parse_lsfg_config_version(&v2_text), Some(2));
+        assert!(v2_text.contains("[global]"));
+        assert!(v2_text.contains("lsfg-vk.dll"));
+
+        // Test existing v2 conf.toml preserves [[game]] and [[profile]] sections while updating dll
+        let existing_v2 = "\
+version = 2
+
+[global]
+dll = \"/old/path/lsfg-vk.dll\"
+allow_fp16 = true
+
+[[game]]
+exe = \"eldenring.exe\"
+multiplier = 2
+
+[[profile]]
+name = \"2x Balanced\"
+multiplier = 2
+";
+        std::fs::write(&conf_path, existing_v2).unwrap();
+        upsert_lsfg_v2_config(&conf_dir, Some("/new/path/lsfg-vk.dll")).unwrap();
+        let updated_v2 = std::fs::read_to_string(&conf_path).unwrap();
+        assert_eq!(parse_lsfg_config_version(&updated_v2), Some(2));
+        assert!(updated_v2.contains("dll = \"/new/path/lsfg-vk.dll\""));
+        assert!(!updated_v2.contains("/old/path/lsfg-vk.dll"));
+        assert!(updated_v2.contains("allow_fp16 = true"));
+        assert!(updated_v2.contains("[[game]]"));
+        assert!(updated_v2.contains("exe = \"eldenring.exe\""));
+        assert!(updated_v2.contains("[[profile]]"));
+        assert!(updated_v2.contains("name = \"2x Balanced\""));
+
+        // Test install_extracted_lsfg_tree copies nested payload cleanly into ~/.local
+        let staging = home.join("staging");
+        let payload = staging.join("lsfg-vk-2.0.0");
+        std::fs::create_dir_all(payload.join("bin")).unwrap();
+        std::fs::create_dir_all(payload.join("lib")).unwrap();
+        std::fs::create_dir_all(payload.join("share/vulkan/implicit_layer.d")).unwrap();
+        std::fs::write(payload.join("bin/lsfg-vk-cli"), b"cli").unwrap();
+        std::fs::write(payload.join("lib/liblsfg-vk-layer.so"), b"layer").unwrap();
+        std::fs::write(
+            payload.join("share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json"),
+            r#"{"layer":{}}"#,
+        )
+        .unwrap();
+
+        let copied = install_extracted_lsfg_tree(&staging, &home.join(".local")).unwrap();
+        assert_eq!(copied, 3);
+        assert!(home.join(".local/bin/lsfg-vk-cli").is_file());
+        assert!(home.join(".local/lib/liblsfg-vk-layer.so").is_file());
+        assert!(home
+            .join(".local/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json")
+            .is_file());
+
+        // Test inspect_framegen_environment end-to-end with Lossless Scaling + bundled tar
+        let steamapps = home.join(".local/share/Steam/steamapps");
+        let ls_dir = steamapps.join("common/Lossless Scaling");
+        std::fs::create_dir_all(&ls_dir).unwrap();
+        std::fs::write(
+            steamapps.join("appmanifest_993090.acf"),
+            r#""AppState" { "appid" "993090" "name" "Lossless Scaling" "installdir" "Lossless Scaling" "UserConfig" { "BetaKey" "lsfg-vk" } }"#,
+        )
+        .unwrap();
+        std::fs::write(ls_dir.join("lsfg-vk.dll"), b"dll").unwrap();
+        let plugin_bin = home.join("homebrew/plugins/Decky LSFG-VK/bin");
+        std::fs::create_dir_all(&plugin_bin).unwrap();
+        std::fs::write(plugin_bin.join("lsfg-vk-2.0.0.tar.xz"), b"tar").unwrap();
+
+        let plugins = vec![InstalledDeckyPlugin {
+            dir_name: "Decky LSFG-VK".into(),
+            name: "Decky LSFG-VK".into(),
+            version: "0.14.4".into(),
+            enabled: true,
+            path: home
+                .join("homebrew/plugins/Decky LSFG-VK")
+                .to_string_lossy()
+                .into_owned(),
+            ..Default::default()
+        }];
+        let status = inspect_framegen_environment(&home, &plugins);
+        assert!(status.lossless_scaling_installed);
+        assert_eq!(status.lossless_beta_key.as_deref(), Some("lsfg-vk"));
+        assert!(status.lossless_beta_ready);
+        assert!(status.lsfg_vk_dll_found);
+        assert!(!status.lossless_dll_found);
+        assert!(status.lsfg_vk_layer_found);
+        assert!(status.lsfg_vk_config_found);
+        assert!(status.bundled_lsfg_tar_found);
+        assert!(status.legacy_v1_leftovers.is_empty());
+        assert!(status.decky_lsfg_vk_installed);
+        assert_eq!(status.decky_lsfg_vk_version.as_deref(), Some("0.14.4"));
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

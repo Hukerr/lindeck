@@ -3,6 +3,13 @@ use crate::core::archive::{
     ArchiveInspection, CompressArchiveResult, ExtractArchiveResult,
 };
 use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
+use crate::core::desktop_shortcut::{
+    create_app_desktop_shortcut as core_create_app_desktop_shortcut,
+    create_lindeck_desktop_shortcut as core_create_lindeck_desktop_shortcut,
+    get_lindeck_desktop_shortcut_status as core_get_lindeck_desktop_shortcut_status,
+    remove_lindeck_desktop_shortcut as core_remove_lindeck_desktop_shortcut,
+    DesktopShortcutResult, DesktopShortcutStatus,
+};
 use crate::core::env::{collect_environment_info, EnvironmentInfo};
 use crate::core::files::{
     copy_or_move_entries, create_directory_in, get_entry_properties, list_directory_contents,
@@ -14,6 +21,7 @@ use crate::core::files::{
 };
 use crate::core::gamemode::{
     backup_decky_settings as core_backup_decky_settings,
+    deploy_lsfg_vk_v2 as core_deploy_lsfg_vk_v2,
     diagnose_steam_login as core_diagnose_steam_login,
     fetch_plugin_catalog as core_fetch_plugin_catalog,
     inspect_decky_environment as core_inspect_decky_environment,
@@ -25,8 +33,9 @@ use crate::core::gamemode::{
     toggle_cef_debugging as core_toggle_cef_debugging,
     toggle_decky_plugin as core_toggle_decky_plugin,
     uninstall_decky_plugin as core_uninstall_decky_plugin, DeckyBackupResult,
-    DeckyEnvironmentStatus, DeckyServiceResult, InstalledDeckyPlugin, PluginCatalogReport,
-    PluginInstallResult, SteamCacheRepairResult, SteamLoginDiagnostics, WifiOptimizeResult,
+    DeckyEnvironmentStatus, DeckyServiceResult, InstalledDeckyPlugin, LsfgDeployResult,
+    PluginCatalogReport, PluginInstallResult, SteamCacheRepairResult, SteamLoginDiagnostics,
+    WifiOptimizeResult,
 };
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
@@ -1591,6 +1600,176 @@ pub async fn backup_decky_settings(
                     "gamemode",
                     "decky_backup_settings",
                     "~/homebrew/settings",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Desktop Shortcuts & LSFG-VK v2.0 Deployment ====================
+
+#[tauri::command]
+pub async fn get_desktop_shortcut_status() -> Result<DesktopShortcutStatus, String> {
+    tauri::async_runtime::spawn_blocking(core_get_lindeck_desktop_shortcut_status)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn create_lindeck_desktop_shortcut(
+    state: State<'_, AppState>,
+) -> Result<DesktopShortcutResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_create_lindeck_desktop_shortcut();
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "system",
+                    "create_desktop_shortcut",
+                    &done.desktop_path,
+                    &format!(
+                        "exec={} menu={} icon={} trusted={}",
+                        done.exec_target,
+                        done.menu_path.as_deref().unwrap_or(""),
+                        done.icon_path.as_deref().unwrap_or(""),
+                        done.trusted_applied
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "system",
+                    "create_desktop_shortcut",
+                    "LinDeck.desktop",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn remove_lindeck_desktop_shortcut(
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_remove_lindeck_desktop_shortcut();
+        match &res {
+            Ok(removed) => {
+                let _ = db.record_audit(
+                    "system",
+                    "remove_desktop_shortcut",
+                    "LinDeck.desktop",
+                    if *removed {
+                        "Removed LinDeck desktop and application menu shortcuts"
+                    } else {
+                        "No LinDeck desktop or menu shortcuts found"
+                    },
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "system",
+                    "remove_desktop_shortcut",
+                    "LinDeck.desktop",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn create_app_desktop_shortcut(
+    state: State<'_, AppState>,
+    target_path: String,
+    display_name: Option<String>,
+) -> Result<DesktopShortcutResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_create_app_desktop_shortcut(&target_path, display_name.as_deref());
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "files",
+                    "send_to_desktop_shortcut",
+                    &done.desktop_path,
+                    &format!(
+                        "exec={} trusted={} ({})",
+                        done.exec_target, done.trusted_applied, done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "send_to_desktop_shortcut",
+                    &target_path,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn deploy_lsfg_vk_v2(
+    state: State<'_, AppState>,
+) -> Result<LsfgDeployResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_deploy_lsfg_vk_v2();
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "deploy_lsfg_vk_v2",
+                    "lsfg-vk v2.0",
+                    &format!(
+                        "from={} cleaned={} conf={} dll={}",
+                        done.extracted_from,
+                        done.cleaned_legacy_items.len(),
+                        done.config_path,
+                        done.dll_configured.as_deref().unwrap_or("none")
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "gamemode",
+                    "deploy_lsfg_vk_v2",
+                    "lsfg-vk v2.0",
                     &e.to_string(),
                     0,
                     "error",

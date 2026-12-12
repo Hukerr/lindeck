@@ -7,6 +7,8 @@ import type {
   CleanupResult,
   ConfigExport,
   DbStats,
+  DesktopShortcutResult,
+  DesktopShortcutStatus,
   DualIpReport,
   FileEntry,
   FileFinderBootstrap,
@@ -442,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.6.0",
+    app_version: "0.7.0",
   };
 }
 
@@ -1132,17 +1134,128 @@ export async function chmodAppimageExecutable(path: string, launch: boolean): Pr
 let mockSkippedVer: string | null = null;
 let mockSnoozeUntil: number = 0;
 
+let mockDesktopShortcut: DesktopShortcutStatus = {
+  is_appimage: true,
+  current_exec_path: "/home/deck/Applications/LinDeck.AppImage",
+  desktop_file_path: "/home/deck/Desktop/LinDeck.desktop",
+  menu_file_path: "/home/deck/.local/share/applications/lindeck.desktop",
+  icon_file_path: "/home/deck/.local/share/icons/hicolor/128x128/apps/lindeck.png",
+  desktop_exists: false,
+  menu_exists: false,
+  desktop_exec_matches: false,
+};
+
+export async function getDesktopShortcutStatus(): Promise<DesktopShortcutStatus> {
+  if (isTauriRuntime()) return invoke("get_desktop_shortcut_status");
+  return { ...mockDesktopShortcut };
+}
+
+export async function createLindeckDesktopShortcut(): Promise<DesktopShortcutResult> {
+  if (isTauriRuntime()) return invoke("create_lindeck_desktop_shortcut");
+  await new Promise((r) => setTimeout(r, 180));
+  mockDesktopShortcut = {
+    ...mockDesktopShortcut,
+    desktop_exists: true,
+    menu_exists: true,
+    desktop_exec_matches: true,
+  };
+  const res: DesktopShortcutResult = {
+    desktop_path: mockDesktopShortcut.desktop_file_path,
+    menu_path: mockDesktopShortcut.menu_file_path,
+    icon_path: mockDesktopShortcut.icon_file_path,
+    exec_target: mockDesktopShortcut.current_exec_path,
+    trusted_applied: true,
+    message: "已创建 LinDeck 桌面快捷方式与开始菜单图标（已授予可执行权限与桌面信任）",
+  };
+  pushMockAudit(
+    "system",
+    "create_desktop_shortcut",
+    "LinDeck.desktop",
+    `${res.desktop_path} -> ${res.exec_target}`,
+  );
+  return res;
+}
+
+export async function removeLindeckDesktopShortcut(): Promise<boolean> {
+  if (isTauriRuntime()) return invoke("remove_lindeck_desktop_shortcut");
+  await new Promise((r) => setTimeout(r, 140));
+  mockDesktopShortcut = {
+    ...mockDesktopShortcut,
+    desktop_exists: false,
+    menu_exists: false,
+    desktop_exec_matches: false,
+  };
+  pushMockAudit(
+    "system",
+    "remove_desktop_shortcut",
+    "LinDeck.desktop",
+    "Removed desktop shortcut and application menu entry",
+  );
+  return true;
+}
+
+export async function createAppDesktopShortcut(
+  targetPath: string,
+  displayName?: string | null,
+): Promise<DesktopShortcutResult> {
+  if (isTauriRuntime()) {
+    return invoke("create_app_desktop_shortcut", {
+      targetPath,
+      displayName: displayName ?? null,
+    });
+  }
+  await new Promise((r) => setTimeout(r, 160));
+  const lower = targetPath.toLowerCase();
+  if (!lower.endsWith(".appimage") && !lower.endsWith(".sh")) {
+    throw new Error("仅支持为 .AppImage 或 .sh 文件创建桌面快捷方式");
+  }
+  const rawName = targetPath.split(/[\\/]/).pop() || "App";
+  const cleanedName =
+    displayName?.trim() ||
+    rawName
+      .replace(/\.(appimage|sh)$/i, "")
+      .replace(/[-_](x86_64|amd64|linux).*$/i, "")
+      .replace(/[-_]v?\d+(\.\d+)+$/i, "")
+      .trim() ||
+    "App";
+  const desktopPath = `/home/deck/Desktop/${cleanedName}.desktop`;
+  const res: DesktopShortcutResult = {
+    desktop_path: desktopPath,
+    menu_path: null,
+    icon_path: null,
+    exec_target: targetPath,
+    trusted_applied: true,
+    message: `已为「${cleanedName}」创建桌面快捷方式并授予执行权限`,
+  };
+  pushMockAudit(
+    "files",
+    "send_to_desktop_shortcut",
+    cleanedName,
+    `${desktopPath} -> ${targetPath}`,
+  );
+  return res;
+}
+
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.6.1";
+  const latest = "0.7.1";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
+  const releaseNotes = [
+    "### 新增与重磅升级",
+    "• 桌面快捷方式与开始菜单图标：在偏好设置一键创建/刷新 LinDeck 高清桌面图标，自更新后自动保活；文件管理右键 .AppImage / .sh 支持「发送到桌面快捷方式」",
+    "• 正式中文更新日志体系：支持在软件顶部更新横幅与偏好设置直接阅读完整中文更新日志",
+    "• 小黄鸭补帧助手 (LSFG-VK v2.0)：自动检测 Steam lsfg-vk 测试分支与本机正版 lsfg-vk.dll，清理旧版 v1 残留并一键离线部署内置 v2.0 底层",
+    "• 国内插件镜像库大扩充至 30+ 款精选开源插件：新增 CheatDeck 风灵月影、游民中文攻略、QQ/网易云音乐、大模型截屏翻译、TabMaster、DeckMTP、Friendeck、MoonDeck 等，并诚实标注国内直连可用性角标与「仅看国内直连满血」一键筛选",
+    "• 卡登录急救新增「已卡 Steam 转圈 3 步脱困指南与 SSH 隔空逃生提示」",
+  ].join("\n");
+
   return {
-    current_version: "0.6.0",
+    current_version: "0.7.0",
     latest_version: latest,
     has_update: true,
     suppressed_by_user: suppressed,
@@ -1160,18 +1273,17 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
     decision_reason: pickGitCode
       ? "检测到代理/TUN 分流，但国内直连 GitCode 延迟更低（38 ms vs GitHub 74 ms），智能择优选用 GitCode"
       : "已按偏好选用 GitHub 国际源（74 ms vs GitCode 38 ms）",
-    release_notes:
-      "• 内置类 Windows 资源管理器（C:/D: 盘符、面包屑、新建/重命名/跨盘复制粘贴/回收站/配置文本预览）\n• 存储感知全景条 + 游戏空间排行 + 一键批量清理孤立 Proton 前缀与系统缓存\n• 修复 SteamOS AppImage LD_LIBRARY_PATH 隔离，彻底修复双源更新、双通道 IP 与 lsblk",
+    release_notes: releaseNotes,
     html_url: pickGitCode
       ? "https://gitcode.com/alltogether/lindeck/releases"
       : "https://github.com/Hukerr/lindeck/releases/latest",
-    appimage_name: "LinDeck-0.6.1-x86_64.AppImage",
+    appimage_name: `LinDeck-${latest}-x86_64.AppImage`,
     appimage_url: pickGitCode
-      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.6.1/LinDeck-0.6.1-x86_64.AppImage"
-      : "https://github.com/Hukerr/lindeck/releases/download/v0.6.1/LinDeck-0.6.1-x86_64.AppImage",
+      ? `https://gitcode.com/alltogether/lindeck/releases/download/v${latest}/LinDeck-${latest}-x86_64.AppImage`
+      : `https://github.com/Hukerr/lindeck/releases/download/v${latest}/LinDeck-${latest}-x86_64.AppImage`,
     checksum_url: pickGitCode
-      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.6.1/SHA256SUMS.txt"
-      : "https://github.com/Hukerr/lindeck/releases/download/v0.6.1/SHA256SUMS.txt",
+      ? `https://gitcode.com/alltogether/lindeck/releases/download/v${latest}/SHA256SUMS.txt`
+      : `https://github.com/Hukerr/lindeck/releases/download/v${latest}/SHA256SUMS.txt`,
     probes: [
       {
         source: "gitcode",
@@ -1180,14 +1292,12 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
         latency_ms: 38,
         version: latest,
         tag_name: `v${latest}`,
-        release_notes: "",
+        release_notes: releaseNotes,
         published_at: new Date().toISOString(),
         html_url: "https://gitcode.com/alltogether/lindeck/releases",
-        appimage_name: "LinDeck-0.6.1-x86_64.AppImage",
-        appimage_url:
-          "https://gitcode.com/alltogether/lindeck/releases/download/v0.6.1/LinDeck-0.6.1-x86_64.AppImage",
-        checksum_url:
-          "https://gitcode.com/alltogether/lindeck/releases/download/v0.6.1/SHA256SUMS.txt",
+        appimage_name: `LinDeck-${latest}-x86_64.AppImage`,
+        appimage_url: `https://gitcode.com/alltogether/lindeck/releases/download/v${latest}/LinDeck-${latest}-x86_64.AppImage`,
+        checksum_url: `https://gitcode.com/alltogether/lindeck/releases/download/v${latest}/SHA256SUMS.txt`,
         error: null,
       },
       {
@@ -1197,14 +1307,12 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
         latency_ms: 74,
         version: latest,
         tag_name: `v${latest}`,
-        release_notes: "",
+        release_notes: releaseNotes,
         published_at: new Date().toISOString(),
         html_url: "https://github.com/Hukerr/lindeck/releases/latest",
-        appimage_name: "LinDeck-0.6.1-x86_64.AppImage",
-        appimage_url:
-          "https://github.com/Hukerr/lindeck/releases/download/v0.6.1/LinDeck-0.6.1-x86_64.AppImage",
-        checksum_url:
-          "https://github.com/Hukerr/lindeck/releases/download/v0.6.1/SHA256SUMS.txt",
+        appimage_name: `LinDeck-${latest}-x86_64.AppImage`,
+        appimage_url: `https://github.com/Hukerr/lindeck/releases/download/v${latest}/LinDeck-${latest}-x86_64.AppImage`,
+        checksum_url: `https://github.com/Hukerr/lindeck/releases/download/v${latest}/SHA256SUMS.txt`,
         error: null,
       },
     ],

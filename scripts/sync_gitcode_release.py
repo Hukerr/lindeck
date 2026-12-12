@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -13,6 +14,15 @@ import urllib.request
 from pathlib import Path
 
 API_BASE = "https://api.gitcode.com/api/v5"
+MAX_BODY_CHARS = 30000
+
+
+def default_release_body(tag: str) -> str:
+    return (
+        f"LinDeck {tag} (SteamOS / Desktop Linux x86_64 AppImage)\n\n"
+        "• 便携单文件 AppImage（ubuntu-22.04 / glibc 2.35 构建，兼容 SteamOS 3.5+）\n"
+        "• 附带 SHA256SUMS.txt，支持 LinDeck 内置智能双源校验自更新"
+    )
 
 
 def api_request(
@@ -40,23 +50,72 @@ def api_request(
         return e.code, body
 
 
-def ensure_release(owner_repo: str, tag: str, token: str) -> None:
-    check_url = f"{API_BASE}/repos/{owner_repo}/releases/tags/{urllib.parse.quote(tag)}"
-    status, _ = api_request("GET", check_url, token)
+def patch_existing_release_body(
+    owner_repo: str,
+    tag: str,
+    token: str,
+    notes_body: str,
+    existing_raw_json: str = "",
+) -> None:
+    """Best-effort PATCH to refresh an existing GitCode release body."""
+    encoded_tag = urllib.parse.quote(tag, safe="")
+    release_id: object | None = None
+    if existing_raw_json:
+        try:
+            parsed = json.loads(existing_raw_json)
+            if isinstance(parsed, dict):
+                release_id = parsed.get("id")
+        except json.JSONDecodeError:
+            release_id = None
+
+    candidate_urls: list[str] = []
+    if release_id is not None:
+        candidate_urls.append(f"{API_BASE}/repos/{owner_repo}/releases/{release_id}")
+    candidate_urls.append(f"{API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}")
+
+    patch_payload = {
+        "tag_name": tag,
+        "name": f"LinDeck {tag}",
+        "body": notes_body[:MAX_BODY_CHARS],
+        "prerelease": False,
+    }
+
+    last_err = ""
+    for url in candidate_urls:
+        p_status, p_body = api_request("PATCH", url, token, patch_payload)
+        if p_status in (200, 201):
+            print(f"Updated GitCode release {tag} body via PATCH ({url}).")
+            return
+        last_err = f"HTTP {p_status} ({url}): {p_body[:240]}"
+
+    print(
+        f"[warn] Could not PATCH existing GitCode release {tag} body ({last_err}); continuing asset upload.",
+        file=sys.stderr,
+    )
+
+
+def ensure_release(
+    owner_repo: str,
+    tag: str,
+    token: str,
+    notes_body: str | None = None,
+) -> None:
+    encoded_tag = urllib.parse.quote(tag, safe="")
+    check_url = f"{API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}"
+    status, existing_body = api_request("GET", check_url, token)
     if status == 200:
         print(f"GitCode release {tag} already exists.")
+        if notes_body:
+            patch_existing_release_body(owner_repo, tag, token, notes_body, existing_body)
         return
 
+    body_text = (notes_body or default_release_body(tag))[:MAX_BODY_CHARS]
     create_url = f"{API_BASE}/repos/{owner_repo}/releases"
     payload = {
         "tag_name": tag,
         "target_commitish": "main",
         "name": f"LinDeck {tag}",
-        "body": (
-            f"LinDeck {tag} (SteamOS / Desktop Linux x86_64 AppImage)\n\n"
-            "• 便携单文件 AppImage（ubuntu-22.04 / glibc 2.35 构建，兼容 SteamOS 3.5+）\n"
-            "• 附带 SHA256SUMS.txt，支持 LinDeck 内置智能双源校验自更新"
-        ),
+        "body": body_text,
         "prerelease": False,
     }
     status, body = api_request("POST", create_url, token, payload)
@@ -64,13 +123,22 @@ def ensure_release(owner_repo: str, tag: str, token: str) -> None:
         print(f"Created GitCode release {tag}.")
     elif status == 409 or "already exist" in body.lower():
         print(f"GitCode release {tag} already exists (409).")
+        if notes_body:
+            g_status, g_body = api_request("GET", check_url, token)
+            patch_existing_release_body(
+                owner_repo,
+                tag,
+                token,
+                notes_body,
+                g_body if g_status == 200 else "",
+            )
     else:
         raise RuntimeError(f"Failed to create GitCode release {tag}: HTTP {status} - {body[:400]}")
 
 
 def request_upload_url(owner_repo: str, tag: str, filename: str, token: str) -> tuple[str, dict]:
-    encoded_tag = urllib.parse.quote(tag)
-    encoded_name = urllib.parse.quote(filename)
+    encoded_tag = urllib.parse.quote(tag, safe="")
+    encoded_name = urllib.parse.quote(filename, safe="")
 
     last_err = ""
     for param_key in ("file_name", "name"):
@@ -119,25 +187,47 @@ def upload_file(upload_url: str, headers: dict, file_path: Path) -> None:
     print(f"Uploaded {file_path.name} ({size} bytes) to GitCode object storage.")
 
 
-def main() -> int:
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Upload built LinDeck release assets to GitCode Releases (API v5)."
+    )
+    parser.add_argument(
+        "--notes-file",
+        type=Path,
+        default=None,
+        help="Optional markdown file containing release notes for create/PATCH.",
+    )
+    parser.add_argument("owner_repo", help="GitCode repository slug (e.g. alltogether/lindeck).")
+    parser.add_argument("tag", help="Release tag name (e.g. v0.7.0).")
+    parser.add_argument("files", nargs="+", type=Path, help="Asset file paths to upload.")
+    return parser.parse_intermixed_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+
     token = os.environ.get("GITCODE_TOKEN", "").strip()
     if not token:
         print("GITCODE_TOKEN is not set; skipping GitCode release sync.")
         return 0
 
-    if len(sys.argv) < 4:
-        print("Usage: sync_gitcode_release.py <owner/repo> <tag> <file1> [file2 ...]", file=sys.stderr)
-        return 2
+    owner_repo = args.owner_repo.strip().strip("/")
+    tag = args.tag.strip()
+    files: list[Path] = list(args.files)
 
-    owner_repo = sys.argv[1].strip().strip("/")
-    tag = sys.argv[2].strip()
-    files = [Path(p) for p in sys.argv[3:]]
+    notes_body: str | None = None
+    if args.notes_file is not None:
+        if not args.notes_file.is_file():
+            raise FileNotFoundError(f"Release notes file not found: {args.notes_file}")
+        raw_notes = args.notes_file.read_text(encoding="utf-8").strip()
+        if raw_notes:
+            notes_body = raw_notes
 
     for f in files:
         if not f.is_file():
             raise FileNotFoundError(f"Asset file not found: {f}")
 
-    ensure_release(owner_repo, tag, token)
+    ensure_release(owner_repo, tag, token, notes_body=notes_body)
 
     for f in files:
         upload_url, headers = request_upload_url(owner_repo, tag, f.name, token)

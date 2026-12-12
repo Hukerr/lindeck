@@ -21,7 +21,7 @@ pub const DEFAULT_GITCODE_OWNER_REPO: &str = "alltogether/lindeck";
 #[cfg(target_os = "linux")]
 const MIN_APPIMAGE_BYTES: u64 = 5 * 1024 * 1024;
 #[cfg(target_os = "linux")]
-const UPDATER_USER_AGENT: &str = "LinDeck/0.6";
+const UPDATER_USER_AGENT: &str = "LinDeck/0.7";
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1332,6 +1332,7 @@ pub fn download_and_apply_update(
                         let _ = f.sync_all();
                     }
                     std::fs::rename(&sibling_tmp, &target)?;
+                    crate::core::desktop_shortcut::refresh_lindeck_desktop_shortcut_if_present();
 
                     return Ok(ApplyUpdateResult {
                         replaced_in_place: true,
