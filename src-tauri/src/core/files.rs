@@ -287,6 +287,33 @@ pub struct TextFilePreview {
     pub line_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EntryProperties {
+    pub name: String,
+    pub path: String,
+    pub parent_dir: String,
+    pub windows_display_path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub symlink_target: Option<String>,
+    pub category: String,
+    pub extension: String,
+    pub type_label: String,
+    pub size_bytes: u64,
+    pub contained_files: usize,
+    pub contained_folders: usize,
+    pub scan_truncated: bool,
+    pub modified_at: String,
+    pub created_at: Option<String>,
+    pub is_executable: bool,
+    pub can_toggle_executable: bool,
+    pub permissions_octal: String,
+    pub permissions_human: String,
+    pub is_archive: bool,
+    pub archive_format: Option<String>,
+}
+
 // ==================== Classification, Path Helpers & Safety Guards ====================
 
 /// Classify a file into a Windows-friendly user category by its filename & extension.
@@ -305,8 +332,8 @@ pub fn classify_file_category(name: &str, is_dir: bool) -> (String, String) {
         .to_string();
 
     let cat = match ext.as_str() {
-        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "zst" | "bz2" | "deb" | "rpm"
-        | "flatpakref" => "archive",
+        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "zst" | "bz2" | "tgz" | "txz" | "tbz2"
+        | "tzst" | "deb" | "rpm" | "flatpakref" => "archive",
         "sav" | "save" | "sl2" | "dat" | "srm" | "state" | "ini" | "cfg" | "conf" | "toml"
         | "json" | "xml" | "vdf" | "acf" | "yaml" | "yml" => "save",
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" | "avif" => "image",
@@ -512,8 +539,8 @@ pub fn ensure_user_writable_path(
     Ok(resolved)
 }
 
-/// Validate a single file or folder name for mkdir / rename (rejects empty, `/`, `\`, `..`, NUL).
-fn validate_single_entry_name(name: &str) -> CoreResult<String> {
+/// Validate a single file or folder name for mkdir / rename / archive creation (rejects empty, `/`, `\`, `..`, NUL).
+pub(crate) fn validate_single_entry_name(name: &str) -> CoreResult<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(CoreError::InvalidInput("名称不能为空".into()));
@@ -1662,6 +1689,237 @@ pub fn read_text_file_preview(raw_path: &str, max_bytes: usize) -> CoreResult<Te
     })
 }
 
+fn format_unix_mode_strings(mode: u32) -> (String, String) {
+    let perm = mode & 0o777;
+    let octal = format!("{:04o}", perm);
+    let mut human = String::with_capacity(9);
+    for shift in [6, 3, 0] {
+        let bits = (perm >> shift) & 0o7;
+        human.push(if bits & 4 != 0 { 'r' } else { '-' });
+        human.push(if bits & 2 != 0 { 'w' } else { '-' });
+        human.push(if bits & 1 != 0 { 'x' } else { '-' });
+    }
+    (octal, human)
+}
+
+fn scan_dir_properties(
+    dir: &Path,
+    depth: usize,
+    total_bytes: &mut u64,
+    files: &mut usize,
+    folders: &mut usize,
+    visited: &mut usize,
+    truncated: &mut bool,
+) {
+    const MAX_PROP_ENTRIES: usize = 25_000;
+    const MAX_PROP_DEPTH: usize = 24;
+    if depth > MAX_PROP_DEPTH || *visited >= MAX_PROP_ENTRIES {
+        *truncated = true;
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        if *visited >= MAX_PROP_ENTRIES {
+            *truncated = true;
+            return;
+        }
+        *visited += 1;
+        let p = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            *files += 1;
+            continue;
+        }
+        if meta.is_dir() {
+            *folders += 1;
+            scan_dir_properties(&p, depth + 1, total_bytes, files, folders, visited, truncated);
+        } else {
+            *files += 1;
+            *total_bytes = total_bytes.saturating_add(meta.len());
+        }
+    }
+}
+
+/// Inspect Windows-style properties for a file or folder (including real computed folder size,
+/// virtual Windows display path, permissions, archive format, and executable flag).
+pub fn get_entry_properties_with_home(raw_path: &str, home_dir: &Path) -> CoreResult<EntryProperties> {
+    let p = expand_tilde_path(raw_path, home_dir)?;
+    let sym_meta = std::fs::symlink_metadata(&p)
+        .map_err(|_| CoreError::NotFound(format!("找不到项目：{}", p.display())))?;
+    let is_symlink = sym_meta.file_type().is_symlink();
+    let symlink_target = if is_symlink {
+        std::fs::read_link(&p)
+            .ok()
+            .map(|t| t.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+
+    let meta = std::fs::metadata(&p).unwrap_or(sym_meta);
+    let is_dir = meta.is_dir();
+    let name = p
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.to_string_lossy().into_owned());
+    let parent_dir = p
+        .parent()
+        .map(|pp| pp.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/".into());
+
+    let (category, extension) = classify_file_category(&name, is_dir);
+    let archive_fmt = if !is_dir {
+        crate::core::archive::detect_archive_format(&name).map(|f| f.label().to_string())
+    } else {
+        None
+    };
+
+    let type_label = if is_dir {
+        "文件夹".to_string()
+    } else if let Some(ref fmt) = archive_fmt {
+        format!("{} 压缩包", fmt)
+    } else if category == "appimage" {
+        "AppImage 便携程序".to_string()
+    } else if !extension.is_empty() {
+        format!("{} 文件", extension.to_uppercase())
+    } else {
+        "文件".to_string()
+    };
+
+    let (size_bytes, contained_files, contained_folders, scan_truncated) = if is_dir && !is_symlink {
+        let mut total = 0u64;
+        let mut files = 0usize;
+        let mut folders = 0usize;
+        let mut visited = 0usize;
+        let mut truncated = false;
+        scan_dir_properties(
+            &p,
+            0,
+            &mut total,
+            &mut files,
+            &mut folders,
+            &mut visited,
+            &mut truncated,
+        );
+        (total, files, folders, truncated)
+    } else {
+        (if is_dir { 0 } else { meta.len() }, 0, 0, false)
+    };
+
+    let modified_at = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| DateTime::<Utc>::from_timestamp(d.as_secs() as i64, 0))
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default();
+
+    let created_at = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| DateTime::<Utc>::from_timestamp(d.as_secs() as i64, 0))
+        .map(|dt| dt.to_rfc3339());
+
+    let (is_executable, permissions_octal, permissions_human) = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = meta.permissions().mode();
+            let (oct, hum) = format_unix_mode_strings(mode);
+            ((mode & 0o111) != 0, oct, hum)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = format_unix_mode_strings;
+            (false, "0644".to_string(), "rw-r--r--".to_string())
+        }
+    };
+
+    let drives = build_virtual_drives(home_dir, &discover_removable_media_dirs());
+    let crumbs = build_windows_breadcrumbs(&p, home_dir, &drives);
+    let windows_display_path = crumbs
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect::<Vec<_>>()
+        .join(" › ");
+
+    let can_toggle_executable = !is_dir
+        && !is_symlink
+        && matches!(
+            category.as_str(),
+            "appimage" | "executable"
+        );
+
+    Ok(EntryProperties {
+        name,
+        path: p.to_string_lossy().into_owned(),
+        parent_dir,
+        windows_display_path,
+        is_dir,
+        is_symlink,
+        symlink_target,
+        category,
+        extension,
+        type_label,
+        size_bytes,
+        contained_files,
+        contained_folders,
+        scan_truncated,
+        modified_at,
+        created_at,
+        is_executable,
+        can_toggle_executable,
+        permissions_octal,
+        permissions_human,
+        is_archive: archive_fmt.is_some(),
+        archive_format: archive_fmt,
+    })
+}
+
+pub fn get_entry_properties(raw_path: &str) -> CoreResult<EntryProperties> {
+    let home = resolve_home_dir();
+    get_entry_properties_with_home(raw_path, &home)
+}
+
+/// Safely toggle owner executable permission (`u+x` / `u-x`) on a user-writable real file
+/// (used in the Properties dialog for `.AppImage` / `.sh` scripts).
+pub fn set_entry_executable(raw_path: &str, executable: bool) -> CoreResult<EntryProperties> {
+    let home = resolve_home_dir();
+    let target = ensure_user_writable_path(raw_path, &home, false)?;
+    let meta = std::fs::symlink_metadata(&target)
+        .map_err(|_| CoreError::NotFound(format!("找不到文件：{}", target.display())))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(
+            "仅允许修改普通真实文件的可执行权限".into(),
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = meta.permissions();
+        let mode = perms.mode();
+        let next_mode = if executable {
+            mode | 0o100
+        } else {
+            mode & !0o111
+        };
+        perms.set_mode(next_mode);
+        std::fs::set_permissions(&target, perms)?;
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = executable;
+    }
+
+    get_entry_properties_with_home(&target.to_string_lossy(), &home)
+}
+
 // ==================== Quick Places, Steam Game Folders & Search ====================
 
 /// Build the Windows-friendly quick places list for Steam Deck / Linux Desktop Mode.
@@ -2677,6 +2935,19 @@ mod tests {
         assert!(
             validate_chmod_appimage_path(&downloads.join("savegame.sav"), &home, &[]).is_err()
         );
+
+        // Properties dialog backend calculates folder size & detects archives
+        let zip_file = downloads.join("ModPack.tar.gz");
+        std::fs::write(&zip_file, vec![0u8; 4096]).unwrap();
+        let zip_props = get_entry_properties_with_home(&zip_file.to_string_lossy(), &home).unwrap();
+        assert!(zip_props.is_archive);
+        assert_eq!(zip_props.archive_format.as_deref(), Some("TAR.GZ"));
+        assert_eq!(zip_props.size_bytes, 4096);
+
+        let dir_props = get_entry_properties_with_home(&downloads.to_string_lossy(), &home).unwrap();
+        assert!(dir_props.is_dir);
+        assert_eq!(dir_props.contained_files, 4);
+        assert!(dir_props.size_bytes >= 2048 + 4 + 3 + 4096);
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -23,13 +23,16 @@
     FileText,
     Film,
     Folder,
+    FolderInput,
     FolderOpen,
+    FolderOutput,
     FolderPlus,
     FolderSearch,
     Gamepad2,
     HardDrive,
     House,
     Image,
+    Info,
     LayoutGrid,
     List,
     Monitor,
@@ -41,31 +44,46 @@
     Scissors,
     Search,
     ShieldCheck,
+    Sparkles,
     Trash2,
     TriangleAlert,
     X,
   } from "lucide-svelte";
   import {
     explorerChmodAppimage,
+    explorerCompressEntries,
     explorerCopyMove,
+    explorerEntryProperties,
+    explorerExtractArchive,
+    explorerInspectArchive,
     explorerListDir,
     explorerMkdir,
     explorerPreviewText,
     explorerRename,
+    explorerSetExecutable,
     explorerTrash,
     explorerVirtualDrives,
     getFileFinderBootstrap,
     isPreviewableTextFile,
+    isSupportedArchiveName,
     isTauriRuntime,
     openFileDefault,
     revealInFileManager,
     searchFiles,
+    stripArchiveExtension,
   } from "../explorer_api";
+  import ArchiveInspectorModal from "../components/ArchiveInspectorModal.svelte";
+  import CompressModal from "../components/CompressModal.svelte";
+  import PropertiesModal from "../components/PropertiesModal.svelte";
   import type {
+    ArchiveInspection,
+    CompressArchiveFormat,
     DirectoryListing,
+    EntryProperties,
     ExplorerClipboard,
     ExplorerSortKey,
     ExplorerViewMode,
+    ExtractArchiveMode,
     FileEntry,
     FileFinderBootstrap,
     FileSearchRequest,
@@ -139,6 +157,27 @@
   let modalError = $state<string | null>(null);
   let modalInputEl = $state<HTMLInputElement | null>(null);
 
+  // Windows-Style Archive Inspector / Extract Modal
+  let archiveModalOpen = $state(false);
+  let archiveLoading = $state(false);
+  let archiveExtracting = $state(false);
+  let archiveError = $state<string | null>(null);
+  let archiveInspection = $state<ArchiveInspection | null>(null);
+  let archiveCustomInit = $state(false);
+
+  // Windows-Style Compress Modal
+  let compressModalOpen = $state(false);
+  let compressBusy = $state(false);
+  let compressError = $state<string | null>(null);
+  let compressTargets = $state<FileEntry[]>([]);
+
+  // Windows-Style Properties Modal
+  let propsModalOpen = $state(false);
+  let propsLoading = $state(false);
+  let propsTogglingExec = $state(false);
+  let propsError = $state<string | null>(null);
+  let propsData = $state<EntryProperties | null>(null);
+
   const SEARCH_CATEGORIES: { id: FileSearchRequest["category"]; label: string }[] = [
     { id: "all", label: "全部" },
     { id: "appimage", label: "AppImage" },
@@ -169,6 +208,12 @@
   });
 
   let singleSelected = $derived(selectedEntries.length === 1 ? selectedEntries[0] : null);
+
+  let selectedArchive = $derived(
+    singleSelected && !singleSelected.is_dir && isSupportedArchiveName(singleSelected.name)
+      ? singleSelected
+      : null,
+  );
 
   let canPreviewSelected = $derived(
     Boolean(singleSelected && !singleSelected.is_dir && isPreviewableTextFile(singleSelected.name)),
@@ -489,11 +534,166 @@
       await handleChmodAppimage(entry, true);
       return;
     }
+    if (isSupportedArchiveName(entry.name)) {
+      await openArchiveInspector(entry, false);
+      return;
+    }
     if (isPreviewableTextFile(entry.name)) {
       await openPreview(entry);
       return;
     }
     await handleOpenExternal(entry.path);
+  }
+
+  // ==================== Windows-Style Archive & Properties Actions ====================
+
+  async function openArchiveInspector(entry: FileEntry, openCustomPanel = false) {
+    closeContextMenu();
+    archiveCustomInit = openCustomPanel;
+    archiveModalOpen = true;
+    archiveLoading = true;
+    archiveError = null;
+    archiveInspection = null;
+    try {
+      archiveInspection = await explorerInspectArchive(entry.path);
+    } catch (e) {
+      archiveError = String(e);
+    } finally {
+      archiveLoading = false;
+    }
+  }
+
+  function closeArchiveModal() {
+    archiveModalOpen = false;
+    archiveError = null;
+    archiveCustomInit = false;
+  }
+
+  async function runExtractArchive(
+    archivePath: string,
+    mode: ExtractArchiveMode,
+    customDestDir: string | null = null,
+    createSubfolder = true,
+  ) {
+    if (archiveExtracting || busyOp) return;
+    closeContextMenu();
+    archiveExtracting = true;
+    busyOp = true;
+    try {
+      const res = await explorerExtractArchive(archivePath, mode, customDestDir, createSubfolder);
+      const outName = res.output_dir.split("/").filter(Boolean).pop() ?? res.output_dir;
+      toast.ok(
+        `解压完成（${res.extracted_count} 项 · ${res.tool_used}）→ ${
+          res.created_subfolder ? `已新建文件夹「${outName}」` : outName
+        }`,
+      );
+      closeArchiveModal();
+      if (centerMode === "browser") {
+        if (mode === "custom" && customDestDir && customDestDir !== currentPath) {
+          await navigateTo(res.output_dir);
+        } else {
+          await loadDirectory(currentPath, { selectPath: res.select_path, silent: true });
+        }
+      }
+    } catch (e) {
+      const msg = String(e);
+      if (archiveModalOpen) archiveError = msg;
+      toast.error(`解压失败：${msg}`);
+    } finally {
+      archiveExtracting = false;
+      busyOp = false;
+    }
+  }
+
+  function openCompressDialog(items?: FileEntry[]) {
+    closeContextMenu();
+    const list = items ?? selectedEntries;
+    if (list.length === 0) return;
+    compressTargets = list;
+    compressError = null;
+    compressModalOpen = true;
+  }
+
+  async function runQuickZip(items?: FileEntry[]) {
+    closeContextMenu();
+    const list = items ?? selectedEntries;
+    if (list.length === 0 || busyOp) return;
+    const baseName =
+      list.length === 1
+        ? (() => {
+            const n = list[0].name;
+            const dot = !list[0].is_dir ? n.lastIndexOf(".") : -1;
+            return dot > 0 ? n.slice(0, dot) : n;
+          })()
+        : `打包归档_${list.length}项`;
+    await executeCompress(list, baseName, "zip");
+  }
+
+  async function executeCompress(
+    list: FileEntry[],
+    archiveName: string,
+    format: CompressArchiveFormat,
+  ) {
+    if (list.length === 0 || compressBusy) return;
+    compressBusy = true;
+    busyOp = true;
+    compressError = null;
+    try {
+      const destDir = list[0].parent_dir || currentPath;
+      const res = await explorerCompressEntries(
+        list.map((e) => e.path),
+        destDir,
+        archiveName,
+        format,
+      );
+      toast.ok(
+        `已打包为「${res.output_name}」（${formatBytes(res.archive_size_bytes)} · ${res.tool_used}）`,
+      );
+      compressModalOpen = false;
+      if (centerMode === "browser") {
+        await loadDirectory(currentPath, { selectPath: res.output_path, silent: true });
+      }
+    } catch (e) {
+      const msg = String(e);
+      if (compressModalOpen) compressError = msg;
+      toast.error(`压缩失败：${msg}`);
+    } finally {
+      compressBusy = false;
+      busyOp = false;
+    }
+  }
+
+  async function openPropertiesModal(entry?: FileEntry) {
+    closeContextMenu();
+    const target = entry ?? singleSelected;
+    if (!target) return;
+    propsModalOpen = true;
+    propsLoading = true;
+    propsError = null;
+    propsData = null;
+    try {
+      propsData = await explorerEntryProperties(target.path);
+    } catch (e) {
+      propsError = String(e);
+    } finally {
+      propsLoading = false;
+    }
+  }
+
+  async function handleTogglePropsExecutable(next: boolean) {
+    if (!propsData || propsTogglingExec) return;
+    propsTogglingExec = true;
+    try {
+      propsData = await explorerSetExecutable(propsData.path, next);
+      toast.ok(next ? "已允许作为程序运行 (u+x)" : "已取消可执行权限");
+      if (centerMode === "browser") {
+        await loadDirectory(currentPath, { selectPath: propsData.path, silent: true });
+      }
+    } catch (e) {
+      toast.error(`修改权限失败：${String(e)}`);
+    } finally {
+      propsTogglingExec = false;
+    }
   }
 
   async function openPreview(entry: FileEntry) {
@@ -776,8 +976,9 @@
     if (entry && !selectedSet.has(entry.path)) {
       selectedPaths = [entry.path];
     }
-    const menuW = 212;
-    const menuH = entry ? 330 : 165;
+    const isArch = Boolean(entry && !entry.is_dir && isSupportedArchiveName(entry.name));
+    const menuW = 228;
+    const menuH = entry ? (isArch ? 510 : 410) : 165;
     const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8));
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8));
     ctxMenu = { x, y, entry };
@@ -807,6 +1008,18 @@
         closeContextMenu();
         return;
       }
+      if (archiveModalOpen) {
+        closeArchiveModal();
+        return;
+      }
+      if (compressModalOpen) {
+        compressModalOpen = false;
+        return;
+      }
+      if (propsModalOpen) {
+        propsModalOpen = false;
+        return;
+      }
       if (modalKind) {
         closeModal();
         return;
@@ -814,7 +1027,15 @@
     }
 
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || modalKind) {
+    if (
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      modalKind ||
+      archiveModalOpen ||
+      compressModalOpen ||
+      propsModalOpen
+    ) {
       return;
     }
 
@@ -824,6 +1045,12 @@
     } else if (e.key === "F2" && singleSelected) {
       e.preventDefault();
       openRenameModal(singleSelected);
+    } else if (e.altKey && e.key === "Enter" && singleSelected) {
+      e.preventDefault();
+      openPropertiesModal(singleSelected);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && activeEntries.length > 0) {
+      e.preventDefault();
+      selectedPaths = activeEntries.map((x) => x.path);
     } else if (e.key === "Delete" && selectedEntries.length > 0) {
       e.preventDefault();
       openTrashModal();
@@ -855,6 +1082,14 @@
 
   function typeLabel(entry: FileEntry): string {
     if (entry.is_dir) return "文件夹";
+    if (isSupportedArchiveName(entry.name)) {
+      const lower = entry.name.toLowerCase();
+      if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "TAR.GZ";
+      if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) return "TAR.XZ";
+      if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) return "TAR.BZ2";
+      if (lower.endsWith(".tar.zst") || lower.endsWith(".tzst")) return "TAR.ZST";
+      return entry.extension ? entry.extension.toUpperCase() : "压缩包";
+    }
     if (entry.extension) return entry.extension.toUpperCase();
     switch (entry.category) {
       case "appimage":
@@ -1176,6 +1411,53 @@
       >
         <FileText class="h-3.5 w-3.5" />
         <span>预览</span>
+      </button>
+
+      <span class="h-4 w-px bg-border mx-0.5 hidden sm:inline-block"></span>
+
+      {#if selectedArchive}
+        <button
+          type="button"
+          title="Windows 智能解压：有根目录则直接解出，散落文件则自动新建文件夹"
+          disabled={busyOp}
+          onclick={() => selectedArchive && runExtractArchive(selectedArchive.path, "smart")}
+          class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-45"
+        >
+          <Sparkles class="h-3.5 w-3.5" />
+          <span>智能解压</span>
+        </button>
+        <button
+          type="button"
+          title="内置浏览压缩包内容并选择解压方式"
+          disabled={busyOp}
+          onclick={() => selectedArchive && openArchiveInspector(selectedArchive, false)}
+          class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-45"
+        >
+          <Archive class="h-3.5 w-3.5 text-accent" />
+          <span>查看包内容</span>
+        </button>
+      {:else if selectedEntries.length > 0 && centerMode === "browser"}
+        <button
+          type="button"
+          title="将选中项目打包为 Windows 通用 ZIP 或 tar.gz"
+          disabled={busyOp}
+          onclick={() => openCompressDialog()}
+          class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-35"
+        >
+          <Archive class="h-3.5 w-3.5 text-accent" />
+          <span>压缩</span>
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        title="查看选中项目属性与大小统计 (Alt+Enter)"
+        disabled={!singleSelected}
+        onclick={() => singleSelected && openPropertiesModal(singleSelected)}
+        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+      >
+        <Info class="h-3.5 w-3.5" />
+        <span>属性</span>
       </button>
     </div>
 
@@ -1539,6 +1821,19 @@
                       <Play class="h-2.5 w-2.5" />
                       赋权运行
                     </button>
+                  {:else if !entry.is_dir && isSupportedArchiveName(entry.name)}
+                    <button
+                      type="button"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        openArchiveInspector(entry, false);
+                      }}
+                      title="内置预览压缩包并一键智能解压（Windows 风格）"
+                      class="rounded-md border border-accent/35 bg-accent-soft/80 px-2 py-0.5 text-[10px] font-medium text-accent hover:brightness-110 cursor-pointer shrink-0 ml-auto inline-flex items-center gap-1"
+                    >
+                      <FolderOutput class="h-2.5 w-2.5" />
+                      解压
+                    </button>
                   {:else if previewable}
                     <button
                       type="button"
@@ -1633,6 +1928,18 @@
                     >
                       <Play class="h-2.5 w-2.5" />
                       赋权运行
+                    </button>
+                  {:else if !entry.is_dir && isSupportedArchiveName(entry.name)}
+                    <button
+                      type="button"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        openArchiveInspector(entry, false);
+                      }}
+                      class="rounded-md border border-accent/35 bg-accent-soft/80 px-2 py-0.5 text-[10px] font-medium text-accent hover:brightness-110 cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <FolderOutput class="h-2.5 w-2.5" />
+                      解压
                     </button>
                   {/if}
                 </div>
@@ -1837,6 +2144,19 @@
                       赋权运行
                     </button>
                   {/if}
+                  {#if !entry.is_dir && isSupportedArchiveName(entry.name)}
+                    <button
+                      type="button"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        openArchiveInspector(entry, false);
+                      }}
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer"
+                    >
+                      <FolderOutput class="h-3 w-3" />
+                      解压
+                    </button>
+                  {/if}
                   {#if previewable}
                     <button
                       type="button"
@@ -2009,7 +2329,7 @@
   <div
     onclick={(e) => e.stopPropagation()}
     style="left: {collapsedCrumbsMenu.x}px; top: {collapsedCrumbsMenu.y}px;"
-    class="fixed z-50 w-[236px] max-h-[260px] overflow-y-auto ld-glass-card border border-border-strong shadow-xl p-1.5 space-y-0.5 text-xs select-none"
+    class="fixed z-50 w-[236px] max-h-[260px] overflow-y-auto ld-popover p-1.5 space-y-0.5 text-xs select-none"
   >
     <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
       中间路径 ({breadcrumbDisplay.collapsed.length} 级)
@@ -2036,17 +2356,53 @@
   <div
     onclick={(e) => e.stopPropagation()}
     style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;"
-    class="fixed z-50 w-[212px] ld-glass-card border border-border-strong shadow-xl p-1.5 space-y-0.5 text-xs select-none"
+    class="fixed z-50 w-[232px] ld-popover p-1.5 space-y-0.5 text-xs select-none"
   >
     {#if item}
+      {@const isArchItem = !item.is_dir && isSupportedArchiveName(item.name)}
       <button
         type="button"
         onclick={() => openEntryInApp(item)}
         class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-accent-soft hover:text-accent cursor-pointer font-medium"
       >
         <FolderOpen class="h-3.5 w-3.5" />
-        <span>{item.is_dir ? "打开文件夹" : "打开"}</span>
+        <span>{item.is_dir ? "打开文件夹" : isArchItem ? "查看压缩包内容（内置）" : "打开"}</span>
       </button>
+
+      {#if isArchItem}
+        <button
+          type="button"
+          onclick={() => runExtractArchive(item.path, "smart")}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-accent hover:bg-accent-soft cursor-pointer font-semibold"
+        >
+          <Sparkles class="h-3.5 w-3.5 shrink-0" />
+          <span>智能解压（推荐）</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => runExtractArchive(item.path, "subfolder")}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-panel-alt cursor-pointer"
+        >
+          <FolderOutput class="h-3.5 w-3.5 text-accent shrink-0" />
+          <span class="truncate">解压到「{stripArchiveExtension(item.name)}\」</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => runExtractArchive(item.path, "here")}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-panel-alt cursor-pointer"
+        >
+          <FolderOpen class="h-3.5 w-3.5 text-ink-muted shrink-0" />
+          <span>解压到当前文件夹</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => openArchiveInspector(item, true)}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-panel-alt cursor-pointer"
+        >
+          <FolderInput class="h-3.5 w-3.5 text-ink-muted shrink-0" />
+          <span>解压到指定文件夹...</span>
+        </button>
+      {/if}
 
       {#if item.category === "appimage"}
         <button
@@ -2120,6 +2476,35 @@
       </button>
 
       <div class="my-1 border-t border-border"></div>
+
+      {#if centerMode === "browser"}
+        <button
+          type="button"
+          onclick={() => runQuickZip()}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-accent-soft hover:text-accent cursor-pointer"
+        >
+          <Archive class="h-3.5 w-3.5 text-accent" />
+          <span>压缩为 ZIP（Win 通用）</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => openCompressDialog()}
+          class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-panel-alt cursor-pointer"
+        >
+          <Archive class="h-3.5 w-3.5 text-ink-muted" />
+          <span>添加到压缩包...</span>
+        </button>
+        <div class="my-1 border-t border-border"></div>
+      {/if}
+
+      <button
+        type="button"
+        onclick={() => openPropertiesModal(item)}
+        class="w-full rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-left text-ink hover:bg-panel-alt cursor-pointer"
+      >
+        <Info class="h-3.5 w-3.5 text-ink-muted" />
+        <span>属性 (Alt+Enter)</span>
+      </button>
 
       <button
         type="button"
@@ -2290,6 +2675,51 @@
     </div>
   </div>
 {/if}
+
+<!-- ==================== Windows-Style Archive / Compress / Properties Modals ==================== -->
+<ArchiveInspectorModal
+  open={archiveModalOpen}
+  loading={archiveLoading}
+  extracting={archiveExtracting}
+  error={archiveError}
+  inspection={archiveInspection}
+  initialCustomMode={archiveCustomInit}
+  currentDir={currentPath}
+  {drives}
+  quickPlaces={quickAccessItems}
+  onClose={closeArchiveModal}
+  onExtract={(mode, customDest, createSub) => {
+    if (archiveInspection) {
+      runExtractArchive(archiveInspection.archive_path, mode, customDest, createSub);
+    }
+  }}
+/>
+
+<CompressModal
+  open={compressModalOpen}
+  busy={compressBusy}
+  error={compressError}
+  entries={compressTargets}
+  destDisplayPath={listing?.display_path ?? currentPath}
+  onClose={() => (compressModalOpen = false)}
+  onSubmit={(name, fmt) => executeCompress(compressTargets, name, fmt)}
+/>
+
+<PropertiesModal
+  open={propsModalOpen}
+  loading={propsLoading}
+  togglingExec={propsTogglingExec}
+  error={propsError}
+  {propsData}
+  onClose={() => (propsModalOpen = false)}
+  onCopyPath={(p) => copyTextToClipboard(p)}
+  onToggleExecutable={handleTogglePropsExecutable}
+  onOpenArchive={(p) => {
+    propsModalOpen = false;
+    const match = activeEntries.find((e) => e.path === p);
+    if (match) openArchiveInspector(match, false);
+  }}
+/>
 
 <!-- ==================== Reusable File Icon Snippet ==================== -->
 {#snippet entryIcon(entry: FileEntry, sizeClass: string)}

@@ -241,6 +241,18 @@ body,
   border-radius: 16px;
 }
 
+.ld-popover {
+  background-color: color-mix(in srgb, var(--bg-solid) 96%, transparent);
+  background-image: var(--glass-card-sheen);
+  border: 1px solid var(--line-border-strong);
+  box-shadow:
+    var(--panel-highlight),
+    0 18px 42px -12px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border-radius: 14px;
+}
+
 .ld-sub-tile {
   background-color: var(--bg-sub-tile);
   border: 1px solid var(--line-border);

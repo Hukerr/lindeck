@@ -2,11 +2,13 @@
 //!
 //! Architecture invariant: NO module under `core/` may depend on the Tauri runtime crate.
 
+pub mod archive;
 pub mod daemon;
 pub mod db;
 pub mod env;
 pub mod error;
 pub mod files;
+pub mod hardware;
 pub mod host_cmd;
 pub mod network;
 pub mod proc_sys;

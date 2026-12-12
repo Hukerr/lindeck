@@ -1,11 +1,19 @@
+use crate::core::archive::{
+    compress_entries_windows_style, extract_archive_windows_style, inspect_archive,
+    ArchiveInspection, CompressArchiveResult, ExtractArchiveResult,
+};
 use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
 use crate::core::env::{collect_environment_info, EnvironmentInfo};
 use crate::core::files::{
-    copy_or_move_entries, create_directory_in, list_directory_contents, list_virtual_drives,
-    load_file_finder_bootstrap, make_appimage_executable, open_path_default,
+    copy_or_move_entries, create_directory_in, get_entry_properties, list_directory_contents,
+    list_virtual_drives, load_file_finder_bootstrap, make_appimage_executable, open_path_default,
     read_text_file_preview, rename_entry_safe, reveal_path_in_file_manager, run_file_search,
-    trash_entries_safe, DirectoryListing, FileEntry, FileFinderBootstrap, FileOpResult,
-    FileSearchRequest, FileSearchResponse, TextFilePreview, TrashResult, VirtualDrive,
+    set_entry_executable, trash_entries_safe, DirectoryListing, EntryProperties, FileEntry,
+    FileFinderBootstrap, FileOpResult, FileSearchRequest, FileSearchResponse, TextFilePreview,
+    TrashResult, VirtualDrive,
+};
+use crate::core::hardware::{
+    collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
 };
 use crate::core::network::{
     collect_network_snapshot, probe_dual_channel_ip, run_https_speedtest, run_ping_once,
@@ -84,6 +92,50 @@ pub async fn get_overview_snapshot(
     tauri::async_runtime::spawn_blocking(move || Ok(telemetry.collect_overview()))
         .await
         .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_hardware_spec(state: State<'_, AppState>) -> Result<HardwareSpecReport, String> {
+    let telemetry = Arc::clone(&state.telemetry);
+    tauri::async_runtime::spawn_blocking(move || Ok(collect_hardware_spec(&telemetry)))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn export_hardware_spec_txt(
+    state: State<'_, AppState>,
+) -> Result<HardwareExportResult, String> {
+    let telemetry = Arc::clone(&state.telemetry);
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = export_hardware_spec_to_file(&telemetry);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "hardware",
+                    "export_spec_txt",
+                    &done.filename,
+                    &done.path,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "hardware",
+                    "export_spec_txt",
+                    "hardware_spec.txt",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
 }
 
 #[tauri::command]
@@ -842,6 +894,149 @@ pub async fn explorer_preview_text(
 ) -> Result<TextFilePreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         read_text_file_preview(&path, max_bytes.unwrap_or(65_536)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_inspect_archive(path: String) -> Result<ArchiveInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_archive(&path).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_extract_archive(
+    state: State<'_, AppState>,
+    path: String,
+    mode: String,
+    custom_dest_dir: Option<String>,
+    create_subfolder: bool,
+) -> Result<ExtractArchiveResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = extract_archive_windows_style(
+            &path,
+            &mode,
+            custom_dest_dir.as_deref(),
+            create_subfolder,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_extract",
+                    &done.archive_path,
+                    &format!(
+                        "mode={} tool={} -> {} ({} items)",
+                        done.mode_used, done.tool_used, done.output_dir, done.extracted_count
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_extract",
+                    &path,
+                    &format!("mode={} err={}", mode, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_compress_entries(
+    state: State<'_, AppState>,
+    sources: Vec<String>,
+    dest_dir: String,
+    archive_name: String,
+    format: String,
+) -> Result<CompressArchiveResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = compress_entries_windows_style(&sources, &dest_dir, &archive_name, &format);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_compress",
+                    &done.output_name,
+                    &format!(
+                        "format={} tool={} sources={} -> {}",
+                        done.format, done.tool_used, done.source_count, done.output_path
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_compress",
+                    &archive_name,
+                    &format!("format={} err={}", format, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_entry_properties(path: String) -> Result<EntryProperties, String> {
+    tauri::async_runtime::spawn_blocking(move || get_entry_properties(&path).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn explorer_set_executable(
+    state: State<'_, AppState>,
+    path: String,
+    executable: bool,
+) -> Result<EntryProperties, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = set_entry_executable(&path, executable);
+        match &res {
+            Ok(props) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_set_executable",
+                    &props.name,
+                    &format!(
+                        "executable={} mode={} path={}",
+                        props.is_executable, props.permissions_octal, props.path
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "files",
+                    "explorer_set_executable",
+                    &path,
+                    &format!("executable={} err={}", executable, e),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
     })
     .await
     .map_err(map_err)?

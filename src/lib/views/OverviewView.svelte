@@ -12,6 +12,7 @@
     Gamepad2,
     HardDrive,
     Home,
+    ListChecks,
     MemoryStick,
     Pencil,
     Plus,
@@ -37,6 +38,7 @@
   } from "../api";
   import { clampPct, formatBytes, formatTemp, formatUptime, formatWatts } from "../format";
   import { toast } from "../toast.svelte";
+  import HardwareSpecPanel from "../components/HardwareSpecPanel.svelte";
   import type {
     BatteryInfo,
     BentoShortcut,
@@ -48,6 +50,7 @@
 
   let { refreshMs = 2000 }: { refreshMs?: number } = $props();
 
+  let subView = $state<"telemetry" | "hardware">("telemetry");
   let overview = $state<OverviewSnapshot | null>(null);
   let ssh = $state<SshStatus | null>(null);
   let inhibit = $state<InhibitStatus | null>(null);
@@ -246,26 +249,65 @@
   <!-- Header row -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-lg font-semibold tracking-tight text-ink">系统总览与快捷控制</h1>
+      <h1 class="text-lg font-semibold tracking-tight text-ink">
+        {subView === "hardware" ? "硬件配置单" : "系统总览与快捷控制"}
+      </h1>
       <p class="text-xs text-ink-muted">
-        {#if overview}
+        {#if subView === "hardware"}
+          免提权采集主板、APU、显卡、内存、硬盘与显示无线配置，一键复制 / 导出（自动脱敏）
+        {:else if overview}
           {overview.cpu.model} · {overview.cpu.cores} 逻辑核 · 设备本次开机 {formatUptime(overview.cpu.uptime_secs)}
         {:else}
           正在读取 /proc 与 /sys 硬件遥测...
         {/if}
       </p>
     </div>
-    <button
-      type="button"
-      class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
-      onclick={() => loadAll()}
-      disabled={loading}
-    >
-      <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
-      刷新遥测
-    </button>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <div class="ld-seg inline-flex items-center gap-0.5" role="tablist" aria-label="系统总览视图切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === "telemetry"}
+          onclick={() => (subView = "telemetry")}
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-all {subView === 'telemetry'
+            ? 'ld-seg-active text-ink'
+            : 'text-ink-muted hover:text-ink'}"
+        >
+          <Activity class="h-3.5 w-3.5" />
+          <span>实时遥测</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === "hardware"}
+          onclick={() => (subView = "hardware")}
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-all {subView === 'hardware'
+            ? 'ld-seg-active text-ink'
+            : 'text-ink-muted hover:text-ink'}"
+        >
+          <ListChecks class="h-3.5 w-3.5" />
+          <span>硬件配置单</span>
+        </button>
+      </div>
+
+      {#if subView === "telemetry"}
+        <button
+          type="button"
+          class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
+          onclick={() => loadAll()}
+          disabled={loading}
+        >
+          <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
+          刷新遥测
+        </button>
+      {/if}
+    </div>
   </div>
 
+  {#if subView === "hardware"}
+    <HardwareSpecPanel />
+  {:else}
   <!-- Row 1: 4 Telemetry Glass Cards -->
   <div class="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
     <!-- CPU -->
@@ -626,6 +668,7 @@
       {/each}
     </div>
   </section>
+  {/if}
 </div>
 
 <!-- Add / Edit Bento Modal -->

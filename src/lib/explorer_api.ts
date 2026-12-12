@@ -8,9 +8,16 @@ import {
   searchFiles as apiSearchFiles,
 } from "./api";
 import type {
+  ArchiveEntryInfo,
+  ArchiveInspection,
   BreadcrumbSegment,
+  CompressArchiveFormat,
+  CompressArchiveResult,
   DirectoryListing,
+  EntryProperties,
   ExplorerSortKey,
+  ExtractArchiveMode,
+  ExtractArchiveResult,
   FileEntry,
   FileOpResult,
   FileSearchRequest,
@@ -77,6 +84,50 @@ export function isPreviewableTextFile(name: string): boolean {
   const dot = lower.lastIndexOf(".");
   if (dot <= 0 || dot === lower.length - 1) return false;
   return PREVIEWABLE_EXTS.has(lower.slice(dot + 1));
+}
+
+const ARCHIVE_SUFFIXES = [
+  ".tar.gz",
+  ".tar.xz",
+  ".tar.bz2",
+  ".tar.zst",
+  ".tgz",
+  ".txz",
+  ".tbz2",
+  ".tzst",
+  ".tar",
+  ".zip",
+  ".7z",
+  ".rar",
+];
+
+export function isSupportedArchiveName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return ARCHIVE_SUFFIXES.some((suf) => lower.endsWith(suf) && lower.length > suf.length);
+}
+
+export function stripArchiveExtension(name: string): string {
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  for (const suf of ARCHIVE_SUFFIXES) {
+    if (lower.endsWith(suf) && trimmed.length > suf.length) {
+      return trimmed.slice(0, trimmed.length - suf.length);
+    }
+  }
+  return trimmed || "解压文件";
+}
+
+export function archiveFormatLabel(name: string): string | null {
+  const lower = name.trim().toLowerCase();
+  if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "TAR.GZ";
+  if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) return "TAR.XZ";
+  if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) return "TAR.BZ2";
+  if (lower.endsWith(".tar.zst") || lower.endsWith(".tzst")) return "TAR.ZST";
+  if (lower.endsWith(".tar")) return "TAR";
+  if (lower.endsWith(".zip")) return "ZIP";
+  if (lower.endsWith(".7z")) return "7Z";
+  if (lower.endsWith(".rar")) return "RAR";
+  return null;
 }
 
 // ==================== Stateful Preview-Mode Virtual Filesystem ====================
@@ -190,6 +241,7 @@ function seedPreviewVfs(): Map<string, MockVfsNode> {
     executable: false,
   });
   addFile("/home/deck/Downloads/Wukong_Performance_Mod_v2.zip", 164_500_000, 28);
+  addFile("/home/deck/Downloads/GE-Proton9-25.tar.gz", 428_000_000, 35);
   addFile("/home/deck/Downloads/Engine.ini", 0, 15, {
     content: `; Steam Deck OLED 推荐画质微调配置\n[/Script/Engine.RendererSettings]\nr.ScreenPercentage=75\nr.AmbientOcclusionLevels=1\nr.BloomQuality=2\nr.MotionBlurQuality=0\nr.DefaultFeature.AntiAliasing=2\n\n[SystemSettings]\nfx.Niagara.QualityLevel=1\nsg.ShadowQuality=1\nsg.PostProcessQuality=2\n`,
   });
@@ -359,6 +411,11 @@ function classifyMockFile(name: string, isDir: boolean): [string, string] {
     case "gz":
     case "xz":
     case "zst":
+    case "bz2":
+    case "tgz":
+    case "txz":
+    case "tbz2":
+    case "tzst":
       return ["archive", ext];
     case "sav":
     case "save":
@@ -812,6 +869,305 @@ export async function explorerChmodAppimage(path: string, launch: boolean): Prom
     }
   }
   return msg;
+}
+
+// ==================== Windows-Style Archive & Properties API ====================
+
+function mockArchiveEntriesFor(name: string): {
+  entries: ArchiveEntryInfo[];
+  singleRoot: string | null;
+} {
+  const lower = name.toLowerCase();
+  if (lower.includes("proton")) {
+    return {
+      singleRoot: "GE-Proton9-25",
+      entries: [
+        { path: "GE-Proton9-25/", name: "GE-Proton9-25", is_dir: true, size_bytes: 0, depth: 0 },
+        { path: "GE-Proton9-25/proton", name: "proton", is_dir: false, size_bytes: 64_512, depth: 1 },
+        { path: "GE-Proton9-25/compatibilitytool.vdf", name: "compatibilitytool.vdf", is_dir: false, size_bytes: 682, depth: 1 },
+        { path: "GE-Proton9-25/files/", name: "files", is_dir: true, size_bytes: 0, depth: 1 },
+        { path: "GE-Proton9-25/files/bin/wine64", name: "wine64", is_dir: false, size_bytes: 28_400_000, depth: 3 },
+        { path: "GE-Proton9-25/files/lib64/dxvk/d3d11.dll", name: "d3d11.dll", is_dir: false, size_bytes: 4_120_000, depth: 4 },
+      ],
+    };
+  }
+  if (lower.includes("wukong")) {
+    return {
+      singleRoot: null,
+      entries: [
+        { path: "Engine.ini", name: "Engine.ini", is_dir: false, size_bytes: 2_048, depth: 0 },
+        { path: "README_中文安装说明.txt", name: "README_中文安装说明.txt", is_dir: false, size_bytes: 1_536, depth: 0 },
+        { path: "Paks/", name: "Paks", is_dir: true, size_bytes: 0, depth: 0 },
+        { path: "Paks/Wukong_Deck45FPS_P.pak", name: "Wukong_Deck45FPS_P.pak", is_dir: false, size_bytes: 162_400_000, depth: 1 },
+        { path: "Paks/ShaderPreset.json", name: "ShaderPreset.json", is_dir: false, size_bytes: 4_200, depth: 1 },
+      ],
+    };
+  }
+  const stem = stripArchiveExtension(name);
+  return {
+    singleRoot: stem,
+    entries: [
+      { path: `${stem}/`, name: stem, is_dir: true, size_bytes: 0, depth: 0 },
+      { path: `${stem}/README.txt`, name: "README.txt", is_dir: false, size_bytes: 1_024, depth: 1 },
+      { path: `${stem}/config.ini`, name: "config.ini", is_dir: false, size_bytes: 512, depth: 1 },
+    ],
+  };
+}
+
+export async function explorerInspectArchive(path: string): Promise<ArchiveInspection> {
+  if (isTauriRuntime()) {
+    return invoke("explorer_inspect_archive", { path });
+  }
+  const clean = normalizePosix(path);
+  const node = mockVfs.get(clean);
+  if (!node || node.is_dir) {
+    throw new Error(`找不到压缩包：${clean}`);
+  }
+  const name = baseNameOf(clean);
+  const fmt = archiveFormatLabel(name);
+  if (!fmt) {
+    throw new Error(`暂不支持该压缩格式：${name}`);
+  }
+  const suggested = stripArchiveExtension(name);
+  const { entries, singleRoot } = mockArchiveEntriesFor(name);
+  const dirCount = entries.filter((e) => e.is_dir).length;
+  const fileCount = entries.length - dirCount;
+  const totalUncomp = entries.reduce((acc, e) => acc + e.size_bytes, 0);
+  const smartCreate = singleRoot === null;
+
+  return {
+    archive_path: clean,
+    archive_name: name,
+    format: fmt,
+    archive_size_bytes: node.size_bytes,
+    suggested_folder_name: suggested,
+    total_entries: entries.length,
+    file_count: fileCount,
+    dir_count: dirCount,
+    total_uncompressed_bytes: totalUncomp,
+    single_root_dir: singleRoot,
+    smart_will_create_folder: smartCreate,
+    smart_hint: smartCreate
+      ? `智能识别：包内包含多个散落顶层项目，「智能解压」将自动新建「${suggested}/」防止弄乱当前目录`
+      : `智能识别：包内已含独立顶层文件夹「${singleRoot}」，「智能解压」将直接解出，避免文件夹套娃`,
+    entries,
+    truncated: false,
+    can_extract: true,
+    tool_name: "bsdtar",
+    missing_tool_hint: null,
+  };
+}
+
+export async function explorerExtractArchive(
+  path: string,
+  mode: ExtractArchiveMode,
+  customDestDir: string | null = null,
+  createSubfolder = true,
+): Promise<ExtractArchiveResult> {
+  if (isTauriRuntime()) {
+    return invoke("explorer_extract_archive", {
+      path,
+      mode,
+      customDestDir,
+      createSubfolder,
+    });
+  }
+  const inspect = await explorerInspectArchive(path);
+  const baseDest =
+    mode === "custom" && customDestDir
+      ? mockAssertWritable(customDestDir, true)
+      : mockAssertWritable(parentOf(inspect.archive_path) ?? MOCK_HOME, true);
+
+  const shouldCreateSub =
+    mode === "smart"
+      ? inspect.smart_will_create_folder
+      : mode === "subfolder"
+        ? true
+        : mode === "here"
+          ? false
+          : createSubfolder;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  let outputDir = baseDest;
+  if (shouldCreateSub) {
+    outputDir = mockResolveCollision(baseDest, inspect.suggested_folder_name, true);
+    mockVfs.set(outputDir, {
+      path: outputDir,
+      is_dir: true,
+      size_bytes: 0,
+      modified_ts: nowSec,
+    });
+  }
+
+  for (const item of inspect.entries) {
+    const relClean = item.path.replace(/\/$/, "");
+    const full = normalizePosix(`${outputDir}/${relClean}`);
+    const parts = full.split("/").filter(Boolean);
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      acc += "/" + parts[i];
+      if (!mockVfs.has(acc)) {
+        mockVfs.set(acc, { path: acc, is_dir: true, size_bytes: 0, modified_ts: nowSec });
+      }
+    }
+    mockVfs.set(full, {
+      path: full,
+      is_dir: item.is_dir,
+      size_bytes: item.is_dir ? 0 : item.size_bytes,
+      modified_ts: nowSec,
+      content:
+        !item.is_dir && isPreviewableTextFile(item.name)
+          ? `# Extracted from ${inspect.archive_name}\n# Entry: ${item.path}\n`
+          : undefined,
+    });
+  }
+
+  const selectPath = shouldCreateSub
+    ? outputDir
+    : inspect.single_root_dir
+      ? normalizePosix(`${outputDir}/${inspect.single_root_dir}`)
+      : outputDir;
+
+  return {
+    archive_path: inspect.archive_path,
+    output_dir: outputDir,
+    select_path: selectPath,
+    mode_used: mode,
+    created_subfolder: shouldCreateSub,
+    extracted_count: inspect.total_entries,
+    tool_used: "bsdtar",
+    elapsed_ms: 42,
+  };
+}
+
+export async function explorerCompressEntries(
+  sources: string[],
+  destDir: string,
+  archiveName: string,
+  format: CompressArchiveFormat,
+): Promise<CompressArchiveResult> {
+  if (isTauriRuntime()) {
+    return invoke("explorer_compress_entries", {
+      sources,
+      destDir,
+      archiveName,
+      format,
+    });
+  }
+  if (sources.length === 0) throw new Error("请先选择要压缩的文件或文件夹");
+  const cleanDest = mockAssertWritable(destDir, true);
+  let cleanName = validateName(archiveName);
+  const lower = cleanName.toLowerCase();
+  if (format === "zip" && !lower.endsWith(".zip")) cleanName += ".zip";
+  if (format === "tar_gz" && !lower.endsWith(".tar.gz") && !lower.endsWith(".tgz")) {
+    cleanName += ".tar.gz";
+  }
+
+  let totalBytes = 0;
+  for (const s of sources) {
+    const cleanSrc = normalizePosix(s);
+    const prefix = cleanSrc + "/";
+    for (const node of mockVfs.values()) {
+      if (node.path === cleanSrc || node.path.startsWith(prefix)) {
+        if (!node.is_dir) totalBytes += node.size_bytes;
+      }
+    }
+  }
+  const finalPath = mockResolveCollision(cleanDest, cleanName, false);
+  const compressedSize = Math.max(1024, Math.round(totalBytes * 0.65));
+  mockVfs.set(finalPath, {
+    path: finalPath,
+    is_dir: false,
+    size_bytes: compressedSize,
+    modified_ts: Math.floor(Date.now() / 1000),
+  });
+
+  return {
+    output_path: finalPath,
+    output_name: baseNameOf(finalPath),
+    format: format === "zip" ? "ZIP" : "TAR.GZ",
+    source_count: sources.length,
+    archive_size_bytes: compressedSize,
+    tool_used: format === "zip" ? "zip" : "tar",
+    elapsed_ms: 28,
+  };
+}
+
+export async function explorerEntryProperties(path: string): Promise<EntryProperties> {
+  if (isTauriRuntime()) {
+    return invoke("explorer_entry_properties", { path });
+  }
+  const clean = normalizePosix(path);
+  const node = mockVfs.get(clean);
+  if (!node) throw new Error(`找不到项目：${clean}`);
+
+  const name = baseNameOf(clean);
+  const [category, extension] = classifyMockFile(name, node.is_dir);
+  const fmt = !node.is_dir ? archiveFormatLabel(name) : null;
+
+  let sizeBytes = node.is_dir ? 0 : node.size_bytes;
+  let containedFiles = 0;
+  let containedFolders = 0;
+  if (node.is_dir) {
+    const prefix = clean + "/";
+    for (const item of mockVfs.values()) {
+      if (!item.path.startsWith(prefix)) continue;
+      if (item.is_dir) containedFolders += 1;
+      else {
+        containedFiles += 1;
+        sizeBytes += item.size_bytes;
+      }
+    }
+  }
+
+  const crumbs = mockBuildBreadcrumbs(clean);
+  const isExec = !node.is_dir && Boolean(node.is_executable);
+  return {
+    name,
+    path: clean,
+    parent_dir: parentOf(clean) ?? "/",
+    windows_display_path: crumbs.map((c) => c.label).join(" › "),
+    is_dir: node.is_dir,
+    is_symlink: false,
+    symlink_target: null,
+    category,
+    extension,
+    type_label: node.is_dir
+      ? "文件夹"
+      : fmt
+        ? `${fmt} 压缩包`
+        : category === "appimage"
+          ? "AppImage 便携程序"
+          : extension
+            ? `${extension.toUpperCase()} 文件`
+            : "文件",
+    size_bytes: sizeBytes,
+    contained_files: containedFiles,
+    contained_folders: containedFolders,
+    scan_truncated: false,
+    modified_at: new Date(node.modified_ts * 1000).toISOString(),
+    created_at: null,
+    is_executable: isExec,
+    can_toggle_executable: !node.is_dir && (category === "appimage" || category === "executable"),
+    permissions_octal: node.is_dir || isExec ? "0755" : "0644",
+    permissions_human: node.is_dir || isExec ? "rwxr-xr-x" : "rw-r--r--",
+    is_archive: fmt !== null,
+    archive_format: fmt,
+  };
+}
+
+export async function explorerSetExecutable(
+  path: string,
+  executable: boolean,
+): Promise<EntryProperties> {
+  if (isTauriRuntime()) {
+    return invoke("explorer_set_executable", { path, executable });
+  }
+  const clean = normalizePosix(path);
+  const node = mockVfs.get(clean);
+  if (!node || node.is_dir) throw new Error(`找不到文件：${clean}`);
+  node.is_executable = executable;
+  return explorerEntryProperties(clean);
 }
 
 export async function searchFiles(request: FileSearchRequest): Promise<FileSearchResponse> {

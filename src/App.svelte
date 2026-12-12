@@ -39,7 +39,7 @@
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.4.0");
+  let appVersion = $state("0.5.0");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -77,8 +77,8 @@
   });
 
   const NAV_ITEMS: { id: NavTab; label: string; desc: string }[] = [
-    { id: "overview", label: "系统总览", desc: "遥测与快捷控制" },
-    { id: "files", label: "文件管理", desc: "内置 Windows 资源管理器" },
+    { id: "overview", label: "系统总览", desc: "遥测与硬件配置单" },
+    { id: "files", label: "文件管理", desc: "Windows 管理与解压" },
     { id: "storage", label: "存储与 Steam", desc: "存储感知与一键清理" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },

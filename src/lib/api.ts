@@ -442,7 +442,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.4.0",
+    app_version: "0.5.0",
   };
 }
 
@@ -1135,14 +1135,14 @@ let mockSnoozeUntil: number = 0;
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.4.1";
+  const latest = "0.5.1";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   return {
-    current_version: "0.4.0",
+    current_version: "0.5.0",
     latest_version: latest,
     has_update: true,
     suppressed_by_user: suppressed,
@@ -1165,13 +1165,13 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
     html_url: pickGitCode
       ? "https://gitcode.com/alltogether/lindeck/releases"
       : "https://github.com/Hukerr/lindeck/releases/latest",
-    appimage_name: "LinDeck-0.4.1-x86_64.AppImage",
+    appimage_name: "LinDeck-0.5.1-x86_64.AppImage",
     appimage_url: pickGitCode
-      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage"
-      : "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage",
+      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.5.1/LinDeck-0.5.1-x86_64.AppImage"
+      : "https://github.com/Hukerr/lindeck/releases/download/v0.5.1/LinDeck-0.5.1-x86_64.AppImage",
     checksum_url: pickGitCode
-      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/SHA256SUMS.txt"
-      : "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/SHA256SUMS.txt",
+      ? "https://gitcode.com/alltogether/lindeck/releases/download/v0.5.1/SHA256SUMS.txt"
+      : "https://github.com/Hukerr/lindeck/releases/download/v0.5.1/SHA256SUMS.txt",
     probes: [
       {
         source: "gitcode",
@@ -1183,11 +1183,11 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
         release_notes: "",
         published_at: new Date().toISOString(),
         html_url: "https://gitcode.com/alltogether/lindeck/releases",
-        appimage_name: "LinDeck-0.4.1-x86_64.AppImage",
+        appimage_name: "LinDeck-0.5.1-x86_64.AppImage",
         appimage_url:
-          "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage",
+          "https://gitcode.com/alltogether/lindeck/releases/download/v0.5.1/LinDeck-0.5.1-x86_64.AppImage",
         checksum_url:
-          "https://gitcode.com/alltogether/lindeck/releases/download/v0.4.1/SHA256SUMS.txt",
+          "https://gitcode.com/alltogether/lindeck/releases/download/v0.5.1/SHA256SUMS.txt",
         error: null,
       },
       {
@@ -1200,11 +1200,11 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
         release_notes: "",
         published_at: new Date().toISOString(),
         html_url: "https://github.com/Hukerr/lindeck/releases/latest",
-        appimage_name: "LinDeck-0.4.1-x86_64.AppImage",
+        appimage_name: "LinDeck-0.5.1-x86_64.AppImage",
         appimage_url:
-          "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/LinDeck-0.4.1-x86_64.AppImage",
+          "https://github.com/Hukerr/lindeck/releases/download/v0.5.1/LinDeck-0.5.1-x86_64.AppImage",
         checksum_url:
-          "https://github.com/Hukerr/lindeck/releases/download/v0.4.1/SHA256SUMS.txt",
+          "https://github.com/Hukerr/lindeck/releases/download/v0.5.1/SHA256SUMS.txt",
         error: null,
       },
     ],
