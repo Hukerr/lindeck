@@ -98,36 +98,92 @@ def parse_sha512sum_text(content: str, expected_filename: str) -> str:
     raise ValueError(f"Could not parse valid SHA-512 digest for {expected_filename}")
 
 
+def _tokenize_vdf(text: str) -> list[str]:
+    """Tokenize Valve text VDF (handles quoted strings, barewords, `{`, `}`, and `//` comments)."""
+    tokens: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch in ("{", "}"):
+            tokens.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            i += 1
+            buf: list[str] = []
+            while i < n:
+                c = text[i]
+                if c == "\\" and i + 1 < n:
+                    buf.append(text[i + 1])
+                    i += 2
+                elif c == '"':
+                    i += 1
+                    break
+                else:
+                    buf.append(c)
+                    i += 1
+            tokens.append("".join(buf))
+            continue
+        start = i
+        while i < n and not text[i].isspace() and text[i] not in ("{", "}", '"'):
+            i += 1
+        tokens.append(text[start:i])
+    return tokens
+
+
 def parse_compatibilitytool_vdf_meta(vdf_text: str) -> tuple[str, str]:
     """Extract `(tool_id, display_name)` from a Proton `compatibilitytool.vdf` file."""
-    # Find the compat_tools block and its first child block key + display_name string pair.
-    ct_match = re.search(r'"compat_tools"\s*\{', vdf_text, flags=re.IGNORECASE)
-    if not ct_match:
-        raise ValueError("compatibilitytool.vdf missing 'compat_tools' block")
-    rest = vdf_text[ct_match.end() :]
-    tool_match = re.search(r'"([^"]+)"\s*\{', rest)
-    if not tool_match:
-        raise ValueError("compatibilitytool.vdf missing child tool entry")
-    tool_id = tool_match.group(1).strip()
-    if not tool_id:
-        raise ValueError("compatibilitytool.vdf has empty tool_id")
+    tokens = _tokenize_vdf(vdf_text)
 
-    body_rest = rest[tool_match.end() :]
-    # Stop at the matching closing brace of the tool entry (depth 1 -> 0).
-    depth = 1
-    end_idx = len(body_rest)
-    for idx, ch in enumerate(body_rest):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                end_idx = idx
-                break
-    tool_body = body_rest[:end_idx]
-    disp_match = re.search(r'"display_name"\s+"([^"]+)"', tool_body, flags=re.IGNORECASE)
-    display_name = disp_match.group(1).strip() if disp_match else tool_id
-    return tool_id, display_name
+    # Locate `"compat_tools" { ... }`
+    ct_open = -1
+    for i in range(len(tokens) - 1):
+        if tokens[i].lower() == "compat_tools" and tokens[i + 1] == "{":
+            ct_open = i + 1
+            break
+    if ct_open < 0:
+        raise ValueError(f"compatibilitytool.vdf missing 'compat_tools' block: {vdf_text[:240]!r}")
+
+    # Walk direct child blocks inside `compat_tools`
+    i = ct_open + 1
+    while i < len(tokens):
+        if tokens[i] == "}":
+            break
+        if i + 1 < len(tokens) and tokens[i + 1] == "{":
+            tool_id = tokens[i].strip()
+            # Scan direct key-value pairs inside this tool block
+            j = i + 2
+            depth = 1
+            display_name = tool_id
+            while j < len(tokens) and depth > 0:
+                if tokens[j] == "{":
+                    depth += 1
+                    j += 1
+                elif tokens[j] == "}":
+                    depth -= 1
+                    j += 1
+                elif depth == 1 and j + 1 < len(tokens) and tokens[j + 1] not in ("{", "}"):
+                    if tokens[j].lower() == "display_name" and tokens[j + 1].strip():
+                        display_name = tokens[j + 1].strip()
+                    j += 2
+                else:
+                    j += 1
+            if tool_id:
+                return tool_id, display_name
+            i = j
+        else:
+            i += 1
+
+    raise ValueError(f"compatibilitytool.vdf missing child tool entry: {vdf_text[:240]!r}")
 
 
 def inspect_and_validate_proton_tarball(tar_path: Path) -> tuple[str, str, str]:

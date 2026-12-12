@@ -62,8 +62,10 @@ class SyncProtonRuntimesTest(unittest.TestCase):
             spr.parse_sha512sum_text("not-a-hash file.tar.xz", "file.tar.xz")
 
         vdf = (
-            '"compatibilitytools" { "compat_tools" { "dwproton-11.0-18" '
-            '{ "display_name" "DW-Proton 11.0-18" "from_oslist" "windows" } } }'
+            '"compatibilitytools"\n{\n  // Valve comment\n  "compat_tools"\n  {\n'
+            '    "dwproton-11.0-18" // inline comment\n    {\n'
+            '      "display_name" "DW-Proton 11.0-18"\n      "from_oslist" "windows"\n'
+            "    }\n  }\n}\n"
         )
         self.assertEqual(
             spr.parse_compatibilitytool_vdf_meta(vdf),
