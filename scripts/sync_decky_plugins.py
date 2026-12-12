@@ -1640,6 +1640,88 @@ def sync_directory_to_gitcode(asset_dir: Path, owner_repo: str, tag: str) -> Non
         f"(skipped {len(files) - len(files_to_upload)} unchanged) to GitCode {cleaned_repo}@{tag}."
     )
 
+    restore_gitcode_latest_semver_release(cleaned_repo, token)
+
+
+def restore_gitcode_latest_semver_release(owner_repo: str, token: str) -> None:
+    """Keep GitCode /releases/latest pointing at the highest stable vX.Y.Z release.
+
+    GitCode treats /releases/latest as the most recently updated release regardless of
+    `prerelease: true`, so updating `plugins-catalog` temporarily moves /releases/latest
+    away from the latest LinDeck AppImage release. A no-op PATCH on the highest stable
+    semver release restores /releases/latest cleanly for both current and older clients.
+    """
+    latest_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/latest"
+    l_status, l_body = gitcode_api_request("GET", latest_url, token)
+    current_latest_tag = ""
+    if l_status == 200:
+        try:
+            parsed_latest = json.loads(l_body)
+            if isinstance(parsed_latest, dict):
+                current_latest_tag = str(parsed_latest.get("tag_name") or "").strip()
+        except json.JSONDecodeError:
+            pass
+
+    semver_re = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+    list_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases?per_page=30"
+    r_status, r_body = gitcode_api_request("GET", list_url, token)
+    if r_status != 200:
+        print(
+            f"[warn] Could not list GitCode releases to verify /releases/latest (HTTP {r_status}).",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        releases = json.loads(r_body)
+    except json.JSONDecodeError:
+        return
+    if not isinstance(releases, list):
+        return
+
+    best_tuple: tuple[int, int, int] | None = None
+    best_rel: dict | None = None
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get("prerelease"):
+            continue
+        t = str(rel.get("tag_name") or "").strip()
+        m = semver_re.fullmatch(t)
+        if not m:
+            continue
+        ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if best_tuple is None or ver > best_tuple:
+            best_tuple = ver
+            best_rel = rel
+
+    if best_rel is None:
+        return
+
+    best_tag = str(best_rel.get("tag_name") or "").strip()
+    if current_latest_tag == best_tag:
+        print(f"GitCode /releases/latest already points to stable release '{best_tag}'.")
+        return
+
+    encoded_best = urllib.parse.quote(best_tag, safe="")
+    patch_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_best}"
+    patch_payload = {
+        "tag_name": best_tag,
+        "name": str(best_rel.get("name") or f"LinDeck {best_tag}"),
+        "body": str(best_rel.get("body") or ""),
+        "prerelease": False,
+    }
+    p_status, p_body = gitcode_api_request("PATCH", patch_url, token, patch_payload)
+    if p_status in (200, 201):
+        print(
+            f"Restored GitCode /releases/latest to '{best_tag}' via idempotent PATCH "
+            f"(was '{current_latest_tag}')."
+        )
+    else:
+        print(
+            f"[warn] Could not restore GitCode /releases/latest to '{best_tag}': "
+            f"HTTP {p_status} - {p_body[:200]}",
+            file=sys.stderr,
+        )
+
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
