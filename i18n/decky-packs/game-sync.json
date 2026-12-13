@@ -1,27 +1,424 @@
 {
   "schema_version": 1,
   "id": "game-sync",
-  "match_dirs": ["Game Sync", "SDH-GameSync", "game-sync"],
-  "match_names": ["Game Sync"],
+  "version": "2",
+  "match_dirs": [
+    "SDH-GameSync",
+    "Game Sync",
+    "game-sync"
+  ],
+  "match_names": [
+    "Game Sync"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Sync Now", "zh": "立即同步存档"},
-    {"ctx": "prop", "key": "label", "en": "Sync All", "zh": "同步全部游戏存档"},
-    {"ctx": "prop", "key": "label", "en": "Auto Sync", "zh": "自动云同步存档"},
-    {"ctx": "prop", "key": "label", "en": "Sync on Game Start", "zh": "启动游戏前拉取存档"},
-    {"ctx": "prop", "key": "label", "en": "Sync on Game Exit", "zh": "退出游戏后上传存档"},
-    {"ctx": "prop", "key": "label", "en": "Cloud Provider", "zh": "云存储服务商"},
-    {"ctx": "prop", "key": "label", "en": "Remote Path", "zh": "远程云盘路径"},
-    {"ctx": "prop", "key": "label", "en": "Local Path", "zh": "本地存档路径"},
-    {"ctx": "prop", "key": "label", "en": "Add Game", "zh": "添加同步游戏"},
-    {"ctx": "prop", "key": "label", "en": "Manage Games", "zh": "管理同步游戏"},
-    {"ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示同步状态通知"},
-    {"ctx": "prop", "key": "label", "en": "Dry Run", "zh": "模拟同步测试 (不覆盖)"},
-    {"ctx": "prop", "key": "title", "en": "Game Sync", "zh": "云存档同步"},
-    {"ctx": "text", "en": "Sync Now", "zh": "立即同步"},
-    {"ctx": "text", "en": "Sync Complete", "zh": "存档同步完成"},
-    {"ctx": "text", "en": "Sync Failed", "zh": "存档同步失败"},
-    {"ctx": "text", "en": "Last Synced", "zh": "上次同步时间"}
+    {
+      "ctx": "text",
+      "en": "Plugin Logs",
+      "zh": "插件日志"
+    },
+    {
+      "ctx": "text",
+      "en": "If you have successfully configured the cloud provider, now it's time to create the destination folder ",
+      "zh": "如果你已成功配置云服务商，现在可以创建目标文件夹 "
+    },
+    {
+      "ctx": "text",
+      "en": " in the cloud for sync.",
+      "zh": " 在云端进行同步。"
+    },
+    {
+      "ctx": "text",
+      "en": "To trigger that, click \"Confirm\".",
+      "zh": "要触发此操作，请点击“确认”。"
+    },
+    {
+      "ctx": "text",
+      "en": "If you have other plans, feel free to dismiss it by clicking \"Cancel\".",
+      "zh": "如果你有其他安排，可随时点击“取消”关闭此提示。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Configure Cloud Storage Provider",
+      "zh": "配置云存储提供商"
+    },
+    {
+      "ctx": "text",
+      "en": "Currently using: ",
+      "zh": "当前使用: "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Click one of the providers below to configure the backup destination",
+      "zh": "点击下方任一服务商以配置备份目标"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Google Drive (may not work if Google does not trust the Steam Browser)",
+      "zh": "Google Drive（若 Google 不信任 Steam 浏览器，可能无法正常工作）"
+    },
+    {
+      "ctx": "text",
+      "en": "In addition to the providers listed above, others can also be configured. Unfortunately, setup for them can only be done in desktop mode.",
+      "zh": "除上述提供商外，还可以配置其他云存储服务。但很遗憾，这些服务只能在桌面模式下进行设置。"
+    },
+    {
+      "ctx": "text",
+      "en": "Please refer to rclone config documents (",
+      "zh": "请参阅 rclone 配置文档 ("
+    },
+    {
+      "ctx": "text",
+      "en": ") for more information.",
+      "zh": "）以了解更多信息。"
+    },
+    {
+      "ctx": "text",
+      "en": "Use \"cloud\" for remote name if you are doing it.",
+      "zh": "如果你这样配置，请将远程名称设为 \"cloud\"。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Other (Advanced)",
+      "zh": "其他（高级）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "ARE YOU SURE?",
+      "zh": "你确定吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "It will add the root directory to the filter list. ",
+      "zh": "这会将根目录添加到筛选列表中。 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Syncing with such a filter makes rclone try to upload or even delete the whole file system.",
+      "zh": "使用此类过滤规则进行同步会导致 rclone 尝试上传甚至删除整个文件系统。"
+    },
+    {
+      "ctx": "text",
+      "en": "If you are 100% sure what you are doing, click \"Confirm\" to continue.",
+      "zh": "如果你完全清楚此操作的后果，请点击“确认”继续。"
+    },
+    {
+      "ctx": "text",
+      "en": "Path ",
+      "zh": "路径 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "tooooooo many",
+      "zh": "太——多了"
+    },
+    {
+      "ctx": "text",
+      "en": "Click \"Confirm\" to continue.",
+      "zh": "点击“确认”以继续。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Filter Type",
+      "zh": "筛选类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "File",
+      "zh": "文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Folder",
+      "zh": "文件夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Folder (without Subfolders)",
+      "zh": "文件夹（不含子文件夹）"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Add Include Filter",
+      "zh": "添加包含筛选器"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Add Exclude Filter",
+      "zh": "添加排除规则"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Copy Whole Filter",
+      "zh": "复制完整过滤规则"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Paste Filter (Append)",
+      "zh": "粘贴筛选规则（追加）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Paste Filter (Replace)",
+      "zh": "粘贴筛选器（替换）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add Arbitrary Line",
+      "zh": "添加自定义行"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Delete All",
+      "zh": "全部删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "text",
+      "en": "Do you want to trigger an upload sync right now?",
+      "zh": "是否立即触发一次上传同步？"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Sync Logs",
+      "zh": "同步日志"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete lock files when the prior sync is interrupted without proper cleanup.",
+      "zh": "当上次同步异常中断且未正确清理时，删除锁定文件。"
+    },
+    {
+      "ctx": "text",
+      "en": "Starting resync, this may take some time.",
+      "zh": "正在开始重新同步，这可能需要一些时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Target Filter",
+      "zh": "目标筛选规则"
+    },
+    {
+      "ctx": "text",
+      "en": "Filters specific for ",
+      "zh": "专属筛选器："
+    },
+    {
+      "ctx": "text",
+      "en": " sync. It will be used together with the shared filter, but has a lower priority.",
+      "zh": " 同步。它将与共享筛选器一起使用，但优先级较低。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Shared Filter",
+      "zh": "共享筛选器"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Filters that's shared among all syncs. It will be used together with the target filter, but has a higher priority.",
+      "zh": "所有同步任务共享的筛选规则。它将与目标筛选规则配合使用，且具有更高优先级。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Sync Logs & Filters",
+      "zh": "同步日志与筛选器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Sync",
+      "zh": "同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Start Global Sync",
+      "zh": "开始全局同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Please setup the global sync filter via \"Global Sync Filters\" button first.",
+      "zh": "请先通过“全局同步过滤规则”按钮设置全局同步过滤规则。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync on game start",
+      "zh": "启动游戏时同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync on game stop",
+      "zh": "退出游戏时同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync in offline mode",
+      "zh": "离线模式下同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Captures",
+      "zh": "媒体捕获"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Upload captures",
+      "zh": "上传截图与录屏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Delete local copy",
+      "zh": "删除本地副本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Upload on global sync",
+      "zh": "全局同步时上传"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Upload Destinations",
+      "zh": "上传目标"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Configuration",
+      "zh": "配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Global Sync Filters",
+      "zh": "全局同步筛选规则"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Cloud Provider",
+      "zh": "云服务提供商"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Advanced Mode",
+      "zh": "高级模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable",
+      "zh": "启用"
+    },
+    {
+      "ctx": "text",
+      "en": "Advanced Mode is only for those who understand what they are doing.",
+      "zh": "高级模式仅适合明确了解自己操作后果的用户。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Using options within without caution may cause unrecoverable data loss!",
+      "zh": "请谨慎使用其中的选项，否则可能导致无法恢复的数据丢失！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Strict Game Sync",
+      "zh": "严格游戏同步"
+    },
+    {
+      "ctx": "text",
+      "en": "This will change rclone to from \"COPY\" mode to \"SYNC\" mode when doing game sync, which allows it to ",
+      "zh": "这会在游戏同步时将 rclone 从“COPY”模式切换为“SYNC”模式，从而使其能够 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "DELETE ANY FILES",
+      "zh": "删除任何文件"
+    },
+    {
+      "ctx": "text",
+      "en": " on destination (local/cloud) to make it match the source (cloud/local).",
+      "zh": " 目标端（本地/云端）的内容，使其与源端（云端/本地）保持一致。"
+    },
+    {
+      "ctx": "text",
+      "en": "You are modifying the sync root with \"Strict Game Sync\" enabled.",
+      "zh": "你正在启用“严格游戏同步”的情况下修改同步根目录。"
+    },
+    {
+      "ctx": "text",
+      "en": "Please make sure all the data are aligned in local and cloud, otherwise data may be lost or even ",
+      "zh": "请确保本地与云端的数据一致，否则可能会导致数据丢失甚至 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "fully deleted",
+      "zh": "已彻底删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Set Sync Root",
+      "zh": "设置同步根目录"
+    },
+    {
+      "ctx": "text",
+      "en": "You are modifying the sync destination with \"Strict Game Sync\" enabled.",
+      "zh": "你正在启用“严格游戏同步”的状态下修改同步目标路径。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Set Sync Destination",
+      "zh": "设置同步目标"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Update Rclone",
+      "zh": "更新 Rclone"
+    }
   ]
 }

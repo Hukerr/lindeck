@@ -1,0 +1,1647 @@
+{
+  "schema_version": 1,
+  "id": "alarme",
+  "version": "2",
+  "match_dirs": [
+    "alarme-decky-plugin"
+  ],
+  "match_names": [
+    "AlarMe"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Start Timer",
+      "zh": "开始计时"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Timer Label (optional)",
+      "zh": "计时器标签（可选）"
+    },
+    {
+      "ctx": "text",
+      "en": "e.g., \"Pasta ready\", \"Take a break\"",
+      "zh": "例如：“意面好了”、“休息一下”"
+    },
+    {
+      "ctx": "text",
+      "en": "🛡️ Prev. Sleep",
+      "zh": "🛡️ 防止休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "💤 Auto-Suspend",
+      "zh": "💤 自动休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "📵 Subtle",
+      "zh": "📵 轻柔"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Delete Preset?",
+      "zh": "删除预设？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Preset Saved",
+      "zh": "预设已保存"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Timer saved to Saved Presets",
+      "zh": "计时器已保存至已存预设"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Active Timers",
+      "zh": "进行中的计时器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "New Timer",
+      "zh": "新建计时器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Set Timer",
+      "zh": "设置计时器"
+    },
+    {
+      "ctx": "text",
+      "en": " Minute Timer",
+      "zh": " 分钟计时器"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Label...",
+      "zh": "添加标签..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Subtle Mode",
+      "zh": "柔和模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Required when Auto-Suspend is enabled",
+      "zh": "启用自动休眠时必需"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show a small toast instead of fullscreen popup",
+      "zh": "显示小型弹窗提示而非全屏弹窗"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto-Suspend",
+      "zh": "自动休眠"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Suspend device when timer finishes (enables Subtle Mode)",
+      "zh": "计时结束后休眠设备（将启用静默模式）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Prevent Sleep",
+      "zh": "阻止休眠"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep device awake while timer runs. Use with caution - may drain battery.",
+      "zh": "计时器运行时保持设备唤醒。请谨慎使用——可能会加快耗电。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Recent",
+      "zh": "最近"
+    },
+    {
+      "ctx": "text",
+      "en": "Saved Presets",
+      "zh": "已保存预设"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Failed to call backend",
+      "zh": "调用后端失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Once",
+      "zh": "仅一次"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Every Day",
+      "zh": "每天"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Weekdays (Mon-Fri)",
+      "zh": "工作日（周一至周五）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Weekends (Sat-Sun)",
+      "zh": "周末（周六至周日）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom Days...",
+      "zh": "自定义星期..."
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "✏️ Edit Alarm",
+      "zh": "✏️ 编辑闹钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "🔔 New Alarm",
+      "zh": "🔔 新建闹钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save Changes",
+      "zh": "保存更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Set Alarm",
+      "zh": "设置闹钟"
+    },
+    {
+      "ctx": "text",
+      "en": "Alarm Time",
+      "zh": "闹钟时间"
+    },
+    {
+      "ctx": "text",
+      "en": "Now: ",
+      "zh": "当前："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Alarm Label (optional)",
+      "zh": "闹钟标签（可选）"
+    },
+    {
+      "ctx": "text",
+      "en": "Repeat",
+      "zh": "重复"
+    },
+    {
+      "ctx": "text",
+      "en": "Select days to repeat:",
+      "zh": "选择重复日期："
+    },
+    {
+      "ctx": "text",
+      "en": "Alarm Sound",
+      "zh": "闹钟铃声"
+    },
+    {
+      "ctx": "text",
+      "en": " Stop",
+      "zh": " 停止"
+    },
+    {
+      "ctx": "text",
+      "en": " Play",
+      "zh": " 播放"
+    },
+    {
+      "ctx": "text",
+      "en": " Volume",
+      "zh": " 音量"
+    },
+    {
+      "ctx": "text",
+      "en": "⚙️ Behavior",
+      "zh": "⚙️ 行为"
+    },
+    {
+      "ctx": "text",
+      "en": "📵 Subtle Mode",
+      "zh": "📵 静默模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Show only a toast notification",
+      "zh": "仅显示弹窗通知"
+    },
+    {
+      "ctx": "text",
+      "en": "💤 Auto Suspend",
+      "zh": "💤 自动休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "Put device to sleep after alarm",
+      "zh": "闹钟响后使设备休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "🛡️ Prevent Sleep",
+      "zh": "🛡️ 防止休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "Keep device awake before alarm. Use with caution - may drain battery.",
+      "zh": "闹钟响起前保持设备唤醒。请谨慎使用，可能会消耗电量。"
+    },
+    {
+      "ctx": "text",
+      "en": "Start preventing sleep:",
+      "zh": "开始阻止休眠："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "15 minutes before",
+      "zh": "提前 15 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "30 minutes before",
+      "zh": "提前 30 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "45 minutes before",
+      "zh": "提前 45 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "1 hour before",
+      "zh": "提前 1 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "2 hours before",
+      "zh": "提前 2 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "3 hours before",
+      "zh": "提前 3 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "6 hours before",
+      "zh": "提前 6 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "12 hours before",
+      "zh": "提前 12 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "24 hours before",
+      "zh": "提前 24 小时"
+    },
+    {
+      "ctx": "text",
+      "en": "Device will stay awake starting this long before the alarm is due.",
+      "zh": "在闹钟响起前的这段时间内，设备将保持唤醒状态。"
+    },
+    {
+      "ctx": "text",
+      "en": "🗑️ Delete Alarm",
+      "zh": "🗑️ 删除闹钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "New Alarm",
+      "zh": "新建闹钟"
+    },
+    {
+      "ctx": "text",
+      "en": "Create New Alarm",
+      "zh": "新建闹钟"
+    },
+    {
+      "ctx": "text",
+      "en": "Stopwatch",
+      "zh": "秒表"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Max laps reached. Oldest laps will be overwritten.",
+      "zh": "已达最大计次上限，最早的记录将被覆盖。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Max runtime (24h) reached. Stopwatch was reset.",
+      "zh": "已达最长运行时间（24 小时），秒表已重置。"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Lap ",
+      "zh": "计次 "
+    },
+    {
+      "ctx": "text",
+      "en": "● Running",
+      "zh": "● 运行中"
+    },
+    {
+      "ctx": "text",
+      "en": "❚❚ Paused",
+      "zh": "❚❚ 已暂停"
+    },
+    {
+      "ctx": "text",
+      "en": "○ Stopped",
+      "zh": "○ 已停止"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset",
+      "zh": "重置"
+    },
+    {
+      "ctx": "text",
+      "en": "Pause",
+      "zh": "暂停"
+    },
+    {
+      "ctx": "text",
+      "en": "Resume",
+      "zh": "继续"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep device awake while stopwatch is running",
+      "zh": "秒表运行时保持设备唤醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Copied!",
+      "zh": "已复制！"
+    },
+    {
+      "ctx": "text",
+      "en": "Copy Laps to Clipboard",
+      "zh": "复制计次到剪贴板"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Today",
+      "zh": "今天"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Week",
+      "zh": "周"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Month",
+      "zh": "月"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Lifetime",
+      "zh": "终身"
+    },
+    {
+      "ctx": "text",
+      "en": "🎯 Daily Goal",
+      "zh": "🎯 每日目标"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "📊 Focus Stats",
+      "zh": "📊 专注统计"
+    },
+    {
+      "ctx": "text",
+      "en": "Focus Time",
+      "zh": "专注时长"
+    },
+    {
+      "ctx": "text",
+      "en": "Sessions",
+      "zh": "会话"
+    },
+    {
+      "ctx": "text",
+      "en": "Cycles",
+      "zh": "循环次数"
+    },
+    {
+      "ctx": "text",
+      "en": "🔥 Streak: ",
+      "zh": "🔥 连续："
+    },
+    {
+      "ctx": "text",
+      "en": "Best: ",
+      "zh": "最佳："
+    },
+    {
+      "ctx": "text",
+      "en": "Total: ",
+      "zh": "总计: "
+    },
+    {
+      "ctx": "text",
+      "en": "This Month",
+      "zh": "本月"
+    },
+    {
+      "ctx": "text",
+      "en": "Total Sessions",
+      "zh": "总会话数"
+    },
+    {
+      "ctx": "text",
+      "en": "Total Cycles",
+      "zh": "总周期数"
+    },
+    {
+      "ctx": "text",
+      "en": "Total Focus Time",
+      "zh": "累计专注时长"
+    },
+    {
+      "ctx": "text",
+      "en": "Total Break Time",
+      "zh": "总休息时长"
+    },
+    {
+      "ctx": "text",
+      "en": "Longest Streak",
+      "zh": "最长连续天数"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Reset Stats?",
+      "zh": "重置统计数据？"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Lifetime Stats",
+      "zh": "重置总计统计"
+    },
+    {
+      "ctx": "text",
+      "en": "Pomodoro Timer",
+      "zh": "番茄钟"
+    },
+    {
+      "ctx": "text",
+      "en": "Session ",
+      "zh": "会话 "
+    },
+    {
+      "ctx": "text",
+      "en": " • Long break next!",
+      "zh": " • 下次为长休息！"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Focus Session",
+      "zh": "开始专注时段"
+    },
+    {
+      "ctx": "text",
+      "en": "Skip Break → Start Work",
+      "zh": "跳过休息 → 开始工作"
+    },
+    {
+      "ctx": "text",
+      "en": "Skip Work → Take Break",
+      "zh": "跳过专注 → 开始休息"
+    },
+    {
+      "ctx": "text",
+      "en": "Stop Session",
+      "zh": "结束本次计时"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep device awake during sessions. Use with caution - may drain battery.",
+      "zh": "专注时段期间保持设备唤醒。请谨慎使用，可能会消耗电量。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "How it works",
+      "zh": "工作原理"
+    },
+    {
+      "ctx": "text",
+      "en": " Focus for ",
+      "zh": " 专注 "
+    },
+    {
+      "ctx": "text",
+      "en": " Take a ",
+      "zh": " 请休息 "
+    },
+    {
+      "ctx": "text",
+      "en": " minute break",
+      "zh": " 分钟休息"
+    },
+    {
+      "ctx": "text",
+      "en": " After ",
+      "zh": " 经过 "
+    },
+    {
+      "ctx": "text",
+      "en": " sessions, enjoy a ",
+      "zh": " 个周期后，享受 "
+    },
+    {
+      "ctx": "text",
+      "en": "Customize durations in Settings.",
+      "zh": "可在设置中自定义时长。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "15 minutes",
+      "zh": "15 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "30 minutes",
+      "zh": "30 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "45 minutes",
+      "zh": "45 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "1 hour",
+      "zh": "1 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "1.5 hours",
+      "zh": "1.5 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "2 hours",
+      "zh": "2 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "3 hours",
+      "zh": "3 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom...",
+      "zh": "自定义..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Forever (∞)",
+      "zh": "永久 (∞)"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "1 time",
+      "zh": "1 次"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "2 times",
+      "zh": "2 次"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "3 times",
+      "zh": "3 次"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "5 times",
+      "zh": "5 次"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "10 times",
+      "zh": "10 次"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "✏️ Edit Reminder",
+      "zh": "✏️ 编辑提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "➕ New Reminder",
+      "zh": "➕ 新建提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "text",
+      "en": "Label",
+      "zh": "标签"
+    },
+    {
+      "ctx": "text",
+      "en": "Presets",
+      "zh": "预设"
+    },
+    {
+      "ctx": "text",
+      "en": "Remind every",
+      "zh": "提醒间隔"
+    },
+    {
+      "ctx": "text",
+      "en": "Duration",
+      "zh": "时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Minutes",
+      "zh": "分钟"
+    },
+    {
+      "ctx": "text",
+      "en": "How many times",
+      "zh": "重复次数"
+    },
+    {
+      "ctx": "text",
+      "en": "Count",
+      "zh": "数量"
+    },
+    {
+      "ctx": "text",
+      "en": "Only while gaming",
+      "zh": "仅在游戏时"
+    },
+    {
+      "ctx": "text",
+      "en": "Pauses when not playing",
+      "zh": "未游玩时自动暂停"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset on game launch",
+      "zh": "启动游戏时重置"
+    },
+    {
+      "ctx": "text",
+      "en": "Restart timer when game opens",
+      "zh": "打开游戏时重启计时器"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Time",
+      "zh": "开始时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Now",
+      "zh": "现在"
+    },
+    {
+      "ctx": "text",
+      "en": "Sound",
+      "zh": "声音"
+    },
+    {
+      "ctx": "text",
+      "en": "Volume: ",
+      "zh": "音量："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Subtle mode",
+      "zh": "轻量模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show only a toast notification, no sound",
+      "zh": "仅显示弹窗通知，无提示音"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Prevent sleep",
+      "zh": "防止休眠"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Disabled because 'Only while gaming' is active",
+      "zh": "因已启用“仅在游戏时”，此项已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep device awake while reminder is active. Use with caution - may drain battery.",
+      "zh": "提醒生效期间保持设备唤醒。请谨慎使用，可能会消耗电量。"
+    },
+    {
+      "ctx": "text",
+      "en": "🗑️ Delete Reminder",
+      "zh": "🗑️ 删除提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "New Reminder",
+      "zh": "新建提醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Create New Reminder",
+      "zh": "新建提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "📤 Export Configuration",
+      "zh": "📤 导出配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Enter the file path to save your backup.",
+      "zh": "输入用于保存备份的文件路径。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Export",
+      "zh": "导出"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Export File Path",
+      "zh": "导出文件路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "📥 Import Configuration",
+      "zh": "📥 导入配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Enter the file path to load your backup from.",
+      "zh": "输入要加载备份的文件路径。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Import",
+      "zh": "导入"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Import File Path",
+      "zh": "导入文件路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show preset buttons for quickly starting timers",
+      "zh": "显示用于快速启动计时器的预设按钮"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Max Visible Presets",
+      "zh": "最大可见预设数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Default Snooze Duration",
+      "zh": "默认贪睡时长"
+    },
+    {
+      "ctx": "text",
+      "en": "💡 Volume, sound, and other settings are configured per-alarm in the alarm editor.",
+      "zh": "💡 音量、提示音及其他设置请在闹钟编辑器中按单个闹钟分别配置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Behavior while Suspended",
+      "zh": "休眠期间的行为"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "What happens when device is sleeping",
+      "zh": "设备休眠时的行为"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Shift (Pause)",
+      "zh": "顺延（暂停）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Miss (Continue)",
+      "zh": "错过（继续）"
+    },
+    {
+      "ctx": "text",
+      "en": "Shift:",
+      "zh": "偏移："
+    },
+    {
+      "ctx": "text",
+      "en": " Reminder timer pauses during suspend and resumes when device wakes.",
+      "zh": " 提醒计时器将在休眠期间暂停，并在设备唤醒后恢复。"
+    },
+    {
+      "ctx": "text",
+      "en": "Miss:",
+      "zh": "错过："
+    },
+    {
+      "ctx": "text",
+      "en": " Timer continues during suspend; if it expires, it's reported as missed.",
+      "zh": " 计时器在休眠期间会继续运行；若在此期间到期，将报告为已错过。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Work Duration",
+      "zh": "工作时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Short Break",
+      "zh": "短休息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Long Break",
+      "zh": "长休息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sessions Until Long Break",
+      "zh": "长休息前的会话数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Daily Goal",
+      "zh": "每日目标"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Track progress toward a daily focus time goal",
+      "zh": "追踪每日专注时长目标的进度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Daily Goal Hours",
+      "zh": "每日目标小时数"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Tab Order",
+      "zh": "标签页顺序"
+    },
+    {
+      "ctx": "text",
+      "en": "Reorder navigation tabs using the arrows.",
+      "zh": "使用箭头调整导航标签页顺序。"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset to Default",
+      "zh": "恢复默认"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Custom Sounds",
+      "zh": "自定义提示音"
+    },
+    {
+      "ctx": "text",
+      "en": "Add your own sounds by placing files in ",
+      "zh": "将音频文件放入以下目录即可添加自定义提示音："
+    },
+    {
+      "ctx": "text",
+      "en": "Supported formats: .mp3, .wav, .ogg (Max 2MB per file)",
+      "zh": "支持格式：.mp3、.wav、.ogg（单个文件最大 2MB）"
+    },
+    {
+      "ctx": "text",
+      "en": "Import / Rescan Sounds",
+      "zh": "导入 / 重新扫描提示音"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Time Format",
+      "zh": "时间格式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "24-Hour Format",
+      "zh": "24 小时制"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Use 24-hour time format (e.g., 14:30 instead of 2:30 PM)",
+      "zh": "使用 24 小时制（例如 14:30 而非下午 2:30）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Alert Behavior",
+      "zh": "提醒行为"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "In-Game Alert Delay",
+      "zh": "游戏内提醒延迟"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Adds a brief delay before you can interact with alert popups while gaming, preventing accidental dismissals from controller input",
+      "zh": "游戏期间弹出提醒时增加短暂交互延迟，防止手柄误触关闭提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Delay Duration",
+      "zh": "延迟时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Missed Alert Detection",
+      "zh": "错过提醒检测"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Notify about alarms and timers missed while suspended",
+      "zh": "休眠期间错过闹钟或计时器时发出通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Report Time Window",
+      "zh": "报告时间窗口"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Configuration Backup",
+      "zh": "配置备份"
+    },
+    {
+      "ctx": "text",
+      "en": "Export Backup",
+      "zh": "导出备份"
+    },
+    {
+      "ctx": "text",
+      "en": "Import Backup",
+      "zh": "导入备份"
+    },
+    {
+      "ctx": "text",
+      "en": "Save your configuration before reinstalling or moving to a new device.",
+      "zh": "在重新安装或迁移到新设备前保存你的配置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "4 hours",
+      "zh": "4 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "6 hours",
+      "zh": "6 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "8 hours",
+      "zh": "8 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "12 hours",
+      "zh": "12 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "24 hours",
+      "zh": "24 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Always",
+      "zh": "始终"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Only While Gaming",
+      "zh": "仅在游戏时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About Overlay",
+      "zh": "关于叠加层"
+    },
+    {
+      "ctx": "text",
+      "en": "The overlay displays upcoming timers, alarms, and reminders in a compact bar. It appears in ",
+      "zh": "浮层会以紧凑栏的形式显示即将到期的计时器、闹钟和提醒，显示位置为 "
+    },
+    {
+      "ctx": "text",
+      "en": "SteamOS windows",
+      "zh": "SteamOS 窗口"
+    },
+    {
+      "ctx": "text",
+      "en": " (Steam Menu, QAM, Library, etc.) but ",
+      "zh": " (Steam 菜单、快捷访问菜单、游戏库等)，但 "
+    },
+    {
+      "ctx": "text",
+      "en": "not inside games",
+      "zh": "不在游戏内"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "General",
+      "zh": "常规"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Overlay",
+      "zh": "启用悬浮层"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show upcoming alerts in SteamOS windows",
+      "zh": "在 SteamOS 窗口中显示即将到来的提醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Show When",
+      "zh": "显示时机"
+    },
+    {
+      "ctx": "text",
+      "en": "Only While Gaming:",
+      "zh": "仅在游戏时："
+    },
+    {
+      "ctx": "text",
+      "en": " Overlay only appears when a game or app is running. Useful if you only want to track time during gaming sessions.",
+      "zh": " 仅在运行游戏或应用时显示浮层。适合仅在游玩期间追踪时间时使用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Always:",
+      "zh": "始终："
+    },
+    {
+      "ctx": "text",
+      "en": " Overlay is always visible in SteamOS windows, whether or not a game is running.",
+      "zh": " 叠层在 SteamOS 窗口中始终可见，无论是否正在运行游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Position",
+      "zh": "位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom Position",
+      "zh": "自定义位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fine-tune the overlay position with X/Y offsets",
+      "zh": "使用 X/Y 偏移量微调悬浮层位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "X Position",
+      "zh": "X 轴位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Y Position",
+      "zh": "Y 轴位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Appearance",
+      "zh": "外观"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Compact Mode",
+      "zh": "紧凑模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Hide text labels and only show icons to save space",
+      "zh": "隐藏文字标签并仅显示图标以节省空间"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Text Size",
+      "zh": "文字大小"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Opacity",
+      "zh": "不透明度"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Content",
+      "zh": "内容"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Max Alerts Shown",
+      "zh": "最多显示的提醒数"
+    },
+    {
+      "ctx": "text",
+      "en": "Time Window",
+      "zh": "时间窗口"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Categories",
+      "zh": "分类"
+    },
+    {
+      "ctx": "text",
+      "en": "Items with \"Prevent Sleep\" active will always bypass these settings and show in the overlay. Alerts in overlay are ordered by their due time (next alert first).",
+      "zh": "启用了“阻止休眠”的项目将始终绕过这些设置并显示在浮层中。浮层中的提醒按到期时间排序（最近的优先）。"
+    },
+    {
+      "ctx": "text",
+      "en": "Timers",
+      "zh": "计时器"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show active timer countdowns",
+      "zh": "显示运行中的计时器倒计时"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show running stopwatch elapsed time. Stopwatch has priority over other alerts.",
+      "zh": "显示正在运行的秒表已用时间。秒表优先于其他提醒显示。"
+    },
+    {
+      "ctx": "text",
+      "en": "Alarms",
+      "zh": "闹钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show upcoming alarms",
+      "zh": "显示即将响起的闹钟"
+    },
+    {
+      "ctx": "text",
+      "en": "Pomodoro",
+      "zh": "番茄钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show active focus/break countdown",
+      "zh": "显示当前专注/休息倒计时"
+    },
+    {
+      "ctx": "text",
+      "en": "Reminders",
+      "zh": "提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show next periodic reminders",
+      "zh": "显示下一次定期提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Prevent Sleep Badge",
+      "zh": "防止休眠徽章"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show a shield icon when the device is being prevented from sleeping",
+      "zh": "当设备处于防止休眠状态时显示盾牌图标"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Missed Alerts Badge",
+      "zh": "未读提醒角标"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show a red dot when there are unread missed alerts",
+      "zh": "有未读的错过提醒时显示红点"
+    },
+    {
+      "ctx": "text",
+      "en": "🛡️ Note:",
+      "zh": "🛡️ 注意："
+    },
+    {
+      "ctx": "text",
+      "en": " Alerts that are actively preventing sleep will always appear in the overlay, regardless of category filters. They are prioritized at the top of the list.",
+      "zh": " 正在阻止设备休眠的提醒将始终显示在叠加层中，不受分类筛选影响，并会优先置顶显示。"
+    },
+    {
+      "ctx": "text",
+      "en": "Factory Reset",
+      "zh": "恢复出厂设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Reset Everything",
+      "zh": "重置全部内容"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset all settings to defaults and delete all data including alarms, timers, reminders, and Pomodoro sessions.",
+      "zh": "将所有设置重置为默认值，并删除所有数据，包括闹钟、计时器、提醒和番茄钟记录。"
+    },
+    {
+      "ctx": "text",
+      "en": "Note: Custom sounds in ~/Music/AlarMe_Sounds will not be deleted.",
+      "zh": "注意：~/Music/AlarMe_Sounds 中的自定义提示音不会被删除。"
+    },
+    {
+      "ctx": "text",
+      "en": "Resetting...",
+      "zh": "正在重置..."
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Complete!",
+      "zh": "重置完成！"
+    },
+    {
+      "ctx": "text",
+      "en": "All data has been reset successfully.",
+      "zh": "所有数据已成功重置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Overlay",
+      "zh": "叠加层"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Backup",
+      "zh": "备份"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Reset & About",
+      "zh": "重置与关于"
+    },
+    {
+      "ctx": "text",
+      "en": "⏰ Timer Finished!",
+      "zh": "⏰ 计时结束！"
+    },
+    {
+      "ctx": "text",
+      "en": "🔔 Alarm!",
+      "zh": "🔔 闹钟响了！"
+    },
+    {
+      "ctx": "text",
+      "en": "Dismiss",
+      "zh": "忽略"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Suspend",
+      "zh": "休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "Snooze Duration",
+      "zh": "稍后提醒时长"
+    },
+    {
+      "ctx": "text",
+      "en": "A = Dismiss",
+      "zh": "A = 关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "B = Suspend",
+      "zh": "B = 休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "Wait a moment...",
+      "zh": "请稍候..."
+    },
+    {
+      "ctx": "text",
+      "en": "Cycle ",
+      "zh": "周期 "
+    },
+    {
+      "ctx": "text",
+      "en": "✨ Long break coming up next!",
+      "zh": "✨ 接下来是长休息时间！"
+    },
+    {
+      "ctx": "text",
+      "en": "⏰ Reminder",
+      "zh": "⏰ 提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Turn off reminder",
+      "zh": "关闭提醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Time for a break!",
+      "zh": "该休息一下了！"
+    },
+    {
+      "ctx": "text",
+      "en": "Periodic Reminder",
+      "zh": "定时提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Break",
+      "zh": "休息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Focus",
+      "zh": "专注"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Missed Alerts",
+      "zh": "错过的提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Clear & Close",
+      "zh": "清除并关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Keep & Close",
+      "zh": "保留并关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Disable All Sleep Blockers",
+      "zh": "禁用所有休眠阻止项"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "This will stop all timers, cancel the stopwatch, end the focus session, and turn off all alarms and reminders that are preventing sleep. Are you sure?",
+      "zh": "这将停止所有计时器、取消秒表、结束专注会话，并关闭所有阻止休眠的闹钟和提醒。确定继续吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Disable All",
+      "zh": "全部禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Sleep Blocked",
+      "zh": "已阻止休眠"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Remind",
+      "zh": "提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Watch",
+      "zh": "观看"
+    },
+    {
+      "ctx": "text",
+      "en": "Missed",
+      "zh": "已错过"
+    },
+    {
+      "ctx": "text",
+      "en": "Awake",
+      "zh": "保持唤醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Sleep",
+      "zh": "休眠"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "🎉 Great work!",
+      "zh": "🎉 干得好！"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "💪 Break's over!",
+      "zh": "💪 休息结束！"
+    }
+  ]
+}

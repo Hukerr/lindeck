@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "decky-dot-dns",
+  "version": "2",
+  "match_dirs": [
+    "decky-dot-dns"
+  ],
+  "match_names": [
+    "Decky DoT DNS"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A plugin to override the systemd-resolved config from Decky.",
+      "zh": "用于通过 Decky 覆盖 systemd-resolved 配置的插件。"
+    },
+    {
+      "ctx": "text",
+      "en": "DNS Presets",
+      "zh": "DNS 预设"
+    },
+    {
+      "ctx": "text",
+      "en": "Custom DNS",
+      "zh": "自定义 DNS"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use DoT",
+      "zh": "使用 DoT"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Insecure DNS",
+      "zh": "非安全 DNS"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Secure DNS",
+      "zh": "安全 DNS"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Insecure DNSv6",
+      "zh": "不安全的 DNSv6"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Secure DNSv6",
+      "zh": "安全 DNSv6"
+    },
+    {
+      "ctx": "text",
+      "en": "Apply",
+      "zh": "应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Restore Defaults",
+      "zh": "恢复默认设置"
+    }
+  ]
+}

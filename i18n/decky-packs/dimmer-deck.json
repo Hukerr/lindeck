@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "dimmer-deck",
+  "version": "2",
+  "match_dirs": [
+    "DimmerDeck"
+  ],
+  "match_names": [
+    "Dimmer Deck"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "i18n_table",
+      "en": "Brightness",
+      "zh": "亮度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Dimmer Brightness",
+      "zh": "调光亮度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Control",
+      "zh": "控制"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enable Shortcut Control",
+      "zh": "启用快捷键控制"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Dimmer brightness for gamepad shortcut",
+      "zh": "手柄快捷键调暗亮度"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "id": "desktop-apps",
+  "version": "2",
+  "match_dirs": [
+    "decky-desktop-apps"
+  ],
+  "match_names": [
+    "Desktop Apps"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Shortcut created",
+      "zh": "已创建快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Open",
+      "zh": "打开"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remove from favorites",
+      "zh": "移出收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add to favorites",
+      "zh": "添加到收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remove from library",
+      "zh": "从游戏库中移除"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add to library",
+      "zh": "添加到库"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Unhide",
+      "zh": "取消隐藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Hide",
+      "zh": "隐藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Favorites",
+      "zh": "收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Flatpaks",
+      "zh": "Flatpak 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Apps",
+      "zh": "应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hidden",
+      "zh": "已隐藏"
+    }
+  ]
+}

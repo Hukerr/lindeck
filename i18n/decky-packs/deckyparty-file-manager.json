@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "deckyparty-file-manager",
+  "version": "2",
+  "match_dirs": [
+    "Decky-CP"
+  ],
+  "match_names": [
+    "DeckyParty File Manager"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Copyparty FileServer",
+      "zh": "启用 Copyparty 文件服务器"
+    },
+    {
+      "ctx": "text",
+      "en": "Enabling will expose your deck's file system via the copyparty fileserver to your Local Network.",
+      "zh": "启用后将通过 copyparty 文件服务器将 Steam Deck 的文件系统共享至局域网。"
+    },
+    {
+      "ctx": "text",
+      "en": "A new 6-character password is generated each time you enable the server.",
+      "zh": "每次启用服务器时都会生成一个新的 6 位密码。"
+    },
+    {
+      "ctx": "text",
+      "en": "Copyparty File Server",
+      "zh": "Copyparty 文件服务器"
+    }
+  ]
+}

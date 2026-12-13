@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "simple-timer",
+  "version": "2",
+  "match_dirs": [
+    "simple-timer"
+  ],
+  "match_names": [
+    "Simple Timer"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Set a timer that will remind you when your session should end.",
+      "zh": "设置计时器，在游玩时间到期时提醒你。"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel Timer",
+      "zh": "取消计时器"
+    },
+    {
+      "ctx": "text",
+      "en": "Begin Timer",
+      "zh": "开始计时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Subtle Mode",
+      "zh": "柔和模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You will be presented with a small toast instead of a fullscreen popup.",
+      "zh": "将以小型提示条代替全屏弹窗显示。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Recent Timers",
+      "zh": "最近计时器"
+    },
+    {
+      "ctx": "text",
+      "en": "You have no recent timers. You can quickly restart your last 5 timers here.",
+      "zh": "暂无最近使用的计时器。你可以在此快速重启最近 5 个计时器。"
+    },
+    {
+      "ctx": "text",
+      "en": " Minute Timer",
+      "zh": " 分钟计时器"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Your timer has finished.",
+      "zh": "计时器已结束。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Your timer has finished. You can either suspend now, or ignore the alert.",
+      "zh": "计时已结束。你可以立即休眠，或忽略此提醒。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Suspend Now",
+      "zh": "立即休眠"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Ignore",
+      "zh": "忽略"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "steamdeck-input-disabler",
+  "version": "2",
+  "match_dirs": [
+    "steamdeck-input-disabler"
+  ],
+  "match_names": [
+    "steamdeck-input-disabler"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable plugin",
+      "zh": "启用插件"
+    },
+    {
+      "ctx": "text",
+      "en": "Steamdeck Input Disabler",
+      "zh": "Steam Deck 输入禁用器"
+    }
+  ]
+}

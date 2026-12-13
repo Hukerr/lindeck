@@ -1,0 +1,263 @@
+{
+  "schema_version": 1,
+  "id": "muon",
+  "version": "2",
+  "match_dirs": [
+    "Muon"
+  ],
+  "match_names": [
+    "Muon"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Banned Devices",
+      "zh": "已封禁设备"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to retrieve banned devices.",
+      "zh": "获取已封禁设备失败。"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading banned devices...",
+      "zh": "正在加载已屏蔽设备..."
+    },
+    {
+      "ctx": "text",
+      "en": " Unban",
+      "zh": " 解除封禁"
+    },
+    {
+      "ctx": "text",
+      "en": "No banned devices found.",
+      "zh": "未找到已拉黑的设备。"
+    },
+    {
+      "ctx": "text",
+      "en": " Close",
+      "zh": " 关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Base IP Address",
+      "zh": "基础 IP 地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "DHCP Range (last octet only)",
+      "zh": "DHCP 范围（仅最后一段）"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Edit WiFi Settings",
+      "zh": "编辑 Wi-Fi 设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Could not save settings.",
+      "zh": "无法保存设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Passphrase",
+      "zh": "密码短语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Always use these credentials",
+      "zh": "始终使用这些凭据"
+    },
+    {
+      "ctx": "text",
+      "en": " Manage Banned Devices",
+      "zh": " 管理已拉黑的设备"
+    },
+    {
+      "ctx": "text",
+      "en": " Save",
+      "zh": " 保存"
+    },
+    {
+      "ctx": "text",
+      "en": " Cancel",
+      "zh": " 取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Device Kicked",
+      "zh": "设备已踢出"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Warning",
+      "zh": "警告"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Stored credentials missing! Generating new credentials as failsafe.",
+      "zh": "已存储的凭据缺失！正在生成新凭据作为容错措施。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to initialize settings.",
+      "zh": "初始化设置失败。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installing dependencies",
+      "zh": "正在安装依赖"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Please wait...",
+      "zh": "请稍候..."
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Dependencies installed successfully!",
+      "zh": "依赖项安装成功！"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "unknown error",
+      "zh": "未知错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Password must be between 8 and 63 characters.",
+      "zh": "密码长度必须为 8 至 63 个字符。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hotspot Started",
+      "zh": "热点已开启"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hotspot Stopped",
+      "zh": "热点已停止"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Hotspot has been disabled.",
+      "zh": "热点已禁用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to toggle hotspot.",
+      "zh": "切换热点失败。"
+    },
+    {
+      "ctx": "text",
+      "en": "Installing dependencies...",
+      "zh": "正在安装依赖..."
+    },
+    {
+      "ctx": "text",
+      "en": "Finalizing...",
+      "zh": "正在完成..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hotspot Control",
+      "zh": "热点控制"
+    },
+    {
+      "ctx": "text",
+      "en": "Hotspot running",
+      "zh": "热点运行中"
+    },
+    {
+      "ctx": "text",
+      "en": "Hotspot stopped",
+      "zh": "热点已关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Processing...",
+      "zh": "正在处理..."
+    },
+    {
+      "ctx": "text",
+      "en": "Host IP",
+      "zh": "主机 IP"
+    },
+    {
+      "ctx": "text",
+      "en": " Stop",
+      "zh": " 停止"
+    },
+    {
+      "ctx": "text",
+      "en": "⚠ Please enable WiFi to use the hotspot.",
+      "zh": "⚠ 请先启用 Wi-Fi 再使用热点。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Connected Devices",
+      "zh": "已连接设备"
+    },
+    {
+      "ctx": "text",
+      "en": "No devices connected.",
+      "zh": "未连接任何设备。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Network Settings",
+      "zh": "网络设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Device Connected",
+      "zh": "设备已连接"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Unknown",
+      "zh": "未知"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Device Disconnected",
+      "zh": "设备已断开连接"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Unknown device",
+      "zh": "未知设备"
+    }
+  ]
+}

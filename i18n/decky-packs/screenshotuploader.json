@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "id": "screenshotuploader",
+  "version": "2",
+  "match_dirs": [
+    "DeckScreenshotManager"
+  ],
+  "match_names": [
+    "ScreenshotUploader"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Notification",
+      "zh": "通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Default privacy state",
+      "zh": "默认隐私状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Private",
+      "zh": "私密"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Friends Only",
+      "zh": "仅限好友"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Public",
+      "zh": "公开"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unlisted",
+      "zh": "未列出"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Upload count",
+      "zh": "上传次数"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Screenshot uploaded",
+      "zh": "截图已上传"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Privacy State: ",
+      "zh": "隐私状态："
+    },
+    {
+      "ctx": "text",
+      "en": "Screenshot Uploader",
+      "zh": "截图上传工具"
+    }
+  ]
+}

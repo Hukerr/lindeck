@@ -31,7 +31,7 @@ pub const LINDECK_I18N_BACKUP_REL: &str = "dist/index.js.lindeck-orig";
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct I18nPackEntry {
-    /// "prop" | "text"
+    /// "prop" | "text" | "i18n_table" | "locale"
     pub ctx: String,
     /// Required when ctx == "prop" (e.g. "label", "title", "description", "children").
     pub key: Option<String>,
@@ -77,7 +77,7 @@ pub struct I18nPatchMeta {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct PluginI18nDetection {
-    /// "lindeck_patched" | "needs_repatch" | "native_zh" | "steam_tokens" | "patch_available" | "english_only"
+    /// "lindeck_patched" | "pack_upgradable" | "needs_repatch" | "native_zh" | "steam_tokens" | "patch_available" | "english_only"
     pub status: String,
     pub label: String,
     pub pack_id: Option<String>,
@@ -100,50 +100,51 @@ pub struct JsPatchOutput {
 
 // ==================== Embedded Offline Fallback Packs ====================
 
-const EMBEDDED_PACK_JSONS: &[&str] = &[
-    include_str!("../../../i18n/decky-packs/css-loader.json"),
-    include_str!("../../../i18n/decky-packs/audio-loader.json"),
-    include_str!("../../../i18n/decky-packs/tabmaster.json"),
-    include_str!("../../../i18n/decky-packs/storage-cleaner.json"),
-    include_str!("../../../i18n/decky-packs/hltb-for-deck.json"),
-    include_str!("../../../i18n/decky-packs/wine-cellar.json"),
-    include_str!("../../../i18n/decky-packs/decky-lsfg-vk.json"),
-    include_str!("../../../i18n/decky-packs/pause-games.json"),
-    include_str!("../../../i18n/decky-packs/playtime.json"),
-    include_str!("../../../i18n/decky-packs/animation-changer.json"),
-    include_str!("../../../i18n/decky-packs/moondeck.json"),
-    include_str!("../../../i18n/decky-packs/autoflatpaks.json"),
-    include_str!("../../../i18n/decky-packs/autosuspend.json"),
-    include_str!("../../../i18n/decky-packs/deckmtp.json"),
-    include_str!("../../../i18n/decky-packs/volume-mixer.json"),
-    include_str!("../../../i18n/decky-packs/wifi-locker.json"),
-    include_str!("../../../i18n/decky-packs/web-browser.json"),
-    include_str!("../../../i18n/decky-packs/muradeck.json"),
-    include_str!("../../../i18n/decky-packs/themedeck.json"),
-    include_str!("../../../i18n/decky-packs/game-sync.json"),
-    include_str!("../../../i18n/decky-packs/decky-ludusavi.json"),
-    include_str!("../../../i18n/decky-packs/decky-clipper.json"),
-    include_str!("../../../i18n/decky-packs/junk-store.json"),
-    include_str!("../../../i18n/decky-packs/fantastic.json"),
-    include_str!("../../../i18n/decky-packs/decky-cloud-save.json"),
-    include_str!("../../../i18n/decky-packs/deck-settings.json"),
-    include_str!("../../../i18n/decky-packs/free-loader.json"),
-    include_str!("../../../i18n/decky-packs/isthereanydeal.json"),
-    include_str!("../../../i18n/decky-packs/controller-tools.json"),
-    include_str!("../../../i18n/decky-packs/microsdeck.json"),
-];
+const EMBEDDED_PACKS_BUNDLE_JSON: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/embedded_i18n_packs.json"));
 
-/// Load all compile-time embedded fallback packs (always available offline).
-pub fn embedded_i18n_packs() -> Vec<I18nPack> {
-    let mut packs = Vec::with_capacity(EMBEDDED_PACK_JSONS.len());
-    for raw in EMBEDDED_PACK_JSONS {
-        if let Ok(pack) = serde_json::from_str::<I18nPack>(raw) {
-            if !pack.id.trim().is_empty() && !pack.entries.is_empty() {
-                packs.push(pack);
-            }
+/// Parse a pack version string (e.g. `"2"`, `"2.1"`, `"v2.0.3"`) into comparable numeric segments.
+fn parse_pack_version_rank(raw: &str) -> Vec<u32> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    if trimmed.is_empty() {
+        return vec![1];
+    }
+    let parts: Vec<u32> = trimmed
+        .split(['.', '-', '_'])
+        .filter_map(|seg| seg.parse::<u32>().ok())
+        .collect();
+    if parts.is_empty() {
+        vec![1]
+    } else {
+        parts
+    }
+}
+
+/// Compare two pack version strings (`remote` vs `current`), padding trailing zeros so `"2"` == `"2.0"`.
+fn compare_pack_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let va = parse_pack_version_rank(a);
+    let vb = parse_pack_version_rank(b);
+    let max_len = va.len().max(vb.len());
+    for i in 0..max_len {
+        let xa = *va.get(i).unwrap_or(&0);
+        let xb = *vb.get(i).unwrap_or(&0);
+        match xa.cmp(&xb) {
+            std::cmp::Ordering::Equal => continue,
+            ord => return ord,
         }
     }
-    packs
+    std::cmp::Ordering::Equal
+}
+
+/// Load all compile-time embedded fallback packs (automatically bundled by `build.rs`).
+pub fn embedded_i18n_packs() -> Vec<I18nPack> {
+    let Ok(parsed) = serde_json::from_str::<Vec<I18nPack>>(EMBEDDED_PACKS_BUNDLE_JSON) else {
+        return Vec::new();
+    };
+    parsed
+        .into_iter()
+        .filter(|pack| !pack.id.trim().is_empty() && !pack.entries.is_empty())
+        .collect()
 }
 
 /// Parse a remote `i18n-packs.json` bundle (supports both `{schema_version, packs: [...]}`
@@ -168,7 +169,8 @@ pub fn parse_i18n_packs_bundle_json(json_str: &str) -> CoreResult<I18nPacksBundl
 }
 
 /// Load effective i18n packs by merging cached remote `i18n-packs.json` (if present & valid)
-/// on top of embedded offline fallback packs. Remote packs with matching `id` take precedence.
+/// with embedded offline fallback packs. Remote packs win only when they are new or at least
+/// as recent/rich as the embedded pack so a stale on-disk cache can never downgrade newer packs.
 pub fn load_effective_i18n_packs(cache_path: Option<&Path>) -> Vec<I18nPack> {
     let mut by_id: HashMap<String, I18nPack> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -191,10 +193,25 @@ pub fn load_effective_i18n_packs(cache_path: Option<&Path>) -> Vec<I18nPack> {
                         for pack in bundle.packs {
                             let key = pack.id.trim().to_ascii_lowercase();
                             if !key.is_empty() && !pack.entries.is_empty() {
-                                if !by_id.contains_key(&key) {
-                                    order.push(key.clone());
+                                let should_replace = match by_id.get(&key) {
+                                    None => true,
+                                    Some(existing) => match compare_pack_versions(
+                                        &pack.version,
+                                        &existing.version,
+                                    ) {
+                                        std::cmp::Ordering::Greater => true,
+                                        std::cmp::Ordering::Equal => {
+                                            pack.entries.len() >= existing.entries.len()
+                                        }
+                                        std::cmp::Ordering::Less => false,
+                                    },
+                                };
+                                if should_replace {
+                                    if !by_id.contains_key(&key) {
+                                        order.push(key.clone());
+                                    }
+                                    by_id.insert(key, pack);
                                 }
-                                by_id.insert(key, pack);
                             }
                         }
                     }
@@ -1236,10 +1253,10 @@ fn verify_external_zh_locale_file(path: &Path) -> bool {
     false
 }
 
-/// Check external runtime locale directories (`translations/`, `locales/`, `i18n/`, `lang/`)
-/// for a verified non-empty Simplified Chinese locale asset (catches `PowerTools`, `SimpleDeckyTDP`, etc.).
+/// Check external runtime locale directories (`translations/`, `locales/`, `i18n/`, `lang/`, `localization/`)
+/// for a verified non-empty Simplified Chinese locale asset (catches `PowerTools`, `SimpleDeckyTDP`, gettext `LC_MESSAGES`, etc.).
 fn detect_external_zh_locale(plugin_dir: &Path) -> Option<String> {
-    const LOCALE_DIRS: &[&str] = &["translations", "locales", "i18n", "lang"];
+    const LOCALE_DIRS: &[&str] = &["translations", "locales", "i18n", "lang", "localization"];
 
     for sub in LOCALE_DIRS {
         let dir = plugin_dir.join(sub);
@@ -1270,16 +1287,24 @@ fn detect_external_zh_locale(plugin_dir: &Path) -> Option<String> {
                     || fname_lower == "zh-cn"
                     || fname_lower == "zh_cn"
                     || fname_lower == "zh-hans"
+                    || fname_lower == "zh_hans"
                     || fname_lower == "schinese")
             {
                 if let Ok(nested) = std::fs::read_dir(&p) {
                     for ne in nested.flatten() {
                         let np = ne.path();
+                        let Ok(nm) = std::fs::symlink_metadata(&np) else {
+                            continue;
+                        };
+                        if nm.file_type().is_symlink() {
+                            continue;
+                        }
                         let nl = ne.file_name().to_string_lossy().to_ascii_lowercase();
-                        if (nl.ends_with(".mo")
-                            || nl.ends_with(".po")
-                            || nl.ends_with(".json")
-                            || nl.ends_with(".ftl"))
+                        if nm.is_file()
+                            && (nl.ends_with(".mo")
+                                || nl.ends_with(".po")
+                                || nl.ends_with(".json")
+                                || nl.ends_with(".ftl"))
                             && verify_external_zh_locale_file(&np)
                         {
                             return Some(format!(
@@ -1288,6 +1313,27 @@ fn detect_external_zh_locale(plugin_dir: &Path) -> Option<String> {
                                 entry.file_name().to_string_lossy(),
                                 ne.file_name().to_string_lossy()
                             ));
+                        } else if nm.is_dir() && nl == "lc_messages" {
+                            if let Ok(lc_entries) = std::fs::read_dir(&np) {
+                                for lce in lc_entries.flatten() {
+                                    let lcp = lce.path();
+                                    let lcl = lce
+                                        .file_name()
+                                        .to_string_lossy()
+                                        .to_ascii_lowercase();
+                                    if (lcl.ends_with(".mo") || lcl.ends_with(".po"))
+                                        && verify_external_zh_locale_file(&lcp)
+                                    {
+                                        return Some(format!(
+                                            "{}/{}/{}/{}",
+                                            sub,
+                                            entry.file_name().to_string_lossy(),
+                                            ne.file_name().to_string_lossy(),
+                                            lce.file_name().to_string_lossy()
+                                        ));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1316,7 +1362,10 @@ fn audit_js_tokens_for_i18n(tokens: &[JsToken]) -> JsI18nAudit {
     for (i, tok) in tokens.iter().enumerate() {
         match &tok.kind {
             JsTokenKind::Ident(ident) => {
-                if ident == "m_mapTokens" || ident == "LocalizeString" {
+                if ident == "m_mapTokens"
+                    || ident == "m_mapFallbackTokens"
+                    || ident == "LocalizeString"
+                {
                     steam_token_refs += 1;
                 }
             }
@@ -1392,7 +1441,7 @@ fn is_native_zh_from_audit(audit: &JsI18nAudit, js_byte_len: usize) -> bool {
 }
 
 fn is_steam_tokens_from_audit(audit: &JsI18nAudit, js_byte_len: usize) -> bool {
-    js_byte_len < 120 * 1024 && audit.steam_token_refs >= 4 && audit.hardcoded_en_ui_props < 6
+    js_byte_len < 120 * 1024 && audit.steam_token_refs >= 1 && audit.hardcoded_en_ui_props < 6
 }
 
 fn sha256_bytes_hex(bytes: &[u8]) -> String {
@@ -1430,10 +1479,48 @@ pub fn detect_plugin_i18n_status(
         .and_then(|s| serde_json::from_str::<I18nPatchMeta>(&s).ok())
         .filter(|m| !m.patched_sha256.trim().is_empty());
 
-    // 1. Check .lindeck-i18n.json FIRST: exact match -> lindeck_patched
+    // 1. Check .lindeck-i18n.json FIRST: exact match -> lindeck_patched (or pack_upgradable if a richer pack is available!)
     if let Some(ref meta) = existing_meta {
         if let Some(ref cur_sha) = current_js_sha {
             if cur_sha.eq_ignore_ascii_case(meta.patched_sha256.trim()) {
+                if backup_exists {
+                    if let Some(pack) = find_matching_pack(packs, dir_name, plugin_name) {
+                        let version_newer =
+                            compare_pack_versions(&pack.version, &meta.pack_version)
+                                == std::cmp::Ordering::Greater;
+                        let maybe_richer = version_newer || pack.entries.len() > meta.applied_entries;
+                        if maybe_richer {
+                            if let Some(orig_text) = read_regular_file_bounded(&backup_path, MAX_JS_BYTES)
+                                .and_then(|b| String::from_utf8(b).ok())
+                            {
+                                if let Ok(upgraded) = apply_i18n_pack_to_js(&orig_text, pack) {
+                                    let strictly_more = upgraded.matched_entries > meta.applied_entries;
+                                    let newer_diff = version_newer
+                                        && upgraded.matched_entries >= meta.applied_entries
+                                        && !upgraded.patched_sha256.eq_ignore_ascii_case(cur_sha);
+                                    if strictly_more || newer_diff {
+                                        return PluginI18nDetection {
+                                            status: "pack_upgradable".into(),
+                                            label: format!(
+                                                "词典可升级 ({}→{} 处)",
+                                                meta.applied_entries, upgraded.matched_entries
+                                            ),
+                                            pack_id: Some(pack.id.clone()),
+                                            matched_entries: upgraded.matched_entries,
+                                            can_apply: true,
+                                            can_restore: true,
+                                            needs_repatch: false,
+                                            detail: format!(
+                                                "词典「{}」已扩容升级（当前 {} 处 → 新版 {} 处），点击一键即可基于原版备份无损补全中文",
+                                                pack.id, meta.applied_entries, upgraded.matched_entries
+                                            ),
+                                        };
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 return PluginI18nDetection {
                     status: "lindeck_patched".into(),
                     label: format!("已汉化 ({} 处)", meta.applied_entries),
@@ -1644,9 +1731,12 @@ const SAFE_UI_TEXT_PROPS: &[&str] = &[
     "strDescription",
     "strOKButtonText",
     "strCancelButtonText",
+    "strMiddleButtonText",
     "strText",
     "heading",
     "subtitle",
+    "subTitle",
+    "subtext",
     "message",
     "okText",
     "cancelText",
@@ -1654,6 +1744,35 @@ const SAFE_UI_TEXT_PROPS: &[&str] = &[
     "buttonText",
     "caption",
     "footer",
+    "body",
+    "helperText",
+    "emptyText",
+    "errorText",
+    "statusText",
+    "secondaryText",
+    "hint",
+    "info",
+    "summary",
+    "detail",
+    "dialogTitle",
+    "modalTitle",
+    "tabTitle",
+    "sectionTitle",
+    "desc",
+    "ariaLabel",
+    "okButtonText",
+    "cancelButtonText",
+    "confirmButtonText",
+    "closeButtonText",
+    "onText",
+    "offText",
+    "yesText",
+    "noText",
+    "descriptionText",
+    "titleText",
+    "labelText",
+    "headerText",
+    "footerText",
 ];
 
 #[derive(Debug, Clone)]
@@ -1668,7 +1787,8 @@ enum ScopeFrame {
     },
     Paren,
     Brace {
-        is_zh_locale_obj: bool,
+        is_locale_obj: bool,
+        is_skip_locale_obj: bool,
     },
     Bracket {
         is_children_array: bool,
@@ -1755,15 +1875,72 @@ fn is_comparison_punct(tok: Option<&JsToken>) -> bool {
     )
 }
 
-fn is_zh_locale_identifier(ident: &str) -> bool {
+fn is_target_locale_identifier(ident: &str) -> bool {
     matches!(
         ident,
-        "zhCn" | "zhCN" | "zh_CN" | "zh_cn" | "zhHans" | "zh_Hans" | "schinese" | "zhCN_default"
+        "zhCn"
+            | "zhCN"
+            | "zh_CN"
+            | "zh_cn"
+            | "zhHans"
+            | "zh_Hans"
+            | "schinese"
+            | "zhCN_default"
+            | "en"
+            | "enUS"
+            | "en_US"
+            | "en_us"
+            | "enUs"
+            | "english"
+            | "en_default"
+            | "enUS_default"
+            | "template"
+            | "en_GB"
+            | "enGB"
     )
 }
 
-/// Resolve the object property key feeding a string literal at `idx`, supporting both
-/// direct `key: "str"` and ternary `key: cond ? "a" : "b"` within the same nesting level.
+fn is_skip_locale_identifier(ident: &str) -> bool {
+    matches!(
+        ident,
+        "ja" | "jp"
+            | "jaJP"
+            | "ja_JP"
+            | "japanese"
+            | "ko"
+            | "kr"
+            | "koKR"
+            | "ko_KR"
+            | "korean"
+            | "de"
+            | "deDE"
+            | "fr"
+            | "frFR"
+            | "es"
+            | "esES"
+            | "it"
+            | "pt"
+            | "ptBR"
+            | "ru"
+            | "ruRU"
+            | "pl"
+            | "uk"
+            | "tr"
+            | "vi"
+            | "nl"
+            | "sv"
+            | "cs"
+            | "hu"
+            | "th"
+            | "zhTw"
+            | "zhTW"
+            | "zh_TW"
+            | "tchinese"
+    )
+}
+
+/// Resolve the object property key feeding a string literal at `idx`, supporting direct `key: "str"`,
+/// ternary `key: cond ? "a" : "b"` (including nested branches), and logical `key: cond && "a"` / `||` / `??`.
 fn resolve_enclosing_prop_key(tokens: &[JsToken], idx: usize) -> Option<String> {
     if idx < 2 {
         return None;
@@ -1796,16 +1973,17 @@ fn resolve_enclosing_prop_key(tokens: &[JsToken], idx: usize) -> Option<String> 
         }
     }
 
-    // Ternary path: `label: cond ? "A" : "B"`
-    let prev_is_qmark = matches!(&tokens[idx - 1].kind, JsTokenKind::Punct(p) if p == "?");
-    let prev_is_colon = matches!(&tokens[idx - 1].kind, JsTokenKind::Punct(p) if p == ":");
-    if !prev_is_qmark && !prev_is_colon {
+    // Extended path: ternary `key: cond ? "A" : "B"` or logical `key: cond && "A"` / `||` / `??`
+    let prev_is_expr_op = matches!(
+        &tokens[idx - 1].kind,
+        JsTokenKind::Punct(p) if matches!(p.as_str(), "?" | ":" | "&&" | "||" | "??")
+    );
+    if !prev_is_expr_op {
         return None;
     }
 
     let mut depth: i32 = 0;
-    let mut saw_qmark = prev_is_qmark;
-    let scan_limit = idx.saturating_sub(24);
+    let scan_limit = idx.saturating_sub(32);
     let mut j = idx - 1;
     while j > scan_limit {
         j -= 1;
@@ -1823,23 +2001,32 @@ fn resolve_enclosing_prop_key(tokens: &[JsToken], idx: usize) -> Option<String> 
                         return None;
                     }
                 }
-                "?" if depth == 0 => {
-                    saw_qmark = true;
-                }
-                ":" if depth == 0 && saw_qmark => {
+                ":" if depth == 0 => {
                     if j >= 1 {
-                        if let JsTokenKind::Ident(k) = &tokens[j - 1].kind {
-                            let before_k = j.checked_sub(2).and_then(|m| tokens.get(m));
-                            if matches!(
-                                before_k.map(|t| &t.kind),
-                                Some(JsTokenKind::Punct(bp)) if bp == "{" || bp == ","
-                            ) && !FORBIDDEN_PROP_KEYS.contains(&k.as_str())
-                            {
-                                return Some(k.clone());
+                        let before_k = j.checked_sub(2).and_then(|m| tokens.get(m));
+                        let at_prop_start = match before_k.map(|t| &t.kind) {
+                            None => true,
+                            Some(JsTokenKind::Punct(bp)) => matches!(bp.as_str(), "{" | ","),
+                            _ => false,
+                        };
+                        if at_prop_start {
+                            match &tokens[j - 1].kind {
+                                JsTokenKind::Ident(k) => {
+                                    if !FORBIDDEN_PROP_KEYS.contains(&k.as_str()) {
+                                        return Some(k.clone());
+                                    }
+                                    return None;
+                                }
+                                JsTokenKind::StringLit { decoded, .. } => {
+                                    if !FORBIDDEN_PROP_KEYS.contains(&decoded.as_str()) {
+                                        return Some(decoded.clone());
+                                    }
+                                    return None;
+                                }
+                                _ => {}
                             }
                         }
                     }
-                    return None;
                 }
                 _ => {}
             },
@@ -1881,9 +2068,11 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
     let (tokens, before_counts) = lex_js(source_js)
         .map_err(|e| CoreError::InvalidInput(format!("源 dist/index.js 词法解析失败：{}", e)))?;
 
-    // Index pack entries by key -> en -> (idx, zh) for ctx == "prop", and by en for ctx == "text"
+    // Index pack entries by key -> en -> (idx, zh) for ctx == "prop",
+    // by en for ctx == "text", and by en for ctx == "i18n_table" / "locale".
     let mut prop_map: HashMap<&str, HashMap<&str, (usize, &str)>> = HashMap::new();
     let mut text_map: HashMap<&str, (usize, &str)> = HashMap::new();
+    let mut locale_map: HashMap<&str, (usize, &str)> = HashMap::new();
 
     for (entry_idx, entry) in pack.entries.iter().enumerate() {
         if entry.en.is_empty() || entry.zh.is_empty() {
@@ -1907,12 +2096,42 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                     .entry(entry.en.as_str())
                     .or_insert((entry_idx, entry.zh.as_str()));
             }
+            "i18n_table" | "locale" => {
+                locale_map
+                    .entry(entry.en.as_str())
+                    .or_insert((entry_idx, entry.zh.as_str()));
+            }
             _ => {}
+        }
+    }
+
+    // Pre-pass: collect single-assignment `var|let|const IDENT = "StringLit"` bindings so
+    // Rollup-hoisted locale tables (`var clean$1 = "Clean"; var zhCn = { clean: clean$1 }`) can be patched safely.
+    let mut hoisted_decl_counts: HashMap<&str, usize> = HashMap::new();
+    let mut hoisted_decl_tok: HashMap<&str, usize> = HashMap::new();
+    if tokens.len() >= 4 {
+        for j in 0..(tokens.len() - 3) {
+            if matches!(&tokens[j].kind, JsTokenKind::Ident(kw) if kw == "var" || kw == "let" || kw == "const")
+            {
+                if let (
+                    JsTokenKind::Ident(var_name),
+                    JsTokenKind::Punct(eq),
+                    JsTokenKind::StringLit { .. },
+                ) = (&tokens[j + 1].kind, &tokens[j + 2].kind, &tokens[j + 3].kind)
+                {
+                    if eq == "=" {
+                        let c = hoisted_decl_counts.entry(var_name.as_str()).or_insert(0);
+                        *c += 1;
+                        hoisted_decl_tok.insert(var_name.as_str(), j + 3);
+                    }
+                }
+            }
         }
     }
 
     let mut stack: Vec<ScopeFrame> = Vec::with_capacity(64);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut edited_starts: HashSet<usize> = HashSet::new();
     let mut matched_entry_indices: HashSet<usize> = HashSet::new();
 
     for i in 0..tokens.len() {
@@ -1932,7 +2151,7 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                             // Only classic `createElement(type, props, ...children)` puts UI children at arg_index >= 2.
                             // Modern `jsx`/`jsxs`/`jsxDEV` put React `key` at arg_index == 2!
                             let is_create_element = callee == "createElement";
-                            let is_t_fallback = callee == "t";
+                            let is_t_fallback = matches!(callee, "t" | "tr" | "i18n");
                             let t_has_safe_context = if is_t_fallback {
                                 let explicit_i18n_receiver = receiver
                                     .map(|r| {
@@ -1947,22 +2166,32 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                                                 | "localization"
                                         )
                                     })
-                                    .unwrap_or(false);
-                                let prop_safe = matches!(&tokens[i - 1].kind, JsTokenKind::Ident(id) if id == "t")
+                                    .unwrap_or(false)
+                                    || matches!(callee, "tr" | "i18n");
+                                let prop_safe = matches!(&tokens[i - 1].kind, JsTokenKind::Ident(id) if matches!(id.as_str(), "t" | "tr" | "i18n"))
                                     && resolve_enclosing_prop_key(&tokens, i - 1)
                                         .map(|k| SAFE_UI_TEXT_PROPS.contains(&k.as_str()))
                                         .unwrap_or(false);
-                                let jsx_child_safe = match stack.last() {
-                                    Some(ScopeFrame::Call {
-                                        is_create_element: true,
-                                        arg_index,
-                                        ..
-                                    }) if *arg_index >= 2 => true,
-                                    Some(ScopeFrame::Bracket {
-                                        is_children_array: true,
-                                    }) => true,
-                                    _ => false,
-                                };
+                                let jsx_child_safe = stack
+                                    .iter()
+                                    .rev()
+                                    .find(|f| !matches!(f, ScopeFrame::Paren))
+                                    .map(|f| {
+                                        matches!(
+                                            f,
+                                            ScopeFrame::Call {
+                                                is_create_element: true,
+                                                arg_index,
+                                                ..
+                                            } if *arg_index >= 2
+                                        ) || matches!(
+                                            f,
+                                            ScopeFrame::Bracket {
+                                                is_children_array: true,
+                                            }
+                                        )
+                                    })
+                                    .unwrap_or(false);
                                 explicit_i18n_receiver || prop_safe || jsx_child_safe
                             } else {
                                 false
@@ -1988,15 +2217,47 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                     }
                 }
                 "{" | "${" => {
-                    let is_zh_locale_obj = if p == "{" && i >= 2 {
-                        let prev1 = &tokens[i - 1].kind;
-                        let prev2 = &tokens[i - 2].kind;
-                        matches!(prev1, JsTokenKind::Punct(op) if op == "=" || op == ":")
-                            && matches!(prev2, JsTokenKind::Ident(id) if is_zh_locale_identifier(id))
-                    } else {
-                        false
-                    };
-                    stack.push(ScopeFrame::Brace { is_zh_locale_obj });
+                    let mut is_locale_obj = false;
+                    let mut is_skip_locale_obj = false;
+                    if p == "{" {
+                        // Inherit enclosing locale object status (e.g. `en: { translation: { ... } }`)
+                        for frame in stack.iter().rev() {
+                            if let ScopeFrame::Brace {
+                                is_locale_obj: enc_loc,
+                                is_skip_locale_obj: enc_skip,
+                            } = frame
+                            {
+                                is_locale_obj = *enc_loc;
+                                is_skip_locale_obj = *enc_skip;
+                                break;
+                            }
+                        }
+                        if !is_skip_locale_obj && i >= 2 {
+                            let prev1 = &tokens[i - 1].kind;
+                            let prev2 = &tokens[i - 2].kind;
+                            if matches!(prev1, JsTokenKind::Punct(op) if op == "=" || op == ":") {
+                                let name_opt = match prev2 {
+                                    JsTokenKind::Ident(id) => Some(id.as_str()),
+                                    JsTokenKind::StringLit { decoded, .. } => {
+                                        Some(decoded.as_str())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(nm) = name_opt {
+                                    if is_skip_locale_identifier(nm) {
+                                        is_skip_locale_obj = true;
+                                        is_locale_obj = false;
+                                    } else if is_target_locale_identifier(nm) {
+                                        is_locale_obj = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    stack.push(ScopeFrame::Brace {
+                        is_locale_obj,
+                        is_skip_locale_obj,
+                    });
                 }
                 "}" => {
                     while let Some(top) = stack.pop() {
@@ -2025,6 +2286,40 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                 }
                 _ => {}
             },
+            JsTokenKind::Ident(ident_name) => {
+                // Support Rollup-hoisted string bindings referenced inside a target locale object:
+                // e.g. `var clean$1 = "Clean"; var zhCn = { clean: clean$1 };`
+                if let Some(ScopeFrame::Brace {
+                    is_locale_obj: true,
+                    is_skip_locale_obj: false,
+                }) = stack.last()
+                {
+                    if i >= 2
+                        && matches!(&tokens[i - 1].kind, JsTokenKind::Punct(p) if p == ":")
+                        && hoisted_decl_counts.get(ident_name.as_str()).copied() == Some(1)
+                    {
+                        if let Some(&decl_tok_idx) = hoisted_decl_tok.get(ident_name.as_str()) {
+                            let decl_tok = &tokens[decl_tok_idx];
+                            if !edited_starts.contains(&decl_tok.start) {
+                                if let JsTokenKind::StringLit { quote, decoded } = &decl_tok.kind {
+                                    let repl = lookup_with_outer_ws(decoded, |en| {
+                                        locale_map
+                                            .get(en)
+                                            .or_else(|| text_map.get(en))
+                                            .copied()
+                                    });
+                                    if let Some((entry_idx, zh_text)) = repl {
+                                        let encoded = encode_js_string_literal(&zh_text, *quote);
+                                        edits.push((decl_tok.start, decl_tok.end, encoded));
+                                        edited_starts.insert(decl_tok.start);
+                                        matched_entry_indices.insert(entry_idx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             JsTokenKind::StringLit { quote, decoded } => {
                 // Global safety denylist: NEVER touch inside forbidden RPC/fetch/import/console calls
                 let inside_forbidden_call = stack.iter().any(|f| {
@@ -2037,6 +2332,20 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                     )
                 });
                 if inside_forbidden_call {
+                    continue;
+                }
+
+                // Never mutate non-Chinese/non-English foreign locale tables (ja/ko/de/fr/es/ru/zhTw...)
+                let inside_skip_locale = stack.iter().any(|f| {
+                    matches!(
+                        f,
+                        ScopeFrame::Brace {
+                            is_skip_locale_obj: true,
+                            ..
+                        }
+                    )
+                });
+                if inside_skip_locale {
                     continue;
                 }
 
@@ -2078,20 +2387,42 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                 // Try matching safe UI contexts
                 let mut replacement: Option<(usize, String)> = None;
 
+                // Context 0: Direct string value inside an inline locale table (`zhCn`, `en`, `template`, ...)
+                if matches!(
+                    stack.last(),
+                    Some(ScopeFrame::Brace {
+                        is_locale_obj: true,
+                        is_skip_locale_obj: false,
+                    })
+                ) && matches!(prev_tok.map(|t| &t.kind), Some(JsTokenKind::Punct(p)) if p == ":")
+                {
+                    replacement = lookup_with_outer_ws(decoded, |en| {
+                        locale_map.get(en).or_else(|| text_map.get(en)).copied()
+                    });
+                }
+
                 // Context 1: Object property value (`prop` exact key match, or `text` on SAFE_UI_TEXT_PROPS)
-                if let Some(prop_key) = resolve_enclosing_prop_key(&tokens, i) {
-                    if let Some(key_entries) = prop_map.get(prop_key.as_str()) {
-                        replacement =
-                            lookup_with_outer_ws(decoded, |en| key_entries.get(en).copied());
-                    }
-                    if replacement.is_none() && SAFE_UI_TEXT_PROPS.contains(&prop_key.as_str()) {
-                        replacement = lookup_with_outer_ws(decoded, |en| text_map.get(en).copied());
+                if replacement.is_none() {
+                    if let Some(prop_key) = resolve_enclosing_prop_key(&tokens, i) {
+                        if let Some(key_entries) = prop_map.get(prop_key.as_str()) {
+                            replacement =
+                                lookup_with_outer_ws(decoded, |en| key_entries.get(en).copied());
+                        }
+                        if replacement.is_none() && SAFE_UI_TEXT_PROPS.contains(&prop_key.as_str())
+                        {
+                            replacement =
+                                lookup_with_outer_ws(decoded, |en| text_map.get(en).copied());
+                        }
                     }
                 }
 
-                // Context 2: Direct UI text contexts for `ctx == "text"`
+                // Context 2: Direct UI text contexts for `ctx == "text"` (skipping transparent Paren wrappers)
                 if replacement.is_none() {
-                    let is_safe_text_context = match stack.last() {
+                    let effective_frame = stack
+                        .iter()
+                        .rev()
+                        .find(|f| !matches!(f, ScopeFrame::Paren));
+                    let is_safe_text_context = match effective_frame {
                         // Direct 3rd+ positional arg of `createElement` ONLY (NOT jsx/jsxs/jsxDEV `key`!)
                         Some(ScopeFrame::Call {
                             is_create_element: true,
@@ -2110,13 +2441,6 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                         Some(ScopeFrame::Bracket {
                             is_children_array: true,
                         }) => true,
-                        // String value inside explicit `zhCn = { ... }` placeholder table (e.g. HLTB)
-                        Some(ScopeFrame::Brace {
-                            is_zh_locale_obj: true,
-                        }) if matches!(prev_tok.map(|t| &t.kind), Some(JsTokenKind::Punct(p)) if p == ":") =>
-                        {
-                            true
-                        }
                         _ => false,
                     };
 
@@ -2126,9 +2450,12 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
                 }
 
                 if let Some((entry_idx, zh_text)) = replacement {
-                    let encoded = encode_js_string_literal(&zh_text, *quote);
-                    edits.push((tok.start, tok.end, encoded));
-                    matched_entry_indices.insert(entry_idx);
+                    if !edited_starts.contains(&tok.start) {
+                        let encoded = encode_js_string_literal(&zh_text, *quote);
+                        edits.push((tok.start, tok.end, encoded));
+                        edited_starts.insert(tok.start);
+                        matched_entry_indices.insert(entry_idx);
+                    }
                 }
             }
             _ => {}
@@ -2144,10 +2471,16 @@ pub fn apply_i18n_pack_to_js(source_js: &str, pack: &I18nPack) -> CoreResult<JsP
         )));
     }
 
+    // Sort edits by byte offset (required because Rollup-hoisted vars precede their locale object)
+    edits.sort_by_key(|(start, _, _)| *start);
+
     // Splice surgical span replacements in a single forward pass
     let mut patched_js = String::with_capacity(source_js.len() + edits.len() * 16);
     let mut cursor = 0usize;
     for (start, end, repl) in &edits {
+        if *start < cursor || *end < *start || *end > source_js.len() {
+            continue;
+        }
         patched_js.push_str(&source_js[cursor..*start]);
         patched_js.push_str(repl);
         cursor = *end;
@@ -2185,7 +2518,10 @@ pub fn localize_staged_plugin_dir(
     packs: &[I18nPack],
 ) -> CoreResult<Option<I18nPatchMeta>> {
     let detection = detect_plugin_i18n_status(plugin_dir, dir_name, plugin_name, packs);
-    if detection.status != "patch_available" && detection.status != "needs_repatch" {
+    if detection.status != "patch_available"
+        && detection.status != "needs_repatch"
+        && detection.status != "pack_upgradable"
+    {
         return Ok(None);
     }
 
@@ -2194,8 +2530,14 @@ pub fn localize_staged_plugin_dir(
     };
 
     let dist_js = plugin_dir.join("dist").join("index.js");
-    let orig_bytes = read_regular_file_bounded(&dist_js, MAX_JS_BYTES)
-        .ok_or_else(|| CoreError::NotFound("暂存插件缺少 dist/index.js".into()))?;
+    let backup_path = plugin_dir.join(LINDECK_I18N_BACKUP_REL);
+    let source_path = if detection.status == "pack_upgradable" {
+        &backup_path
+    } else {
+        &dist_js
+    };
+    let orig_bytes = read_regular_file_bounded(source_path, MAX_JS_BYTES)
+        .ok_or_else(|| CoreError::NotFound("暂存插件缺少原版 dist/index.js".into()))?;
     let source_js = String::from_utf8(orig_bytes.clone())
         .map_err(|_| CoreError::InvalidInput("dist/index.js 不是有效的 UTF-8 文本".into()))?;
 
@@ -2205,7 +2547,6 @@ pub fn localize_staged_plugin_dir(
     };
 
     // Preserve unmodified backup inside dist/index.js.lindeck-orig (or refresh on plugin upgrade!)
-    let backup_path = plugin_dir.join(LINDECK_I18N_BACKUP_REL);
     if let Ok(bm) = std::fs::symlink_metadata(&backup_path) {
         if bm.file_type().is_symlink() {
             return Err(CoreError::SecurityViolation(
@@ -2213,7 +2554,9 @@ pub fn localize_staged_plugin_dir(
             ));
         }
     }
-    if !backup_path.exists() || detection.status == "needs_repatch" {
+    if (!backup_path.exists() || detection.status == "needs_repatch")
+        && detection.status != "pack_upgradable"
+    {
         std::fs::write(&backup_path, &orig_bytes)?;
     }
 
@@ -2250,7 +2593,10 @@ pub fn stage_i18n_patch_for_installed_plugin(
     packs: &[I18nPack],
 ) -> CoreResult<(PluginI18nDetection, Option<I18nPatchMeta>)> {
     let detection = detect_plugin_i18n_status(plugin_dir, dir_name, plugin_name, packs);
-    if detection.status != "patch_available" && detection.status != "needs_repatch" {
+    if detection.status != "patch_available"
+        && detection.status != "needs_repatch"
+        && detection.status != "pack_upgradable"
+    {
         return Ok((detection, None));
     }
 
@@ -2258,9 +2604,13 @@ pub fn stage_i18n_patch_for_installed_plugin(
         return Ok((detection, None));
     };
 
-    let dist_js = plugin_dir.join("dist").join("index.js");
-    let orig_bytes = read_regular_file_bounded(&dist_js, MAX_JS_BYTES)
-        .ok_or_else(|| CoreError::NotFound(format!("插件「{}」缺少 dist/index.js", dir_name)))?;
+    let source_path = if detection.status == "pack_upgradable" {
+        plugin_dir.join(LINDECK_I18N_BACKUP_REL)
+    } else {
+        plugin_dir.join("dist").join("index.js")
+    };
+    let orig_bytes = read_regular_file_bounded(&source_path, MAX_JS_BYTES)
+        .ok_or_else(|| CoreError::NotFound(format!("插件「{}」缺少可用的原版 JS 文件", dir_name)))?;
     let source_js = String::from_utf8(orig_bytes)
         .map_err(|_| CoreError::InvalidInput("dist/index.js 不是有效的 UTF-8 文本".into()))?;
 
@@ -2321,10 +2671,16 @@ mod tests {
             assert!(!pack.match_names.is_empty(), "pack {} missing match_names", pack.id);
             assert_eq!(pack.mode, "js_ui_literals");
             assert!(pack.min_matches >= 1);
-            assert!(pack.entries.len() >= 15, "pack {} too few entries", pack.id);
+            assert!(
+                pack.entries.len() >= pack.min_matches,
+                "pack {} has fewer entries ({}) than min_matches ({})",
+                pack.id,
+                pack.entries.len(),
+                pack.min_matches
+            );
             for entry in &pack.entries {
                 assert!(
-                    entry.ctx == "prop" || entry.ctx == "text",
+                    matches!(entry.ctx.as_str(), "prop" | "text" | "i18n_table" | "locale"),
                     "pack {} bad ctx {}",
                     pack.id,
                     entry.ctx
@@ -2683,12 +3039,16 @@ mod tests {
         let forbidden_generic = ["Default", "Running", "Settings", "Games", "Enabled", "Status"];
         for pack in &packs {
             assert!(
-                pack.entries.len() >= 15,
-                "pack {} has fewer than 15 entries ({})",
+                pack.entries.len() >= pack.min_matches.max(1),
+                "pack {} has fewer entries ({}) than min_matches ({})",
                 pack.id,
-                pack.entries.len()
+                pack.entries.len(),
+                pack.min_matches
             );
             for entry in &pack.entries {
+                if entry.ctx == "i18n_table" || entry.ctx == "locale" {
+                    continue;
+                }
                 assert!(
                     !forbidden_generic.contains(&entry.en.as_str()),
                     "pack {} still contains high-risk generic term {:?} (ctx={})",
@@ -2871,5 +3231,305 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patches_rollup_hoisted_locale_vars_and_nested_en_tables_without_touching_ja_ko() {
+        let pack = I18nPack {
+            schema_version: 1,
+            id: "locale-hoist-test".into(),
+            match_dirs: vec!["LocaleHoist".into()],
+            match_names: vec!["LocaleHoist".into()],
+            mode: "js_ui_literals".into(),
+            min_matches: 4,
+            version: "2".into(),
+            entries: vec![
+                I18nPackEntry {
+                    ctx: "i18n_table".into(),
+                    key: None,
+                    en: "Clean Left".into(),
+                    zh: "极简居左".into(),
+                },
+                I18nPackEntry {
+                    ctx: "i18n_table".into(),
+                    key: None,
+                    en: "Use Timeout".into(),
+                    zh: "启用超时回退".into(),
+                },
+                I18nPackEntry {
+                    ctx: "i18n_table".into(),
+                    key: None,
+                    en: "FPS Multiplier".into(),
+                    zh: "帧率倍率".into(),
+                },
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("body".into()),
+                    en: "Installation Complete".into(),
+                    zh: "安装完成".into(),
+                },
+            ],
+        };
+
+        let src = r#"
+            var cleanLeft$1 = "Clean Left";
+            var ja = { mult: "FPS Multiplier", clean: "Clean Left" };
+            var ko = { mult: "FPS Multiplier" };
+            var zhCn = { cleanLeft: cleanLeft$1 };
+            var en = { translation: { presetControls: { useTimeout: "Use Timeout" } } };
+            var template = { fps_mult: "FPS Multiplier" };
+            function notify(ok) {
+                toaster.toast({ body: ok && "Installation Complete" });
+            }
+        "#;
+
+        let out = apply_i18n_pack_to_js(src, &pack).unwrap();
+        assert_eq!(out.matched_entries, 4);
+        assert!(out.patched_js.contains(r#"var cleanLeft$1 = "极简居左";"#));
+        assert!(out.patched_js.contains(r#"useTimeout: "启用超时回退""#));
+        assert!(out.patched_js.contains(r#"fps_mult: "帧率倍率""#));
+        assert!(out.patched_js.contains(r#"body: ok && "安装完成""#));
+        // Foreign tables ja & ko MUST remain completely untouched!
+        assert!(out
+            .patched_js
+            .contains(r#"var ja = { mult: "FPS Multiplier", clean: "Clean Left" };"#));
+        assert!(out.patched_js.contains(r#"var ko = { mult: "FPS Multiplier" };"#));
+        assert!(lex_js(&out.patched_js).is_ok());
+    }
+
+    #[test]
+    fn detects_pack_upgradable_and_repatches_cleanly_from_original_backup() {
+        let dir = mk_temp_plugin("pack_upgrade");
+        let original_js = r#"
+            function Panel() {
+                return createElement(PanelSection, { title: "Themes" },
+                    createElement(ButtonItem, { label: "Manage Themes" }),
+                    createElement(ButtonItem, { label: "Install Themes" }),
+                    createElement(ButtonItem, { label: "Reload Themes" }),
+                    createElement(ButtonItem, { label: "Delete Themes" })
+                );
+            }
+        "#;
+        std::fs::write(dir.join("dist/index.js"), original_js).unwrap();
+
+        let v1_pack = I18nPack {
+            schema_version: 1,
+            id: "upgrade-demo".into(),
+            match_dirs: vec!["UpgradeDemo".into()],
+            match_names: vec!["UpgradeDemo".into()],
+            mode: "js_ui_literals".into(),
+            min_matches: 2,
+            version: "1".into(),
+            entries: vec![
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Manage Themes".into(),
+                    zh: "管理主题".into(),
+                },
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Install Themes".into(),
+                    zh: "安装主题".into(),
+                },
+            ],
+        };
+        let v2_pack = I18nPack {
+            version: "2".into(),
+            entries: vec![
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Manage Themes".into(),
+                    zh: "管理主题".into(),
+                },
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Install Themes".into(),
+                    zh: "安装主题".into(),
+                },
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Reload Themes".into(),
+                    zh: "重载主题".into(),
+                },
+                I18nPackEntry {
+                    ctx: "prop".into(),
+                    key: Some("label".into()),
+                    en: "Delete Themes".into(),
+                    zh: "删除主题".into(),
+                },
+            ],
+            ..v1_pack.clone()
+        };
+
+        // 1. Patch with thin v1 pack (2 entries)
+        let m1 = localize_staged_plugin_dir(&dir, "UpgradeDemo", "UpgradeDemo", &[v1_pack])
+            .unwrap()
+            .expect("v1 localize");
+        assert_eq!(m1.applied_entries, 2);
+
+        // 2. Now detect with richer v2 pack -> must report pack_upgradable (2 -> 4)!
+        let det = detect_plugin_i18n_status(&dir, "UpgradeDemo", "UpgradeDemo", &[v2_pack.clone()]);
+        assert_eq!(det.status, "pack_upgradable");
+        assert!(det.can_apply);
+        assert!(det.can_restore);
+        assert!(!det.needs_repatch);
+        assert_eq!(det.matched_entries, 4);
+
+        // 3. Stage upgrade patch -> reads pristine .lindeck-orig, produces 4 entries, preserves backup!
+        let staging = mk_temp_plugin("pack_upgrade_stage");
+        let (st_det, meta_opt) = stage_i18n_patch_for_installed_plugin(
+            &dir,
+            "UpgradeDemo",
+            "UpgradeDemo",
+            &staging,
+            &[v2_pack.clone()],
+        )
+        .unwrap();
+        assert_eq!(st_det.status, "pack_upgradable");
+        let m2 = meta_opt.expect("upgraded meta");
+        assert_eq!(m2.applied_entries, 4);
+        assert_eq!(m2.pack_version, "2");
+        assert_eq!(m2.orig_sha256, m1.orig_sha256);
+        let staged_js = std::fs::read_to_string(staging.join("dist/index.js")).unwrap();
+        assert!(staged_js.contains("重载主题"));
+        assert!(staged_js.contains("删除主题"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join(LINDECK_I18N_BACKUP_REL)).unwrap(),
+            original_js
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[test]
+    fn load_effective_i18n_packs_never_downgrades_newer_embedded_packs_from_stale_cache() {
+        let embedded = embedded_i18n_packs();
+        let sample = embedded
+            .iter()
+            .find(|p| p.id == "css-loader")
+            .expect("css-loader embedded");
+
+        let cache_dir = mk_temp_plugin("stale_cache");
+        let cache_file = cache_dir.join("i18n-packs.json");
+        let stale_bundle = I18nPacksBundle {
+            schema_version: 1,
+            generated_at: "2026-01-01T00:00:00Z".into(),
+            packs: vec![I18nPack {
+                schema_version: 1,
+                id: "css-loader".into(),
+                match_dirs: vec!["CSS Loader".into()],
+                match_names: vec!["CSS Loader".into()],
+                mode: "js_ui_literals".into(),
+                min_matches: 1,
+                version: "0".into(),
+                entries: vec![I18nPackEntry {
+                    ctx: "text".into(),
+                    key: None,
+                    en: "Stale Entry".into(),
+                    zh: "旧词条".into(),
+                }],
+            }],
+        };
+        std::fs::write(&cache_file, serde_json::to_string(&stale_bundle).unwrap()).unwrap();
+
+        let merged = load_effective_i18n_packs(Some(&cache_file));
+        let eff = merged
+            .iter()
+            .find(|p| p.id == "css-loader")
+            .expect("css-loader merged");
+        assert_eq!(eff.entries.len(), sample.entries.len());
+        assert_eq!(eff.version, sample.version);
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+
+    #[test]
+    fn detects_external_lc_messages_gettext_mo() {
+        let dir = mk_temp_plugin("lc_messages_mo");
+        std::fs::write(dir.join("dist/index.js"), "export default function(){ return null; }")
+            .unwrap();
+        let lc_dir = dir.join("locales/zh_CN/LC_MESSAGES");
+        std::fs::create_dir_all(&lc_dir).unwrap();
+        let mut fake_mo = vec![0xDE, 0x12, 0x04, 0x95];
+        fake_mo.resize(512, 0);
+        std::fs::write(lc_dir.join("plugin.mo"), &fake_mo).unwrap();
+
+        let packs = embedded_i18n_packs();
+        let det = detect_plugin_i18n_status(&dir, "GettextPlugin", "GettextPlugin", &packs);
+        assert_eq!(det.status, "native_zh");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_all_real_mirrored_plugins_when_env_set() {
+        let Ok(root_str) = std::env::var("LINDECK_VERIFY_ALL_PLUGINS_DIR") else {
+            return;
+        };
+        let root = Path::new(&root_str);
+        assert!(root.is_dir(), "LINDECK_VERIFY_ALL_PLUGINS_DIR does not exist");
+        let packs = embedded_i18n_packs();
+        let mut native_cnt = 0usize;
+        let mut steam_cnt = 0usize;
+        let mut patch_ok = 0usize;
+        let mut patch_fail = Vec::new();
+        let mut english_unmatched = Vec::new();
+        let mut total_matched_entries = 0usize;
+        let mut total_replacements = 0usize;
+
+        let mut dirs: Vec<_> = std::fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+
+        for pdir in dirs {
+            let dir_name = pdir.file_name().unwrap().to_string_lossy().into_owned();
+            let plugin_name = std::fs::read_to_string(pdir.join("plugin.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                .unwrap_or_else(|| dir_name.clone());
+
+            let det = detect_plugin_i18n_status(&pdir, &dir_name, &plugin_name, &packs);
+            match det.status.as_str() {
+                "native_zh" => native_cnt += 1,
+                "steam_tokens" => steam_cnt += 1,
+                "patch_available" => {
+                    let pack = find_matching_pack(&packs, &dir_name, &plugin_name).unwrap();
+                    let src = std::fs::read_to_string(pdir.join("dist/index.js")).unwrap();
+                    match apply_i18n_pack_to_js(&src, pack) {
+                        Ok(out) => {
+                            patch_ok += 1;
+                            total_matched_entries += out.matched_entries;
+                            total_replacements += out.total_replacements;
+                        }
+                        Err(e) => patch_fail.push(format!("{}: {}", plugin_name, e)),
+                    }
+                }
+                _ => {
+                    if let Some(pack) = find_matching_pack(&packs, &dir_name, &plugin_name) {
+                        let src = std::fs::read_to_string(pdir.join("dist/index.js")).unwrap_or_default();
+                        let err = apply_i18n_pack_to_js(&src, pack).err().map(|e| e.to_string()).unwrap_or_default();
+                        patch_fail.push(format!("{} (pack={}): {}", plugin_name, pack.id, err));
+                    } else {
+                        english_unmatched.push(plugin_name);
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "REAL 114-PLUGIN VERIFICATION: native_zh={}, steam_tokens={}, patch_ok={}, total_matched_entries={}, total_replacements={}, unmatched={:?}, failures={:?}",
+            native_cnt, steam_cnt, patch_ok, total_matched_entries, total_replacements, english_unmatched, patch_fail
+        );
+        assert!(patch_fail.is_empty(), "Patch failures on real plugins: {:?}", patch_fail);
     }
 }

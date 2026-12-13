@@ -1,27 +1,78 @@
 {
   "schema_version": 1,
   "id": "isthereanydeal",
-  "match_dirs": ["IsThereAnyDeal for Deck", "IsThereAnyDeal-DeckyPlugin", "isthereanydeal"],
-  "match_names": ["IsThereAnyDeal for Deck", "IsThereAnyDeal"],
+  "version": "2",
+  "match_dirs": [
+    "isthereanydeal-for-deck",
+    "IsThereAnyDeal for Deck",
+    "IsThereAnyDeal-DeckyPlugin",
+    "isthereanydeal"
+  ],
+  "match_names": [
+    "IsThereAnyDeal for Deck",
+    "IsThereAnyDeal"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Historical Low", "zh": "历史最低价 (史低)"},
-    {"ctx": "prop", "key": "label", "en": "Current Best", "zh": "当前全平台最低价"},
-    {"ctx": "prop", "key": "label", "en": "Country / Region", "zh": "价格查询地区"},
-    {"ctx": "prop", "key": "label", "en": "Region", "zh": "商店地区"},
-    {"ctx": "prop", "key": "label", "en": "Currency", "zh": "显示货币"},
-    {"ctx": "prop", "key": "label", "en": "Shops", "zh": "比价商店列表"},
-    {"ctx": "prop", "key": "label", "en": "Steam Only", "zh": "仅查询 Steam 史低价"},
-    {"ctx": "prop", "key": "label", "en": "Show on Store Page", "zh": "在商店页显示史低条"},
-    {"ctx": "prop", "key": "label", "en": "Show Bundles", "zh": "显示慈善包收录记录"},
-    {"ctx": "prop", "key": "label", "en": "Clear Cache", "zh": "清除价格缓存"},
-    {"ctx": "prop", "key": "title", "en": "Price History", "zh": "史低比价信息"},
-    {"ctx": "text", "en": "Historical Low", "zh": "历史最低价"},
-    {"ctx": "text", "en": "Current Best", "zh": "当前最低价"},
-    {"ctx": "text", "en": "Current Lowest", "zh": "当前最低价"},
-    {"ctx": "text", "en": "Regular Price", "zh": "日常原价"},
-    {"ctx": "text", "en": "View on IsThereAnyDeal", "zh": "查看详细价格走势"},
-    {"ctx": "text", "en": "No price data", "zh": "暂无历史价格数据"}
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Country",
+      "zh": "国家/地区"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Select a store country",
+      "zh": "选择商店国家/地区"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Allow vouchers in prices",
+      "zh": "价格中允许计入优惠券"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Storefronts",
+      "zh": "商店平台"
+    },
+    {
+      "ctx": "text",
+      "en": "Storefronts let you control which store keys are included in results. Enabling Steam includes Steam keys, enabling Epic includes Epic Games Store keys, etc.",
+      "zh": "商店筛选可用于控制结果中包含哪些平台的密钥。启用 Steam 将包含 Steam 密钥，启用 Epic 将包含 Epic Games Store 密钥，依此类推。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Customization",
+      "zh": "自定义"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Font Size",
+      "zh": "字体大小"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Padding Bottom",
+      "zh": "底部内边距"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Change how far the text will be from the bottom of the screen",
+      "zh": "调整文字距离屏幕底部的距离"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Links",
+      "zh": "链接"
+    }
   ]
 }

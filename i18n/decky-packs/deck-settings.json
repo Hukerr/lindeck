@@ -1,28 +1,541 @@
 {
   "schema_version": 1,
   "id": "deck-settings",
-  "match_dirs": ["Deck Settings", "decky-game-settings", "deck-settings"],
-  "match_names": ["Deck Settings"],
+  "version": "2",
+  "match_dirs": [
+    "decky-game-settings",
+    "Deck Settings",
+    "deck-settings"
+  ],
+  "match_names": [
+    "Deck Settings"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Game Reports", "zh": "画质与帧率调优报告"},
-    {"ctx": "prop", "key": "label", "en": "Community Settings", "zh": "社区推荐画质配置"},
-    {"ctx": "prop", "key": "label", "en": "Target Framerate", "zh": "目标帧率"},
-    {"ctx": "prop", "key": "label", "en": "Battery Life", "zh": "预估续航时间"},
-    {"ctx": "prop", "key": "label", "en": "TDP Limit", "zh": "TDP 功耗限制"},
-    {"ctx": "prop", "key": "label", "en": "Refresh Rate", "zh": "屏幕刷新率"},
-    {"ctx": "prop", "key": "label", "en": "Proton Version", "zh": "推荐 Proton 版本"},
-    {"ctx": "prop", "key": "label", "en": "Launch Options", "zh": "推荐启动项"},
-    {"ctx": "prop", "key": "label", "en": "Show on Game Page", "zh": "在游戏详情页显示入口"},
-    {"ctx": "prop", "key": "label", "en": "Device Model", "zh": "掌机型号筛选"},
-    {"ctx": "prop", "key": "label", "en": "Clear Cache", "zh": "清除本地缓存"},
-    {"ctx": "prop", "key": "title", "en": "Deck Settings", "zh": "社区最佳画质设置"},
-    {"ctx": "prop", "key": "title", "en": "Reports", "zh": "玩家实测报告"},
-    {"ctx": "text", "en": "Game Reports", "zh": "玩家实测报告"},
-    {"ctx": "text", "en": "No reports found", "zh": "暂未找到该游戏的社区报告"},
-    {"ctx": "text", "en": "View Report", "zh": "查看详细配置"},
-    {"ctx": "text", "en": "Graphics Settings", "zh": "游戏内画质参数"},
-    {"ctx": "text", "en": "Performance Settings", "zh": "掌机性能参数"}
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Deck Settings: Reports Found",
+      "zh": "Deck Settings：找到可用报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Check out game reports before playing.",
+      "zh": "游玩前查看游戏报告。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Deck Settings: No Reports Found",
+      "zh": "Deck Settings：未找到报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Be the first to submit a game report!",
+      "zh": "成为第一个提交游戏报告的人！"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Deck Settings: Reports Available",
+      "zh": "Deck Settings：有可用报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Open the plugin to check them out.",
+      "zh": "打开插件即可查看。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Deck Settings: No Reports Yet",
+      "zh": "Deck 设置：暂无报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Help others—submit a game report.",
+      "zh": "帮助其他玩家——提交游戏报告。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "No description available",
+      "zh": "暂无描述"
+    },
+    {
+      "ctx": "text",
+      "en": " Cancel",
+      "zh": " 取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Game name or appid",
+      "zh": "游戏名称或 AppID"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Current Game",
+      "zh": "当前游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installed Games",
+      "zh": "已安装游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "All Other Games",
+      "zh": "所有其他游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Connect your GitHub account",
+      "zh": "绑定你的 GitHub 账号"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Connect the Deck Settings plugin to your GitHub account to submit your own game reports directly from the plugin.",
+      "zh": "将 Deck Settings 插件连接到你的 GitHub 账号，即可直接在插件内提交游戏报告。"
+    },
+    {
+      "ctx": "text",
+      "en": "Enter this code:",
+      "zh": "请输入此代码："
+    },
+    {
+      "ctx": "text",
+      "en": "Granted Permissions:",
+      "zh": "已授予权限："
+    },
+    {
+      "ctx": "text",
+      "en": "waiting for auth…",
+      "zh": "等待授权…"
+    },
+    {
+      "ctx": "text",
+      "en": "✅ Connected! You can now submit reports directly to GitHub from this Decky Plugin.",
+      "zh": "✅ 已连接！你现在可以直接通过此 Decky 插件向 GitHub 提交报告。"
+    },
+    {
+      "ctx": "text",
+      "en": "Something went wrong.",
+      "zh": "出了点问题。"
+    },
+    {
+      "ctx": "text",
+      "en": " Open in browser",
+      "zh": " 在浏览器中打开"
+    },
+    {
+      "ctx": "text",
+      "en": "Edit this report",
+      "zh": "编辑此报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "System Configuration",
+      "zh": "系统配置"
+    },
+    {
+      "ctx": "text",
+      "en": "Copy to Clipboard",
+      "zh": "复制到剪贴板"
+    },
+    {
+      "ctx": "text",
+      "en": "Copied!",
+      "zh": "已复制！"
+    },
+    {
+      "ctx": "text",
+      "en": "Copy failed. Ensure the Decky window is focused.",
+      "zh": "复制失败。请确保 Decky 窗口处于焦点状态。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Performance Settings",
+      "zh": "性能设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Game Display Settings",
+      "zh": "游戏显示设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Game Graphics Settings",
+      "zh": "游戏画质设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Additional Notes",
+      "zh": "补充说明"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Reports:",
+      "zh": "报告："
+    },
+    {
+      "ctx": "text",
+      "en": "Device:",
+      "zh": "设备："
+    },
+    {
+      "ctx": "text",
+      "en": "Target Framerate:",
+      "zh": "目标帧率："
+    },
+    {
+      "ctx": "text",
+      "en": "Estimated Battery Life:",
+      "zh": "预计续航时间："
+    },
+    {
+      "ctx": "text",
+      "en": "Includes YouTube Video",
+      "zh": "包含 YouTube 视频"
+    },
+    {
+      "ctx": "text",
+      "en": "View Report",
+      "zh": "查看报告"
+    },
+    {
+      "ctx": "text",
+      "en": "No game reports match the selected device filters.",
+      "zh": "没有符合所选设备筛选条件的游戏报告。"
+    },
+    {
+      "ctx": "text",
+      "en": "No game reports found.",
+      "zh": "未找到游戏报告。"
+    },
+    {
+      "ctx": "text",
+      "en": "External Game Reviews:",
+      "zh": "外部游戏评测："
+    },
+    {
+      "ctx": "text",
+      "en": "View Details",
+      "zh": "查看详情"
+    },
+    {
+      "ctx": "text",
+      "en": "No external reviews found for this game.",
+      "zh": "未找到该游戏的外部评测。"
+    },
+    {
+      "ctx": "text",
+      "en": "Add your own report",
+      "zh": "提交你的报告"
+    },
+    {
+      "ctx": "text",
+      "en": "No screenshots found.",
+      "zh": "未找到截图。"
+    },
+    {
+      "ctx": "text",
+      "en": "Apply",
+      "zh": "应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Report Submitted",
+      "zh": "报告已提交"
+    },
+    {
+      "ctx": "text",
+      "en": "Your report was submitted successfully.",
+      "zh": "你的报告已成功提交。"
+    },
+    {
+      "ctx": "text",
+      "en": "It may take up to an hour for the report to become visible in the website and plugin.",
+      "zh": "报告最长可能需要一小时才能在网站和插件中显示。"
+    },
+    {
+      "ctx": "text",
+      "en": "View on GitHub",
+      "zh": "在 GitHub 上查看"
+    },
+    {
+      "ctx": "text",
+      "en": "Scan the QR code to the right to view your report on GitHub.",
+      "zh": "扫描右侧二维码在 GitHub 上查看你的报告。"
+    },
+    {
+      "ctx": "text",
+      "en": "Open in Browser",
+      "zh": "在浏览器中打开"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Upload screenshots of your in-game settings.",
+      "zh": "上传游戏内设置截图。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Additional Screenshots",
+      "zh": "更多截图"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Edit Report",
+      "zh": "编辑报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Create Report",
+      "zh": "创建报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Loading form...",
+      "zh": "正在加载表单..."
+    },
+    {
+      "ctx": "text",
+      "en": "Select screenshots",
+      "zh": "选择截图"
+    },
+    {
+      "ctx": "text",
+      "en": "Tap to choose images",
+      "zh": "点击选择图片"
+    },
+    {
+      "ctx": "text",
+      "en": "Select option",
+      "zh": "选择选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Tap to enter additional notes",
+      "zh": "点击输入补充说明"
+    },
+    {
+      "ctx": "text",
+      "en": "Tap to enter",
+      "zh": "轻触进入"
+    },
+    {
+      "ctx": "text",
+      "en": "Submitting...",
+      "zh": "提交中..."
+    },
+    {
+      "ctx": "text",
+      "en": "Update",
+      "zh": "更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Submit",
+      "zh": "提交"
+    },
+    {
+      "ctx": "text",
+      "en": "Search Results:",
+      "zh": "搜索结果："
+    },
+    {
+      "ctx": "text",
+      "en": "No results found",
+      "zh": "未找到结果"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Game Start: Reports Found",
+      "zh": "启动游戏：发现报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Reminds you at launch to check community reports that may help before you begin playing.",
+      "zh": "在启动游戏时提醒你先查看可能有帮助的社区配置报告。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Game Start: No Reports",
+      "zh": "游戏启动：暂无报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Encourages you at launch to be the first to share a report and help grow the community database.",
+      "zh": "在启动游戏时提示你成为首位分享设置报告的玩家，助力完善社区数据库。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Game Exit: Reports Found",
+      "zh": "游戏退出：发现可用报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "After your session, suggests reviewing what other players have reported about the game.",
+      "zh": "游玩结束后，建议查看其他玩家提交的该游戏报告。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Game Exit: No Reports",
+      "zh": "退出游戏：无报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "When you exit, prompts you to take a moment to submit the first community report for this game.",
+      "zh": "退出游戏时，提示你花点时间为该游戏提交首份社区报告。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "GitHub Account",
+      "zh": "GitHub 账户"
+    },
+    {
+      "ctx": "text",
+      "en": "GitHub linked",
+      "zh": "已关联 GitHub"
+    },
+    {
+      "ctx": "text",
+      "en": "Connect GitHub",
+      "zh": "连接 GitHub"
+    },
+    {
+      "ctx": "text",
+      "en": "Sign in to sync report submissions with your GitHub account directly from Decky.",
+      "zh": "登录以直接从 Decky 将提交的报告同步至你的 GitHub 账号。"
+    },
+    {
+      "ctx": "text",
+      "en": "Sign out @",
+      "zh": "退出登录 @"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Loading device list…",
+      "zh": "正在加载设备列表…"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Device filters",
+      "zh": "设备筛选"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose which devices to show",
+      "zh": "选择要显示的设备"
+    },
+    {
+      "ctx": "text",
+      "en": "Select to add, select again to remove. Leave empty to browse everything.",
+      "zh": "选择以添加，再次选择以移除。留空则浏览全部内容。"
+    },
+    {
+      "ctx": "text",
+      "en": "No filters applied — all devices are shown.",
+      "zh": "未应用筛选条件 — 显示所有设备。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Library view",
+      "zh": "库视图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Installed games only",
+      "zh": "仅限已安装的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Limits the library view to titles installed on this device.",
+      "zh": "将库视图限制为仅显示此设备上已安装的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Notifications",
+      "zh": "通知"
+    },
+    {
+      "ctx": "text",
+      "en": "Configure notifications pushed by this plugin",
+      "zh": "配置此插件推送的通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Notify once per game",
+      "zh": "每款游戏仅通知一次"
+    },
+    {
+      "ctx": "text",
+      "en": "Ensures each notification type is sent once per game",
+      "zh": "确保每种通知类型对每款游戏仅发送一次"
+    },
+    {
+      "ctx": "text",
+      "en": "Test Notification",
+      "zh": "测试通知"
+    },
+    {
+      "ctx": "text",
+      "en": "Plugin Source",
+      "zh": "插件源码"
+    },
+    {
+      "ctx": "text",
+      "en": "This plugin was brought to you by Josh.5",
+      "zh": "本插件由 Josh.5 开发提供"
+    }
   ]
 }

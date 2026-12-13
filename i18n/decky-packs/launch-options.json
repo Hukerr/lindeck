@@ -1,0 +1,284 @@
+{
+  "schema_version": 1,
+  "id": "launch-options",
+  "version": "2",
+  "match_dirs": [
+    "decky-launch-options"
+  ],
+  "match_names": [
+    "Launch Options"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Enable globally",
+      "zh": "全局启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "This will clear all per-app selections for this launch option. Do you want to continue?",
+      "zh": "这将清除此启动选项的所有单应用设置。是否继续？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Confirm",
+      "zh": "确认"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "E.g.: Steam Deck Mode",
+      "zh": "例如：Steam Deck 模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "On command",
+      "zh": "按命令触发"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "E.g.: SteamDeck=1 ~/script/install %command% -novid",
+      "zh": "例如：SteamDeck=1 ~/script/install %command% -novid"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Off command",
+      "zh": "关闭命令"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "E.g.: SteamDeck=0 ~/script/uninstall %command% -novid",
+      "zh": "例如：SteamDeck=0 ~/script/uninstall %command% -novid"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Advanced",
+      "zh": "高级"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Group",
+      "zh": "分组"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "E.g.: Favorites",
+      "zh": "例如：收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Groups this launch option under a named tab",
+      "zh": "将此启动选项归类到指定名称的标签页下"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Value ID",
+      "zh": "数值 ID"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "E.g.: proton-version",
+      "zh": "例如：proton-version"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Launch options sharing the same Value ID are displayed as a dropdown",
+      "zh": "共享相同 Value ID 的启动选项将显示为下拉菜单"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Value Name",
+      "zh": "值名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "E.g.: Version 7",
+      "zh": "例如：版本 7"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Display name shown in the dropdown",
+      "zh": "下拉菜单中显示的名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Set as fallback value",
+      "zh": "设为回退值"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Selected by default in the dropdown when no other value is chosen",
+      "zh": "未选择其他值时，在下拉菜单中默认选中此项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Priority",
+      "zh": "优先级"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Higher priority launch options run first",
+      "zh": "优先级更高的启动选项将优先执行"
+    },
+    {
+      "ctx": "text",
+      "en": "Add launch option",
+      "zh": "添加启动选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove launch options",
+      "zh": "移除启动选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove launch option",
+      "zh": "移除启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "New launch option",
+      "zh": "新建启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Unnamed",
+      "zh": "未命名"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Edit launch option",
+      "zh": "编辑启动选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Local",
+      "zh": "本地"
+    },
+    {
+      "ctx": "text",
+      "en": "Global",
+      "zh": "全局"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Original launch options",
+      "zh": "原始启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No debug log found. Launch a game to generate one.",
+      "zh": "未找到调试日志。启动一款游戏即可生成。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Manage launch options",
+      "zh": "管理启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Display launch options with a similar starting name in a tree structure",
+      "zh": "以树形结构显示名称前缀相似的启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable hierarchy display",
+      "zh": "启用层级显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show the on/off commands below each launch option",
+      "zh": "在每个启动选项下方显示开/关命令"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show commands",
+      "zh": "显示命令"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Debug log",
+      "zh": "调试日志"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Debug launch options",
+      "zh": "调试启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add to Decky Launch Options",
+      "zh": "添加到 Decky 启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Decky Launch Options",
+      "zh": "Decky 启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "An application would like to add the following launch options:",
+      "zh": "有应用请求添加以下启动选项："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Please review each of them carefully before accepting.",
+      "zh": "接受前请仔细核对每一项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "I understand",
+      "zh": "我已了解"
+    }
+  ]
+}

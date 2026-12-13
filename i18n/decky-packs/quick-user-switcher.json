@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "id": "quick-user-switcher",
+  "version": "2",
+  "match_dirs": [
+    "decky-multi-user"
+  ],
+  "match_names": [
+    "Quick User Switcher"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Switch User",
+      "zh": "切换用户"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Switch",
+      "zh": "切换"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Don't ask again",
+      "zh": "不再询问"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Account Management",
+      "zh": "账户管理"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading users...",
+      "zh": "正在加载用户..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Retry",
+      "zh": "重试"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Accounts",
+      "zh": "账号"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Switch to:",
+      "zh": "切换至："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No users found",
+      "zh": "未找到用户"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Confirm before switching",
+      "zh": "切换前确认"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show confirmation dialog when switching accounts",
+      "zh": "切换账号时显示确认对话框"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Switch Account",
+      "zh": "切换账号"
+    },
+    {
+      "ctx": "text",
+      "en": "Switch User & Play",
+      "zh": "切换用户并游玩"
+    },
+    {
+      "ctx": "text",
+      "en": "Switching to ",
+      "zh": "正在切换至 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "'s account",
+      "zh": " 的账号"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": " • licensed to ",
+      "zh": " • 授权给 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": " • played by ",
+      "zh": " • 游玩者: "
+    }
+  ]
+}

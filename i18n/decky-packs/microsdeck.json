@@ -1,27 +1,1350 @@
 {
   "schema_version": 1,
   "id": "microsdeck",
-  "match_dirs": ["MicroSDeck", "microsdeck"],
-  "match_names": ["MicroSDeck"],
+  "version": "2",
+  "match_dirs": [
+    "MicroSDeck",
+    "microsdeck"
+  ],
+  "match_names": [
+    "MicroSDeck"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Current Card", "zh": "当前插入的 TF 卡"},
-    {"ctx": "prop", "key": "label", "en": "MicroSD Cards", "zh": "已登记的 TF 卡列表"},
-    {"ctx": "prop", "key": "label", "en": "Card Name", "zh": "TF 卡备注名称"},
-    {"ctx": "prop", "key": "label", "en": "Rename Card", "zh": "重命名 TF 卡"},
-    {"ctx": "prop", "key": "label", "en": "Delete Card", "zh": "移除 TF 卡记录"},
-    {"ctx": "prop", "key": "label", "en": "Scan Card", "zh": "扫描当前 TF 卡游戏"},
-    {"ctx": "prop", "key": "label", "en": "Rescan", "zh": "重新扫描"},
-    {"ctx": "prop", "key": "label", "en": "Show Badges", "zh": "在游戏封面显示所属卡徽章"},
-    {"ctx": "prop", "key": "label", "en": "Show Card on Game Page", "zh": "在游戏详情页显示所属 TF 卡"},
-    {"ctx": "prop", "key": "label", "en": "Auto Scan on Insert", "zh": "插卡后自动扫描游戏库"},
-    {"ctx": "prop", "key": "label", "en": "Manage Cards", "zh": "管理多张 TF 卡"},
-    {"ctx": "prop", "key": "title", "en": "MicroSDeck", "zh": "多张 TF 卡游戏管理"},
-    {"ctx": "prop", "key": "title", "en": "Cards", "zh": "已登记 TF 卡"},
-    {"ctx": "text", "en": "Manage Cards", "zh": "管理 TF 卡"},
-    {"ctx": "text", "en": "No MicroSD Card Inserted", "zh": "当前未插入 TF 存储卡"},
-    {"ctx": "text", "en": "No card inserted", "zh": "当前未插入 TF 卡"},
-    {"ctx": "text", "en": "Scan Card", "zh": "扫描卡片"}
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Micro SD Cards",
+      "zh": "microSD 卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "The main purpose of this plugin is to help organize MicroSD cards for the SteamDeck. As such, the cards themselves are the most important aspect of MicroSDeck.",
+      "zh": "此插件的主要用途是帮助管理 Steam Deck 的 microSD 卡。因此，存储卡本身是 MicroSDeck 最核心的部分。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Game Management and Tracking",
+      "zh": "游戏管理与追踪"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Card Identification and Naming",
+      "zh": "存储卡识别与命名"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Some examples of naming schemes are:",
+      "zh": "命名方案示例如下："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Using the vendor name (e.g Sandisk, Samsung, ADATA)",
+      "zh": "使用厂商名称（例如 SanDisk、Samsung、ADATA）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Using small stickers or pens to mark the cards",
+      "zh": "使用小贴纸或记号笔标记存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Using numbered or lettered cases to identify the cards",
+      "zh": "使用带数字或字母编号的收纳盒来区分存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "But you can get as creative as you want. As long as you know which physical card belongs to which digital name.",
+      "zh": "不过你可以尽情发挥创意，只要你自己清楚每张实体卡对应哪个名称即可。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Registering a Card",
+      "zh": "注册存储卡"
+    },
+    {
+      "ctx": "text",
+      "en": "To register a MicroSD card with MicroSDeck, it simply needs to be formatted by Steam and inserted. To format the MicroSD card, navigate to the Settings menu and click Format under ",
+      "zh": "要在 MicroSDeck 中注册 microSD 卡，只需通过 Steam 格式化并插入即可。要格式化 microSD 卡，请前往“设置”菜单并点击“格式化”，位于 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "System > SystemSettings > Format SD Card",
+      "zh": "系统 > 系统设置 > 格式化 SD 卡"
+    },
+    {
+      "ctx": "text",
+      "en": " Steam has finished formatting it.",
+      "zh": " Steam 已完成格式化。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Hiding Cards",
+      "zh": "隐藏存储卡"
+    },
+    {
+      "ctx": "text",
+      "en": "To hide a card, click the ",
+      "zh": "要隐藏存储卡，请点击 "
+    },
+    {
+      "ctx": "text",
+      "en": " button next to it in the plugin and select ",
+      "zh": " 按钮（插件中该项旁），然后选择 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Hide",
+      "zh": "隐藏"
+    },
+    {
+      "ctx": "text",
+      "en": "Hidden",
+      "zh": "已隐藏"
+    },
+    {
+      "ctx": "text",
+      "en": " switch in the ",
+      "zh": " 开关，位于 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Edit",
+      "zh": "编辑"
+    },
+    {
+      "ctx": "text",
+      "en": " modal. To unhide a card, open the ",
+      "zh": " 弹窗。要取消隐藏存储卡，请打开 "
+    },
+    {
+      "ctx": "text",
+      "en": " modal and toggle ",
+      "zh": " 弹窗并切换 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Non Steam Games",
+      "zh": "非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Under the Non-Steam Games tab you will find checkboxes to specify which games should be considered \"installed\" on the MicroSD card.",
+      "zh": "在“非 Steam 游戏”标签页中，你可以勾选哪些游戏应被视为“已安装”在该 microSD 卡上。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Afer hitting Save you will see the game in the list of games on the card. It will also show the card name on the game",
+      "zh": "点击“保存”后，你将在存储卡的游戏列表中看到该游戏，游戏项上也会显示对应的存储卡名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated to 0.11.2",
+      "zh": "更新至 0.11.2"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed Workflows",
+      "zh": "修复工作流"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: Improve hidden visiblity (#85)",
+      "zh": "新功能：改进隐藏项的可见性 (#85)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: Cleanup frontend lint (#84)",
+      "zh": "chore：清理前端 lint 问题 (#84)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: Improve Readme and add linting and formatting checks/fixes (#83)",
+      "zh": "chore: 改进 README 并添加代码检查与格式化 (#83)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Implement hidden feature (#82)",
+      "zh": "实现隐藏功能 (#82)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Chore: Bump time to 0.3.47 (#80)",
+      "zh": "杂项：将版本号更新至 0.3.47 (#80)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Chore: Bump bytes to 1.11.1 (#79)",
+      "zh": "杂项：将 bytes 升级至 1.11.1 (#79)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated to v0.11.1",
+      "zh": "更新至 v0.11.1"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fixed broken documentation behavior (#78)",
+      "zh": "修复：修正文档显示异常 (#78)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed some typos (#74)",
+      "zh": "修复了一些拼写错误 (#74)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Missing semicolon on import (#76)",
+      "zh": "修复导入语句缺少分号的问题 (#76)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fixed cloning when within submodule (#72)",
+      "zh": "bugfix: 修复在子模块内克隆的问题 (#72)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fixed Changelog Generation (#71)",
+      "zh": "修复：修正更新日志生成问题 (#71)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Tags and manual dispatch for deploy",
+      "zh": "新增标签与手动部署触发"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: Added Docs Button to Titlebar (#69)",
+      "zh": "功能：在标题栏添加文档按钮 (#69)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fix Problems in latest Stable SteamOS (#66)",
+      "zh": "修复：解决最新稳定版 SteamOS 中的问题 (#66)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added DevContainer and Musl target (#68)",
+      "zh": "新增 DevContainer 与 Musl 构建目标 (#68)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: Adding contributing guidelines and code of conduct (#38)",
+      "zh": "杂项：添加贡献指南和行为准则 (#38)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fix Backend CI (#44)",
+      "zh": "bugfix：修复后端 CI (#44)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Chore: Bump tokio from 1.41.0 to 1.43.1 in /backend in the cargo group across 1 directory (#60)",
+      "zh": "chore: 将 /backend 中 cargo 组的 tokio 从 1.41.0 升级至 1.43.1 (#60)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Update upload-artifact from v3 to v4",
+      "zh": "将 upload-artifact 从 v3 更新至 v4"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat: Adding documentation (#31)",
+      "zh": "功能：添加说明文档 (#31)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: Added config api (#40)",
+      "zh": "功能：添加配置 API (#40)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Chore: Improve Build script & Bump Versions (#57)",
+      "zh": "维护：优化构建脚本并升级版本号 (#57)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Chore: Bump hashbrown to 0.15.2 (#56)",
+      "zh": "杂项：将 hashbrown 升级至 0.15.2 (#56)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Bump rollup from 3.29.5 to 4.22.4 in the npm_and_yarn group across 1 directory (#54)",
+      "zh": "将 1 个目录的 npm_and_yarn 组中的 rollup 从 3.29.5 升级至 4.22.4 (#54)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Dependencies (#53)",
+      "zh": "更新依赖项 (#53)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "dependabot: Bump rollup from 2.79.1 to 3.29.5 in the npm_and_yarn group across 1 directory (#49)",
+      "zh": "dependabot: 将 npm_and_yarn 组的 rollup 从 2.79.1 升级至 3.29.5 (#49)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "dependabot: Bump the cargo group across 1 directory with 2 updates (#48)",
+      "zh": "dependabot：更新 1 个目录下的 2 项 Cargo 依赖 (#48)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Bugfix: Fixed card labels with escaped ascii characters (#46)",
+      "zh": "修复：修正包含转义 ASCII 字符的存储卡标签 (#46)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fixed non steam games not being added (#45)",
+      "zh": "修复：解决非 Steam 游戏无法添加的问题 (#45)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed bad dockerfile format",
+      "zh": "修复错误的 Dockerfile 格式"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed build errors by pinning base docker image version",
+      "zh": "通过固定基础 Docker 镜像版本修复构建错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "updated version",
+      "zh": "更新版本号"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat: Adding current card display (#43)",
+      "zh": "Feat：新增当前存储卡显示 (#43)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: Move global definition (#41)",
+      "zh": "chore: 移动全局定义 (#41)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: Added Issue Auto Assigning and fixed Lib (#39)",
+      "zh": "杂项：添加 Issue 自动分配并修复库问题 (#39)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Lipe & other package versions (#36)",
+      "zh": "更新了 Lipe 及其他依赖包版本 (#36)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Split githuub actions into 2 separate workflows and fixed build (#35)",
+      "zh": "将 GitHub Actions 拆分为 2 个独立工作流并修复构建 (#35)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added AutoAssign Config (#32)",
+      "zh": "新增自动分配配置 (#32)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixing npm publish (#30)",
+      "zh": "修复 npm 发布流程 (#30)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: Fix Library and improve MicroSDeck overall (#29)",
+      "zh": "杂项：修复库相关问题并全面改进 MicroSDeck (#29)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Mise file to simplify building (somewhat) and track tool versions (#25)",
+      "zh": "添加 Mise 配置文件以简化构建并追踪工具版本 (#25)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Version (#28)",
+      "zh": "更新版本号 (#28)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Update Build, Libraries and fixed Patching (#26)",
+      "zh": "更新构建流程、依赖库并修复补丁逻辑 (#26)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "version bump",
+      "zh": "版本号更新"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed build script (#23)",
+      "zh": "修复构建脚本 (#23)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed Libary Modal (#22)",
+      "zh": "修复游戏库弹窗 (#22)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Build to include version on decky publish (fixes 0.0.0) (#21)",
+      "zh": "更新构建流程以在 Decky 发布时包含版本号（修复 0.0.0 问题）(#21)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: Adding additional logging and configuration (#11)",
+      "zh": "新功能：添加更多日志记录和配置项 (#11)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat: Improve Documentation Engine Further (#17)",
+      "zh": "Feat：进一步改进文档引擎 (#17)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Version (#16)",
+      "zh": "更新版本号 (#16)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat: added docs framework (#15)",
+      "zh": "新功能：添加文档框架 (#15)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: fixed automatic deletion of non steam games (#14)",
+      "zh": "修复：解决非 Steam 游戏被自动删除的问题 (#14)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Packages for DFL (#12)",
+      "zh": "更新 DFL 相关依赖包 (#12)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: Support capital or lowercase universe key in acf (#13)",
+      "zh": "新功能：支持 acf 文件中大写或小写的 universe 键 (#13)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: Fixed package bundling",
+      "zh": "修复：修正软件包打包问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: fixed backend version checking",
+      "zh": "杂项：修复后端版本检查"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed problem with building",
+      "zh": "修复构建问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: updated lockfile",
+      "zh": "chore: 更新 lockfile"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chrore: updated backend authors",
+      "zh": "杂项：更新后端作者列表"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: moved version updating out of package.json",
+      "zh": "功能：将版本更新逻辑移出 package.json"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: added multi package support for util scripts",
+      "zh": "功能：为工具脚本添加多包支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: fixed lib version to include hash",
+      "zh": "维护：修复库版本号以包含哈希值"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "chore: fixed version to include hash",
+      "zh": "杂项：修复版本号以包含哈希值"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "bugfix: updated lockfile",
+      "zh": "修复：更新 lockfile"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "feat: Unified Version and added semver checking",
+      "zh": "feat：统一版本号并添加语义化版本（semver）检查"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added auto restarting to the main.py script",
+      "zh": "为 main.py 脚本添加自动重启功能"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed infinite loop causing stack overflow",
+      "zh": "修复导致栈溢出的死循环问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Currently selected star & fixed Patch",
+      "zh": "新增当前选中星标并修复补丁"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Renamed MicroSDeck class and cleaned up SSE",
+      "zh": "重命名 MicroSDeck 类并清理 SSE 代码"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed problem with no thread avaliability & made SSE spec compliant",
+      "zh": "修复无可用线程的问题并使 SSE 符合规范"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Changed to Server Events",
+      "zh": "改用服务端事件（Server Events）"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed Reordering",
+      "zh": "修复重新排序问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed artifact to include directory (#8)",
+      "zh": "修复构建产物未包含目录的问题 (#8)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat: custom mount support (#7)",
+      "zh": "feat: 支持自定义挂载 (#7)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed strange bug",
+      "zh": "修复一处异常 Bug"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixdd bug, Serialized card hashes and added event types",
+      "zh": "修复错误，序列化存储卡哈希值并新增事件类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed publish & registry",
+      "zh": "修复发布与仓库配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed registry & added prerelease tag",
+      "zh": "修复注册表并添加预发布标签"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed publish command",
+      "zh": "修复发布命令"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Moved to Npm Registry & Cleaned up Package (#6)",
+      "zh": "迁移至 npm 仓库并清理依赖包 (#6)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed working directory for publish (#5)",
+      "zh": "修复发布时的工作目录 (#5)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed build script and removed defaults.txt (#4)",
+      "zh": "修复构建脚本并移除 defaults.txt (#4)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat remove non steam games (#3)",
+      "zh": "新功能：支持移除非 Steam 游戏 (#3)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Implement adding/ removing non-steam games from card and improve viewing games on card (#1)",
+      "zh": "实现从存储卡添加/移除非 Steam 游戏，并改进卡内游戏查看体验 (#1)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed deploy workflow",
+      "zh": "修复部署工作流"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed workflow file",
+      "zh": "修复工作流文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Feat: Splitting into module (#2)",
+      "zh": "新功能：拆分为独立模块 (#2)"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Finished implementing Long Polling",
+      "zh": "完成长轮询功能实现"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added long polling to backend",
+      "zh": "为后端添加长轮询"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated UI & backend further",
+      "zh": "进一步更新界面与后端"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated to remove the settings page and move everything into quickAccess & Modals",
+      "zh": "移除设置页，将全部功能迁移至快捷访问菜单与弹窗中"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Version",
+      "zh": "更新版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Hashing cleaned up",
+      "zh": "添加哈希功能并清理代码"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed Github Action",
+      "zh": "修复 GitHub Actions"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated workflow",
+      "zh": "更新工作流"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "cleaned up & fixed forntend api",
+      "zh": "清理并修复前端 API"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Cleaned up & improved",
+      "zh": "代码清理与改进"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "wrote my own database backend",
+      "zh": "自研数据库后端"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated File Mode",
+      "zh": "更新文件模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Build artifacts",
+      "zh": "添加构建产物"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Removed reference to plugin name",
+      "zh": "移除对插件名称的硬编码引用"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed Branch Name",
+      "zh": "修复分支名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added version number",
+      "zh": "添加版本号"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Github Action workflow",
+      "zh": "添加 GitHub Actions 工作流"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added endpoint for current card",
+      "zh": "新增获取当前存储卡的接口"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed logging. Updated package versions & got time based refreshing to work. Need to add functionality to remove games from cards & delete cards outright",
+      "zh": "修复日志记录，更新依赖包版本并实现定时刷新。待补充从存储卡移除游戏及直接删除存储卡的功能"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Replaced api directory with single file",
+      "zh": "将 api 目录合并替换为单文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Moved from USDPL to Rest fully",
+      "zh": "完全从 USDPL 迁移至 REST"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "redid future joining",
+      "zh": "重写异步 Future 合并逻辑"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated Logger to only open the file once",
+      "zh": "更新日志记录器，使其仅打开文件一次"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Finished the API in its first iteration. There is a problem exiting",
+      "zh": "完成 API 首个迭代版本（目前存在退出问题）"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added first (still faulty) revision of a HTTP server",
+      "zh": "添加 HTTP 服务器的首个版本（仍有缺陷）"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed Dependency & got plugin working again",
+      "zh": "修复依赖项使插件恢复正常运行"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated surrealdb Dependency",
+      "zh": "更新 surrealdb 依赖"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "updated backend with Dockerfile for CI/CD",
+      "zh": "为后端添加用于 CI/CD 的 Dockerfile"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "added lisence to backend",
+      "zh": "为后端添加许可证"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated License in package.json",
+      "zh": "更新 package.json 中的许可证信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added License",
+      "zh": "添加许可证"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Changed database to use Graph edges",
+      "zh": "将数据库改为使用图边（Graph edges）结构"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed problem with plugin not recognizing fourth card",
+      "zh": "修复插件无法识别第四张存储卡的问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated plugin with new url to image",
+      "zh": "更新插件中的图片链接"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "First proper working version. Updated Readme",
+      "zh": "首个可正常使用的版本，并更新了 README"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added Modal for display and updated database to use proper directory",
+      "zh": "添加展示弹窗并更新数据库使用正确的目录"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Started down patching but its a nightmare",
+      "zh": "开始尝试补丁方案但实在太棘手了"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Got UI to usable state and functional renaming, Working on patching",
+      "zh": "界面已达到可用状态并实现重命名功能，正在开发补丁功能"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Updated UI to slightly tweak sizing",
+      "zh": "更新界面并微调尺寸"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Fixed styling a tiny amount",
+      "zh": "微调界面样式"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Got card retrival working and moved it to page",
+      "zh": "修复存储卡读取功能并将其移至独立页面"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Officially renamed project to MicroSDeck",
+      "zh": "正式将项目更名为 MicroSDeck"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added additional endpoint and started work on UI as well as changing build process",
+      "zh": "新增接口端点、开始界面开发并调整构建流程"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added writing to the database for device events",
+      "zh": "新增将设备事件写入数据库的功能"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Finally updated all code to allow it to work properly.",
+      "zh": "终于更新了全部代码使其能够正常工作。"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Still panics but refactored to clean it up and suppressed last two errors",
+      "zh": "仍会触发 panic，但已重构清理代码并抑制最后两个错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Upgraded from beta 8 to 9 with all the benefits",
+      "zh": "从 beta 8 升级至 beta 9 并引入全部改进"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added API & changed shared structure",
+      "zh": "新增 API 并调整共享数据结构"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "got first connection between FE & BE. Gotta sort out the database access",
+      "zh": "实现前后端首次连接，待完善数据库访问"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Added database contructing & fixed up smaller details",
+      "zh": "添加数据库构建逻辑并修复若干细节问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Got Database record Deserializing to work & added multithreading",
+      "zh": "实现数据库记录反序列化并添加多线程支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Initial Commit (dirty)",
+      "zh": "初始提交（未清理工作区）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Check out what the latest updates are",
+      "zh": "查看最新更新内容"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Credits",
+      "zh": "致谢"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Creator and Maintainer:",
+      "zh": "创建者与维护者："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Contributors:",
+      "zh": "贡献者："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Testers:",
+      "zh": "测试人员："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Huge shoutout to everybody that has helped with MicroSDeck without whom this plugin just simply wouldn't exist as it does today.",
+      "zh": "衷心感谢所有为 MicroSDeck 提供帮助的人，没有你们就没有这款插件的今天。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Under Construction 🚧👷",
+      "zh": "正在施工中 🚧👷"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "The docs are still under construction. There will be incomplete, missing or inaccurate information for the time being",
+      "zh": "文档仍在编写中，目前可能存在不完整、缺失或不准确的信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Quick Start",
+      "zh": "快速开始"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Here is a little checklist you can use to get you started with MicroSDeck",
+      "zh": "这里有一份帮助你快速上手 MicroSDeck 的小清单"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Registered a Card",
+      "zh": "已注册存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "To Register a MicroSD card with MicroSDeck it simply has to be formatted by Steam and inserted.",
+      "zh": "只需将经 Steam 格式化后的 microSD 卡插入设备，即可在 MicroSDeck 中完成注册。"
+    },
+    {
+      "ctx": "text",
+      "en": "To Format the MicroSD card navigate into the ",
+      "zh": "要格式化 microSD 卡，请前往 "
+    },
+    {
+      "ctx": "text",
+      "en": " menu and click Format under ",
+      "zh": " 菜单，并在以下选项中点击“格式化”："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Note:",
+      "zh": "注意："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "After",
+      "zh": "之后"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installed a Game",
+      "zh": "已安装游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Now that you have your MicroSD Card registered with MicroSDeck its time to install a game to it.",
+      "zh": "既然你的 microSD 卡已在 MicroSDeck 中注册，现在可以往里面安装游戏了。"
+    },
+    {
+      "ctx": "text",
+      "en": "For this simply Head on over to your ",
+      "zh": "只需前往你的 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Library",
+      "zh": "库"
+    },
+    {
+      "ctx": "text",
+      "en": " and install any game. Make sure to install it to the MicroSD Card and not the Internal Drive.",
+      "zh": " 并安装任意游戏。请务必安装到 microSD 卡，而非内置硬盘。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "MicroSDeck should automatically pick up on the game after it has finished installing. This can take a few seconds...",
+      "zh": "游戏安装完成后，MicroSDeck 应会自动识别。这可能需要几秒钟..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Named a Card",
+      "zh": "已命名存储卡"
+    },
+    {
+      "ctx": "text",
+      "en": "For this just open the ",
+      "zh": "为此，只需打开 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Quick Access",
+      "zh": "快捷访问"
+    },
+    {
+      "ctx": "text",
+      "en": " menu (the ",
+      "zh": " 菜单（即 "
+    },
+    {
+      "ctx": "text",
+      "en": " button on the right hand side of the steamdeck) and navigate to the MicroSDeck Plugin by tabbing down to the ",
+      "zh": " 按钮，位于 Steam Deck 右侧），然后向下切换标签进入 MicroSDeck 插件中的 "
+    },
+    {
+      "ctx": "text",
+      "en": " Decky Plugins section. Under the plugin list you should find MicroSDeck.",
+      "zh": " Decky 插件区域。在插件列表中即可找到 MicroSDeck。"
+    },
+    {
+      "ctx": "text",
+      "en": "There are listed the Cards that are registered with MicroSDeck. You can rename any of them by clicking the ",
+      "zh": "这里列出了已在 MicroSDeck 中注册的存储卡。你可以点击 "
+    },
+    {
+      "ctx": "text",
+      "en": " button and hitting ",
+      "zh": " 按钮，然后按下 "
+    },
+    {
+      "ctx": "text",
+      "en": " in the popup.",
+      "zh": "（在弹窗中）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Giving your MicroSD card a meaningful name is half the battle. Try and come up with a system to easily label your cards. Some examples are:",
+      "zh": "为你的 microSD 卡起一个有意义的名称就已经成功了一半。试着制定一套方便标识的命名规则，例如："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "With many different MicroSD card vendors it might be possible to just use the vendor name (e.g Sandisk, Samsung, ADATA)",
+      "zh": "如果有多张不同品牌的 microSD 卡，可以直接使用品牌名作为命名（例如 SanDisk、Samsung、ADATA）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Using small stickers (they have to be very thin) or Using pens, Little icons can be applied to the SD Cards (Emoji names are supported in MicroSDeck)",
+      "zh": "你可以使用极薄的小贴纸或笔在 SD 卡上标记小图标（MicroSDeck 支持 Emoji 名称）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Some MicroSD card cases are numbered or lettered allowing you identify the cards easily",
+      "zh": "部分 microSD 卡盒带有数字或字母编号，方便你轻松区分不同的存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Added Non Steam Game",
+      "zh": "已添加非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "The last step is to add a Non-Steam Game. This is also achieved via the same popup menu as renaming a card.",
+      "zh": "最后一步是添加非 Steam 游戏。这同样可以通过重命名存储卡时的弹出菜单完成。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Under the TextBox to set the card name there is a dropdown to allow toggling which Non-Steam Games should be considered \"installed\" on this card.",
+      "zh": "在用于设置存储卡名称的文本框下方，有一个下拉菜单可用来切换哪些非 Steam 游戏应被视为“已安装”在该卡上。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "MicroSDeck Docs",
+      "zh": "MicroSDeck 文档"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Games On Card: ",
+      "zh": "卡内游戏: "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Non Steam",
+      "zh": "非 Steam"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "View Games",
+      "zh": "查看游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Manage Non Steam Games",
+      "zh": "管理非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Filter",
+      "zh": "筛选"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "On Card",
+      "zh": "在此卡中"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Actions",
+      "zh": "操作"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Show",
+      "zh": "显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Confirm",
+      "zh": "确认"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No Cards (yet)",
+      "zh": "暂无存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Check out the new Docs!",
+      "zh": "查看新版文档！"
+    },
+    {
+      "ctx": "text",
+      "en": "Open them using",
+      "zh": "使用以下方式打开"
+    },
+    {
+      "ctx": "text",
+      "en": "Or the",
+      "zh": "或"
+    },
+    {
+      "ctx": "text",
+      "en": " icon in the top right",
+      "zh": " 图标（位于右上角）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Don't remind me again",
+      "zh": "不再提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Open Docs",
+      "zh": "打开文档"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Cards",
+      "zh": "存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    }
   ]
 }

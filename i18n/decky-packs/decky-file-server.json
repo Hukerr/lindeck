@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "id": "decky-file-server",
+  "version": "2",
+  "match_dirs": [
+    "DeckyFileServer"
+  ],
+  "match_names": [
+    "DeckyFileServer"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Warning",
+      "zh": "警告"
+    },
+    {
+      "ctx": "text",
+      "en": "Do not run this on an untrusted network as this will expose parts of the Steam Deck's file system to the network.",
+      "zh": "请勿在不受信任的网络中运行此功能，因为这会将 Steam Deck 的部分文件系统暴露到网络中。"
+    },
+    {
+      "ctx": "text",
+      "en": "When accessing the URL you will receive a certificate security warning. This is because the plugin is using a self-signed certificate.",
+      "zh": "访问该 URL 时会收到证书安全警告，这是因为插件使用的是自签名证书。"
+    },
+    {
+      "ctx": "text",
+      "en": "Got it!",
+      "zh": "知道了！"
+    },
+    {
+      "ctx": "text",
+      "en": "Directory to share",
+      "zh": "共享目录"
+    },
+    {
+      "ctx": "text",
+      "en": "Server",
+      "zh": "服务器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Port",
+      "zh": "端口"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Must be between 1024 and 65535",
+      "zh": "必须在 1024 到 65535 之间"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Server Timeout (Minutes)",
+      "zh": "服务器超时（分钟）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom",
+      "zh": "自定义"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom Timeout (Minutes)",
+      "zh": "自定义超时时间（分钟）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Allow Uploads",
+      "zh": "允许上传"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disable Thumbnails",
+      "zh": "禁用缩略图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Server",
+      "zh": "启用服务器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Server Address",
+      "zh": "服务器地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Directory",
+      "zh": "目录"
+    },
+    {
+      "ctx": "text",
+      "en": "Decky File Server",
+      "zh": "Decky 文件服务器"
+    }
+  ]
+}

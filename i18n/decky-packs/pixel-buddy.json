@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "id": "pixel-buddy",
+  "version": "2",
+  "match_dirs": [
+    "pixel-buddy"
+  ],
+  "match_names": [
+    "Pixel Buddy"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Noise Cancellation",
+      "zh": "降噪"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Aware",
+      "zh": "感知模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Adaptive",
+      "zh": "自适应"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Charging",
+      "zh": "充电中"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Unknown",
+      "zh": "未知"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't change noise control",
+      "zh": "无法更改降噪模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Battery",
+      "zh": "电池"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Left earbud",
+      "zh": "左耳机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Right earbud",
+      "zh": "右耳机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Case",
+      "zh": "充电盒"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Noise Control",
+      "zh": "噪声控制"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mode",
+      "zh": "模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Connected",
+      "zh": "已连接"
+    }
+  ]
+}

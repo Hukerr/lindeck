@@ -1,44 +1,825 @@
 {
   "schema_version": 1,
   "id": "decky-lsfg-vk",
-  "match_dirs": ["Decky LSFG-VK", "decky-lsfg-vk", "Decky-LSFG-VK"],
-  "match_names": ["Decky LSFG-VK", "LSFG-VK"],
+  "version": "2",
+  "match_dirs": [
+    "Decky LSFG-VK",
+    "decky-lsfg-vk",
+    "Decky-LSFG-VK"
+  ],
+  "match_names": [
+    "Decky LSFG-VK",
+    "LSFG-VK"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Install lsfg-vk", "zh": "安装 lsfg-vk 底层"},
-    {"ctx": "prop", "key": "label", "en": "Uninstall lsfg-vk", "zh": "卸载 lsfg-vk 底层"},
-    {"ctx": "prop", "key": "label", "en": "FPS Multiplier", "zh": "补帧倍率"},
-    {"ctx": "prop", "key": "label", "en": "Flow Scale", "zh": "光流缩放比例"},
-    {"ctx": "prop", "key": "label", "en": "Performance Mode", "zh": "性能模式"},
-    {"ctx": "prop", "key": "label", "en": "Base FPS Cap", "zh": "基础帧率上限"},
-    {"ctx": "prop", "key": "label", "en": "Present Mode", "zh": "帧呈现模式"},
-    {"ctx": "prop", "key": "label", "en": "Enable WSI", "zh": "启用 WSI 层"},
-    {"ctx": "prop", "key": "label", "en": "Enable WOW64", "zh": "启用 32 位游戏支持 (WOW64)"},
-    {"ctx": "prop", "key": "label", "en": "Disable Steam Deck Mode", "zh": "禁用 Steam Deck 专用模式"},
-    {"ctx": "prop", "key": "label", "en": "Mangohud Workaround", "zh": "MangoHud 兼容修正"},
-    {"ctx": "prop", "key": "label", "en": "Disable VKBasalt", "zh": "禁用 VKBasalt"},
-    {"ctx": "prop", "key": "label", "en": "Force Enable FP16", "zh": "强制开启 FP16 半精度"},
-    {"ctx": "prop", "key": "label", "en": "Create Profile", "zh": "新建游戏配置"},
-    {"ctx": "prop", "key": "label", "en": "Delete Profile", "zh": "删除配置"},
-    {"ctx": "prop", "key": "label", "en": "Active Profile", "zh": "当前生效配置"},
-    {"ctx": "prop", "key": "label", "en": "Launch Option", "zh": "游戏启动选项"},
-    {"ctx": "prop", "key": "label", "en": "Copy Launch Option", "zh": "复制启动项命令"},
-    {"ctx": "prop", "key": "title", "en": "Configuration", "zh": "补帧参数设置"},
-    {"ctx": "prop", "key": "title", "en": "Profiles", "zh": "分游戏配置"},
-    {"ctx": "prop", "key": "title", "en": "Installation", "zh": "底层安装管理"},
-    {"ctx": "prop", "key": "title", "en": "Usage Instructions", "zh": "使用说明"},
-    {"ctx": "prop", "key": "description", "en": "Uses a lighter model for better performance", "zh": "启用更轻量的补帧模型以降低 GPU 占用"},
-    {"ctx": "prop", "key": "description", "en": "Lower values improve performance at the cost of visual quality", "zh": "调低比例可提升性能，但会略微降低补帧画质"},
-    {"ctx": "text", "en": "FPS Multiplier", "zh": "补帧倍率"},
-    {"ctx": "text", "en": "Flow Scale", "zh": "光流缩放"},
-    {"ctx": "text", "en": "Performance Mode", "zh": "性能模式"},
-    {"ctx": "text", "en": "Install lsfg-vk", "zh": "安装 lsfg-vk 底层"},
-    {"ctx": "text", "en": "Uninstall lsfg-vk", "zh": "卸载 lsfg-vk 底层"},
-    {"ctx": "text", "en": "Not Installed", "zh": "未安装"},
-    {"ctx": "text", "en": "Lossless Scaling DLL Found", "zh": "已找到正版 Lossless Scaling DLL"},
-    {"ctx": "text", "en": "Lossless Scaling DLL Not Found", "zh": "未检测到 Lossless Scaling DLL"},
-    {"ctx": "text", "en": "Copy Launch Option", "zh": "复制启动选项"},
-    {"ctx": "text", "en": "Reset to Defaults", "zh": "恢复默认设置"}
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable lossless scaling frame generation on the Steam Deck using lsfg-vk compatibility layer.",
+      "zh": "使用 lsfg-vk 兼容层在 Steam Deck 上启用 Lossless Scaling 帧生成。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installation Complete",
+      "zh": "安装完成"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "lsfg-vk has been installed successfully",
+      "zh": "lsfg-vk 已成功安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installation Failed",
+      "zh": "安装失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Unknown error occurred",
+      "zh": "发生未知错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Uninstallation Complete",
+      "zh": "卸载完成"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "lsfg-vk has been uninstalled successfully",
+      "zh": "lsfg-vk 已成功卸载"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Uninstallation Failed",
+      "zh": "卸载失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Update Failed",
+      "zh": "更新失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to update configuration",
+      "zh": "更新配置失败"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "FPS Multiplier",
+      "zh": "帧率倍率"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Nerd Stuff",
+      "zh": "极客选项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Flatpak Setup",
+      "zh": "Flatpak 配置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Config",
+      "zh": "配置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Workarounds",
+      "zh": "兼容修复"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Flow Scale",
+      "zh": "光流缩放"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Lowers internal motion estimation resolution, improving performance slightly",
+      "zh": "降低内部运动估计分辨率，略微提升性能"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Base FPS Cap",
+      "zh": "基础帧率上限"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Base cap for DXVK-backed games before frame generation; 0 disables. Requires game restart to apply.",
+      "zh": "DXVK 游戏在帧生成前的基础帧率上限；设为 0 则禁用。需重启游戏生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Present Mode",
+      "zh": "呈现模式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "FIFO - VSync",
+      "zh": "FIFO - 垂直同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Toggle between FIFO - VSync (default) and Mailbox presentation modes for better performance or compatibility",
+      "zh": "在 FIFO - 垂直同步（默认）和 Mailbox 呈现模式之间切换，以获得更好的性能或兼容性"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Performance Mode",
+      "zh": "性能模式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uses a lighter model for FG (Recommended for most games)",
+      "zh": "为帧生成使用更轻量的模型（推荐大多数游戏开启）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "HDR Mode",
+      "zh": "HDR 模式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enables HDR mode (only for games that support HDR)",
+      "zh": "启用 HDR 模式（仅适用于支持 HDR 的游戏）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enable WSI",
+      "zh": "启用 WSI"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Re-Enable Gamescope WSI Layer. Requires game restart to apply.",
+      "zh": "重新启用 Gamescope WSI 层。需重启游戏生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disable Gamescope WSI",
+      "zh": "禁用 Gamescope WSI"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Adds ENABLE_GAMESCOPE_WSI=0. Requires game restart to apply.",
+      "zh": "添加 ENABLE_GAMESCOPE_WSI=0。需要重启游戏以生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disable HDR",
+      "zh": "禁用 HDR"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Prevents DXVK from exposing HDR to the game. Requires game restart to apply.",
+      "zh": "阻止 DXVK 向游戏暴露 HDR 支持。需要重启游戏以生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disable Steam Deck Mode",
+      "zh": "禁用 Steam Deck 模式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disables a game-specific Steam Deck compatibility switch. Requires game restart to apply.",
+      "zh": "禁用特定游戏的 Steam Deck 兼容开关。需重启游戏生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disable vkBasalt",
+      "zh": "禁用 vkBasalt"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disables vkBasalt layer which can conflict with LSFG (Reshade, some Decky plugins)",
+      "zh": "禁用可能与 LSFG 冲突的 vkBasalt 层（如 ReShade、部分 Decky 插件）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Force Zink for OpenGL Games",
+      "zh": "对 OpenGL 游戏强制使用 Zink"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uses Mesa's Zink OpenGL-to-Vulkan driver. May cause crashes or freezes with some games. Requires game restart to apply.",
+      "zh": "使用 Mesa 的 Zink OpenGL 转 Vulkan 驱动。可能导致部分游戏崩溃或卡死。需要重启游戏以生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Installing...",
+      "zh": "正在安装..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uninstalling...",
+      "zh": "正在卸载..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uninstall LSFG-VK",
+      "zh": "卸载 LSFG-VK"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Install LSFG-VK",
+      "zh": "安装 LSFG-VK"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Flatpak Extensions",
+      "zh": "Flatpak 扩展"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Runtime Extension Installer",
+      "zh": "运行时扩展安装程序"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Runtime 23.08",
+      "zh": "运行时 23.08"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Runtime 24.08",
+      "zh": "运行时 24.08"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Runtime 25.08",
+      "zh": "运行时 25.08"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Installed",
+      "zh": "已安装"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Not installed",
+      "zh": "未安装"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uninstall Runtime Extension",
+      "zh": "卸载运行时扩展"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Are you sure you want to uninstall the",
+      "zh": "确定要卸载"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "runtime extension?",
+      "zh": "运行时扩展？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uninstall",
+      "zh": "卸载"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Install",
+      "zh": "安装"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Flatpak Applications",
+      "zh": "Flatpak 应用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "No Flatpak Apps Found",
+      "zh": "未找到 Flatpak 应用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "No Flatpak applications are currently installed",
+      "zh": "当前未安装任何 Flatpak 应用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Configured",
+      "zh": "已配置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Partial",
+      "zh": "部分"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "No overrides",
+      "zh": "无覆盖项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Failed to check extension status",
+      "zh": "检查扩展状态失败"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Failed to load Flatpak applications",
+      "zh": "加载 Flatpak 应用失败"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Loading information...",
+      "zh": "正在加载信息..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "DLL Path",
+      "zh": "DLL 路径"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Not available",
+      "zh": "不可用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "DLL SHA256 Hash",
+      "zh": "DLL SHA256 哈希值"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Detection Source",
+      "zh": "检测来源"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Path:",
+      "zh": "路径："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "No content",
+      "zh": "无内容"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Configuration File",
+      "zh": "配置文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Config not found:",
+      "zh": "未找到配置："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Close game to change profile.",
+      "zh": "请关闭游戏以更改配置文件。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Profile:",
+      "zh": "配置文件："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "New Profile",
+      "zh": "新建配置文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Create New Profile",
+      "zh": "新建配置文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enter a name for the new profile. The current profile's settings will be copied.",
+      "zh": "请输入新配置文件的名称，当前配置文件的设置将被复制。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Create",
+      "zh": "创建"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Rename Profile",
+      "zh": "重命名配置文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enter a new name for the profile",
+      "zh": "输入配置文件的新名称"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Rename",
+      "zh": "重命名"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Delete Profile",
+      "zh": "删除配置文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Are you sure you want to delete the profile",
+      "zh": "确定要删除配置文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "File unavailable",
+      "zh": "文件不可用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "The file has not been created yet.",
+      "zh": "该文件尚未创建。"
+    },
+    {
+      "ctx": "text",
+      "en": "Config / Debug",
+      "zh": "配置 / 调试"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Present Mode Override",
+      "zh": "覆盖呈现模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Preserve Swapchain Image Count",
+      "zh": "保留交换链图像数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Reading launch options...",
+      "zh": "正在读取启动选项..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Launch options unavailable",
+      "zh": "启动选项不可用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Steam did not provide readable launch options.",
+      "zh": "Steam 未提供可读取的启动选项。"
+    },
+    {
+      "ctx": "text",
+      "en": "Retry",
+      "zh": "重试"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Wrapper needs to be reinstalled",
+      "zh": "需要重新安装包装器"
+    },
+    {
+      "ctx": "text",
+      "en": "Reinstalling...",
+      "zh": "正在重新安装..."
+    },
+    {
+      "ctx": "text",
+      "en": "Reinstall wrapper",
+      "zh": "重新安装封装脚本"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Remove all",
+      "zh": "全部移除"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Enable all",
+      "zh": "全部启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Available",
+      "zh": "可用"
+    },
+    {
+      "ctx": "text",
+      "en": " Game Details",
+      "zh": " 游戏详情"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Game is running",
+      "zh": "游戏正在运行"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Quit the game now so LSFG-VK is used on its next launch?",
+      "zh": "立即退出游戏，以便下次启动时使用 LSFG-VK 吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Quit and enable",
+      "zh": "退出并启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Enable without quitting",
+      "zh": "不退出直接启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Target source unavailable",
+      "zh": "目标源不可用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Refresh Steam and try again before enabling this target.",
+      "zh": "启用此目标前，请先刷新 Steam 并重试。"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable for next launch",
+      "zh": "下次启动时启用"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove profile",
+      "zh": "移除配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Base cap for DXVK-backed games before frame generation; 0 disables. Requires app restart to apply.",
+      "zh": "帧生成前针对 DXVK 游戏的基础帧率上限；设为 0 表示禁用。需重启应用后生效。"
+    },
+    {
+      "ctx": "text",
+      "en": "Disables a game-specific Steam Deck compatibility switch. Requires app restart to apply.",
+      "zh": "禁用特定游戏的 Steam Deck 兼容开关。需重启应用生效。"
+    },
+    {
+      "ctx": "text",
+      "en": "Adds ENABLE_GAMESCOPE_WSI=0. Requires app restart to apply.",
+      "zh": "添加 ENABLE_GAMESCOPE_WSI=0。需要重启应用以生效。"
+    },
+    {
+      "ctx": "text",
+      "en": "Prevents DXVK from exposing HDR to the app. Requires app restart to apply.",
+      "zh": "防止 DXVK 向应用暴露 HDR 支持。需重启应用生效。"
+    },
+    {
+      "ctx": "text",
+      "en": "Disables vkBasalt which can conflict with LSFG-VK.",
+      "zh": "禁用可能与 LSFG-VK 冲突的 vkBasalt。"
+    },
+    {
+      "ctx": "text",
+      "en": "Uses Mesa's Zink OpenGL-to-Vulkan driver. May cause crashes or freezes. Requires app restart to apply.",
+      "zh": "使用 Mesa 的 Zink OpenGL 转 Vulkan 驱动。可能导致崩溃或卡死。需要重启应用以生效。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Enable all available Flatpaks?",
+      "zh": "是否启用所有可用的 Flatpak 应用？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Create individual LSFG-VK profiles for every Flatpak app this plugin can manage. Apps prepared externally or unavailable will be skipped.",
+      "zh": "为本插件可管理的每个 Flatpak 应用创建独立的 LSFG-VK 配置文件。外部配置或不可用的应用将被跳过。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Remove all Flatpak profiles?",
+      "zh": "移除所有 Flatpak 配置文件？"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable all available Flatpaks",
+      "zh": "启用所有可用的 Flatpak"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove all profiles",
+      "zh": "移除所有配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "No Flatpak applications found",
+      "zh": "未找到 Flatpak 应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Refreshing...",
+      "zh": "正在刷新..."
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh Flatpaks",
+      "zh": "刷新 Flatpak 列表"
+    },
+    {
+      "ctx": "text",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Flatpak application is no longer installed",
+      "zh": "该 Flatpak 应用已不再安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Enabling...",
+      "zh": "正在启用..."
+    },
+    {
+      "ctx": "text",
+      "en": "Prepared externally",
+      "zh": "已在外部准备"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable LSFG-VK",
+      "zh": "启用 LSFG-VK"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unavailable",
+      "zh": "不可用"
+    },
+    {
+      "ctx": "text",
+      "en": "Removing...",
+      "zh": "正在移除..."
+    },
+    {
+      "ctx": "text",
+      "en": "Remove Flatpak profile",
+      "zh": "移除 Flatpak 配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Switch Lossless Scaling to the lsfg-vk branch",
+      "zh": "将 Lossless Scaling 切换至 lsfg-vk 分支"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Lossless Scaling in your Steam library.",
+      "zh": "在你的 Steam 库中打开 Lossless Scaling。"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Properties, then Game Versions & Betas.",
+      "zh": "打开“属性”，然后进入“游戏版本及测试版”。"
+    },
+    {
+      "ctx": "text",
+      "en": "Select the ",
+      "zh": "选择 "
+    },
+    {
+      "ctx": "text",
+      "en": "Wait for Steam to finish the update and reopen Decky LSFG-VK.",
+      "zh": "请等待 Steam 完成更新，然后重新打开 Decky LSFG-VK。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Finish LSFG-VK setup",
+      "zh": "完成 LSFG-VK 设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Setup incomplete",
+      "zh": "配置未完成"
+    },
+    {
+      "ctx": "text",
+      "en": "Lossless Scaling is on ",
+      "zh": "Lossless Scaling 位于 "
+    },
+    {
+      "ctx": "text",
+      "en": " branch before launching games.",
+      "zh": " 分支后再启动游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Lossless Scaling is installed, but its LSFG-VK runtime is not ready yet.",
+      "zh": "Lossless Scaling 已安装，但其 LSFG-VK 运行时尚未就绪。"
+    },
+    {
+      "ctx": "text",
+      "en": "Learn more",
+      "zh": "了解更多"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Steam branch",
+      "zh": "Steam 分支"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Global settings",
+      "zh": "全局设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "FP16 Acceleration",
+      "zh": "FP16 加速"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Advanced",
+      "zh": "高级"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show config file tab",
+      "zh": "显示配置文件标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Steam games",
+      "zh": "Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Non-Steam games",
+      "zh": "非 Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "FPS Multiplier",
+      "zh": "帧率倍率"
+    },
+    {
+      "ctx": "text",
+      "en": "Flow Scale",
+      "zh": "光流缩放"
+    },
+    {
+      "ctx": "text",
+      "en": "Performance Mode",
+      "zh": "性能模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Install lsfg-vk",
+      "zh": "安装 lsfg-vk"
+    }
   ]
 }

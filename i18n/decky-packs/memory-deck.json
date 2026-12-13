@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "id": "memory-deck",
+  "version": "2",
+  "match_dirs": [
+    "memory-deck"
+  ],
+  "match_names": [
+    "Memory Deck"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Not Changed",
+      "zh": "未更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Changed",
+      "zh": "已更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Increased",
+      "zh": "提高"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Decreased",
+      "zh": "减少"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Increased By",
+      "zh": "增加了"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Decreased By",
+      "zh": "减少量"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Process Selection",
+      "zh": "进程选择"
+    },
+    {
+      "ctx": "text",
+      "en": "Reload Process List",
+      "zh": "重新加载进程列表"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Process Info",
+      "zh": "进程信息"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose Another Process",
+      "zh": "选择其他进程"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Search",
+      "zh": "重置搜索"
+    },
+    {
+      "ctx": "text",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Search Value",
+      "zh": "搜索数值"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Value Type",
+      "zh": "数值类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "What type of value to search.",
+      "zh": "要搜索的数值类型。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Search Type",
+      "zh": "搜索类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "What type of search to make.",
+      "zh": "要执行的搜索类型。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Stats",
+      "zh": "统计"
+    },
+    {
+      "ctx": "text",
+      "en": "Number of Matches",
+      "zh": "匹配数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Results",
+      "zh": "结果"
+    },
+    {
+      "ctx": "text",
+      "en": "Change",
+      "zh": "更改"
+    },
+    {
+      "ctx": "text",
+      "en": "Change All",
+      "zh": "全部更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Change Value",
+      "zh": "修改数值"
+    },
+    {
+      "ctx": "text",
+      "en": "Hello World!",
+      "zh": "你好，世界！"
+    },
+    {
+      "ctx": "text",
+      "en": "Go to Store",
+      "zh": "前往商店"
+    },
+    {
+      "ctx": "text",
+      "en": "Decky Memory Scanner",
+      "zh": "Decky 内存扫描器"
+    }
+  ]
+}

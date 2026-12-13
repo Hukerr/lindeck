@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "download-all",
+  "version": "2",
+  "match_dirs": [
+    "decky-download-all"
+  ],
+  "match_names": [
+    "Download All"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "No downloads to queue",
+      "zh": "没有可加入队列的下载项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Scheduled",
+      "zh": "已计划"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Scheduled With Size Limit",
+      "zh": "按计划执行（带大小限制）"
+    },
+    {
+      "ctx": "text",
+      "en": "Queue ",
+      "zh": "队列 "
+    },
+    {
+      "ctx": "text",
+      "en": " Download",
+      "zh": " 下载"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Download Behavior",
+      "zh": "下载行为"
+    }
+  ]
+}

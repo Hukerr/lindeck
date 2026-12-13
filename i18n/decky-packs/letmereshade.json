@@ -1,0 +1,452 @@
+{
+  "schema_version": 1,
+  "id": "letmereshade",
+  "version": "2",
+  "match_dirs": [
+    "LetMeReShade"
+  ],
+  "match_names": [
+    "LetMeReShade"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatic (Detect API)",
+      "zh": "自动（检测 API）"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Confirm Heroic Game Patch",
+      "zh": "确认修补 Heroic 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Install",
+      "zh": "安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Confirm Uninstall",
+      "zh": "确认卸载"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Uninstall",
+      "zh": "卸载"
+    },
+    {
+      "ctx": "text",
+      "en": "🎯 Executable Detection Results (",
+      "zh": "🎯 可执行文件检测结果 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Selected: ",
+      "zh": "已选择："
+    },
+    {
+      "ctx": "text",
+      "en": "Method: ",
+      "zh": "方式："
+    },
+    {
+      "ctx": "text",
+      "en": "Path: ",
+      "zh": "路径: "
+    },
+    {
+      "ctx": "text",
+      "en": "Loading Heroic games...",
+      "zh": "正在加载 Heroic 游戏..."
+    },
+    {
+      "ctx": "text",
+      "en": "No Heroic games found. Make sure Heroic is installed and you have games installed.",
+      "zh": "未找到 Heroic 游戏。请确保已安装 Heroic 并安装了游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "🔍 Analyzing game... Detecting executable",
+      "zh": "🔍 正在分析游戏...正在检测可执行文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Detecting API...",
+      "zh": "正在检测图形 API..."
+    },
+    {
+      "ctx": "text",
+      "en": "🔧 Install ReShade",
+      "zh": "🔧 安装 ReShade"
+    },
+    {
+      "ctx": "text",
+      "en": "🗑️ Uninstall ReShade",
+      "zh": "🗑️ 卸载 ReShade"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatic (Enhanced Detection)",
+      "zh": "自动（增强检测）"
+    },
+    {
+      "ctx": "text",
+      "en": "This appears to be a Linux version of ",
+      "zh": "这似乎是 Linux 版本的 "
+    },
+    {
+      "ctx": "text",
+      "en": "To fix this:",
+      "zh": "解决方法："
+    },
+    {
+      "ctx": "text",
+      "en": "• Right-click the game in Steam",
+      "zh": "• 在 Steam 中右键点击该游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "• Go to Properties → Compatibility",
+      "zh": "• 前往“属性”→“兼容性”"
+    },
+    {
+      "ctx": "text",
+      "en": "• Check \"Force the use of a specific Steam Play compatibility tool\"",
+      "zh": "• 勾选“强制使用特定 Steam Play 兼容层工具”"
+    },
+    {
+      "ctx": "text",
+      "en": "• Select \"Proton Experimental\" or latest Proton version",
+      "zh": "• 选择“Proton Experimental”或最新 Proton 版本"
+    },
+    {
+      "ctx": "text",
+      "en": "• Reinstall the game to download the Windows version",
+      "zh": "• 重新安装游戏以下载 Windows 版本"
+    },
+    {
+      "ctx": "text",
+      "en": "Do you want to continue anyway?",
+      "zh": "仍要继续吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Linux Game Detected",
+      "zh": "检测到 Linux 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Continue Anyway",
+      "zh": "仍然继续"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Confirm Steam Game Patch",
+      "zh": "确认修补 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Confirm Removal",
+      "zh": "确认移除"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Remove",
+      "zh": "移除"
+    },
+    {
+      "ctx": "text",
+      "en": "⚠️ Linux Game Detected (",
+      "zh": "⚠️ 检测到 Linux 游戏 ("
+    },
+    {
+      "ctx": "text",
+      "en": "This appears to be a Linux version. ReShade requires Windows version through Proton.",
+      "zh": "这似乎是 Linux 原生版本。ReShade 需要通过 Proton 运行的 Windows 版本。"
+    },
+    {
+      "ctx": "text",
+      "en": "Fix:",
+      "zh": "修复方法："
+    },
+    {
+      "ctx": "text",
+      "en": " Properties → Compatibility → Force Proton → Reinstall game",
+      "zh": " 属性 → 兼容性 → 强制使用 Proton → 重新安装游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Detected:",
+      "zh": "已检测到："
+    },
+    {
+      "ctx": "text",
+      "en": "Found: ",
+      "zh": "已找到："
+    },
+    {
+      "ctx": "text",
+      "en": "📊 Scan Results: ",
+      "zh": "📊 扫描结果: "
+    },
+    {
+      "ctx": "text",
+      "en": " files analyzed",
+      "zh": " 个文件已分析"
+    },
+    {
+      "ctx": "text",
+      "en": " executables • Linux: ",
+      "zh": " 个可执行文件 • Linux："
+    },
+    {
+      "ctx": "text",
+      "en": "💡 Want Steam Console Logs detection?",
+      "zh": "💡 需要 Steam 控制台日志检测吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Launch ",
+      "zh": "启动 "
+    },
+    {
+      "ctx": "text",
+      "en": " once, then close it and try again. This will populate Steam logs for 100% accurate detection.",
+      "zh": " 一次，然后关闭它并重试。这样可以生成 Steam 日志以实现 100% 准确检测。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Steam Games",
+      "zh": "Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading Steam games...",
+      "zh": "正在加载 Steam 游戏..."
+    },
+    {
+      "ctx": "text",
+      "en": "🔍 Analyzing game directory (Windows/Linux detection + executable analysis)...",
+      "zh": "🔍 正在分析游戏目录（Windows/Linux 检测 + 可执行文件分析）..."
+    },
+    {
+      "ctx": "text",
+      "en": "🗑️ Remove ReShade",
+      "zh": "🗑️ 移除 ReShade"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading shader packages...",
+      "zh": "正在加载着色器包..."
+    },
+    {
+      "ctx": "text",
+      "en": "Configure your preferred shader packages. These selections will be automatically used for future ReShade installations.",
+      "zh": "配置你偏好的着色器包。之后安装 ReShade 时将自动使用这些选项。"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose which shader packages to install. You can add more later.",
+      "zh": "选择要安装的着色器包。之后你还可以继续添加。"
+    },
+    {
+      "ctx": "text",
+      "en": "Select All (",
+      "zh": "全选 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Size: ",
+      "zh": "大小："
+    },
+    {
+      "ctx": "text",
+      "en": "Preferences Summary:",
+      "zh": "偏好设置摘要："
+    },
+    {
+      "ctx": "text",
+      "en": "Installation Summary:",
+      "zh": "安装摘要："
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "ReShade Latest",
+      "zh": "ReShade 最新版"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "ReShade Last Version",
+      "zh": "ReShade 最新版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Please select a ReShade version",
+      "zh": "请选择 ReShade 版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Failed to save preferences",
+      "zh": "保存偏好设置失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Enable ReShade Addon Support?",
+      "zh": "启用 ReShade 附加组件支持？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Enable Anyway",
+      "zh": "仍然启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Enable AutoHDR",
+      "zh": "启用 AutoHDR"
+    },
+    {
+      "ctx": "text",
+      "en": "🔍 Non Steam Deck Device detected",
+      "zh": "🔍 检测到非 Steam Deck 设备"
+    },
+    {
+      "ctx": "text",
+      "en": "AutoHDR optimized for OLED",
+      "zh": "专为 OLED 优化的 AutoHDR"
+    },
+    {
+      "ctx": "text",
+      "en": "📋 Shader preferences saved (",
+      "zh": "📋 着色器偏好设置已保存 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Will be used automatically for installations",
+      "zh": "安装时将自动使用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "ReShade Management",
+      "zh": "ReShade 管理"
+    },
+    {
+      "ctx": "text",
+      "en": "🟢 ReShade Is Installed",
+      "zh": "🟢 已安装 ReShade"
+    },
+    {
+      "ctx": "text",
+      "en": "Version: ",
+      "zh": "版本："
+    },
+    {
+      "ctx": "text",
+      "en": " (with Addon Support)",
+      "zh": " (含插件支持)"
+    },
+    {
+      "ctx": "text",
+      "en": "🔴 ReShade Not Installed",
+      "zh": "🔴 未安装 ReShade"
+    },
+    {
+      "ctx": "text",
+      "en": "📦 Select Packages to Install",
+      "zh": "📦 选择要安装的软件包"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Addon Support",
+      "zh": "启用 Addon 支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Changes require reinstallation",
+      "zh": "更改需要重新安装后生效"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Install ReShade with addon support",
+      "zh": "安装支持插件（Addon）的 ReShade"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Include AutoHDR Components",
+      "zh": "包含 AutoHDR 组件"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "For Steam Deck OLED HDR gaming (DX10/11/12 only)",
+      "zh": "适用于 Steam Deck OLED HDR 游戏（仅限 DX10/11/12）"
+    },
+    {
+      "ctx": "text",
+      "en": "⚠️ Configuration changed - Reinstallation required to apply changes",
+      "zh": "⚠️ 配置已更改 - 需要重新安装以应用更改"
+    },
+    {
+      "ctx": "text",
+      "en": "Uninstalling...",
+      "zh": "正在卸载..."
+    },
+    {
+      "ctx": "text",
+      "en": "✅ ReShade uninstalled successfully!",
+      "zh": "✅ ReShade 已成功卸载！"
+    },
+    {
+      "ctx": "text",
+      "en": "Press HOME key in-game to access the ReShade overlay.",
+      "zh": "在游戏中按 HOME 键打开 ReShade 悬浮窗。"
+    },
+    {
+      "ctx": "text",
+      "en": "AutoHDR works with DirectX 10/11/12 games only.",
+      "zh": "AutoHDR 仅支持 DirectX 10/11/12 游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "LetMeReShade Manager",
+      "zh": "LetMeReShade 管理器"
+    }
+  ]
+}

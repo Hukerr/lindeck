@@ -1,0 +1,733 @@
+{
+  "schema_version": 1,
+  "id": "decksp",
+  "version": "2",
+  "match_dirs": [
+    "DeckSP"
+  ],
+  "match_names": [
+    "DeckSP"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Post Gain",
+      "zh": "后置增益"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Release",
+      "zh": "释放"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Threshold",
+      "zh": "阈值"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Max Gain",
+      "zh": "最大增益"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Preamp Gain",
+      "zh": "前置增益"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Time Constant",
+      "zh": "时间常数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Granularity",
+      "zh": "粒度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mode",
+      "zh": "模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Cut Frequency",
+      "zh": "截止频率"
+    },
+    {
+      "ctx": "text",
+      "en": "Crossfeed",
+      "zh": "交叉馈送"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Widen Level",
+      "zh": "声场展宽"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bass Boost",
+      "zh": "低音增强"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Decay",
+      "zh": "衰减"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Delay",
+      "zh": "延迟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Final Dry Mix",
+      "zh": "最终干声混合"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Final Wet Mix",
+      "zh": "最终湿声混合"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "LFO Spin Amount",
+      "zh": "LFO 旋转量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "LFO Wander Amount",
+      "zh": "LFO 游走幅度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Lowpass Cutoff Bass",
+      "zh": "低音低通截止频率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Lowpass Cutoff Damp",
+      "zh": "低通截止阻尼"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Lowpass Cuttoff Input",
+      "zh": "低通截止输入"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Lowpass Cutoff Output",
+      "zh": "低通截止输出"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Oversampling Factor",
+      "zh": "过采样倍数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Early Reflection Amount",
+      "zh": "早期反射量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Early Reflection Factor",
+      "zh": "早期反射系数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Early Reflection Width",
+      "zh": "早期反射宽度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Wetness",
+      "zh": "湿声比例"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Width L/R Mix",
+      "zh": "左右声道宽度混合"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Script",
+      "zh": "脚本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Impulse Response",
+      "zh": "脉冲响应"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Impulse Response Optimization Mode",
+      "zh": "脉冲响应优化模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "DDC Source",
+      "zh": "DDC 来源"
+    },
+    {
+      "ctx": "text",
+      "en": "Applied Profile: ",
+      "zh": "已应用配置文件："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Game",
+      "zh": "游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom",
+      "zh": "自定义"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Users",
+      "zh": "用户"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current",
+      "zh": "当前"
+    },
+    {
+      "ctx": "text",
+      "en": "New Custom Profile",
+      "zh": "新建自定义配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Profile Name",
+      "zh": "配置文件名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Enter a name for the profile",
+      "zh": "输入配置文件名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Create Profile",
+      "zh": "创建配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to delete this profile?",
+      "zh": "确定要删除此配置文件吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose Profile",
+      "zh": "选择配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Profiles",
+      "zh": "配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset to defaults",
+      "zh": "恢复默认设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Are you sure you want to reset this profile to defaults?",
+      "zh": "确定要将此配置文件重置为默认设置吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use per-game profile",
+      "zh": "使用单游戏配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manually apply profile",
+      "zh": "手动应用配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Fix Flatpak",
+      "zh": "修复 Flatpak"
+    },
+    {
+      "ctx": "text",
+      "en": "Attempt Fix",
+      "zh": "尝试修复"
+    },
+    {
+      "ctx": "text",
+      "en": "Done",
+      "zh": "完成"
+    },
+    {
+      "ctx": "text",
+      "en": "Reloading the plugin or rebooting the deivce may fix this issue. If neither of these steps are effective, you can reach out for support at ",
+      "zh": "重新加载插件或重启设备可能会修复此问题。如果仍无效，你可以访问以下地址获取支持："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable in desktop mode",
+      "zh": "在桌面模式下启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Master",
+      "zh": "主控"
+    },
+    {
+      "ctx": "text",
+      "en": "Bypass:",
+      "zh": "旁路："
+    },
+    {
+      "ctx": "text",
+      "en": " Disables all effects.",
+      "zh": " 禁用所有音效。"
+    },
+    {
+      "ctx": "text",
+      "en": "Post gain:",
+      "zh": "后置增益："
+    },
+    {
+      "ctx": "text",
+      "en": " Post gain acts as a digital volume knob for all effects, after they have been applied but before the sound reaches the limiter.",
+      "zh": " 后置增益相当于所有音效的数字音量旋钮，作用于音效处理之后、音频进入限幅器之前。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Limiter",
+      "zh": "限幅器"
+    },
+    {
+      "ctx": "text",
+      "en": "This output limiter tries to avoid clipping of output (caused by DSP that tries to make part or all of the audio louder than before, if the input is already near maximum).",
+      "zh": "此输出限幅器用于防止输出削波失真（当输入音量已接近上限时，DSP 放大全部或部分音频可能导致削波）。"
+    },
+    {
+      "ctx": "text",
+      "en": "Limiter threshold:",
+      "zh": "限幅器阈值："
+    },
+    {
+      "ctx": "text",
+      "en": " This should be set to -0.1 unless, for some reason, your audio is clipping before digital clipping, in which case you can set it to lower values.",
+      "zh": " 此项通常应设为 -0.1；除非音频在达到数字削波前就已出现削波失真，此时可将其调低。"
+    },
+    {
+      "ctx": "text",
+      "en": "Limiter release:",
+      "zh": "限幅器释放时间："
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Dynamic Bass Boost",
+      "zh": "动态低音增强"
+    },
+    {
+      "ctx": "text",
+      "en": "Frequency-detecting bass-boost. Automatically sets its own parameters, such as gain, bandwidth, and cut-off frequency by analysing the incoming audio stream.",
+      "zh": "频率检测低音增强。通过分析输入音频流，自动设置增益、带宽和截止频率等参数。"
+    },
+    {
+      "ctx": "text",
+      "en": "Max gain:",
+      "zh": "最大增益："
+    },
+    {
+      "ctx": "text",
+      "en": " Adjusts the amount of the dynamic bass boost effects.",
+      "zh": " 调节动态低音增强效果的强度。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Analog Modeling",
+      "zh": "模拟建模"
+    },
+    {
+      "ctx": "text",
+      "en": "Oversampled analog modeling is an aliasing-free, even harmonic generator.",
+      "zh": "过采样模拟建模是一种无混叠的偶次谐波发生器。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Dynamic Range Compander",
+      "zh": "动态范围压扩器"
+    },
+    {
+      "ctx": "text",
+      "en": "Highly automated multiband dynamic range adjusting effect.",
+      "zh": "高度自动化的多段动态范围调节效果。"
+    },
+    {
+      "ctx": "text",
+      "en": "Includes the traditional BS2B (Bauer stereophonic-to-binaural DSP) mode and a more advanced convolution-based HRTF approach.",
+      "zh": "包含传统的 BS2B（Bauer 立体声转双耳 DSP）模式以及更先进的基于卷积的 HRTF 方案。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Soundstage Wideness",
+      "zh": "声场宽度"
+    },
+    {
+      "ctx": "text",
+      "en": "An algorithm that detects stereo phase relation in several spectral regions, and enhances the stereo soundstage without affecting vocal integrity.",
+      "zh": "一种在多个频段检测立体声相位关系的算法，可在不影响人声自然度的前提下增强立体声声场。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Reverb",
+      "zh": "混响"
+    },
+    {
+      "ctx": "text",
+      "en": "Complex reverberation IIR network (Progenitor 2).",
+      "zh": "复杂混响 IIR 网络（Progenitor 2）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Equalizer",
+      "zh": "均衡器"
+    },
+    {
+      "ctx": "text",
+      "en": "15 band equalizer.",
+      "zh": "15 段均衡器。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "EEL2 Script",
+      "zh": "EEL2 脚本"
+    },
+    {
+      "ctx": "text",
+      "en": "EEL2 is a scripting language that powers REAPER's JSFX and LiveProgVST.",
+      "zh": "EEL2 是一种用于驱动 REAPER 的 JSFX 与 LiveProgVST 的脚本语言。"
+    },
+    {
+      "ctx": "text",
+      "en": "A virtual machine compiles an .eel code file as input and runs the instructions; in simple words, it allows users to program their own audio effects.",
+      "zh": "通过虚拟机编译并运行输入的 .eel 代码文件；简单来说，它允许用户自行编写音频特效。"
+    },
+    {
+      "ctx": "text",
+      "en": "The number of supported operations is enormous. See the virtual machine ",
+      "zh": "支持的操作数量极为庞大，请参阅虚拟机 "
+    },
+    {
+      "ctx": "text",
+      "en": " which includes the language spec.",
+      "zh": "，其中包含语言规范。"
+    },
+    {
+      "ctx": "text",
+      "en": "Note from DeckSP dev:",
+      "zh": "来自 DeckSP 开发者的说明："
+    },
+    {
+      "ctx": "text",
+      "en": "REAPER's JSFX spec",
+      "zh": "REAPER 的 JSFX 规范"
+    },
+    {
+      "ctx": "text",
+      "en": "See preinstalled scripts for specific examples of syntax usage.",
+      "zh": "具体语法用法示例请参阅预装脚本。"
+    },
+    {
+      "ctx": "text",
+      "en": "Its main job is to perform parametric equalization on audio, however it requires the user to provide a .vdc file that ",
+      "zh": "它的主要功能是对音频执行参数均衡，但需要用户提供一个 .vdc 文件来 "
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Convolver",
+      "zh": "卷积器"
+    },
+    {
+      "ctx": "text",
+      "en": "Supports mono, stereo, full/true stereo (LL, LR, RL, RR) impulse responses. ",
+      "zh": "支持单声道、立体声以及完整/真实立体声（LL、LR、RL、RR）脉冲响应。 "
+    },
+    {
+      "ctx": "text",
+      "en": "Impulse response optimization:",
+      "zh": "脉冲响应优化："
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Stereo Wideness",
+      "zh": "立体声宽度"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Stereo Crossfeed",
+      "zh": "立体声交叉馈送"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Tube Modeling",
+      "zh": "电子管模拟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Preset",
+      "zh": "预设"
+    },
+    {
+      "ctx": "text",
+      "en": "Select...",
+      "zh": "选择..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "EEL Effect Script",
+      "zh": "EEL 音效脚本"
+    },
+    {
+      "ctx": "text",
+      "en": "No EEL script selected",
+      "zh": "未选择 EEL 脚本"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading user configurable script parameters...",
+      "zh": "正在加载用户可配置脚本参数..."
+    },
+    {
+      "ctx": "text",
+      "en": "Script has no user configurable parameters",
+      "zh": "此脚本没有可供用户配置的参数"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset script parameters",
+      "zh": "重置脚本参数"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Are you sure you want to reset the parameters for this script and profile to defaults?",
+      "zh": "确定要将此脚本和配置文件的参数重置为默认值吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "From database...",
+      "zh": "从数据库..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select DDC source",
+      "zh": "选择 DDC 源"
+    },
+    {
+      "ctx": "text",
+      "en": "From file...",
+      "zh": "从文件导入..."
+    },
+    {
+      "ctx": "text",
+      "en": "Reorder Pages",
+      "zh": "重新排序页面"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disable profile notifications",
+      "zh": "禁用配置文件通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Plugin",
+      "zh": "插件"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Try this if there is no audio",
+      "zh": "如果无声音请尝试此项"
+    },
+    {
+      "ctx": "text",
+      "en": "Restart Audio Pipeline",
+      "zh": "重启音频管线"
+    },
+    {
+      "ctx": "text",
+      "en": "Plugin Info",
+      "zh": "插件信息"
+    },
+    {
+      "ctx": "text",
+      "en": "Plugin GitHub",
+      "zh": "插件 GitHub"
+    },
+    {
+      "ctx": "text",
+      "en": "Messages",
+      "zh": "消息"
+    },
+    {
+      "ctx": "text",
+      "en": "Auto Restart Pipeline",
+      "zh": "自动重启音频管线"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Automatically restart audio pipeline when selected devices become the active device",
+      "zh": "当所选设备成为活动设备时自动重启音频管线"
+    },
+    {
+      "ctx": "text",
+      "en": "JamesDSP Info",
+      "zh": "JamesDSP 信息"
+    },
+    {
+      "ctx": "text",
+      "en": " for the signal processing. All effects are built into JamesDSP, and ",
+      "zh": " 进行信号处理。所有音效均内置于 JamesDSP，且 "
+    },
+    {
+      "ctx": "text",
+      "en": " provides an interface to control them. ",
+      "zh": " 提供了用于控制它们的界面。 "
+    },
+    {
+      "ctx": "text",
+      "en": "Usage",
+      "zh": "使用说明"
+    },
+    {
+      "ctx": "text",
+      "en": "Main Page",
+      "zh": "主页"
+    },
+    {
+      "ctx": "text",
+      "en": ": Manage profiles.",
+      "zh": "：管理配置文件。"
+    },
+    {
+      "ctx": "text",
+      "en": "When running a game, toggle \"Use per-game profile\" to create a new profile for the current game. This profile will be automatically applied whenever the game is running.",
+      "zh": "运行游戏时，开启“使用按游戏配置”即可为当前游戏创建新的配置文件。之后每次运行该游戏时都会自动应用此配置文件。"
+    },
+    {
+      "ctx": "text",
+      "en": "Use \"Manually apply profile\" to apply a specific profile (either auto-generated or custom-named), overriding the per-game profile option.",
+      "zh": "使用“手动应用配置文件”来应用指定配置文件（自动生成或自定义名称），覆盖单个游戏的配置文件选项。"
+    },
+    {
+      "ctx": "text",
+      "en": "When enabled, an index finger icon will appear next to the profile to indicate that it is manually applied.",
+      "zh": "启用后，配置文件旁会显示一个手指图标，表示该配置为手动应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Effect Pages",
+      "zh": "音效页面"
+    },
+    {
+      "ctx": "text",
+      "en": "Adjust effect parameters as desired.",
+      "zh": "按需调整音效参数。"
+    },
+    {
+      "ctx": "text",
+      "en": "Each effect can be toggled on/off individually.",
+      "zh": "每项音效均可单独开启或关闭。"
+    },
+    {
+      "ctx": "text",
+      "en": "All changes affect the currently applied profile.",
+      "zh": "所有更改将应用于当前生效的配置文件。"
+    },
+    {
+      "ctx": "text",
+      "en": "Desktop Mode",
+      "zh": "桌面模式"
+    },
+    {
+      "ctx": "text",
+      "en": "The \"Enable In Desktop Mode\" toggle allows ",
+      "zh": "“在桌面模式中启用”开关允许 "
+    },
+    {
+      "ctx": "text",
+      "en": " but they rely on what JamesDSP calls presets.",
+      "zh": "，但它们依赖于 JamesDSP 所称的预设。"
+    },
+    {
+      "ctx": "text",
+      "en": "Important: Do not delete or rename any presets prefixed with \"decksp\" in JamesDSP gui.",
+      "zh": "重要提示：请勿在 JamesDSP 图形界面中删除或重命名任何以 \"decksp\" 为前缀的预设。"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "id": "games-prefix-manager",
+  "version": "2",
+  "match_dirs": [
+    "GamesPrefixManager"
+  ],
+  "match_names": [
+    "Games Prefix Manager"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Backup & Delete",
+      "zh": "备份并删除"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete (No Backup)",
+      "zh": "删除（不备份）"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete Selected",
+      "zh": "删除所选"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Delete Prefix",
+      "zh": "删除前缀"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Cleanup Orphans",
+      "zh": "清理孤立文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Prefix Manager",
+      "zh": "兼容层前缀管理"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Filter Games",
+      "zh": "筛选游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "text",
+      "en": "Clean Orphans",
+      "zh": "清理孤立项"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "No games found.",
+      "zh": "未找到游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Del",
+      "zh": "删除"
+    },
+    {
+      "ctx": "text",
+      "en": "Use this tool to manage Game Prefixes (CompatData).",
+      "zh": "使用此工具管理游戏前缀（兼容层数据）。"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh:",
+      "zh": "刷新："
+    },
+    {
+      "ctx": "text",
+      "en": " Scan for all game prefixes and orphans.",
+      "zh": " 扫描所有游戏兼容层前缀和孤立文件。"
+    },
+    {
+      "ctx": "text",
+      "en": "Clean Orphans:",
+      "zh": "清理孤立项："
+    },
+    {
+      "ctx": "text",
+      "en": " Automatically find and delete prefixes for uninstalled games.",
+      "zh": " 自动查找并删除已卸载游戏的兼容层前缀。"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete Selected:",
+      "zh": "删除所选项："
+    },
+    {
+      "ctx": "text",
+      "en": " Manually select and remove prefixes.",
+      "zh": " 手动选择并移除兼容层前缀。"
+    },
+    {
+      "ctx": "text",
+      "en": "Note: You can choose to backup prefixes before deletion.",
+      "zh": "注意：你可以在删除前选择备份兼容层前缀。"
+    },
+    {
+      "ctx": "text",
+      "en": "Warning: I'm not responsible for any data loss. or mistakenly deleting your prefixes folders.",
+      "zh": "警告：作者不对任何数据丢失或误删前缀文件夹承担责任。"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Prefix Manager Window",
+      "zh": "打开前缀管理器窗口"
+    }
+  ]
+}

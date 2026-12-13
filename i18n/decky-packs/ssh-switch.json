@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "id": "ssh-switch",
+  "version": "2",
+  "match_dirs": [
+    "decky-ssh"
+  ],
+  "match_names": [
+    "SSH Switch"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "All addresses",
+      "zh": "所有地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": " — temporary, rotates",
+      "zh": " — 临时地址，会定期轮换"
+    },
+    {
+      "ctx": "text",
+      "en": "How do I connect?",
+      "zh": "如何连接？"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Scan with your phone, or open it here:",
+      "zh": "用手机扫码，或在此处打开："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Address:",
+      "zh": "地址："
+    },
+    {
+      "ctx": "text",
+      "en": " — no network address found; check your network.",
+      "zh": " — 未找到网络地址，请检查网络连接。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Port:",
+      "zh": "端口："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Username:",
+      "zh": "用户名："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remote folder:",
+      "zh": "远程文件夹："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "SSH fingerprint (Ed25519):",
+      "zh": "SSH 指纹 (Ed25519)："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Compare this fingerprint when prompted, then enter your Deck password.",
+      "zh": "出现提示时核对此指纹，然后输入你的 Steam Deck 密码。"
+    },
+    {
+      "ctx": "text",
+      "en": "Connect from computer",
+      "zh": "从电脑连接"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Run the mounting script on a computer on the same network.",
+      "zh": "在同一网络的电脑上运行挂载脚本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading connection details…",
+      "zh": "正在加载连接详情…"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Verify current password",
+      "zh": "验证当前密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Change password",
+      "zh": "更改密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Enter the current Linux password for ",
+      "zh": "请输入以下用户的当前 Linux 密码："
+    },
+    {
+      "ctx": "text",
+      "en": " to continue.",
+      "zh": " 以继续。"
+    },
+    {
+      "ctx": "text",
+      "en": "Changes the Linux password for ",
+      "zh": "更改以下用户的 Linux 密码: "
+    },
+    {
+      "ctx": "text",
+      "en": ", used by SSH and sudo.",
+      "zh": "，用于 SSH 和 sudo。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current password",
+      "zh": "当前密码"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "New password",
+      "zh": "新密码"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Confirm password",
+      "zh": "确认密码"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "SSH enabled",
+      "zh": "已启用 SSH"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Start at boot",
+      "zh": "开机自启"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Start SSH when the Deck turns on. This does not change whether SSH is running now.",
+      "zh": "Steam Deck 开机时自动启动 SSH。此设置不会改变当前 SSH 的运行状态。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "SSH failed to start. Check its service status in Desktop Mode.",
+      "zh": "SSH 启动失败，请在桌面模式中检查其服务状态。"
+    }
+  ]
+}

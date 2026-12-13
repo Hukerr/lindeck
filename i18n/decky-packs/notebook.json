@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "notebook",
+  "version": "2",
+  "match_dirs": [
+    "SDH-Notebook"
+  ],
+  "match_names": [
+    "Notebook"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Page ",
+      "zh": "页码 "
+    },
+    {
+      "ctx": "text",
+      "en": "Empty",
+      "zh": "空"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Notebook Error",
+      "zh": "笔记错误"
+    },
+    {
+      "ctx": "text",
+      "en": "Tap to confirm",
+      "zh": "轻触确认"
+    }
+  ]
+}

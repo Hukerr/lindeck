@@ -1,50 +1,530 @@
 {
   "schema_version": 1,
   "id": "css-loader",
-  "match_dirs": ["CSS Loader", "SDH-CssLoader", "css-loader"],
-  "match_names": ["CSS Loader"],
+  "version": "2",
+  "match_dirs": [
+    "SDH-CssLoader",
+    "CSS Loader",
+    "css-loader"
+  ],
+  "match_names": [
+    "CSS Loader"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Manage Themes", "zh": "管理主题"},
-    {"ctx": "prop", "key": "label", "en": "Install Themes", "zh": "下载安装主题"},
-    {"ctx": "prop", "key": "label", "en": "Uninstall Themes", "zh": "卸载主题"},
-    {"ctx": "prop", "key": "label", "en": "Browse Themes", "zh": "浏览在线主题"},
-    {"ctx": "prop", "key": "label", "en": "Installed Themes", "zh": "已安装主题"},
-    {"ctx": "prop", "key": "label", "en": "Reload Themes", "zh": "重新加载主题"},
-    {"ctx": "prop", "key": "label", "en": "Refresh Themes", "zh": "刷新主题列表"},
-    {"ctx": "prop", "key": "label", "en": "Enable All Themes", "zh": "启用全部主题"},
-    {"ctx": "prop", "key": "label", "en": "Disable All Themes", "zh": "停用全部主题"},
-    {"ctx": "prop", "key": "label", "en": "Create Profile", "zh": "新建配置方案"},
-    {"ctx": "prop", "key": "label", "en": "Manage Profiles", "zh": "管理配置方案"},
-    {"ctx": "prop", "key": "label", "en": "Delete Profile", "zh": "删除配置方案"},
-    {"ctx": "prop", "key": "label", "en": "Local Themes", "zh": "本地主题"},
-    {"ctx": "prop", "key": "label", "en": "Updates Available", "zh": "有可用更新"},
-    {"ctx": "prop", "key": "label", "en": "Update All", "zh": "全部更新"},
-    {"ctx": "prop", "key": "label", "en": "Check for Updates", "zh": "检查更新"},
-    {"ctx": "prop", "key": "label", "en": "Sort", "zh": "排序方式"},
-    {"ctx": "prop", "key": "label", "en": "Filter", "zh": "筛选条件"},
-    {"ctx": "prop", "key": "label", "en": "Search", "zh": "搜索主题"},
-    {"ctx": "prop", "key": "label", "en": "About", "zh": "关于"},
-    {"ctx": "prop", "key": "title", "en": "Themes", "zh": "已装主题"},
-    {"ctx": "prop", "key": "title", "en": "Profiles", "zh": "配置方案"},
-    {"ctx": "prop", "key": "title", "en": "Installed Themes", "zh": "已安装主题"},
-    {"ctx": "prop", "key": "title", "en": "Theme Store", "zh": "主题商店"},
-    {"ctx": "prop", "key": "title", "en": "Manage Themes", "zh": "管理主题"},
-    {"ctx": "prop", "key": "title", "en": "Uninstall Themes", "zh": "卸载主题"},
-    {"ctx": "prop", "key": "description", "en": "Reloads all themes from disk", "zh": "从本地磁盘重新加载所有主题"},
-    {"ctx": "prop", "key": "strTitle", "en": "Uninstall Theme", "zh": "卸载主题"},
-    {"ctx": "prop", "key": "strOKButtonText", "en": "Uninstall", "zh": "确认卸载"},
-    {"ctx": "prop", "key": "strCancelButtonText", "en": "Cancel", "zh": "取消"},
-    {"ctx": "text", "en": "Manage Themes", "zh": "管理主题"},
-    {"ctx": "text", "en": "Install Themes", "zh": "下载安装主题"},
-    {"ctx": "text", "en": "Browse Themes", "zh": "浏览在线主题"},
-    {"ctx": "text", "en": "Reload Themes", "zh": "重新加载主题"},
-    {"ctx": "text", "en": "Update Available", "zh": "有可用更新"},
-    {"ctx": "text", "en": "Updates Available", "zh": "有可用更新"},
-    {"ctx": "text", "en": "No Themes Installed", "zh": "暂未安装任何主题"},
-    {"ctx": "text", "en": "No themes found", "zh": "未找到主题"},
-    {"ctx": "text", "en": "Create New Profile", "zh": "新建配置方案"},
-    {"ctx": "text", "en": "Open Theme Store", "zh": "打开主题商店"}
+    {
+      "ctx": "text",
+      "en": "Open ",
+      "zh": "打开 "
+    },
+    {
+      "ctx": "text",
+      "en": "Delete Themes",
+      "zh": "删除主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to delete",
+      "zh": "确定要删除"
+    },
+    {
+      "ctx": "text",
+      "en": "Update",
+      "zh": "更新"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Enable Nav Patch?",
+      "zh": "启用导航补丁？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Don't Enable",
+      "zh": "不启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Enable (Recommended)",
+      "zh": "启用（推荐）"
+    },
+    {
+      "ctx": "text",
+      "en": "No Theme Data",
+      "zh": "无主题数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Update Available",
+      "zh": "有可用更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Load More",
+      "zh": "加载更多"
+    },
+    {
+      "ctx": "text",
+      "en": " - Last Updated ",
+      "zh": " - 最后更新于 "
+    },
+    {
+      "ctx": "text",
+      "en": "Sort",
+      "zh": "排序"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter",
+      "zh": "筛选"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable with configuration ",
+      "zh": "启用并使用配置 "
+    },
+    {
+      "ctx": "text",
+      "en": "Enable without configuration",
+      "zh": "跳过配置直接启用"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable only this theme",
+      "zh": "仅启用此主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable dependencies for ",
+      "zh": "启用依赖项: "
+    },
+    {
+      "ctx": "text",
+      "en": " will enable optional themes but not overwrite their configuration, and ",
+      "zh": " 将启用可选主题但不会覆盖其配置，而 "
+    },
+    {
+      "ctx": "text",
+      "en": " will not enable any optional themes.",
+      "zh": " 不会启用任何可选主题。"
+    },
+    {
+      "ctx": "text",
+      "en": "You have no themes installed. Get started by selecting the download icon above!",
+      "zh": "尚未安装任何主题。点击上方的下载图标即可开始！"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Create Profile",
+      "zh": "创建配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Create",
+      "zh": "创建"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Profile Name",
+      "zh": "配置文件名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Profile",
+      "zh": "已选配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invalid State",
+      "zh": "无效状态"
+    },
+    {
+      "ctx": "text",
+      "en": "New Profile",
+      "zh": "新建配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading",
+      "zh": "加载中"
+    },
+    {
+      "ctx": "text",
+      "en": "Last Updated ",
+      "zh": "上次更新 "
+    },
+    {
+      "ctx": "text",
+      "en": "Description",
+      "zh": "描述"
+    },
+    {
+      "ctx": "text",
+      "en": "No description provided.",
+      "zh": "未提供描述。"
+    },
+    {
+      "ctx": "text",
+      "en": "Targets",
+      "zh": "目标"
+    },
+    {
+      "ctx": "text",
+      "en": " Star",
+      "zh": " 星标"
+    },
+    {
+      "ctx": "text",
+      "en": "Log In to Star",
+      "zh": "登录后标星"
+    },
+    {
+      "ctx": "text",
+      "en": "Unstar Theme",
+      "zh": "取消收藏主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Star Theme",
+      "zh": "收藏主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Install ",
+      "zh": "安装 "
+    },
+    {
+      "ctx": "text",
+      "en": "Download",
+      "zh": "下载"
+    },
+    {
+      "ctx": "text",
+      "en": "Error fetching selected theme, please go back and retry.",
+      "zh": "获取所选主题失败，请返回重试。"
+    },
+    {
+      "ctx": "text",
+      "en": "Your Account",
+      "zh": "你的账户"
+    },
+    {
+      "ctx": "text",
+      "en": "Log In",
+      "zh": "登录"
+    },
+    {
+      "ctx": "text",
+      "en": "Logged In As ",
+      "zh": "已登录为 "
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Unlink My Deck",
+      "zh": "解除绑定此 Deck"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "DeckThemes Account Key",
+      "zh": "DeckThemes 账号密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "Logging in gives you access to star themes, saving them to their own page where you can quickly find them.",
+      "zh": "登录后即可收藏主题，并将其保存到专属页面以便快速查找。"
+    },
+    {
+      "ctx": "text",
+      "en": "Create an account on deckthemes.com and generate an account key on your profile page.",
+      "zh": "在 deckthemes.com 注册账号，并在个人资料页面生成账号密钥。"
+    },
+    {
+      "ctx": "text",
+      "en": "You Are Not Logged In!",
+      "zh": "你尚未登录！"
+    },
+    {
+      "ctx": "text",
+      "en": "Link your deck to your deckthemes.com account to sync Starred Themes",
+      "zh": "将你的 Steam Deck 关联至 deckthemes.com 账号以同步星标主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "All Themes",
+      "zh": "全部主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Starred Themes",
+      "zh": "已收藏的主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Submissions",
+      "zh": "投稿"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "DeckThemes Account",
+      "zh": "DeckThemes 账号"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "text",
+      "en": "Update All Themes",
+      "zh": "更新所有主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installed Themes",
+      "zh": "已安装主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Go Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Errors",
+      "zh": "错误"
+    },
+    {
+      "ctx": "text",
+      "en": "Local Theme",
+      "zh": "本地主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Profiles",
+      "zh": "配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto-Detect",
+      "zh": "自动检测"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Force Stable",
+      "zh": "强制使用稳定版"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Force Beta",
+      "zh": "强制使用测试版"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "SteamOS Branch",
+      "zh": "SteamOS 分支"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Choose the version of SteamOS you are on. This allows us to provide the correct translations for your system.",
+      "zh": "选择你当前使用的 SteamOS 版本，以便为你的系统提供正确的翻译。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Standalone Backend",
+      "zh": "启用独立后端"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enables support for CSS Loader Desktop on Linux",
+      "zh": "启用 Linux 版 CSS Loader 桌面端支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Nav Patch",
+      "zh": "启用导航补丁"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixes issues with themes that attempt to hide elements of the UI",
+      "zh": "修复尝试隐藏界面元素的主题所导致的问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Live CSS Editing",
+      "zh": "实时 CSS 编辑"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Watches ~/homebrew/themes for any changes and automatically re-injects CSS",
+      "zh": "监听 ~/homebrew/themes 的更改并自动重新注入 CSS"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unminify Mode",
+      "zh": "反压缩模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Adds unminified classnames to devtools view, resets on steam client restart",
+      "zh": "在 DevTools 视图中显示未压缩的类名，重启 Steam 客户端后重置"
+    },
+    {
+      "ctx": "text",
+      "en": "Developers",
+      "zh": "开发者"
+    },
+    {
+      "ctx": "text",
+      "en": "Support",
+      "zh": "支持"
+    },
+    {
+      "ctx": "text",
+      "en": "See the DeckThemes Discord server for support.",
+      "zh": "如需支持，请访问 DeckThemes Discord 服务器。"
+    },
+    {
+      "ctx": "text",
+      "en": "Create and Submit Your Own Theme",
+      "zh": "创建并提交你自己的主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Instructions for theme creation/submission are available DeckThemes' docs website.",
+      "zh": "主题制作与提交指南请查看 DeckThemes 文档网站。"
+    },
+    {
+      "ctx": "text",
+      "en": "Donations help to cover the costs of hosting the store, as well as funding development for CSS Loader and its related projects.",
+      "zh": "捐赠有助于支付商店的托管费用，并资助 CSS Loader 及其相关项目的开发。"
+    },
+    {
+      "ctx": "text",
+      "en": "Recurring Donation",
+      "zh": "定期捐赠"
+    },
+    {
+      "ctx": "text",
+      "en": "Perks: ",
+      "zh": "特权: "
+    },
+    {
+      "ctx": "text",
+      "en": "Your name in CSS Loader",
+      "zh": "你在 CSS Loader 中的名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Patreon badge on deckthemes.com",
+      "zh": "deckthemes.com 上的 Patreon 徽章"
+    },
+    {
+      "ctx": "text",
+      "en": "Colored name + VIP channel in the DeckThemes Discord",
+      "zh": "DeckThemes Discord 中的彩色用户名与 VIP 频道"
+    },
+    {
+      "ctx": "text",
+      "en": "One-time Donation",
+      "zh": "单次捐赠"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Patreon Supporters",
+      "zh": "Patreon 支持者"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Themes",
+      "zh": "主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Donate",
+      "zh": "捐赠"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Credits",
+      "zh": "致谢"
+    },
+    {
+      "ctx": "text",
+      "en": "CssLoader failed to initialize, try reloading, and if that doesn't work, try restarting your deck.",
+      "zh": "CSS Loader 初始化失败，请尝试重新加载；若仍无效，请尝试重启你的 Steam Deck。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manage Themes",
+      "zh": "管理主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Install Themes",
+      "zh": "安装主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Reload Themes",
+      "zh": "重载主题"
+    }
   ]
 }

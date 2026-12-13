@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "ipv6-enabler-plugin",
+  "version": "2",
+  "match_dirs": [
+    "decky-ipv6"
+  ],
+  "match_names": [
+    "IPv6 Enabler Plugin"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "System default",
+      "zh": "系统默认"
+    },
+    {
+      "ctx": "text",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "IPv6 only",
+      "zh": "仅 IPv6"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "IPv6 mode",
+      "zh": "IPv6 模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Kernel IPv6",
+      "zh": "内核 IPv6"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "IPv6 addresses",
+      "zh": "IPv6 地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "IPv4 addresses",
+      "zh": "IPv4 地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "IPv6 Control",
+      "zh": "IPv6 控制"
+    }
+  ]
+}

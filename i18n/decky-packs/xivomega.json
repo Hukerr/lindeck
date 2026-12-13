@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "id": "xivomega",
+  "version": "2",
+  "match_dirs": [
+    "XIVOmega"
+  ],
+  "match_names": [
+    "XIVOmega"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Latency Mitigator for the Critically Acclaimed MMORPG Final Fantasy XIV - based on XivMitmLatencyMitigator, XivAlexander and XivMitmDocker.",
+      "zh": "广受好评的 MMORPG《最终幻想 XIV》延迟优化工具——基于 XivMitmLatencyMitigator、XivAlexander 与 XivMitmDocker。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use custom opcodes",
+      "zh": "使用自定义操作码"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Update the values below before enabling this. Make sure the correct values are input or else, mitigation won't work. Requires Latency Mitigation Restart to take effect.",
+      "zh": "启用前请先更新下方数值。请确保输入正确，否则优化不会生效。需重启延迟优化功能以生效。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Opcode Configuration",
+      "zh": "Opcode 配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Latency Mitigation",
+      "zh": "延迟优化"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam Deck current IP: ",
+      "zh": "Steam Deck 当前 IP："
+    },
+    {
+      "ctx": "text",
+      "en": "Please wait...",
+      "zh": "请稍候..."
+    },
+    {
+      "ctx": "text",
+      "en": "ERROR: storage.conf couldn't be created in /etc/containers. Please reload plugin from Decky Menu and try again.",
+      "zh": "错误：无法在 /etc/containers 中创建 storage.conf。请从 Decky 菜单重新加载插件后重试。"
+    },
+    {
+      "ctx": "text",
+      "en": "ERROR: Connection to the game servers couldn't be established. Please reload plugin from Decky Menu and try again.",
+      "zh": "错误：无法连接到游戏服务器。请从 Decky 菜单重新加载插件后重试。"
+    },
+    {
+      "ctx": "text",
+      "en": "ERROR: Network Device couldn't be found. Please reload plugin from Decky Menu and try again.",
+      "zh": "错误：找不到网络设备。请从 Decky 菜单重新加载插件后重试。"
+    },
+    {
+      "ctx": "text",
+      "en": " View Log",
+      "zh": " 查看日志"
+    },
+    {
+      "ctx": "text",
+      "en": " GitHub HomePage",
+      "zh": " GitHub 主页"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Any donation and support is greatly appreciated :D",
+      "zh": "非常感谢任何形式的捐赠与支持 :D"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "QR Code for ko-fi",
+      "zh": "ko-fi 二维码"
+    },
+    {
+      "ctx": "prop",
+      "key": "cancelText",
+      "en": "Go back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "text",
+      "en": "Visit ko-fi Page",
+      "zh": "访问 Ko-fi 页面"
+    },
+    {
+      "ctx": "text",
+      "en": " Donate on ko-fi",
+      "zh": " 在 Ko-fi 上捐赠"
+    }
+  ]
+}

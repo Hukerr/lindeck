@@ -1,38 +1,190 @@
 {
   "schema_version": 1,
   "id": "audio-loader",
-  "match_dirs": ["Audio Loader", "SDH-AudioLoader", "audio-loader"],
-  "match_names": ["Audio Loader"],
+  "version": "2",
+  "match_dirs": [
+    "SDH-AudioLoader",
+    "Audio Loader",
+    "audio-loader"
+  ],
+  "match_names": [
+    "Audio Loader"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Selected Sound Pack", "zh": "当前按键音效包"},
-    {"ctx": "prop", "key": "label", "en": "Selected Music", "zh": "当前背景音乐"},
-    {"ctx": "prop", "key": "label", "en": "Sound Volume", "zh": "音效音量"},
-    {"ctx": "prop", "key": "label", "en": "Music Volume", "zh": "音乐音量"},
-    {"ctx": "prop", "key": "label", "en": "Manage Packs", "zh": "管理音效包"},
-    {"ctx": "prop", "key": "label", "en": "Install Packs", "zh": "安装音效包"},
-    {"ctx": "prop", "key": "label", "en": "Uninstall Packs", "zh": "卸载音效包"},
-    {"ctx": "prop", "key": "label", "en": "Reload Packs", "zh": "重新加载音效包"},
-    {"ctx": "prop", "key": "label", "en": "Browse Sound Packs", "zh": "浏览在线音效包"},
-    {"ctx": "prop", "key": "label", "en": "Music Ducking", "zh": "游戏内自动压低音乐"},
-    {"ctx": "prop", "key": "label", "en": "Use Custom Sound Volume", "zh": "自定义音效音量"},
-    {"ctx": "prop", "key": "label", "en": "Enable Menu Music", "zh": "启用主菜单背景音乐"},
-    {"ctx": "prop", "key": "label", "en": "Pause Music In Game", "zh": "进入游戏时暂停菜单音乐"},
-    {"ctx": "prop", "key": "title", "en": "Sound Packs", "zh": "按键音效包"},
-    {"ctx": "prop", "key": "title", "en": "Music Packs", "zh": "背景音乐包"},
-    {"ctx": "prop", "key": "title", "en": "Manage Packs", "zh": "管理音效包"},
-    {"ctx": "prop", "key": "title", "en": "Audio Settings", "zh": "音效设置"},
-    {"ctx": "prop", "key": "title", "en": "About", "zh": "关于"},
-    {"ctx": "prop", "key": "description", "en": "Changes the volume of menu sound effects", "zh": "调节菜单界面按键音效音量"},
-    {"ctx": "prop", "key": "description", "en": "Changes the volume of menu background music", "zh": "调节主界面背景音乐音量"},
-    {"ctx": "text", "en": "Manage Packs", "zh": "管理音效包"},
-    {"ctx": "text", "en": "Reload Packs", "zh": "重新加载音效包"},
-    {"ctx": "text", "en": "Browse Packs", "zh": "浏览在线音效包"},
-    {"ctx": "text", "en": "Install Packs", "zh": "安装音效包"},
-    {"ctx": "text", "en": "Uninstall Packs", "zh": "卸载音效包"},
-    {"ctx": "text", "en": "No Packs Installed", "zh": "暂未安装任何音效包"},
-    {"ctx": "text", "en": "Sound Pack", "zh": "按键音效包"},
-    {"ctx": "text", "en": "Menu Music", "zh": "菜单背景音乐"}
+    {
+      "ctx": "text",
+      "en": "No custom packs installed, find some in the 'Browse' tab.",
+      "zh": "未安装自定义包，可在“浏览”标签页中查找。"
+    },
+    {
+      "ctx": "text",
+      "en": "Local Theme",
+      "zh": "本地主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Your Account",
+      "zh": "你的账户"
+    },
+    {
+      "ctx": "text",
+      "en": "Log In",
+      "zh": "登录"
+    },
+    {
+      "ctx": "text",
+      "en": "- Create an account on deckthemes.com and generate a deck token on your account page.",
+      "zh": "- 在 deckthemes.com 创建账号，并在账号页面生成一个 Deck 令牌。"
+    },
+    {
+      "ctx": "text",
+      "en": "Logged In As ",
+      "zh": "已登录为 "
+    },
+    {
+      "ctx": "text",
+      "en": "Loading",
+      "zh": "加载中"
+    },
+    {
+      "ctx": "text",
+      "en": "Unlink My Deck",
+      "zh": "解除绑定此 Deck"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "DeckThemes Account Key",
+      "zh": "DeckThemes 账号密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "About AudioLoader",
+      "zh": "关于 AudioLoader"
+    },
+    {
+      "ctx": "text",
+      "en": "Developers",
+      "zh": "开发者"
+    },
+    {
+      "ctx": "text",
+      "en": "Support",
+      "zh": "支持"
+    },
+    {
+      "ctx": "text",
+      "en": "See the DeckThemes Discord server for support.",
+      "zh": "如需支持，请访问 DeckThemes Discord 服务器。"
+    },
+    {
+      "ctx": "text",
+      "en": "Create and Submit Your Own Packs",
+      "zh": "创建并提交你自己的资源包"
+    },
+    {
+      "ctx": "text",
+      "en": "Instructions for theme creation/submission are available on DeckThemes' docs website.",
+      "zh": "主题制作与提交指南请查看 DeckThemes 文档网站。"
+    },
+    {
+      "ctx": "text",
+      "en": "Sort",
+      "zh": "排序"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter",
+      "zh": "筛选"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "text",
+      "en": "Load More",
+      "zh": "加载更多"
+    },
+    {
+      "ctx": "text",
+      "en": "You Are Not Logged In!",
+      "zh": "你尚未登录！"
+    },
+    {
+      "ctx": "text",
+      "en": "Link your deck to your deckthemes.com account to sync Starred Themes",
+      "zh": "将你的 Steam Deck 关联至 deckthemes.com 账号以同步星标主题"
+    },
+    {
+      "ctx": "text",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "text",
+      "en": "No description provided.",
+      "zh": "未提供描述。"
+    },
+    {
+      "ctx": "text",
+      "en": "Error fetching selected theme, please go back and retry.",
+      "zh": "获取所选主题失败，请返回重试。"
+    },
+    {
+      "ctx": "text",
+      "en": "AudioLoader failed to initialize, try reloading, and if that doesn't work, try restarting your deck.",
+      "zh": "AudioLoader 初始化失败，请尝试重新加载；若仍无效，请尝试重启 Steam Deck。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Packs",
+      "zh": "资源包"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Legacy Features",
+      "zh": "启用旧版功能"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage Packs",
+      "zh": "管理资源包"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Browse",
+      "zh": "浏览"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Starred Themes",
+      "zh": "已收藏的主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Submissions",
+      "zh": "投稿"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Uninstall",
+      "zh": "卸载"
+    }
   ]
 }

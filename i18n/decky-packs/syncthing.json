@@ -1,0 +1,651 @@
+{
+  "schema_version": 1,
+  "id": "syncthing",
+  "version": "2",
+  "match_dirs": [
+    "decky-syncthing"
+  ],
+  "match_names": [
+    "Syncthing"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Failed to load settings: ",
+      "zh": "加载设置失败："
+    },
+    {
+      "ctx": "text",
+      "en": "Service Settings",
+      "zh": "服务设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Systemd service name",
+      "zh": "Systemd 服务名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Flatpak Settings",
+      "zh": "Flatpak 设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Syncthing binary",
+      "zh": "Syncthing 可执行文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Mode",
+      "zh": "模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Launch Mode",
+      "zh": "启动模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Connection",
+      "zh": "连接"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Syncthing Port",
+      "zh": "Syncthing 端口"
+    },
+    {
+      "ctx": "text",
+      "en": "API Key",
+      "zh": "API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Basic Auth Username",
+      "zh": "基本认证用户名"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "This and the password are needed if you want to enter the web UI and have it password-protected.",
+      "zh": "如果你想进入网页管理界面并启用密码保护，则需要填写此项和密码。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Basic Auth Password",
+      "zh": "基本身份验证密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Start / Stop",
+      "zh": "启动 / 停止"
+    },
+    {
+      "ctx": "text",
+      "en": "Autostart",
+      "zh": "自动启动"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Syncthing will not start automatically. This will disable the Systemd service.",
+      "zh": "Syncthing 将不会自动启动，这会禁用对应的 Systemd 服务。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "At boot",
+      "zh": "开机时"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Syncthing will start automatically when the system starts. This will enable the Systemd service.",
+      "zh": "Syncthing 将随系统自动启动。此操作将启用对应的 Systemd 服务。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When in Game Mode",
+      "zh": "处于游戏模式时"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Whenever Game Mode or Big Picture Mode is started, Syncthing will be started. Syncthing may also be started if the plugin is reloaded.",
+      "zh": "每当启动游戏模式或大屏幕模式时，将自动启动 Syncthing。重新加载插件时也可能启动 Syncthing。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Keep running on Desktop",
+      "zh": "在桌面模式保持运行"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "If enabled, the plugin will try to keep Syncthing running even when switching to Desktop mode. If disabled, the plugin will try to stop Syncthing when switching to Desktop mode.",
+      "zh": "启用后，即使切换到桌面模式，插件也会尝试保持 Syncthing 运行。禁用后，切换到桌面模式时插件将尝试停止 Syncthing。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Restart Watchdog",
+      "zh": "重启看门狗"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "This restarts the watchdog process that monitors and controls Syncthing. It also stops all running Syncthing processes.",
+      "zh": "这将重启用于监控和控制 Syncthing 的看门狗进程，同时停止所有正在运行的 Syncthing 进程。"
+    },
+    {
+      "ctx": "text",
+      "en": "You can run the setup wizard again using the button below. You can also configure the settings directly using the \"Settings\" tab.",
+      "zh": "你可以通过下方按钮重新运行设置向导，也可以直接在“设置”标签页中进行配置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Run Setup again",
+      "zh": "重新运行配置"
+    },
+    {
+      "ctx": "text",
+      "en": " Run Setup",
+      "zh": " 运行配置向导"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Setup",
+      "zh": "配置"
+    },
+    {
+      "ctx": "text",
+      "en": " Failed",
+      "zh": " 失败"
+    },
+    {
+      "ctx": "text",
+      "en": " Stopped",
+      "zh": " 已停止"
+    },
+    {
+      "ctx": "text",
+      "en": " Starting",
+      "zh": " 正在启动"
+    },
+    {
+      "ctx": "text",
+      "en": " Unknown",
+      "zh": " 未知"
+    },
+    {
+      "ctx": "text",
+      "en": "Error communicating with Syncthing (HTTP ",
+      "zh": "与 Syncthing 通信时出错 (HTTP "
+    },
+    {
+      "ctx": "text",
+      "en": "Unknown error.",
+      "zh": "未知错误。"
+    },
+    {
+      "ctx": "text",
+      "en": "Failed to load details.",
+      "zh": "加载详情失败。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Folder Status",
+      "zh": "文件夹状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Folder ID",
+      "zh": "文件夹 ID"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Folder Path",
+      "zh": "文件夹路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Global State",
+      "zh": "全局状态"
+    },
+    {
+      "ctx": "text",
+      "en": "Reduced by ignore patterns.",
+      "zh": "已受忽略规则缩减。"
+    },
+    {
+      "ctx": "text",
+      "en": "Altered by ignoring deletes.",
+      "zh": "已因忽略删除操作而变更。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Local State",
+      "zh": "本地状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Out of Sync Items",
+      "zh": "未同步项目"
+    },
+    {
+      "ctx": "text",
+      "en": " items, ~",
+      "zh": " 项，~"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Failed Items",
+      "zh": "失败项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Locally Changed Items",
+      "zh": "本地变更项目"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Folder Type",
+      "zh": "文件夹类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Ignore Permissions",
+      "zh": "忽略权限"
+    },
+    {
+      "ctx": "text",
+      "en": "Yes",
+      "zh": "是"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Periodic Rescans",
+      "zh": "定期重新扫描"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "File Watcher",
+      "zh": "文件监视器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "File Pull Order",
+      "zh": "文件拉取顺序"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "File Versioning",
+      "zh": "文件版本控制"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Shared With",
+      "zh": "共享给"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Last Scan",
+      "zh": "上次扫描"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Latest Change",
+      "zh": "最近更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Device Status",
+      "zh": "设备状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Last Seen",
+      "zh": "上次在线"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync Status",
+      "zh": "同步状态"
+    },
+    {
+      "ctx": "text",
+      "en": "Limit: ",
+      "zh": "限制："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Download Rate",
+      "zh": "下载速率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Upload Rate",
+      "zh": "上传速率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Introducer",
+      "zh": "介绍人"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Introduced By",
+      "zh": "引入者"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto Accept",
+      "zh": "自动接受"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Identification",
+      "zh": "身份标识"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Untrusted",
+      "zh": "不受信任"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Version",
+      "zh": "版本"
+    },
+    {
+      "ctx": "text",
+      "en": "Folders",
+      "zh": "文件夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Local State (Total)",
+      "zh": "本地状态（总计）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Listeners",
+      "zh": "监听器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Uptime",
+      "zh": "运行时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Welcome",
+      "zh": "欢迎"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Setup",
+      "zh": "开始配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Devices",
+      "zh": "设备"
+    },
+    {
+      "ctx": "text",
+      "en": "Installation Method",
+      "zh": "安装方式"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed directly on the System via user service",
+      "zh": "通过用户服务直接安装在系统中"
+    },
+    {
+      "ctx": "text",
+      "en": "eg. via Pacman; a Systemd user service \"",
+      "zh": "例如通过 Pacman 安装；Systemd 用户服务 \""
+    },
+    {
+      "ctx": "text",
+      "en": "\" exists.",
+      "zh": "\" 已存在。"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed via \"Syncthingy\"",
+      "zh": "通过“Syncthingy”安装"
+    },
+    {
+      "ctx": "text",
+      "en": "The Syncthingy background service needs to be configured.",
+      "zh": "需要配置 Syncthingy 后台服务。"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed via the \"Syncthing GTK\" Flatpak",
+      "zh": "通过“Syncthing GTK”Flatpak 安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed via the \"Syncthing Tray\" Flatpak",
+      "zh": "通过 \"Syncthing Tray\" Flatpak 安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed via another Flatpak",
+      "zh": "通过其他 Flatpak 安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed via another Systemd user service",
+      "zh": "通过其他 Systemd 用户服务安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed directly on the System via system service (advanced)",
+      "zh": "通过系统服务直接安装在系统中（高级）"
+    },
+    {
+      "ctx": "text",
+      "en": "a Systemd system service \"",
+      "zh": "Systemd 系统服务 \""
+    },
+    {
+      "ctx": "text",
+      "en": "Installed via another Systemd system service (advanced)",
+      "zh": "通过其他 Systemd 系统服务安装（高级）"
+    },
+    {
+      "ctx": "text",
+      "en": "I have not installed Syncthing yet",
+      "zh": "我尚未安装 Syncthing"
+    },
+    {
+      "ctx": "text",
+      "en": "The Syncthing plugin requires that you already have Syncthing installed.",
+      "zh": "Syncthing 插件要求你已提前安装 Syncthing。"
+    },
+    {
+      "ctx": "text",
+      "en": "On the Steam Deck you can install Syncthing by switching to desktop mode and installing the \"Syncthing GTK\" Flatpak via \"Discover\".",
+      "zh": "在 Steam Deck 上，你可以切换到桌面模式并通过“发现（Discover）”安装 \"Syncthing GTK\" Flatpak 来安装 Syncthing。"
+    },
+    {
+      "ctx": "text",
+      "en": "After it is installed, make sure to start it and confirm that the port for the web UI is set to anything other than 8080 (see the README of Decky Loader).",
+      "zh": "安装完成后，请务必启动它，并确认 Web UI 端口未设置为 8080（详见 Decky Loader 的 README）。"
+    },
+    {
+      "ctx": "text",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "text",
+      "en": "Please enter the ID of the Flatpak. Advanced users can also configure a different binary to launch. The default \"syncthing\" should work for most cases.",
+      "zh": "请输入 Flatpak ID。高级用户也可配置要启动的其他二进制文件，大多数情况下使用默认的 \"syncthing\" 即可。"
+    },
+    {
+      "ctx": "text",
+      "en": "Continue",
+      "zh": "继续"
+    },
+    {
+      "ctx": "text",
+      "en": "Please enter the name of the Systemd user service.",
+      "zh": "请输入 Systemd 用户服务的名称。"
+    },
+    {
+      "ctx": "text",
+      "en": "In order to use a Systemd system service, the current user (on a Steam Deck \"deck\") needs to be able to control the system service without using \"sudo\".",
+      "zh": "要使用 Systemd 系统服务，当前用户（Steam Deck 上为“deck”）必须能够在不使用“sudo”的情况下控制该系统服务。"
+    },
+    {
+      "ctx": "text",
+      "en": "Please enter the name of the Systemd system service.",
+      "zh": "请输入 Systemd 系统服务的名称。"
+    },
+    {
+      "ctx": "text",
+      "en": "The plugin needs you to have the background service installed and enabled.",
+      "zh": "此插件需要你已安装并启用后台服务。"
+    },
+    {
+      "ctx": "text",
+      "en": "Please see the documentation of Syncthingy for more information.",
+      "zh": "请参阅 Syncthingy 文档以了解更多信息。"
+    },
+    {
+      "ctx": "text",
+      "en": "Also make sure the current user has permissions to manage it without using \"sudo\".",
+      "zh": "同时请确保当前用户拥有无需使用“sudo”即可管理它的权限。"
+    },
+    {
+      "ctx": "text",
+      "en": "If the user has permissions, you want to try and investigate this error further. Check the status or journal logs of the Systemd system service '",
+      "zh": "如果当前用户具备权限，可以尝试进一步排查此错误。请检查 Systemd 系统服务的状态或 journal 日志：'"
+    },
+    {
+      "ctx": "text",
+      "en": "If you want to try and investigate this error further, check the status or journal logs of the Systemd user service '",
+      "zh": "如需进一步排查此错误，请检查此 Systemd 用户服务的状态或 journal 日志：'"
+    },
+    {
+      "ctx": "text",
+      "en": "Additional technical information about the error:",
+      "zh": "关于此错误的附加技术信息："
+    },
+    {
+      "ctx": "text",
+      "en": "There was an error trying to start Syncthing.",
+      "zh": "尝试启动 Syncthing 时出错。"
+    },
+    {
+      "ctx": "text",
+      "en": "There was an error performing this step of the setup:",
+      "zh": "执行此配置步骤时发生错误："
+    },
+    {
+      "ctx": "text",
+      "en": "The port of Syncthing could not be detected. Please enter the web UI port that Syncthing listens under.",
+      "zh": "无法检测到 Syncthing 端口。请输入 Syncthing 监听的网页界面端口。"
+    },
+    {
+      "ctx": "text",
+      "en": "The API key for Syncthing's API could not be detected. Please enter the currently configured API key. You can find this value in the settings of the Syncthing web UI.",
+      "zh": "无法检测到 Syncthing 的 API 密钥。请输入当前配置的 API 密钥，你可以在 Syncthing 网页界面的设置中找到该值。"
+    },
+    {
+      "ctx": "text",
+      "en": "Almost done! You can now configure whether you want Syncthing to be started automatically or not.",
+      "zh": "即将完成！现在你可以配置是否让 Syncthing 自动启动。"
+    },
+    {
+      "ctx": "text",
+      "en": "All done! You can now start using Syncthing!",
+      "zh": "全部完成！你现在可以开始使用 Syncthing 了！"
+    },
+    {
+      "ctx": "text",
+      "en": "Get Started",
+      "zh": "开始使用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Port",
+      "zh": "端口"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Basic Auth",
+      "zh": "基础认证"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Finish",
+      "zh": "完成"
+    }
+  ]
+}

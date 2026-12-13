@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "id": "network-sentinel",
+  "version": "2",
+  "match_dirs": [
+    "network-sentinel"
+  ],
+  "match_names": [
+    "Network Sentinel"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Monitor network quality and track connection performance with live ping display, latency graphs, and network history tracking.",
+      "zh": "通过实时 Ping 显示、延迟图表与网络历史记录，监控网络质量并追踪连接性能。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Monitoring started",
+      "zh": "已开始监控"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Monitoring stopped",
+      "zh": "已停止监控"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "History cleared",
+      "zh": "历史记录已清除"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Ping Test",
+      "zh": "Ping 测试"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Ping Test Failed",
+      "zh": "Ping 测试失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Could not reach server",
+      "zh": "无法连接到服务器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "DNS Test",
+      "zh": "DNS 测试"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "DNS Test Failed",
+      "zh": "DNS 测试失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Could not resolve domain",
+      "zh": "无法解析域名"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Network Status",
+      "zh": "网络状态"
+    },
+    {
+      "ctx": "text",
+      "en": "Latency",
+      "zh": "延迟"
+    },
+    {
+      "ctx": "text",
+      "en": "Unknown",
+      "zh": "未知"
+    },
+    {
+      "ctx": "text",
+      "en": "Packet Loss",
+      "zh": "丢包率"
+    },
+    {
+      "ctx": "text",
+      "en": "Jitter",
+      "zh": "抖动"
+    },
+    {
+      "ctx": "text",
+      "en": "Data Points",
+      "zh": "数据点"
+    },
+    {
+      "ctx": "text",
+      "en": "Stop Monitoring",
+      "zh": "停止监控"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Monitoring",
+      "zh": "开始监控"
+    },
+    {
+      "ctx": "text",
+      "en": "Test Ping Now",
+      "zh": "立即测试延迟"
+    },
+    {
+      "ctx": "text",
+      "en": "Test DNS",
+      "zh": "测试 DNS"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Connection Info",
+      "zh": "连接信息"
+    },
+    {
+      "ctx": "text",
+      "en": "Host:",
+      "zh": "主机："
+    },
+    {
+      "ctx": "text",
+      "en": "Connection:",
+      "zh": "连接："
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Wi-Fi Radar",
+      "zh": "Wi-Fi 雷达"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show Wi-Fi Radar",
+      "zh": "显示 Wi-Fi 雷达"
+    },
+    {
+      "ctx": "text",
+      "en": "Scanning...",
+      "zh": "正在扫描..."
+    },
+    {
+      "ctx": "text",
+      "en": "Scan Nearby Wi-Fi",
+      "zh": "扫描附近 Wi-Fi"
+    },
+    {
+      "ctx": "text",
+      "en": "Nearby Wi-Fi networks",
+      "zh": "附近的 Wi-Fi 网络"
+    },
+    {
+      "ctx": "text",
+      "en": "Channel suggestion updates each scan.",
+      "zh": "每次扫描都会更新信道建议。"
+    },
+    {
+      "ctx": "text",
+      "en": "Suggested channel: ",
+      "zh": "推荐信道："
+    },
+    {
+      "ctx": "text",
+      "en": " (least congestion)",
+      "zh": " (最不拥挤)"
+    },
+    {
+      "ctx": "text",
+      "en": " • Ch ",
+      "zh": " • 信道 "
+    },
+    {
+      "ctx": "text",
+      "en": "Signal ",
+      "zh": "信号 "
+    },
+    {
+      "ctx": "text",
+      "en": "Congestion ",
+      "zh": "拥塞 "
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show History",
+      "zh": "显示历史记录"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show Settings",
+      "zh": "显示设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Network History",
+      "zh": "网络历史记录"
+    },
+    {
+      "ctx": "text",
+      "en": "Back to Status",
+      "zh": "返回状态"
+    },
+    {
+      "ctx": "text",
+      "en": "No history data yet. Start monitoring to collect data.",
+      "zh": "暂无历史数据。请开始监控以收集数据。"
+    },
+    {
+      "ctx": "text",
+      "en": "Latency Graph (Last 10)",
+      "zh": "延迟图表（最近 10 次）"
+    },
+    {
+      "ctx": "text",
+      "en": "% loss • ",
+      "zh": "% 丢包 • "
+    },
+    {
+      "ctx": "text",
+      "en": "ms jitter",
+      "zh": "ms 抖动"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Monitoring",
+      "zh": "监控中"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Check Interval",
+      "zh": "检查间隔"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto Start Monitoring",
+      "zh": "自动开始监控"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Begin watching connection on load",
+      "zh": "加载时开始监测连接"
+    },
+    {
+      "ctx": "text",
+      "en": "Speed unit",
+      "zh": "速度单位"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "text",
+      "en": "Network monitoring for Steam Deck",
+      "zh": "Steam Deck 网络监控工具"
+    },
+    {
+      "ctx": "text",
+      "en": "Created by ",
+      "zh": "作者："
+    }
+  ]
+}

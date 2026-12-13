@@ -2626,9 +2626,12 @@ def _is_steam_token_delegated(stripped_js: str, bundle_bytes: int) -> bool:
     if bundle_bytes >= 100 * 1024:
         return False
     token_calls = len(
-        re.findall(r"(?:LocalizationManager\.m_mapTokens|LocalizeString\s*\()", stripped_js)
+        re.findall(
+            r"(?:LocalizationManager\.m_map(?:Fallback)?Tokens|LocalizeString\s*\()",
+            stripped_js,
+        )
     )
-    if token_calls < 5:
+    if token_calls < 1:
         return False
     # Reject bundles with substantial hardcoded English UI props (e.g. TabMaster)
     hardcoded_ui = re.findall(
@@ -2731,7 +2734,10 @@ def detect_zip_i18n_status(
         audit["pack_id"] = matched_pack.get("id")
         audit["dry_run_hits"] = dry_hits
         audit["min_matches"] = min_matches
-        return "patch_available", entry_count, audit
+        if dry_hits >= min_matches:
+            return "patch_available", dry_hits, audit
+        audit["reason"] = "pack_below_min_matches"
+        return "english_only", 0, audit
 
     # 5. English-only (no curated dictionary pack yet)
     return "english_only", 0, audit
@@ -2744,7 +2750,7 @@ def load_i18n_packs(packs_dir: Path | None) -> list[dict]:
 
     packs: list[dict] = []
     seen_ids: set[str] = set()
-    allowed_ctx = {"prop", "text", "i18n_table", "phrase"}
+    allowed_ctx = {"prop", "text", "i18n_table", "locale", "phrase"}
 
     for path in sorted(packs_dir.glob("*.json"), key=lambda p: p.name):
         raw = json.loads(path.read_text(encoding="utf-8"))

@@ -1,35 +1,1723 @@
 {
   "schema_version": 1,
   "id": "playtime",
-  "match_dirs": ["PlayTime", "SDH-PlayTime", "playtime"],
-  "match_names": ["PlayTime"],
+  "version": "2",
+  "match_dirs": [
+    "SDH-PlayTime",
+    "PlayTime",
+    "playtime"
+  ],
+  "match_names": [
+    "PlayTime"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Detailed Report", "zh": "详细时长报表"},
-    {"ctx": "prop", "key": "label", "en": "Statistics", "zh": "游玩统计"},
-    {"ctx": "prop", "key": "label", "en": "Backup Database", "zh": "备份时长数据库"},
-    {"ctx": "prop", "key": "label", "en": "Restore Database", "zh": "恢复时长数据库"},
-    {"ctx": "prop", "key": "label", "en": "Export Data", "zh": "导出统计数据"},
-    {"ctx": "prop", "key": "label", "en": "Import Data", "zh": "导入统计数据"},
-    {"ctx": "prop", "key": "label", "en": "Show PlayTime on Game Page", "zh": "在游戏详情页显示时长"},
-    {"ctx": "prop", "key": "label", "en": "Track Non-Steam Games", "zh": "统计非 Steam 游戏时长"},
-    {"ctx": "prop", "key": "label", "en": "Manual Time Tracking", "zh": "手动录入游玩时长"},
-    {"ctx": "prop", "key": "label", "en": "Display Format", "zh": "时长显示格式"},
-    {"ctx": "prop", "key": "title", "en": "PlayTime", "zh": "游玩时长统计"},
-    {"ctx": "prop", "key": "title", "en": "Overall", "zh": "总览"},
-    {"ctx": "prop", "key": "title", "en": "Daily", "zh": "每日统计"},
-    {"ctx": "prop", "key": "title", "en": "Weekly", "zh": "每周统计"},
-    {"ctx": "prop", "key": "title", "en": "Monthly", "zh": "每月统计"},
-    {"ctx": "text", "en": "Detailed Report", "zh": "详细时长报表"},
-    {"ctx": "text", "en": "Total Playtime", "zh": "累计游玩时长"},
-    {"ctx": "text", "en": "This Week", "zh": "本周"},
-    {"ctx": "text", "en": "This Month", "zh": "本月"},
-    {"ctx": "text", "en": "All Time", "zh": "全部时间"},
-    {"ctx": "text", "en": "Recently Played", "zh": "最近游玩"},
-    {"ctx": "text", "en": "Most Played", "zh": "游玩最多"},
-    {"ctx": "text", "en": "No data available", "zh": "暂无游玩记录"},
-    {"ctx": "text", "en": "Average Session", "zh": "平均单次时长"},
-    {"ctx": "text", "en": "Last Played", "zh": "上次游玩"}
+    {
+      "ctx": "text",
+      "en": "Failed to create association. Please try again.",
+      "zh": "创建关联失败，请重试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Failed to remove association. Please try again.",
+      "zh": "移除关联失败，请重试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current play session",
+      "zh": "当前游玩时段"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "An error happened while generating file checksum",
+      "zh": "生成文件校验和时发生错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Impossible to detect path to game.",
+      "zh": "无法检测到游戏路径。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "File checksum is undefined.",
+      "zh": "文件校验和未定义。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Impossible to detect game for what should be generated checksum.",
+      "zh": "无法检测到需要生成校验和的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Shown in all statistics UI. New sessions are tracked.",
+      "zh": "显示在所有统计界面中，并会追踪新的游玩记录。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pause",
+      "zh": "暂停"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Shown in all statistics UI. New sessions aren't tracked.",
+      "zh": "将在所有统计界面中显示，但不会追踪新的游玩记录。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hidden",
+      "zh": "已隐藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Hidden from all statistics UI. Still tracked in background.",
+      "zh": "在所有统计界面中隐藏，但仍会在后台继续记录。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Ignore",
+      "zh": "忽略"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Hidden from all statistics UI. Not tracked.",
+      "zh": "在所有统计界面中隐藏，且不进行追踪。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Can not link checksum for a game which already has checksum",
+      "zh": "无法为已有校验和的游戏关联校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Checksum",
+      "zh": "校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add game checksum by file",
+      "zh": "通过文件添加游戏校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Link to another game with checksum",
+      "zh": "通过校验和关联到其他游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add game checksum to DB",
+      "zh": "将游戏校验和添加到数据库"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remove game checksum",
+      "zh": "移除游戏校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to update tracking status",
+      "zh": "更新追踪状态失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Tracking Status",
+      "zh": "追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to create association",
+      "zh": "创建关联失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Association removed",
+      "zh": "关联已移除"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to remove association",
+      "zh": "移除关联失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No available games",
+      "zh": "无可用游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Game Association",
+      "zh": "游戏关联"
+    },
+    {
+      "ctx": "text",
+      "en": "Associated to: ",
+      "zh": "关联至："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remove association",
+      "zh": "移除关联"
+    },
+    {
+      "ctx": "text",
+      "en": "Parent of ",
+      "zh": "包含子项： "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Associate to parent...",
+      "zh": "关联至父游戏..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Soon™...",
+      "zh": "敬请期待™..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sort titles",
+      "zh": "标题排序"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Average and overall",
+      "zh": "平均与总计"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Daily average",
+      "zh": "日均"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Overall",
+      "zh": "总体"
+    },
+    {
+      "ctx": "text",
+      "en": "Average playtime:",
+      "zh": "平均游玩时长："
+    },
+    {
+      "ctx": "text",
+      "en": "Played ",
+      "zh": "已游玩 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Sort",
+      "zh": "排序"
+    },
+    {
+      "ctx": "text",
+      "en": "Last played ",
+      "zh": "上次游玩 "
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Playtime by Game",
+      "zh": "按游戏统计游玩时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Error while loading data",
+      "zh": "加载数据时出错"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "By day",
+      "zh": "按天"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Misc",
+      "zh": "杂项"
+    },
+    {
+      "ctx": "text",
+      "en": "Your ",
+      "zh": "你的 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Detailed report",
+      "zh": "详细报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You just got an update! This button will be hidden once accessed. View changelog anytime from Settings > About",
+      "zh": "插件刚刚更新！查看后此按钮将自动隐藏。你也可以随时在“设置 > 关于”中查看更新日志"
+    },
+    {
+      "ctx": "text",
+      "en": " View Changelog",
+      "zh": " 查看更新日志"
+    },
+    {
+      "ctx": "text",
+      "en": "Support on Ko-fi",
+      "zh": "在 Ko-fi 上支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Total",
+      "zh": "总计"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Migrated",
+      "zh": "已迁移"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Playtime average",
+      "zh": "平均游玩时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Per month average",
+      "zh": "每月平均"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Per day average",
+      "zh": "日均时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Migrate",
+      "zh": "迁移"
+    },
+    {
+      "ctx": "text",
+      "en": "Game",
+      "zh": "游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Tracked",
+      "zh": "已追踪"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Adjust Time (H:M:S)",
+      "zh": "调整时长（时:分:秒）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Play Time",
+      "zh": "游玩时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "All Time",
+      "zh": "全部时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "By Month",
+      "zh": "按月"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "By Week",
+      "zh": "按周"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "First Steps",
+      "zh": "初出茅庐"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played at least one game this year",
+      "zh": "今年至少玩过一款游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Casual Gamer",
+      "zh": "休闲玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 25+ hours total this year",
+      "zh": "今年累计游玩超过 25 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Century Club",
+      "zh": "百小时俱乐部"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 100+ hours total this year",
+      "zh": "今年累计游玩超过 100 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Dedicated Fan",
+      "zh": "忠实粉丝"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Spent 100+ hours on a single game",
+      "zh": "在单款游戏上投入超过 100 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Session Starter",
+      "zh": "开局达人"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Started 25+ gaming sessions",
+      "zh": "开始过 25 次以上游戏会话"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Session Pro",
+      "zh": "长玩达人"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Started 100+ gaming sessions",
+      "zh": "启动了超过 100 次游戏会话"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Marathon Runner",
+      "zh": "马拉松选手"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Completed a 4+ hour gaming session",
+      "zh": "单次连续游玩超过 4 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Ultra Marathon",
+      "zh": "超级马拉松"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Completed an 8+ hour gaming session",
+      "zh": "单次连续游玩超过 8 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Variety Gamer",
+      "zh": "博爱玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 10 or more different games",
+      "zh": "玩过 10 款及以上不同游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Library Explorer",
+      "zh": "游戏库探索者"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 25 or more different games",
+      "zh": "游玩了 25 款或以上不同游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Explorer",
+      "zh": "探索者"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Discovered 5 or more new games",
+      "zh": "体验了 5 款及以上新游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Treasure Hunter",
+      "zh": "寻宝猎人"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Discovered 15 or more new games",
+      "zh": "发掘了 15 款及以上新游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Seasonal Gamer",
+      "zh": "四季玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played in 6 or more months",
+      "zh": "在 6 个及以上月份有过游玩记录"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Year-Round Gamer",
+      "zh": "全年无休玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played in all 12 months",
+      "zh": "全年 12 个月均有游玩记录"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Streak Starter",
+      "zh": "连续打卡新手"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Achieved a 5+ day gaming streak",
+      "zh": "达成连续游玩 5 天及以上"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Streak Master",
+      "zh": "连续游玩大师"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Achieved a 14+ day gaming streak",
+      "zh": "达成连续游玩 14 天及以上"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Unstoppable",
+      "zh": "势不可挡"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Achieved a 30+ day gaming streak",
+      "zh": "达成连续游玩 30 天以上"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Weekend Warrior",
+      "zh": "周末战士"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 60%+ of your time on weekends",
+      "zh": "60% 以上的游玩时间集中在周末"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Workweek Hero",
+      "zh": "工作日英雄"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 80%+ of your time on weekdays",
+      "zh": "80% 以上的游玩时间集中在工作日"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "One and Done",
+      "zh": "一次即止"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Tried a game and moved on",
+      "zh": "浅尝一款游戏后便换了下一款"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Loyal Player",
+      "zh": "忠实玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played the same game for 30+ consecutive days",
+      "zh": "连续 30 天以上游玩同一款游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Deck Master",
+      "zh": "Deck 大师"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Used PlayTime to track your gaming journey",
+      "zh": "使用 PlayTime 记录你的游戏历程"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Night Owl",
+      "zh": "夜猫子"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Your favorite gaming day is on the weekend",
+      "zh": "你最常在周末游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Early Bird",
+      "zh": "早起玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Your favorite gaming day is on a weekday",
+      "zh": "你最常玩游戏的日子在工作日"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Time Lord",
+      "zh": "时间领主"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 500+ hours total this year",
+      "zh": "今年累计游玩超过 500 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Obsessed",
+      "zh": "深度沉迷"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Spent 200+ hours on a single game",
+      "zh": "在单款游戏上投入超过 200 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "No Life",
+      "zh": "废寝忘食"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Completed a 12+ hour gaming session",
+      "zh": "单次连续游玩超过 12 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Collector",
+      "zh": "收藏家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 50 or more different games",
+      "zh": "游玩了 50 款及以上不同的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Iron Will",
+      "zh": "钢铁意志"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Achieved a 60+ day gaming streak",
+      "zh": "达成连续游玩 60 天以上"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Session Maniac",
+      "zh": "长玩狂人"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Started 500+ gaming sessions",
+      "zh": "启动了超过 500 次游戏会话"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Perfectly Balanced",
+      "zh": "完美平衡"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Almost equal weekday and weekend playtime (45-55%)",
+      "zh": "工作日与周末游玩时间几乎持平（45%–55%）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Comeback Kid",
+      "zh": "重出江湖"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Returned to a game after 6+ months",
+      "zh": "时隔 6 个月以上重返一款游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Laser Focused",
+      "zh": "全神贯注"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Spent 80%+ of your time on your top 3 games",
+      "zh": "80% 以上的时间花在了最常玩的 3 款游戏上"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Adventurer",
+      "zh": "冒险家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "No single game is more than 25% of your playtime",
+      "zh": "没有任何单款游戏超过总游玩时长的 25%"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Daily Driver",
+      "zh": "日常主力"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played every day for an entire month",
+      "zh": "整整一个月每天都在游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Peak Performer",
+      "zh": "巅峰玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Played 50+ hours in a single month",
+      "zh": "单月游玩时长超过 50 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hibernator",
+      "zh": "冬眠玩家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Took a month off but came back strong",
+      "zh": "休整一个月后强势回归"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Data Collector",
+      "zh": "数据收藏家"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Generated your Year Replay",
+      "zh": "生成了你的年度回顾"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Total Playtime",
+      "zh": "总游玩时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Avg. Daily",
+      "zh": "日均"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Avg. Session",
+      "zh": "平均单次时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Games Played",
+      "zh": "玩过的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "New Discoveries",
+      "zh": "新发现"
+    },
+    {
+      "ctx": "text",
+      "en": "Sessions",
+      "zh": "会话"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Days Played",
+      "zh": "游玩天数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Best Streak",
+      "zh": "最长连续游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Peak Month",
+      "zh": "峰值月份"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Your Year in Retrospective",
+      "zh": "年度游玩回顾"
+    },
+    {
+      "ctx": "text",
+      "en": "Longest Streak",
+      "zh": "最长连续天数"
+    },
+    {
+      "ctx": "text",
+      "en": "Day",
+      "zh": "日"
+    },
+    {
+      "ctx": "text",
+      "en": "Days",
+      "zh": "天"
+    },
+    {
+      "ctx": "text",
+      "en": " in a Row",
+      "zh": " 连续"
+    },
+    {
+      "ctx": "text",
+      "en": "From ",
+      "zh": "自 "
+    },
+    {
+      "ctx": "text",
+      "en": "During this time, you played ",
+      "zh": "在此期间，你游玩了 "
+    },
+    {
+      "ctx": "text",
+      "en": "Your Top Games",
+      "zh": "最常玩的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "% of playtime",
+      "zh": "% 的游玩时长"
+    },
+    {
+      "ctx": "text",
+      "en": "of Total",
+      "zh": "占总计"
+    },
+    {
+      "ctx": "text",
+      "en": "Day Streak",
+      "zh": "连续天数"
+    },
+    {
+      "ctx": "text",
+      "en": "Total Time",
+      "zh": "总时长"
+    },
+    {
+      "ctx": "text",
+      "en": "Let's take a closer look at your top played games...",
+      "zh": "让我们仔细看看你最常玩的游戏..."
+    },
+    {
+      "ctx": "text",
+      "en": "Explore the games you played this year",
+      "zh": "回顾你今年玩过的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "First Played in ",
+      "zh": "首次游玩于 "
+    },
+    {
+      "ctx": "text",
+      "en": "Your Gaming Throughout the Year",
+      "zh": "你的年度游戏足迹"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading your ",
+      "zh": "正在加载你的 "
+    },
+    {
+      "ctx": "text",
+      "en": " Year in Review...",
+      "zh": " 年度回顾..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No Data Yet",
+      "zh": "暂无数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Start playing games to see your ",
+      "zh": "开始游玩游戏以查看你的 "
+    },
+    {
+      "ctx": "text",
+      "en": " Year in Review!",
+      "zh": " 年度回顾！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Movies Watched",
+      "zh": "观看电影数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Books Read",
+      "zh": "可读完书籍"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Transatlantic Flights",
+      "zh": "跨大西洋飞行"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Marathons Run",
+      "zh": "长时间连玩次数"
+    },
+    {
+      "ctx": "text",
+      "en": "Fun Facts & Insights",
+      "zh": "趣味数据与洞察"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Longest Gaming Session",
+      "zh": "最长单次游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Favorite Gaming Day",
+      "zh": "最常游玩日"
+    },
+    {
+      "ctx": "text",
+      "en": "Avg.",
+      "zh": "平均"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Weekday",
+      "zh": "工作日"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Weekend",
+      "zh": "周末"
+    },
+    {
+      "ctx": "text",
+      "en": " hours of gaming is equivalent to...",
+      "zh": " 小时的游戏时间相当于…"
+    },
+    {
+      "ctx": "text",
+      "en": "Your Achievements",
+      "zh": "你的成就"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "If you enjoy this plugin, consider buying me a coffee! ☕",
+      "zh": "如果你喜欢这款插件，不妨请我喝杯咖啡！☕"
+    },
+    {
+      "ctx": "text",
+      "en": "With ",
+      "zh": "游玩 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Raw information",
+      "zh": "原始信息"
+    },
+    {
+      "ctx": "text",
+      "en": "Actions",
+      "zh": "操作"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Checksum is undefined",
+      "zh": "校验和未定义"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save checksum in DataBase",
+      "zh": "将校验和保存到数据库"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remove checksum",
+      "zh": "移除校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "File not found or unsupported path",
+      "zh": "未找到文件或不支持该路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Unknown checksum",
+      "zh": "未知校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Not saved",
+      "zh": "未保存"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Saved",
+      "zh": "已保存"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Python 3.11 or higher is required.",
+      "zh": "需要 Python 3.11 或更高版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading checksums from database...",
+      "zh": "正在从数据库加载校验和..."
+    },
+    {
+      "ctx": "text",
+      "en": "Generating checksum for ",
+      "zh": "正在生成校验和："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Remove all checksums from DB",
+      "zh": "从数据库中移除所有校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save all checksums in DB",
+      "zh": "将所有校验和保存至数据库"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Vibrant",
+      "zh": "鲜艳"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Dark Vibrant",
+      "zh": "深色鲜艳"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Light Vibrant",
+      "zh": "明亮鲜艳"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Muted",
+      "zh": "已静音"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Dark Muted",
+      "zh": "深色柔和"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Light Muted",
+      "zh": "浅柔和色"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pie charts only",
+      "zh": "仅显示饼图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bar charts only",
+      "zh": "仅柱状图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Both",
+      "zh": "两者"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Monday",
+      "zh": "星期一"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunday",
+      "zh": "星期日"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Time Display",
+      "zh": "时间显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Display played time in",
+      "zh": "游玩时长显示为"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hours",
+      "zh": "小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show seconds",
+      "zh": "显示秒数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Yes",
+      "zh": "是"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Charts",
+      "zh": "图表"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Chart type",
+      "zh": "图表类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bar charts",
+      "zh": "柱状图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bar and Pie charts",
+      "zh": "柱状图和饼图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Stacked bars per game",
+      "zh": "按游戏堆叠柱状图"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Shows each game's playtime in different colors within the same bar. Colors are based on game cover images.",
+      "zh": "在同一进度条中用不同颜色显示各游戏的游玩时长。颜色取自游戏封面图。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Chart color style",
+      "zh": "图表配色风格"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pie chart games limit",
+      "zh": "饼图显示游戏数量上限"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show chart legend",
+      "zh": "显示图表图例"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Display a legend with game names and colors on charts.",
+      "zh": "在图表上显示包含游戏名称和颜色的图例。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pie chart height in Quick Access Menu",
+      "zh": "快捷访问菜单中的饼图高度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Height is in pixels.",
+      "zh": "高度单位为像素。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Week starts on",
+      "zh": "每周起始日"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "First day of the week in weekly statistics.",
+      "zh": "每周统计中的每周起始日。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Detailed Report",
+      "zh": "详细报告"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Covers size scale",
+      "zh": "封面缩放比例"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Non-steam games",
+      "zh": "非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatically detect game by checksum [Work in Progress]",
+      "zh": "通过校验和自动识别游戏 [开发中]"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Notifications",
+      "zh": "通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Remind me to take breaks",
+      "zh": "提醒我休息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Never",
+      "zh": "从不"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Every 15 min",
+      "zh": "每 15 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Every 30 min",
+      "zh": "每 30 分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Every hour",
+      "zh": "每小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Every 2 hours",
+      "zh": "每 2 小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Support",
+      "zh": "支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show Ko-fi button in Quick Access Menu",
+      "zh": "在快捷访问菜单中显示 Ko-fi 按钮"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Display a support button in the main plugin panel. Any support is appreciated! It helps keep development going.",
+      "zh": "在插件主面板中显示支持按钮。感谢每一份支持，这有助于项目持续开发。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Change overall play time",
+      "zh": "修改总游玩时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Change",
+      "zh": "更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "General Icon",
+      "zh": "通用图标"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Links",
+      "zh": "链接"
+    },
+    {
+      "ctx": "text",
+      "en": "GitHub Repository",
+      "zh": "GitHub 仓库"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supporters ❤️",
+      "zh": "支持者 ❤️"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Thank you to everyone who supported PlayTime!",
+      "zh": "感谢所有支持 PlayTime 的朋友！"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "General",
+      "zh": "常规"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Game Management",
+      "zh": "游戏管理"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Game Tracking Status",
+      "zh": "游戏追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Manage Tracking Status",
+      "zh": "管理追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Control which games are tracked and shown in statistics.",
+      "zh": "控制哪些游戏会被追踪并显示在统计数据中。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Game Associations",
+      "zh": "游戏关联"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Manage Game Associations",
+      "zh": "管理游戏关联"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Associate games to combine their playtime statistics. Useful for games that have multiple versions or platforms.",
+      "zh": "关联多个游戏以合并其游玩时长统计，适用于拥有多个版本或平台的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Time manipulation",
+      "zh": "时长修改"
+    },
+    {
+      "ctx": "text",
+      "en": "Files checksum",
+      "zh": "文件校验和"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Annual Replay",
+      "zh": "年度回顾"
+    },
+    {
+      "ctx": "text",
+      "en": "View Replay ",
+      "zh": "查看年度回顾 "
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No replay data available yet. Play some games! :-)",
+      "zh": "暂无回顾数据，先去玩些游戏吧！:-)"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Custom Tracking Status",
+      "zh": "添加自定义追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Remove Custom Tracking Status",
+      "zh": "移除自定义追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "No custom tracking statuses configured",
+      "zh": "未配置自定义追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "All games are using the default tracking status",
+      "zh": "所有游戏均使用默认追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Saving...",
+      "zh": "正在保存..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save Configuration",
+      "zh": "保存配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Failed to save tracking status. Please try again.",
+      "zh": "保存追踪状态失败，请重试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Edit Tracking Status",
+      "zh": "编辑追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Add Tracking Status",
+      "zh": "添加追踪状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading games...",
+      "zh": "正在加载游戏..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Available Status Options",
+      "zh": "可用状态选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Game Association",
+      "zh": "添加游戏关联"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Parent Game",
+      "zh": "主游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Child Game",
+      "zh": "子游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Parent (ID: ",
+      "zh": "父游戏 (ID: "
+    },
+    {
+      "ctx": "text",
+      "en": "Child (ID: ",
+      "zh": "子游戏 (ID: "
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Remove Game Association",
+      "zh": "移除游戏关联"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Associate games to combine their playtime. Child game's playtime will be added to the parent game's total in all statistics.",
+      "zh": "关联游戏以合并游玩时长。在所有统计中，子游戏的游玩时长将计入父游戏总时长。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "No game associations configured",
+      "zh": "未配置游戏关联"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Associate games to combine their playtime statistics",
+      "zh": "关联游戏以合并它们的游玩时长统计"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Select a parent game and a child game to associate. The child game's playtime will be combined with the parent's in all statistics.",
+      "zh": "选择要关联的主游戏与子游戏。所有统计数据中，子游戏的游玩时长都将合并至主游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Parent Game (receives combined playtime)",
+      "zh": "父游戏（接收合并后的游玩时间）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Child Game (playtime added to parent)",
+      "zh": "子游戏（游玩时长计入父游戏）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Create Association",
+      "zh": "创建关联"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Association Rules:",
+      "zh": "关联规则："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "One parent can have multiple children",
+      "zh": "一个父游戏可关联多个子游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "A child can only have one parent",
+      "zh": "每个子项只能关联一个父项"
+    },
+    {
+      "ctx": "text",
+      "en": "You've already been playing for",
+      "zh": "你已经连续游玩了"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "PlayTime: remember to take a breaks",
+      "zh": "PlayTime：别忘了适当休息"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "PlayTime: error",
+      "zh": "PlayTime：错误"
+    }
   ]
 }

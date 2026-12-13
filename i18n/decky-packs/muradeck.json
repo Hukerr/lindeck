@@ -1,28 +1,358 @@
 {
   "schema_version": 1,
   "id": "muradeck",
-  "match_dirs": ["MuraDeck", "muradeck"],
-  "match_names": ["MuraDeck"],
+  "version": "2",
+  "match_dirs": [
+    "MuraDeck",
+    "muradeck"
+  ],
+  "match_names": [
+    "MuraDeck"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Enable Calibration", "zh": "启用 OLED 屏幕校准"},
-    {"ctx": "prop", "key": "label", "en": "Mura Compensation", "zh": "抹布屏 Mura 补偿"},
-    {"ctx": "prop", "key": "label", "en": "Gamma Correction", "zh": "Gamma 伽马校正"},
-    {"ctx": "prop", "key": "label", "en": "Gamma", "zh": "Gamma 伽马值"},
-    {"ctx": "prop", "key": "label", "en": "Black Level", "zh": "暗部黑位校准"},
-    {"ctx": "prop", "key": "label", "en": "Dithering", "zh": "低亮度色彩抖动"},
-    {"ctx": "prop", "key": "label", "en": "Brightness Threshold", "zh": "低亮度触发阈值"},
-    {"ctx": "prop", "key": "label", "en": "Color Temperature", "zh": "屏幕色温"},
-    {"ctx": "prop", "key": "label", "en": "Saturation", "zh": "色彩饱和度"},
-    {"ctx": "prop", "key": "label", "en": "Auto Apply on Boot", "zh": "开机自动应用校准"},
-    {"ctx": "prop", "key": "label", "en": "Reset to Default", "zh": "恢复屏幕默认参数"},
-    {"ctx": "prop", "key": "label", "en": "Apply", "zh": "立即应用"},
-    {"ctx": "prop", "key": "title", "en": "Calibration", "zh": "OLED 校准设置"},
-    {"ctx": "prop", "key": "title", "en": "Presets", "zh": "校准预设"},
-    {"ctx": "prop", "key": "title", "en": "Advanced", "zh": "高级色彩参数"},
-    {"ctx": "text", "en": "Mura Compensation", "zh": "抹布屏 Mura 补偿"},
-    {"ctx": "text", "en": "Reset to Default", "zh": "恢复默认"},
-    {"ctx": "text", "en": "OLED Panel Detected", "zh": "已识别到 OLED 屏幕"}
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Adaptive mura correction, gamma correction, and dithering to fix mura effect ONLY FOR defective Samsung Panel for Steam Deck OLED.",
+      "zh": "自适应 Mura 校正、伽马校正与抖动处理，仅用于修复 Steam Deck OLED 存在缺陷的三星屏幕上的 Mura（抹布屏）现象。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Adaptive Mura Correction",
+      "zh": "自适应 Mura 校正"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Preserve black pixel, automatic HDR/SDR detection, and adaptive brightness correction.",
+      "zh": "保留纯黑像素、自动检测 HDR/SDR，并进行自适应亮度校正。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Respect External Monitor",
+      "zh": "遵循外接显示器设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Automatically turn the plugin on/off, when external monitor detected. Disable it if you want to fully deactivate the plugin",
+      "zh": "检测到外接显示器时自动开关此插件。如需完全停用插件，请关闭此项"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Brightness Adaptation",
+      "zh": "亮度自适应"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Automatically adapt mura map correction based on current brightness",
+      "zh": "根据当前亮度自动调整 Mura 校正图"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Dithering",
+      "zh": "色彩抖动"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Smooth out fading effects by using small amount of film grain on dark areas. Disable it if you find distracting",
+      "zh": "通过在暗部添加少量胶片颗粒来平滑渐变过渡。如觉得干扰观感可将其禁用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Gamma Correction",
+      "zh": "伽马校正"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Fix Samsung panel raised gamma by reducing lift and gamma only on dark areas. Disable it if you find it's too dark",
+      "zh": "通过仅在暗部降低黑位抬升与伽马值，修复三星屏幕伽马偏高的问题。如果觉得画面过暗，可关闭此项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Aspect ratio fix",
+      "zh": "宽高比修复"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "By default mura map will be designed to be works with 16:xx ratio. Enabling this will adapt game ratios, for example 1:1 games",
+      "zh": "默认情况下，Mura 校准图适用于 16:xx 比例。启用此项将适配其他游戏比例（例如 1:1 游戏）"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "AMD's Contrast Adaptive Sharpening (CAS), enabling sharpening with optional upscaling to restore detail lost",
+      "zh": "AMD 对比度自适应锐化 (CAS)，通过锐化与可选缩放恢复丢失的画面细节"
+    },
+    {
+      "ctx": "text",
+      "en": "Sharpness",
+      "zh": "锐度"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "0 is default CAS, 1 is more sharpness",
+      "zh": "0 为默认 CAS，1 为更高锐度"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Processing...",
+      "zh": "正在处理..."
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Please wait...",
+      "zh": "请稍候..."
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Mura Settings",
+      "zh": "Mura 设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Reinstalling required!",
+      "zh": "需要重新安装！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Per‑game CAS",
+      "zh": "按游戏设置 CAS"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable AMD CAS",
+      "zh": "启用 AMD CAS"
+    },
+    {
+      "ctx": "text",
+      "en": "Current Profile for:",
+      "zh": "当前配置文件适用于："
+    },
+    {
+      "ctx": "text",
+      "en": "External Monitor",
+      "zh": "外接显示器"
+    },
+    {
+      "ctx": "text",
+      "en": "Internal Display",
+      "zh": "内置屏幕"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Light",
+      "zh": "轻度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Fair",
+      "zh": "一般"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Med",
+      "zh": "中"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "High",
+      "zh": "高"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Firm",
+      "zh": "强劲"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "PLUGIN STATUS",
+      "zh": "插件状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Shader",
+      "zh": "着色器"
+    },
+    {
+      "ctx": "prop",
+      "key": "modalTitle",
+      "en": "Mura Correction Shaders",
+      "zh": "Mura 校正着色器"
+    },
+    {
+      "ctx": "text",
+      "en": "Installing...",
+      "zh": "正在安装..."
+    },
+    {
+      "ctx": "text",
+      "en": "Reinstall",
+      "zh": "重新安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current Display",
+      "zh": "当前显示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current Colorspace",
+      "zh": "当前色彩空间"
+    },
+    {
+      "ctx": "prop",
+      "key": "modalTitle",
+      "en": "HDR Detection Compability",
+      "zh": "HDR 检测兼容性"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Only limited HDR colorspace were supported - Click for more info",
+      "zh": "仅支持有限的 HDR 色彩空间 - 点击了解更多信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "PLUGIN INFO",
+      "zh": "插件信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Plugin Codename",
+      "zh": "插件代号"
+    },
+    {
+      "ctx": "prop",
+      "key": "modalTitle",
+      "en": "Plugin Repo",
+      "zh": "插件仓库"
+    },
+    {
+      "ctx": "text",
+      "en": "Developer",
+      "zh": "开发者"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Version",
+      "zh": "版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Welcome to Mura Deck",
+      "zh": "欢迎使用 Mura Deck"
+    },
+    {
+      "ctx": "text",
+      "en": "If your device is ",
+      "zh": "如果你的设备是 "
+    },
+    {
+      "ctx": "text",
+      "en": ", unfortunately it won't work",
+      "zh": "，很遗憾此项将无法生效"
+    },
+    {
+      "ctx": "text",
+      "en": "Internet connection required",
+      "zh": "需要网络连接"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Initialization",
+      "zh": "初始化"
+    },
+    {
+      "ctx": "text",
+      "en": "Disable mura compensation",
+      "zh": "禁用 Mura 补偿"
+    },
+    {
+      "ctx": "text",
+      "en": " before using this plugin",
+      "zh": " 后再使用此插件"
+    },
+    {
+      "ctx": "text",
+      "en": "And, make sure ",
+      "zh": "此外，请确保 "
+    },
+    {
+      "ctx": "text",
+      "en": "Scaling Filter",
+      "zh": "缩放滤镜"
+    },
+    {
+      "ctx": "text",
+      "en": "Sharp",
+      "zh": "锐利"
+    },
+    {
+      "ctx": "text",
+      "en": "Pixel",
+      "zh": "像素"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Developer Mode",
+      "zh": "启用开发者模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disable Mura Compensation",
+      "zh": "禁用 Mura 补偿"
+    },
+    {
+      "ctx": "text",
+      "en": "Go to ",
+      "zh": "前往 "
+    },
+    {
+      "ctx": "text",
+      "en": "Done",
+      "zh": "完成"
+    }
   ]
 }

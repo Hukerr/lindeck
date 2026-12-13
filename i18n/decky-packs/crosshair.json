@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "crosshair",
+  "version": "2",
+  "match_dirs": [
+    "Crosshair"
+  ],
+  "match_names": [
+    "Crosshair"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Repurpose the performance overlay into a customizable crosshair.",
+      "zh": "将性能叠层改造成可自定义的准星。"
+    },
+    {
+      "ctx": "text",
+      "en": "Crosshair Plugin",
+      "zh": "准星插件"
+    },
+    {
+      "ctx": "text",
+      "en": "Make Crosshair Box (800p)",
+      "zh": "创建准星框 (800p)"
+    },
+    {
+      "ctx": "text",
+      "en": "Make Crosshair Dot (800p)",
+      "zh": "设为圆点准星 (800p)"
+    },
+    {
+      "ctx": "text",
+      "en": "Make Crosshair Box for 1080p",
+      "zh": "生成 1080p 准星框"
+    },
+    {
+      "ctx": "text",
+      "en": "Make Crosshair Dot for 1080p",
+      "zh": "为 1080p 生成准星中心点"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove Crosshair",
+      "zh": "移除准星"
+    },
+    {
+      "ctx": "text",
+      "en": "Status: ",
+      "zh": "状态："
+    },
+    {
+      "ctx": "text",
+      "en": "Current Offsets: X = ",
+      "zh": "当前偏移量：X = "
+    }
+  ]
+}

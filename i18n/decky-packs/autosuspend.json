@@ -1,29 +1,468 @@
 {
   "schema_version": 1,
   "id": "autosuspend",
-  "match_dirs": ["AutoSuspend", "decky-autosuspend", "autosuspend"],
-  "match_names": ["AutoSuspend"],
+  "version": "2",
+  "match_dirs": [
+    "decky-autosuspend",
+    "AutoSuspend",
+    "autosuspend"
+  ],
+  "match_names": [
+    "AutoSuspend"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Enable AutoSuspend", "zh": "启用低电量自动休眠"},
-    {"ctx": "prop", "key": "label", "en": "Auto Suspend", "zh": "低电量自动休眠"},
-    {"ctx": "prop", "key": "label", "en": "Suspend Percentage", "zh": "触发休眠电量阈值"},
-    {"ctx": "prop", "key": "label", "en": "Suspend Threshold", "zh": "自动休眠电量阈值"},
-    {"ctx": "prop", "key": "label", "en": "Warning Percentage", "zh": "低电量预警阈值"},
-    {"ctx": "prop", "key": "label", "en": "Suspend Mode", "zh": "休眠执行模式"},
-    {"ctx": "prop", "key": "label", "en": "Suspend Delay", "zh": "休眠倒计时延迟"},
-    {"ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示电量提醒通知"},
-    {"ctx": "prop", "key": "label", "en": "Charging Notification", "zh": "充满电提醒通知"},
-    {"ctx": "prop", "key": "label", "en": "Charge Limit Alert", "zh": "高电量充电提醒"},
-    {"ctx": "prop", "key": "label", "en": "High Battery Warning", "zh": "高电量提醒"},
-    {"ctx": "prop", "key": "label", "en": "Reset Settings", "zh": "恢复默认设置"},
-    {"ctx": "prop", "key": "title", "en": "AutoSuspend", "zh": "低电量自动休眠"},
-    {"ctx": "prop", "key": "title", "en": "Suspend Settings", "zh": "休眠触发设置"},
-    {"ctx": "prop", "key": "title", "en": "Charging Settings", "zh": "充电提醒设置"},
-    {"ctx": "prop", "key": "description", "en": "Automatically suspend the Deck when battery reaches threshold", "zh": "电量低于设定阈值时自动休眠以防断电丢档"},
-    {"ctx": "text", "en": "Notification Only", "zh": "仅弹出提醒"},
-    {"ctx": "text", "en": "Low Battery", "zh": "电量过低"},
-    {"ctx": "text", "en": "Battery Charged", "zh": "充电已达目标电量"}
+    {
+      "ctx": "text",
+      "en": "Configuration",
+      "zh": "配置"
+    },
+    {
+      "ctx": "text",
+      "en": "Global",
+      "zh": "全局"
+    },
+    {
+      "ctx": "text",
+      "en": "Alarm Name:",
+      "zh": "闹钟名称："
+    },
+    {
+      "ctx": "text",
+      "en": "Toast Message:",
+      "zh": "弹窗提示内容："
+    },
+    {
+      "ctx": "text",
+      "en": "Discharge",
+      "zh": "放电"
+    },
+    {
+      "ctx": "text",
+      "en": "Overcharge",
+      "zh": "过充"
+    },
+    {
+      "ctx": "text",
+      "en": "Bedtime",
+      "zh": "就寝时间"
+    },
+    {
+      "ctx": "text",
+      "en": "Daily Playtime",
+      "zh": "每日游玩时长"
+    },
+    {
+      "ctx": "text",
+      "en": "Session Playtime",
+      "zh": "本次游玩时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Threshold Type:",
+      "zh": "阈值类型："
+    },
+    {
+      "ctx": "text",
+      "en": "Threshold Level:",
+      "zh": "阈值级别："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Battery percentage threshold to pass before triggering alarm",
+      "zh": "触发警报前需达到的电量百分比阈值"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Threshold Level (Hour):",
+      "zh": "阈值时间（小时）："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Threshold Level (Minute):",
+      "zh": "阈值（分钟）："
+    },
+    {
+      "ctx": "text",
+      "en": "Suspend",
+      "zh": "休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "Shutdown",
+      "zh": "关机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Trigger Action:",
+      "zh": "触发操作："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Profile:",
+      "zh": "配置文件："
+    },
+    {
+      "ctx": "text",
+      "en": "Notification",
+      "zh": "通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toast",
+      "zh": "通知弹窗"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sound",
+      "zh": "声音"
+    },
+    {
+      "ctx": "text",
+      "en": "Notification Sound",
+      "zh": "通知提示音"
+    },
+    {
+      "ctx": "text",
+      "en": "Test",
+      "zh": "测试"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Repeat Toast",
+      "zh": "重复弹窗提示"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Repeat toast notification",
+      "zh": "重复弹出通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Repeat Sound",
+      "zh": "重复提示音"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Repeat sound notification",
+      "zh": "重复声音提醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Repeat notification",
+      "zh": "重复通知"
+    },
+    {
+      "ctx": "text",
+      "en": "Number of times to repeat notification",
+      "zh": "通知重复次数"
+    },
+    {
+      "ctx": "text",
+      "en": "Context Settings",
+      "zh": "场景设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Delete Alarm",
+      "zh": "删除闹钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Are you sure you want to delete this alarm?",
+      "zh": "确定要删除此警报吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toast:",
+      "zh": "弹窗通知："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable toast on notification by default",
+      "zh": "通知时默认启用弹窗提示"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sound:",
+      "zh": "声音："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable sound on notification by default",
+      "zh": "默认开启通知提示音"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Notification Sound:",
+      "zh": "通知提示音："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "SteamOS navigation sound effect to play on notification by default",
+      "zh": "通知时默认播放的 SteamOS 导航音效"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable repeat toast on notification by default",
+      "zh": "通知时默认启用重复弹窗提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable repeat sound on notification by default",
+      "zh": "默认在通知时启用重复提示音"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Repeat notification:",
+      "zh": "重复通知："
+    },
+    {
+      "ctx": "text",
+      "en": "Table of Contents",
+      "zh": "目录"
+    },
+    {
+      "ctx": "text",
+      "en": "General",
+      "zh": "常规"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Alarm Name",
+      "zh": "闹钟名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Toast Message",
+      "zh": "悬浮提示消息"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Profile",
+      "zh": "配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Alarms can be associated with and trigger for a user-defined Steam user (",
+      "zh": "闹钟可关联至指定的 Steam 用户并为其触发（"
+    },
+    {
+      "ctx": "text",
+      "en": ") or all users (",
+      "zh": ") 或所有用户 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Threshold Types",
+      "zh": "阈值类型"
+    },
+    {
+      "ctx": "text",
+      "en": "Discharge alarms (",
+      "zh": "放电提醒 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Overcharge alarms (",
+      "zh": "过充警报 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Bedtime alarms (",
+      "zh": "就寝闹钟 ("
+    },
+    {
+      "ctx": "text",
+      "en": ") are triggered at the user-defined time of the current day and will not trigger again until the date has changed.",
+      "zh": ") 会在当天用户设定的时间触发，且在日期变更前不会再次触发。"
+    },
+    {
+      "ctx": "text",
+      "en": "Daily playtime alarms (",
+      "zh": "每日游玩时长提醒 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Session playtime alarms (",
+      "zh": "单次游玩时长提醒（"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Threshold Level",
+      "zh": "阈值级别"
+    },
+    {
+      "ctx": "text",
+      "en": "Trigger Actions",
+      "zh": "触发操作"
+    },
+    {
+      "ctx": "text",
+      "en": "The suspend action (",
+      "zh": "休眠操作 ("
+    },
+    {
+      "ctx": "text",
+      "en": ") signals the device to suspend when the associated alarm is triggered.",
+      "zh": ") 会在对应警报触发时通知设备休眠。"
+    },
+    {
+      "ctx": "text",
+      "en": "The shutdown action (",
+      "zh": "关机操作 ("
+    },
+    {
+      "ctx": "text",
+      "en": ") signals the device to shutdown when the associated alarm is triggered.",
+      "zh": ") 会在关联闹钟触发时通知设备关机。"
+    },
+    {
+      "ctx": "text",
+      "en": "Notifications",
+      "zh": "通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Show Toast",
+      "zh": "显示弹窗提示"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable (",
+      "zh": "启用（"
+    },
+    {
+      "ctx": "text",
+      "en": ")/Disable (",
+      "zh": ")/禁用 ("
+    },
+    {
+      "ctx": "text",
+      "en": ") toast on notification. This setting will follow the \"Toast\" global setting until manually configured.",
+      "zh": ") 通知弹窗。在手动配置之前，此设置将跟随“弹窗提示”全局设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Play Sound",
+      "zh": "播放提示音"
+    },
+    {
+      "ctx": "text",
+      "en": ") sound on notification. This setting will follow the \"Sound\" global setting until manually configured.",
+      "zh": ") 通知提示音。在手动配置前，此设置将跟随全局“声音”设置。"
+    },
+    {
+      "ctx": "text",
+      "en": "Message Directives",
+      "zh": "消息指令"
+    },
+    {
+      "ctx": "text",
+      "en": "Directive",
+      "zh": "指令"
+    },
+    {
+      "ctx": "text",
+      "en": "Description",
+      "zh": "描述"
+    },
+    {
+      "ctx": "text",
+      "en": "Example",
+      "zh": "示例"
+    },
+    {
+      "ctx": "text",
+      "en": "Date Format",
+      "zh": "日期格式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Thanks to: AAGaming00, Beebles, EMERALD0874, and all the other plugin devs",
+      "zh": "鸣谢：AAGaming00、Beebles、EMERALD0874 以及所有其他插件开发者"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "BSD 3-Clause License",
+      "zh": "BSD 3-Clause 许可证"
+    },
+    {
+      "ctx": "text",
+      "en": "All rights reserved.",
+      "zh": "保留所有权利。"
+    },
+    {
+      "ctx": "text",
+      "en": "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:",
+      "zh": "只要满足以下条件，即允许以源代码和二进制形式重新分发和使用（无论是否修改）："
+    },
+    {
+      "ctx": "text",
+      "en": "1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.",
+      "zh": "1. 源代码的再分发必须保留上述版权声明、本条件列表及以下免责声明。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Alarm List",
+      "zh": "闹钟列表"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Global Settings",
+      "zh": "全局设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Information",
+      "zh": "信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    }
   ]
 }

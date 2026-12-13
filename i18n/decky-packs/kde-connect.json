@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "kde-connect",
+  "version": "2",
+  "match_dirs": [
+    "kdeconnect"
+  ],
+  "match_names": [
+    "KDE Connect"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable",
+      "zh": "启用"
+    },
+    {
+      "ctx": "text",
+      "en": "You need to pair it first in desktop mode.",
+      "zh": "你需要先在桌面模式中完成配对。"
+    },
+    {
+      "ctx": "text",
+      "en": "Remember to turn it off when you are not using it!",
+      "zh": "不使用时记得关闭！"
+    },
+    {
+      "ctx": "text",
+      "en": "Screentshot Aggregator",
+      "zh": "截图聚合器"
+    }
+  ]
+}

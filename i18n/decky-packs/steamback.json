@@ -1,0 +1,632 @@
+{
+  "schema_version": 1,
+  "id": "steamback",
+  "version": "2",
+  "match_dirs": [
+    "Steamback"
+  ],
+  "match_names": [
+    "Steamback"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "i18n_table",
+      "en": "last year",
+      "zh": "去年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this year",
+      "zh": "今年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next year",
+      "zh": "明年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} year ago",
+      "zh": "{0} 年前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} years ago",
+      "zh": "{0} 年前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} year",
+      "zh": "{0} 年后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} years",
+      "zh": "{0} 年后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last quarter",
+      "zh": "上季度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this quarter",
+      "zh": "本季度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next quarter",
+      "zh": "下季度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} quarter ago",
+      "zh": "{0} 个季度前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} quarters ago",
+      "zh": "{0} 个季度前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} quarter",
+      "zh": "{0} 个季度后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} quarters",
+      "zh": "{0} 个季度后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last month",
+      "zh": "上个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this month",
+      "zh": "本月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next month",
+      "zh": "下个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} month ago",
+      "zh": "{0} 个月前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} months ago",
+      "zh": "{0} 个月前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} month",
+      "zh": "{0} 个月后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} months",
+      "zh": "{0} 个月后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last week",
+      "zh": "上周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this week",
+      "zh": "本周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next week",
+      "zh": "下周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} week ago",
+      "zh": "{0} 周前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} weeks ago",
+      "zh": "{0} 周前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} week",
+      "zh": "{0} 周后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} weeks",
+      "zh": "{0} 周后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "yesterday",
+      "zh": "昨天"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "today",
+      "zh": "今天"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "tomorrow",
+      "zh": "明天"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} day ago",
+      "zh": "{0} 天前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} days ago",
+      "zh": "{0} 天前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} day",
+      "zh": "{0} 天后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} days",
+      "zh": "{0} 天后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this hour",
+      "zh": "本小时"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} hour ago",
+      "zh": "{0} 小时前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} hours ago",
+      "zh": "{0} 小时前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} hour",
+      "zh": "{0} 小时后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} hours",
+      "zh": "{0} 小时后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this minute",
+      "zh": "此刻"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} minute ago",
+      "zh": "{0} 分钟前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} minutes ago",
+      "zh": "{0} 分钟前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} minute",
+      "zh": "{0} 分钟后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} minutes",
+      "zh": "{0} 分钟后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "now",
+      "zh": "现在"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} second ago",
+      "zh": "{0} 秒前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} seconds ago",
+      "zh": "{0} 秒前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} second",
+      "zh": "{0} 秒后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} seconds",
+      "zh": "{0} 秒后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last yr.",
+      "zh": "去年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this yr.",
+      "zh": "今年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next yr.",
+      "zh": "明年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} yr. ago",
+      "zh": "{0} 年前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} yr.",
+      "zh": "{0} 年后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last qtr.",
+      "zh": "上季度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this qtr.",
+      "zh": "本季度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next qtr.",
+      "zh": "下季度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} qtr. ago",
+      "zh": "{0} 季度前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} qtrs. ago",
+      "zh": "{0} 季度前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} qtr.",
+      "zh": "{0} 季度后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} qtrs.",
+      "zh": "{0} 季度后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last mo.",
+      "zh": "上个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this mo.",
+      "zh": "本月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next mo.",
+      "zh": "下月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} mo. ago",
+      "zh": "{0} 个月前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} mo.",
+      "zh": "{0} 个月后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "last wk.",
+      "zh": "上周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "this wk.",
+      "zh": "本周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "next wk.",
+      "zh": "下周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} wk. ago",
+      "zh": "{0} 周前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} wk.",
+      "zh": "{0} 周后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} hr. ago",
+      "zh": "{0} 小时前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} hr.",
+      "zh": "{0} 小时后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} min. ago",
+      "zh": "{0} 分钟前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} min.",
+      "zh": "{0} 分钟后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} sec. ago",
+      "zh": "{0} 秒前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0} sec.",
+      "zh": "{0} 秒后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}y ago",
+      "zh": "{0}年前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}y",
+      "zh": "{0} 年后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}q ago",
+      "zh": "{0} 季度前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}q",
+      "zh": "{0} 季度后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}mo ago",
+      "zh": "{0}个月前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}mo",
+      "zh": "{0}个月后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}w ago",
+      "zh": "{0} 周前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}w",
+      "zh": "{0} 周后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}d ago",
+      "zh": "{0}天前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}d",
+      "zh": "{0} 天后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}h ago",
+      "zh": "{0} 小时前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}h",
+      "zh": "{0} 小时后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}m ago",
+      "zh": "{0}分钟前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}m",
+      "zh": "{0}分钟后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}s ago",
+      "zh": "{0} 秒前"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in {0}s",
+      "zh": "{0} 秒后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "in a moment",
+      "zh": "片刻后"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "just now",
+      "zh": "刚刚"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}yr",
+      "zh": "{0} 年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}mo",
+      "zh": "{0}个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0}wk",
+      "zh": "{0}周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} yr.",
+      "zh": "{0} 年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} mo.",
+      "zh": "{0} 个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} wk.",
+      "zh": "{0} 周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} day",
+      "zh": "{0} 天"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} days",
+      "zh": "{0} 天"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} hr.",
+      "zh": "{0} 小时"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} min.",
+      "zh": "{0} 分钟"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} sec.",
+      "zh": "{0} 秒"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} year",
+      "zh": "{0} 年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} years",
+      "zh": "{0} 年"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} month",
+      "zh": "{0} 个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} months",
+      "zh": "{0} 个月"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} week",
+      "zh": "{0} 周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} weeks",
+      "zh": "{0} 周"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} hour",
+      "zh": "{0} 小时"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} hours",
+      "zh": "{0} 小时"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} minute",
+      "zh": "{0} 分钟"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} minutes",
+      "zh": "{0} 分钟"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} second",
+      "zh": "{0} 秒"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "{0} seconds",
+      "zh": "{0} 秒"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Snapshots",
+      "zh": "快照"
+    },
+    {
+      "ctx": "text",
+      "en": "Unfortunately, none of the currently installed games are supported.  Please check for new steamback versions occasionally...",
+      "zh": "很遗憾，当前已安装的游戏中没有受支持的项目。请不时关注 steamback 的新版本..."
+    },
+    {
+      "ctx": "text",
+      "en": " automatically makes save-game snapshots for many Steam games. See our github page for more information.",
+      "zh": " 可自动为多款 Steam 游戏创建存档快照。详情请访问我们的 GitHub 页面。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supported games",
+      "zh": "支持的游戏"
+    }
+  ]
+}

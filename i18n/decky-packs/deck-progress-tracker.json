@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "id": "deck-progress-tracker",
+  "version": "2",
+  "match_dirs": [
+    "deck-progress-tracker"
+  ],
+  "match_names": [
+    "Deck Progress Tracker"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Library (",
+      "zh": "游戏库 ("
+    },
+    {
+      "ctx": "text",
+      "en": "No games found",
+      "zh": "未找到游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Syncing...",
+      "zh": "正在同步..."
+    },
+    {
+      "ctx": "text",
+      "en": "Sync Entire Library",
+      "zh": "同步整个游戏库"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "text",
+      "en": "Data from HowLongToBeat & Steam",
+      "zh": "数据来源：HowLongToBeat 与 Steam"
+    },
+    {
+      "ctx": "text",
+      "en": "Support on Patreon",
+      "zh": "在 Patreon 上支持我们"
+    },
+    {
+      "ctx": "text",
+      "en": "Completed",
+      "zh": "已完成"
+    },
+    {
+      "ctx": "text",
+      "en": "In Progress",
+      "zh": "进行中"
+    },
+    {
+      "ctx": "text",
+      "en": "Mastered",
+      "zh": "已精通"
+    },
+    {
+      "ctx": "text",
+      "en": "Dropped",
+      "zh": "已放弃"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Manual tag - Click to edit",
+      "zh": "手动标签 - 点击编辑"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Automatic tag - Click to edit",
+      "zh": "自动标签 - 点击编辑"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Failed to load game details",
+      "zh": "加载游戏详情失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Statistics",
+      "zh": "统计信息"
+    },
+    {
+      "ctx": "text",
+      "en": "Playtime:",
+      "zh": "游玩时长："
+    },
+    {
+      "ctx": "text",
+      "en": "Achievements:",
+      "zh": "成就："
+    },
+    {
+      "ctx": "text",
+      "en": "HLTB Match:",
+      "zh": "HLTB 匹配："
+    },
+    {
+      "ctx": "text",
+      "en": "Main Story:",
+      "zh": "主线通关："
+    },
+    {
+      "ctx": "text",
+      "en": "No data",
+      "zh": "暂无数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Set Tag",
+      "zh": "设置标签"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset to Auto",
+      "zh": "重置为自动"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove",
+      "zh": "移除"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Click to add tag",
+      "zh": "点击添加标签"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Tag",
+      "zh": "添加标签"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Unknown error",
+      "zh": "未知错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Auto-sync failed. Please sync manually from settings.",
+      "zh": "自动同步失败，请在设置中手动同步。"
+    }
+  ]
+}

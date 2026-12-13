@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "shotty",
+  "version": "2",
+  "match_dirs": [
+    "Shotty"
+  ],
+  "match_names": [
+    "Shotty"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Panel Section",
+      "zh": "面板分区"
+    },
+    {
+      "ctx": "text",
+      "en": "Aggregate!",
+      "zh": "开始聚合！"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to symlink screenshot",
+      "zh": "创建截图符号链接失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Screentshot Aggregator",
+      "zh": "截图聚合器"
+    }
+  ]
+}

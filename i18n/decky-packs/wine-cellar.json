@@ -1,28 +1,307 @@
 {
   "schema_version": 1,
   "id": "wine-cellar",
-  "match_dirs": ["Wine Cellar", "decky-wine-cellar", "wine-cellar"],
-  "match_names": ["Wine Cellar"],
+  "version": "2",
+  "match_dirs": [
+    "decky-wine-cellar",
+    "Wine Cellar",
+    "wine-cellar"
+  ],
+  "match_names": [
+    "Wine Cellar"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Manage Compatibility Tools", "zh": "管理兼容层工具"},
-    {"ctx": "prop", "key": "label", "en": "Installed Compatibility Tools", "zh": "已安装兼容层"},
-    {"ctx": "prop", "key": "label", "en": "Install Compatibility Tool", "zh": "安装新兼容层"},
-    {"ctx": "prop", "key": "label", "en": "Refresh", "zh": "刷新列表"},
-    {"ctx": "prop", "key": "label", "en": "About", "zh": "关于"},
-    {"ctx": "prop", "key": "label", "en": "Clear Cache", "zh": "清除缓存"},
-    {"ctx": "prop", "key": "label", "en": "Show Releases", "zh": "显示版本列表"},
-    {"ctx": "prop", "key": "title", "en": "Installed", "zh": "已安装兼容层"},
-    {"ctx": "prop", "key": "title", "en": "Available", "zh": "可下载兼容层"},
-    {"ctx": "prop", "key": "title", "en": "Compatibility Tools", "zh": "兼容层工具"},
-    {"ctx": "prop", "key": "title", "en": "Downloads", "zh": "下载任务"},
-    {"ctx": "prop", "key": "strTitle", "en": "Uninstall Compatibility Tool", "zh": "卸载兼容层"},
-    {"ctx": "prop", "key": "strOKButtonText", "en": "Uninstall", "zh": "确认卸载"},
-    {"ctx": "prop", "key": "strCancelButtonText", "en": "Cancel", "zh": "取消"},
-    {"ctx": "text", "en": "Manage Compatibility Tools", "zh": "管理兼容层工具"},
-    {"ctx": "text", "en": "Installed Compatibility Tools", "zh": "已安装兼容层"},
-    {"ctx": "text", "en": "No compatibility tools installed", "zh": "尚未安装自定义兼容层"},
-    {"ctx": "text", "en": "Restart Steam to apply changes", "zh": "重启 Steam 后新兼容层将生效"}
+    {
+      "ctx": "text",
+      "en": "Engage & Participate",
+      "zh": "交流与参与"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Compatibility Tools Updates",
+      "zh": "兼容层工具更新"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Last checked: ",
+      "zh": "上次检查："
+    },
+    {
+      "ctx": "text",
+      "en": "Check For Updates",
+      "zh": "检查更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Checking...",
+      "zh": "正在检查..."
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Report an Issue",
+      "zh": "报告问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Join Us",
+      "zh": "加入我们"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Support the Project!",
+      "zh": "支持此项目！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Steam default",
+      "zh": "Steam 默认"
+    },
+    {
+      "ctx": "text",
+      "en": "Saved compatibility assignments could not be refreshed. Changes are disabled until Refresh succeeds.",
+      "zh": "无法刷新已保存的兼容层配置。刷新成功前无法进行更改。"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Search games, shortcuts, or tools",
+      "zh": "搜索游戏、快捷方式或工具"
+    },
+    {
+      "ctx": "text",
+      "en": "Refreshing…",
+      "zh": "正在刷新…"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading installed applications…",
+      "zh": "正在加载已安装的应用…"
+    },
+    {
+      "ctx": "text",
+      "en": "No installed Steam games or non-Steam shortcuts were found.",
+      "zh": "未找到已安装的 Steam 游戏或非 Steam 快捷方式。"
+    },
+    {
+      "ctx": "text",
+      "en": "No applications match “",
+      "zh": "没有匹配的应用：“"
+    },
+    {
+      "ctx": "text",
+      "en": "Page ",
+      "zh": "页码 "
+    },
+    {
+      "ctx": "text",
+      "en": "Non-Steam shortcut",
+      "zh": "非 Steam 快捷方式"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam game",
+      "zh": "Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading compatible tools…",
+      "zh": "正在加载兼容层工具…"
+    },
+    {
+      "ctx": "text",
+      "en": "Could not load compatible tools: ",
+      "zh": "无法加载兼容层工具："
+    },
+    {
+      "ctx": "text",
+      "en": "Saving compatibility override…",
+      "zh": "正在保存兼容层覆盖设置…"
+    },
+    {
+      "ctx": "text",
+      "en": "no patch notes for this version",
+      "zh": "此版本暂无更新日志"
+    },
+    {
+      "ctx": "text",
+      "en": "Queued",
+      "zh": "排队中"
+    },
+    {
+      "ctx": "text",
+      "en": "Waiting for data…",
+      "zh": "正在等待数据…"
+    },
+    {
+      "ctx": "text",
+      "en": "Estimating speed…",
+      "zh": "正在估算速度…"
+    },
+    {
+      "ctx": "text",
+      "en": "Estimating time remaining…",
+      "zh": "正在估算剩余时间…"
+    },
+    {
+      "ctx": "text",
+      "en": "Time remaining unknown",
+      "zh": "剩余时间未知"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Steam applications using ",
+      "zh": "以下 Steam 应用正在使用 "
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Remove ",
+      "zh": "移除 "
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Are you sure you want to remove this compatibility tool?",
+      "zh": "确定要移除此兼容层工具吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed",
+      "zh": "已安装"
+    },
+    {
+      "ctx": "text",
+      "en": " (Requires Restart)",
+      "zh": " (需要重启)"
+    },
+    {
+      "ctx": "text",
+      "en": " (Used By Games)",
+      "zh": " (正被游戏使用)"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Installed Tool Actions",
+      "zh": "已安装工具操作"
+    },
+    {
+      "ctx": "text",
+      "en": "View Used By Games",
+      "zh": "查看关联游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "View Change Log",
+      "zh": "查看更新日志"
+    },
+    {
+      "ctx": "text",
+      "en": "Restart Steam",
+      "zh": "重启 Steam"
+    },
+    {
+      "ctx": "text",
+      "en": "Catalog",
+      "zh": "目录"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Catalog Release Actions",
+      "zh": "目录版本操作"
+    },
+    {
+      "ctx": "text",
+      "en": "Install",
+      "zh": "安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Current Operation",
+      "zh": "当前操作"
+    },
+    {
+      "ctx": "text",
+      "en": "No installed compatibility tools are available.",
+      "zh": "没有可用的已安装兼容层工具。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Dashboard",
+      "zh": "仪表盘"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Applications",
+      "zh": "应用程序"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Preparing...",
+      "zh": "正在准备..."
+    },
+    {
+      "ctx": "text",
+      "en": "Hang tight! We're preparing your Wine Cellar experience. If this takes longer than expected, the backend may have failed to start.",
+      "zh": "请稍候！正在准备 Wine Cellar。如果耗时过长，可能是后端未能正常启动。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage",
+      "zh": "管理"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Compatibility Tools",
+      "zh": "兼容层工具"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manage Compatibility Tools",
+      "zh": "管理兼容层工具"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Installed Compatibility Tools",
+      "zh": "已安装兼容层工具"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Refresh",
+      "zh": "刷新"
+    }
   ]
 }

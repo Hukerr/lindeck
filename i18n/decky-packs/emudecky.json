@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "id": "emudecky",
+  "version": "2",
+  "match_dirs": [
+    "EmuDecky"
+  ],
+  "match_names": [
+    "EmuDecky"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "i18n_table",
+      "en": "CloudSync ready!",
+      "zh": "CloudSync 已就绪！"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Uploading... don't turn off your device",
+      "zh": "正在上传... 请勿关闭设备"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "CloudSync Disabled.Your saved games will be uploaded next time you play them with internet connection.",
+      "zh": "已禁用云同步。下次联网游玩时，你的游戏存档将会上传。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "CloudSync Completed!",
+      "zh": "CloudSync 同步完成！"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Hotkeys",
+      "zh": "快捷键"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Quick Settings",
+      "zh": "快速设置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Open Cheatsheet",
+      "zh": "打开速查表"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Aspect Ratios",
+      "zh": "宽高比"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Change Aspect Ratios",
+      "zh": "更改宽高比"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "LCD Shader for handhelds",
+      "zh": "掌机 LCD 着色器"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "CRT Shader for 2D games",
+      "zh": "2D 游戏 CRT 着色器"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "CRT Shader for 3D games",
+      "zh": "3D 游戏 CRT 着色器"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Bezels",
+      "zh": "边框"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Only Early access",
+      "zh": "仅限抢先体验"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Right now this plugin is only available for EarlyAccess, follow us on Twitter to get updated when this public get released publicly",
+      "zh": "目前此插件仅面向抢先体验用户开放，请关注我们的 Twitter 以获取公开发布动态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Menu",
+      "zh": "菜单"
+    },
+    {
+      "ctx": "prop",
+      "key": "cancelText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Retro Systems, Dreamcast, N64, Saturn, etc.",
+      "zh": "复古主机，如 Dreamcast、N64、Saturn 等。"
+    },
+    {
+      "ctx": "text",
+      "en": "Sega Classics: ",
+      "zh": "世嘉经典："
+    },
+    {
+      "ctx": "text",
+      "en": "Nintendo Classics: ",
+      "zh": "任天堂经典："
+    },
+    {
+      "ctx": "text",
+      "en": "3D Classics: ",
+      "zh": "3D 经典游戏: "
+    },
+    {
+      "ctx": "text",
+      "en": "Controls",
+      "zh": "控制"
+    },
+    {
+      "ctx": "text",
+      "en": "Hotkeys - Expert",
+      "zh": "快捷键 - 专家"
+    },
+    {
+      "ctx": "text",
+      "en": "Nunchuck",
+      "zh": "双节棍手柄"
+    },
+    {
+      "ctx": "text",
+      "en": "Controller",
+      "zh": "手柄"
+    },
+    {
+      "ctx": "text",
+      "en": "Expert",
+      "zh": "专家"
+    }
+  ]
+}

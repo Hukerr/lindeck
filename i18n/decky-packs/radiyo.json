@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "radiyo",
+  "version": "2",
+  "match_dirs": [
+    "radiyo-steam-deck"
+  ],
+  "match_names": [
+    "RadiYo!"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Favorites",
+      "zh": "收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Recently Played",
+      "zh": "最近游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Trending",
+      "zh": "热门趋势"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "URL must be HTTPS",
+      "zh": "URL 必须为 HTTPS"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "URL must point to an MP3 stream",
+      "zh": "URL 必须指向 MP3 音频流"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Not a Stream",
+      "zh": "非媒体流"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Search for radio station",
+      "zh": "搜索广播电台"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Search by station name or artists",
+      "zh": "按电台名称或艺术家搜索"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Add Station by URL (Beta)",
+      "zh": "通过 URL 添加电台（测试版）"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Must point directly to MP3 stream. HTTPS URL required.",
+      "zh": "必须直接指向 MP3 音频流，且需使用 HTTPS 链接。"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Station by URL...",
+      "zh": "通过 URL 添加电台..."
+    },
+    {
+      "ctx": "text",
+      "en": "No results found",
+      "zh": "未找到结果"
+    }
+  ]
+}

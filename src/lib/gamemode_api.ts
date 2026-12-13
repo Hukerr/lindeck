@@ -64,6 +64,7 @@ export interface WifiOptimizeResult {
 
 export type PluginI18nStatus =
   | "lindeck_patched"
+  | "pack_upgradable"
   | "needs_repatch"
   | "native_zh"
   | "steam_tokens"
@@ -1438,11 +1439,11 @@ let mockInstalledPlugins: InstalledDeckyPlugin[] = [
     size_bytes: 3_150_000,
     settings_bytes: 1_840_000,
     path: "/home/deck/homebrew/plugins/CSS Loader",
-    i18n_status: "lindeck_patched",
-    i18n_label: "已汉化",
-    i18n_patched_entries: 34,
+    i18n_status: "pack_upgradable",
+    i18n_label: "词典可升级 (9→98 处)",
+    i18n_patched_entries: 98,
     i18n_pack_id: "css-loader",
-    i18n_can_apply: false,
+    i18n_can_apply: true,
     i18n_can_restore: true,
     i18n_needs_repatch: false,
   },

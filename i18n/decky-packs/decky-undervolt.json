@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "id": "decky-undervolt",
+  "version": "2",
+  "match_dirs": [
+    "Decky-Undervolt"
+  ],
+  "match_names": [
+    "Decky-Undervolt"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A simple plugin that is using ryzenadj to apply Curve Optimizer to CPU.",
+      "zh": "一款使用 ryzenadj 为 CPU 应用曲线优化器（Curve Optimizer）的简易插件。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Decky-Undervolt could not be made without these awesome tools:",
+      "zh": "没有以下优秀工具，就没有 Decky-Undervolt："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Ryzenadj: Power Management tool for Ryzen APUs made by FlyGoat (LGPL-3.0 license)",
+      "zh": "Ryzenadj：由 FlyGoat 开发的 Ryzen APU 电源管理工具（LGPL-3.0 许可证）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Steam-Deck-Software-Undervolt Pososaku's fork: Easy way to implement per-core undervolt, made by Pososaku (GPL-3.0 License)",
+      "zh": "Steam-Deck-Software-Undervolt (Pososaku 分支)：由 Pososaku 制作的便捷单核降压实现（GPL-3.0 许可证）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "But most importantly, Decky-Undervolt could not be made without the support of these amazing people:",
+      "zh": "最重要的是，Decky-Undervolt 的诞生离不开以下优秀伙伴的支持："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Pososaku (Ew Meh): For making Steam Deck overclocking popular in Russian community and his awesome fork",
+      "zh": "Pososaku (Ew Meh)：感谢他在俄语社区推广 Steam Deck 超频以及他出色的分支版本"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "k1gs: For contributing to the project and helping with the development",
+      "zh": "k1gs：感谢为项目做出贡献并协助开发"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "deadwenk (Alexey Tarasov): For contributing Steam-Deck-Software-Undervolt and making it easier to use per-core undervolting",
+      "zh": "deadwenk (Alexey Tarasov)：贡献了 Steam-Deck-Software-Undervolt，让分核心降压更易于使用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "FoxN: For finding a solution to make software undervolting possible at Steam Deck OLED",
+      "zh": "FoxN：找到了在 Steam Deck OLED 上实现软件降压的解决方案"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "NGnius: For resolving licensing issues",
+      "zh": "NGnius：协助解决许可证问题"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "NotBullseye: For creating plugin logo",
+      "zh": "NotBullseye：创作插件图标"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Everyone in the Steam Deck OC (@steamdeckoverclock) Telegram community: For their support and feedback",
+      "zh": "Steam Deck OC (@steamdeckoverclock) Telegram 社区的所有成员：感谢你们的支持与反馈"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "And of course, thank you for using Decky-Undervolt!",
+      "zh": "当然，也感谢你使用 Decky-Undervolt！"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Made with ❤️ by BakaDestroyer",
+      "zh": "由 BakaDestroyer 用 ❤️ 制作"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Settings",
+      "zh": "设置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Use Globally",
+      "zh": "全局应用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Undervolt will persist even if the game is closed. By default, it turns off when the game is not running.",
+      "zh": "即使关闭游戏，降压设置也会保持生效。默认情况下，未运行游戏时会自动关闭。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Run With Game",
+      "zh": "随游戏运行"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Undervolt will be applied automatically when the game starts.",
+      "zh": "启动游戏时将自动应用降压设置。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Run at Startup",
+      "zh": "开机自启"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Undervolt will be applied automatically when the system starts.",
+      "zh": "系统启动时将自动应用降压设置。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Timeout Apply",
+      "zh": "超时应用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "The time in seconds to wait before applying the undervolt at startup.",
+      "zh": "启动后应用降压前等待的秒数。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Reset Config",
+      "zh": "重置配置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Resetting Config...",
+      "zh": "正在重置配置..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Save Settings",
+      "zh": "保存设置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Saving Settings...",
+      "zh": "正在保存设置..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Use only for {{appName}}?",
+      "zh": "仅用于 {{appName}}？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "current game",
+      "zh": "当前游戏"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "No game is running, please start a game to use this feature. Undervolting settings will be applied globally.",
+      "zh": "当前没有运行中的游戏，请先启动一款游戏以使用此功能。降压设置将以全局方式应用。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Checking this will save the undervolt settings and will apply them only when {{appName}} is running instead of applying it globally.",
+      "zh": "勾选后将保存降压设置，并仅在运行 {{appName}} 时应用，而非全局生效。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Preset Manager",
+      "zh": "预设管理器"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Save & Apply",
+      "zh": "保存并应用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Applying...",
+      "zh": "正在应用..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Reset",
+      "zh": "重置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disable",
+      "zh": "禁用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Preset to edit:",
+      "zh": "要编辑的预设："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Saving...",
+      "zh": "正在保存..."
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Save Preset",
+      "zh": "保存预设"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Really delete?",
+      "zh": "确定要删除吗？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Core {{coreNumber}}",
+      "zh": "核心 {{coreNumber}}"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Use timeout for this preset?",
+      "zh": "是否对此预设使用超时？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Checking this will apply the undervolt after some time when {{label}} is opened. Might be useful for games with launchers.",
+      "zh": "勾选此项后，将在打开 {{label}} 一段时间后应用降压。对于带有启动器的游戏可能很有用。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Timeout in seconds",
+      "zh": "超时时间（秒）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Undervolt Status: ",
+      "zh": "降压状态："
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enabled",
+      "zh": "已启用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Scheduled",
+      "zh": "已计划"
+    }
+  ]
+}

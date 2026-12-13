@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "id": "discord-status",
+  "version": "2",
+  "match_dirs": [
+    "DiscordStatus"
+  ],
+  "match_names": [
+    "Discord Status"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Could not find Discord shortcut. Make sure it is added to your library as a Non-Steam game.",
+      "zh": "找不到 Discord 快捷方式。请确保已将其作为非 Steam 游戏添加到游戏库中。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Checking connection...",
+      "zh": "正在检查连接..."
+    },
+    {
+      "ctx": "text",
+      "en": "Discord must be running for this plugin to connect.",
+      "zh": "必须先运行 Discord，此插件才能连接。"
+    },
+    {
+      "ctx": "text",
+      "en": "Reconnect to Discord",
+      "zh": "重新连接 Discord"
+    },
+    {
+      "ctx": "text",
+      "en": "Launch Discord",
+      "zh": "启动 Discord"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Connected",
+      "zh": "已连接"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Set Reported App",
+      "zh": "设置上报的应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Change the game or application that is reported to Discord.",
+      "zh": "更改汇报给 Discord 的游戏或应用。"
+    }
+  ]
+}

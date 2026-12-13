@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "id": "decky-terminal",
+  "version": "2",
+  "match_dirs": [
+    "decky-terminal"
+  ],
+  "match_names": [
+    "Decky Terminal"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "DeckyTerminal was made possible by following Opensource projects:",
+      "zh": "DeckyTerminal 得益于以下开源项目："
+    },
+    {
+      "ctx": "text",
+      "en": "The source code of this plugin is available at:",
+      "zh": "此插件的源代码位于："
+    },
+    {
+      "ctx": "text",
+      "en": "DeckyTerminal is possible thanks to following contributors:",
+      "zh": "DeckyTerminal 的诞生离不开以下贡献者："
+    },
+    {
+      "ctx": "text",
+      "en": ": Maintainer",
+      "zh": "：维护者"
+    },
+    {
+      "ctx": "text",
+      "en": ": Refactored Python backend",
+      "zh": "：重构了 Python 后端"
+    },
+    {
+      "ctx": "text",
+      "en": ": Helped and Troubleshooted Decky V3 Migration",
+      "zh": "：协助完成 Decky V3 迁移与故障排查"
+    },
+    {
+      "ctx": "text",
+      "en": "Default Shell",
+      "zh": "默认 Shell"
+    },
+    {
+      "ctx": "text",
+      "en": "Change the default shell of the terminal",
+      "zh": "更改终端的默认 Shell"
+    },
+    {
+      "ctx": "text",
+      "en": "Font Family",
+      "zh": "字体"
+    },
+    {
+      "ctx": "text",
+      "en": "Change the font of the terminal",
+      "zh": "更改终端字体"
+    },
+    {
+      "ctx": "text",
+      "en": "Font Size",
+      "zh": "字体大小"
+    },
+    {
+      "ctx": "text",
+      "en": "Change the font size of the terminal",
+      "zh": "更改终端字体大小"
+    },
+    {
+      "ctx": "text",
+      "en": "DPad Arrowkeys",
+      "zh": "十字键方向键"
+    },
+    {
+      "ctx": "text",
+      "en": "Use DPads as arrow key in terminal",
+      "zh": "在终端中使用十字键作为方向键"
+    },
+    {
+      "ctx": "text",
+      "en": "Disable Virtual Keyboard",
+      "zh": "禁用虚拟键盘"
+    },
+    {
+      "ctx": "text",
+      "en": "Use if you don't want virtual keyboard to popup when terminal is clicked or keyboard button is pressed",
+      "zh": "如果不希望点击终端或按下键盘按钮时弹出虚拟键盘，请启用此项"
+    },
+    {
+      "ctx": "text",
+      "en": "Handheld Mode",
+      "zh": "掌机模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Enabling this will pre-allocate the area used by virtual keyboard",
+      "zh": "启用后将预先分配虚拟键盘所占用的区域"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable Extra keys",
+      "zh": "启用扩展按键"
+    },
+    {
+      "ctx": "text",
+      "en": "Add a row for arrow keys and Ctrl+C,D,Z",
+      "zh": "添加方向键及 Ctrl+C、D、Z 快捷按键行"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Acknowledgement",
+      "zh": "致谢"
+    },
+    {
+      "ctx": "text",
+      "en": "Reserved for Virtual Keyboard",
+      "zh": "为虚拟键盘保留"
+    },
+    {
+      "ctx": "text",
+      "en": "Disable Handheld mode to remove this padding",
+      "zh": "关闭掌机模式以移除此边距"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Terminal",
+      "zh": "添加终端"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Active Terminals",
+      "zh": "活动终端"
+    }
+  ]
+}

@@ -1,0 +1,336 @@
+{
+  "schema_version": 1,
+  "id": "deckyspy",
+  "version": "2",
+  "match_dirs": [
+    "decky-spy"
+  ],
+  "match_names": [
+    "DeckySpy"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Out of memory [{#0}%]",
+      "zh": "内存不足 [{#0}%]"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Battery [{#0}%]",
+      "zh": "电量 [{#0}%]"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Take a Break?",
+      "zh": "休息一下？"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Played {#0} mins. Stretch & rest!",
+      "zh": "已游玩 {#0} 分钟，起身活动休息一下吧！"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "System Info",
+      "zh": "系统信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Refresh Enabled",
+      "zh": "已启用刷新"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Refresh Interval (seconds)",
+      "zh": "刷新间隔（秒）"
+    },
+    {
+      "ctx": "text",
+      "en": "Uptime:",
+      "zh": "运行时间："
+    },
+    {
+      "ctx": "text",
+      "en": "Play Time:",
+      "zh": "游玩时长："
+    },
+    {
+      "ctx": "text",
+      "en": "Mem:",
+      "zh": "内存："
+    },
+    {
+      "ctx": "text",
+      "en": "Swap:",
+      "zh": "交换空间："
+    },
+    {
+      "ctx": "text",
+      "en": "Battery:",
+      "zh": "电量："
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Process Info",
+      "zh": "进程信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Num of Process",
+      "zh": "进程数"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How many processes displayed",
+      "zh": "显示的进程数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Network Info",
+      "zh": "网络信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show Network Info",
+      "zh": "显示网络信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Configuration",
+      "zh": "配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Out of Memory",
+      "zh": "内存不足"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "OOM Warning",
+      "zh": "内存不足 (OOM) 警告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable OutOfMemory warning",
+      "zh": "启用内存不足警告"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Threshold",
+      "zh": "阈值"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "OOM threshold",
+      "zh": "OOM 阈值"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Plus Swap",
+      "zh": "含 Swap"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Include swap",
+      "zh": "包含 Swap"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Interval",
+      "zh": "间隔"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Interval of warning (minutes)",
+      "zh": "警告间隔（分钟）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Log Details",
+      "zh": "日志详情"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Log details of OOM",
+      "zh": "记录 OOM 详细信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Low Battery",
+      "zh": "电量不足"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Low Battery Warning",
+      "zh": "低电量警告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable low battery warning",
+      "zh": "启用低电量警告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Low battery threshold",
+      "zh": "低电量阈值"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step",
+      "zh": "步进"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Step of warning after passing threshold",
+      "zh": "超过阈值后的警告步进"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Anti-Addiction",
+      "zh": "防沉迷"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Warning",
+      "zh": "启用警告"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable anti-addiction warning",
+      "zh": "启用防沉迷提醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Anti-addiction threshold (minutes)",
+      "zh": "防沉迷阈值（分钟）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toaster",
+      "zh": "弹窗提示"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Duration",
+      "zh": "时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Duration of warning toaster",
+      "zh": "警告提示条持续时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sound",
+      "zh": "声音"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Sound of toaster",
+      "zh": "烤面包机音效"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Play Sound",
+      "zh": "播放提示音"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Play sound of toaster",
+      "zh": "播放弹窗提示音"
+    },
+    {
+      "ctx": "text",
+      "en": "Test OOM Warning",
+      "zh": "测试内存不足（OOM）警告"
+    },
+    {
+      "ctx": "text",
+      "en": "Test Battery Warning",
+      "zh": "测试低电量警告"
+    },
+    {
+      "ctx": "text",
+      "en": "Test Anti-Addiction Warning",
+      "zh": "测试防沉迷提醒"
+    },
+    {
+      "ctx": "text",
+      "en": "Debug Info",
+      "zh": "调试信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Version",
+      "zh": "版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Frontend",
+      "zh": "前端"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable Frontend debug",
+      "zh": "启用前端调试"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Backend",
+      "zh": "后端"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable Backend debug",
+      "zh": "启用后端调试"
+    }
+  ]
+}

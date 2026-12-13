@@ -1,0 +1,267 @@
+{
+  "schema_version": 1,
+  "id": "deckpass",
+  "version": "2",
+  "match_dirs": [
+    "DeckPass"
+  ],
+  "match_names": [
+    "DeckPass"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "DeckPass Error",
+      "zh": "DeckPass 错误"
+    },
+    {
+      "ctx": "text",
+      "en": "Confirm",
+      "zh": "确认"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Create Entry",
+      "zh": "创建条目"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Title",
+      "zh": "标题"
+    },
+    {
+      "ctx": "text",
+      "en": "Entry with same title already exists!",
+      "zh": "已存在相同标题的条目！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Username",
+      "zh": "用户名"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Password",
+      "zh": "密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Generate Random Password",
+      "zh": "生成随机密码"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Remove Entry",
+      "zh": "移除条目"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to remove ",
+      "zh": "确定要移除 "
+    },
+    {
+      "ctx": "text",
+      "en": "Select",
+      "zh": "选择"
+    },
+    {
+      "ctx": "text",
+      "en": " an input field ",
+      "zh": " 一个输入框 "
+    },
+    {
+      "ctx": "text",
+      "en": " clicking on the paste button.",
+      "zh": " 点击粘贴按钮。"
+    },
+    {
+      "ctx": "text",
+      "en": "Paste",
+      "zh": "粘贴"
+    },
+    {
+      "ctx": "text",
+      "en": "Setup Guide",
+      "zh": "配置指南"
+    },
+    {
+      "ctx": "text",
+      "en": "Please visit ",
+      "zh": "请访问 "
+    },
+    {
+      "ctx": "text",
+      "en": " if you encounter any issues.",
+      "zh": "（如遇到任何问题）。"
+    },
+    {
+      "ctx": "text",
+      "en": "1. Install KeePassXC: ",
+      "zh": "1. 安装 KeePassXC："
+    },
+    {
+      "ctx": "text",
+      "en": "Click",
+      "zh": "点击"
+    },
+    {
+      "ctx": "text",
+      "en": " the button below to install the",
+      "zh": " 下方按钮以安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Installation failed.",
+      "zh": "安装失败。"
+    },
+    {
+      "ctx": "text",
+      "en": " Please try to install the",
+      "zh": " 请尝试安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Desktop Mode",
+      "zh": "桌面模式"
+    },
+    {
+      "ctx": "text",
+      "en": "2. Select a Database: ",
+      "zh": "2. 选择数据库: "
+    },
+    {
+      "ctx": "text",
+      "en": "You can either ",
+      "zh": "你可以选择 "
+    },
+    {
+      "ctx": "text",
+      "en": "create a new database",
+      "zh": "创建新数据库"
+    },
+    {
+      "ctx": "text",
+      "en": " or select an",
+      "zh": " 或选择"
+    },
+    {
+      "ctx": "text",
+      "en": "existing KDBX database file",
+      "zh": "现有的 KDBX 数据库文件"
+    },
+    {
+      "ctx": "text",
+      "en": "You can create a new database by clicking on ",
+      "zh": "要创建新数据库，请点击 "
+    },
+    {
+      "ctx": "text",
+      "en": "\"Create Database\"",
+      "zh": "“创建数据库”"
+    },
+    {
+      "ctx": "text",
+      "en": "Or you can also create a new Database using the",
+      "zh": "你也可以通过以下方式创建新数据库："
+    },
+    {
+      "ctx": "text",
+      "en": "KeePassXC Desktop application",
+      "zh": "KeePassXC 桌面端应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Create Database",
+      "zh": "创建数据库"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Database name",
+      "zh": "数据库名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Select Save Folder",
+      "zh": "选择保存文件夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Database already exists at: ",
+      "zh": "数据库已存在于: "
+    },
+    {
+      "ctx": "text",
+      "en": "Database will be stored at:",
+      "zh": "数据库将存储于："
+    },
+    {
+      "ctx": "text",
+      "en": "Not set",
+      "zh": "未设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Database Password",
+      "zh": "数据库密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Unlock Database",
+      "zh": "解锁数据库"
+    },
+    {
+      "ctx": "text",
+      "en": "DeckPass is not fully setup yet.",
+      "zh": "DeckPass 尚未完成全部配置。"
+    },
+    {
+      "ctx": "text",
+      "en": " Please follow the Setup Guide to complete the required steps.",
+      "zh": " 请按照配置指南完成所需步骤。"
+    },
+    {
+      "ctx": "text",
+      "en": "No database",
+      "zh": "无数据库"
+    },
+    {
+      "ctx": "text",
+      "en": " is selected yet.",
+      "zh": " 尚未选择。"
+    },
+    {
+      "ctx": "text",
+      "en": "Selected Database",
+      "zh": "已选数据库"
+    },
+    {
+      "ctx": "text",
+      "en": "Select Database",
+      "zh": "选择数据库"
+    },
+    {
+      "ctx": "text",
+      "en": "Open KeePassXC",
+      "zh": "打开 KeePassXC"
+    },
+    {
+      "ctx": "text",
+      "en": "Lock Database",
+      "zh": "锁定数据库"
+    }
+  ]
+}

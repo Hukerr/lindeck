@@ -1,49 +1,748 @@
 {
   "schema_version": 1,
   "id": "tabmaster",
-  "match_dirs": ["TabMaster", "tabmaster"],
-  "match_names": ["TabMaster"],
+  "version": "2",
+  "match_dirs": [
+    "TabMaster",
+    "tabmaster"
+  ],
+  "match_names": [
+    "TabMaster"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Add Tab", "zh": "新建标签页"},
-    {"ctx": "prop", "key": "label", "en": "Create Tab", "zh": "创建标签页"},
-    {"ctx": "prop", "key": "label", "en": "Edit Tab", "zh": "编辑标签页"},
-    {"ctx": "prop", "key": "label", "en": "Delete Tab", "zh": "删除标签页"},
-    {"ctx": "prop", "key": "label", "en": "Duplicate Tab", "zh": "复制标签页"},
-    {"ctx": "prop", "key": "label", "en": "Hide Tab", "zh": "隐藏标签页"},
-    {"ctx": "prop", "key": "label", "en": "Show Tab", "zh": "显示标签页"},
-    {"ctx": "prop", "key": "label", "en": "Tab Title", "zh": "标签页标题"},
-    {"ctx": "prop", "key": "label", "en": "Tab Name", "zh": "标签页名称"},
-    {"ctx": "prop", "key": "label", "en": "Tab Profiles", "zh": "标签方案"},
-    {"ctx": "prop", "key": "label", "en": "Manage Profiles", "zh": "管理标签方案"},
-    {"ctx": "prop", "key": "label", "en": "Backup Settings", "zh": "备份设置"},
-    {"ctx": "prop", "key": "label", "en": "Restore Settings", "zh": "还原设置"},
-    {"ctx": "prop", "key": "label", "en": "Add Filter", "zh": "添加筛选规则"},
-    {"ctx": "prop", "key": "label", "en": "Filter Mode", "zh": "筛选组合模式"},
-    {"ctx": "prop", "key": "label", "en": "Sort By", "zh": "排序方式"},
-    {"ctx": "prop", "key": "label", "en": "Override Sort By", "zh": "覆盖默认排序"},
-    {"ctx": "prop", "key": "label", "en": "Include Hidden Games", "zh": "包含已隐藏游戏"},
-    {"ctx": "prop", "key": "label", "en": "Auto-hide Tab", "zh": "无游戏时自动隐藏"},
-    {"ctx": "prop", "key": "label", "en": "Show Tab Count", "zh": "显示标签内游戏数量"},
-    {"ctx": "prop", "key": "label", "en": "Quick Access Menu", "zh": "快捷访问菜单"},
-    {"ctx": "prop", "key": "label", "en": "Documentation", "zh": "使用说明"},
-    {"ctx": "prop", "key": "title", "en": "Tabs", "zh": "标签页管理"},
-    {"ctx": "prop", "key": "title", "en": "Hidden Tabs", "zh": "已隐藏标签页"},
-    {"ctx": "prop", "key": "title", "en": "Visible Tabs", "zh": "显示中的标签页"},
-    {"ctx": "prop", "key": "title", "en": "Tab Profiles", "zh": "标签方案"},
-    {"ctx": "prop", "key": "title", "en": "Filters", "zh": "筛选规则"},
-    {"ctx": "prop", "key": "strTitle", "en": "Delete Tab", "zh": "删除标签页"},
-    {"ctx": "prop", "key": "strTitle", "en": "Edit Tab", "zh": "编辑标签页"},
-    {"ctx": "prop", "key": "strTitle", "en": "Create Tab", "zh": "创建标签页"},
-    {"ctx": "prop", "key": "strOKButtonText", "en": "Confirm", "zh": "确认"},
-    {"ctx": "prop", "key": "strOKButtonText", "en": "Save", "zh": "保存"},
-    {"ctx": "prop", "key": "strCancelButtonText", "en": "Cancel", "zh": "取消"},
-    {"ctx": "text", "en": "Add Tab", "zh": "新建标签页"},
-    {"ctx": "text", "en": "Hidden Tabs", "zh": "已隐藏标签页"},
-    {"ctx": "text", "en": "Visible Tabs", "zh": "显示中的标签页"},
-    {"ctx": "text", "en": "Edit Tab", "zh": "编辑标签页"},
-    {"ctx": "text", "en": "Delete Tab", "zh": "删除标签页"},
-    {"ctx": "text", "en": "Add Filter", "zh": "添加筛选规则"}
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Gives you full control over your Steam library! Support for customizing, adding, and hiding Library Tabs.",
+      "zh": "让你全面掌控 Steam 游戏库！支持自定义、添加和隐藏库标签页。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Great On Deck",
+      "zh": "最适合 Deck"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "All Games",
+      "zh": "所有游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installed",
+      "zh": "已安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Favorites",
+      "zh": "收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Collections",
+      "zh": "收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Non-Steam",
+      "zh": "非 Steam"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Soundtracks",
+      "zh": "原声音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Transfer",
+      "zh": "转移"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Discard",
+      "zh": "放弃"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "TabMaster: Legacy Settings Found",
+      "zh": "TabMaster：检测到旧版设置"
+    },
+    {
+      "ctx": "text",
+      "en": "TabMaster now saves settings and tabs for each user of the device. Would you like to transfer this device's previous settings to your account?",
+      "zh": "TabMaster 现已改为按设备用户分别保存设置和标签页。是否将此设备之前的设置迁移到你的账号？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Confirm",
+      "zh": "确认"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are You Sure?",
+      "zh": "确定吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to discard the previous settings? This can't be undone.",
+      "zh": "确定要放弃之前的设置吗？此操作无法撤销。"
+    },
+    {
+      "ctx": "text",
+      "en": "Month",
+      "zh": "月"
+    },
+    {
+      "ctx": "text",
+      "en": "Day",
+      "zh": "日"
+    },
+    {
+      "ctx": "text",
+      "en": "Year",
+      "zh": "年份"
+    },
+    {
+      "ctx": "text",
+      "en": "The sorting method is overridden by TabMaster for this tab. Set 'Sort apps by' to 'default' in this tabs settings if you would like it to use library sorting.",
+      "zh": "此标签页的排序方式已被 TabMaster 覆盖。如需使用游戏库默认排序，请在此标签页设置中将“排序方式”设为“默认”。"
+    },
+    {
+      "ctx": "text",
+      "en": "Deleting Tab ",
+      "zh": "正在删除标签页 "
+    },
+    {
+      "ctx": "text",
+      "en": "Tab ",
+      "zh": "标签页 "
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "WARNING!",
+      "zh": "警告！"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want save these fixes to this merge group? This can't be can't be changed later.",
+      "zh": "确定要将这些修复保存到此合并组吗？保存后将无法更改。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save Changes",
+      "zh": "保存更改"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Discard Changes",
+      "zh": "放弃更改"
+    },
+    {
+      "ctx": "text",
+      "en": "All errors have been resolved.",
+      "zh": "所有错误均已解决。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Collection",
+      "zh": "已选收藏夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to delete this filter? ",
+      "zh": "确定要删除此筛选器吗？ "
+    },
+    {
+      "ctx": "text",
+      "en": "Resolved",
+      "zh": "已解析"
+    },
+    {
+      "ctx": "text",
+      "en": "Fix Merge Group",
+      "zh": "修复合并分组"
+    },
+    {
+      "ctx": "text",
+      "en": "Inserted Card",
+      "zh": "已插入的存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Specific Card",
+      "zh": "指定存储卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Any Card",
+      "zh": "任意卡片"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Card",
+      "zh": "已选卡片"
+    },
+    {
+      "ctx": "text",
+      "en": "Errors",
+      "zh": "错误"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter Type - ",
+      "zh": "筛选类型 - "
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to delete this Tab? This can't be undone.",
+      "zh": "确定要删除此标签页吗？此操作无法撤销。"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete Tab",
+      "zh": "删除标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Fixes Needed for One or More Tabs",
+      "zh": "一个或多个标签页需要修复"
+    },
+    {
+      "ctx": "text",
+      "en": "TabMaster has found an issue with one or more of your tabs. Please take a moment to review the issue",
+      "zh": "TabMaster 发现一个或多个标签页存在问题，请花点时间查看"
+    },
+    {
+      "ctx": "text",
+      "en": " below, and correct",
+      "zh": " （见下方）并修正"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Tabs With Errors",
+      "zh": "出错的标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Apply Fixes",
+      "zh": "应用修复"
+    },
+    {
+      "ctx": "text",
+      "en": "Change Filter Type",
+      "zh": "更改筛选类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invert",
+      "zh": "反转"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "All selected",
+      "zh": "已全选"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Merge Group",
+      "zh": "合并分组"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save Group",
+      "zh": "保存分组"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Is installed?",
+      "zh": "是否已安装？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Regex",
+      "zh": "正则表达式"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Input a Regular Expression",
+      "zh": "输入正则表达式"
+    },
+    {
+      "ctx": "text",
+      "en": "Edit",
+      "zh": "编辑"
+    },
+    {
+      "ctx": "text",
+      "en": "Create",
+      "zh": "创建"
+    },
+    {
+      "ctx": "text",
+      "en": "Merge Mode",
+      "zh": "合并模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Filters:",
+      "zh": "筛选条件："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Non Steam",
+      "zh": "非 Steam"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Platform",
+      "zh": "所选平台"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Compatibility",
+      "zh": "已选兼容性"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "At least",
+      "zh": "至少"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "At most",
+      "zh": "至多"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Minutes",
+      "zh": "分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hours",
+      "zh": "小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Days",
+      "zh": "天"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "By Day",
+      "zh": "按天"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "By Month",
+      "zh": "按月"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "By Year",
+      "zh": "按年份"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "By Days Ago",
+      "zh": "按距今天数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Earliest",
+      "zh": "最早"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Latest",
+      "zh": "最新"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Is from a family member?",
+      "zh": "是否来自家庭成员？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Is demo?",
+      "zh": "是否为试玩版？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Is Coming Soon?",
+      "zh": "即将推出？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Is streamable?",
+      "zh": "是否可串流？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Count",
+      "zh": "数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Percent",
+      "zh": "百分比"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Micro SD Card",
+      "zh": "microSD 卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Install Folder",
+      "zh": "已选安装文件夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter ",
+      "zh": "筛选器 "
+    },
+    {
+      "ctx": "text",
+      "en": "Filters",
+      "zh": "筛选条件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Group Combination Logic",
+      "zh": "分组组合逻辑"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Filter Type",
+      "zh": "筛选类型"
+    },
+    {
+      "ctx": "text",
+      "en": "Please finish the current filter before adding another",
+      "zh": "请先完成当前筛选条件，再添加新的筛选条件"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Filter",
+      "zh": "添加筛选条件"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "The title for this tab",
+      "zh": "此标签页的标题"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatically hide tab if empty",
+      "zh": "标签页为空时自动隐藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Other users can copy this tab",
+      "zh": "其他用户可以复制此标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sort apps by",
+      "zh": "应用排序方式"
+    },
+    {
+      "ctx": "text",
+      "en": "Include in tab",
+      "zh": "包含在标签页中"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Quick Tabs",
+      "zh": "快捷标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Collection",
+      "zh": "收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Installation",
+      "zh": "安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Deck Compatibility",
+      "zh": "Deck 兼容性"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Platform",
+      "zh": "平台"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Create New Tab Profile",
+      "zh": "创建新标签页配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Profile Name",
+      "zh": "配置文件名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "The name of this tab profile",
+      "zh": "此标签页配置文件的名称"
+    },
+    {
+      "ctx": "text",
+      "en": "New Tabs",
+      "zh": "新建标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Existing Tabs",
+      "zh": "已有标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manage Tab Profiles",
+      "zh": "管理标签页配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Create Profile",
+      "zh": "创建配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to delete this profile?",
+      "zh": "确定要删除此配置文件吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Add Tab",
+      "zh": "添加标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Reorder Tabs",
+      "zh": "重新排序标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unhide Tabs",
+      "zh": "取消隐藏标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Duplicate",
+      "zh": "复制"
+    },
+    {
+      "ctx": "text",
+      "en": "Snapshot",
+      "zh": "快照"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide",
+      "zh": "隐藏"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Unhide and Manage",
+      "zh": "取消隐藏并管理"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Collections Tab is hidden by Tab Master!",
+      "zh": "“收藏”标签页已被 Tab Master 隐藏！"
+    },
+    {
+      "ctx": "text",
+      "en": "In order to manage hidden apps, Tab Master must unhide your Collections tab.",
+      "zh": "要管理已隐藏的应用，Tab Master 必须取消隐藏“收藏夹”标签页。"
+    },
+    {
+      "ctx": "text",
+      "en": "You have some tabs that rely on the MicroSDeck plugin, but ",
+      "zh": "你有部分标签页依赖 MicroSDeck 插件，但 "
+    },
+    {
+      "ctx": "text",
+      "en": "Until then, these tabs will not be displayed in the library.",
+      "zh": "在此之前，这些标签页不会显示在游戏库中。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Reset Tabs",
+      "zh": "重置标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Are you sure you want to reset tabs? A backup will be created in ~/homebrew/settings/TabMaster.",
+      "zh": "确定要重置标签页吗？系统将在 ~/homebrew/settings/TabMaster 中创建备份。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Actions",
+      "zh": "操作"
+    },
+    {
+      "ctx": "text",
+      "en": "Tabs",
+      "zh": "标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hidden Tabs",
+      "zh": "已隐藏的标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Show",
+      "zh": "显示"
+    },
+    {
+      "ctx": "text",
+      "en": "Tab Master encountered an error",
+      "zh": "Tab Master 遇到错误"
+    },
+    {
+      "ctx": "text",
+      "en": "Shared Tabs",
+      "zh": "共享标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Restart Steam?",
+      "zh": "重启 Steam？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Later",
+      "zh": "稍后"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Restart Now",
+      "zh": "立即重启"
+    },
+    {
+      "ctx": "text",
+      "en": "Please reach out to",
+      "zh": "请联系"
+    },
+    {
+      "ctx": "text",
+      "en": "for support.",
+      "zh": "获取支持。"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide Notice",
+      "zh": "隐藏提示"
+    },
+    {
+      "ctx": "text",
+      "en": "Here you can add, re-order, or remove tabs from the library.",
+      "zh": "在此可以添加、重新排序或移除游戏库中的标签页。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "TabMaster Docs",
+      "zh": "TabMaster 文档"
+    }
   ]
 }

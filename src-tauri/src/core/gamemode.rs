@@ -2855,7 +2855,7 @@ pub struct InstalledDeckyPlugin {
     pub size_bytes: u64,
     pub settings_bytes: u64,
     pub path: String,
-    /// "lindeck_patched" | "needs_repatch" | "native_zh" | "steam_tokens" | "patch_available" | "english_only"
+    /// "lindeck_patched" | "pack_upgradable" | "needs_repatch" | "native_zh" | "steam_tokens" | "patch_available" | "english_only"
     pub i18n_status: String,
     pub i18n_label: String,
     pub i18n_patched_entries: usize,

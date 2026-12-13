@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "battery-tracker",
+  "version": "2",
+  "match_dirs": [
+    "steam-deck-battery-tracker"
+  ],
+  "match_names": [
+    "Battery Tracker"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Recent Battery Use",
+      "zh": "近期电池使用情况"
+    },
+    {
+      "ctx": "text",
+      "en": "Lookback in days",
+      "zh": "回溯天数"
+    },
+    {
+      "ctx": "text",
+      "en": "Avg Power Consumption",
+      "zh": "平均功耗"
+    },
+    {
+      "ctx": "text",
+      "en": "Example Plugin",
+      "zh": "示例插件"
+    }
+  ]
+}

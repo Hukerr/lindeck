@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "id": "quick-launch",
+  "version": "2",
+  "match_dirs": [
+    "SDH-QuickLaunch"
+  ],
+  "match_names": [
+    "Quick Launch"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "SteamGridDB Key",
+      "zh": "SteamGridDB 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "Set New SteamGridDB API Key",
+      "zh": "设置新的 SteamGridDB API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Added Shortcut",
+      "zh": "已添加快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "File Options",
+      "zh": "文件选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Add Shortcut",
+      "zh": "添加快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Add to starred Apps",
+      "zh": "添加到星标应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Launch",
+      "zh": "启动"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Add to favorites",
+      "zh": "添加到收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Add as shortcut",
+      "zh": "添加为快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Choose a file...",
+      "zh": "选择文件..."
+    },
+    {
+      "ctx": "text",
+      "en": "Launch!",
+      "zh": "启动！"
+    },
+    {
+      "ctx": "text",
+      "en": "Create Shortcut",
+      "zh": "创建快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatically download Artworks from SteamGridDB",
+      "zh": "自动从 SteamGridDB 下载游戏封面艺术图"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Launching all Apps",
+      "zh": "允许启动所有应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Warning: Launching some Applications will temporarily break the ability to start any Shortcut from the Steam Deck UI.",
+      "zh": "警告：启动某些应用程序可能会暂时导致无法从 Steam Deck 界面启动任何快捷方式。"
+    },
+    {
+      "ctx": "text",
+      "en": "By continuing, you acknowledge to have read this Warning. Thanks for reading and have fun!",
+      "zh": "继续即表示你已阅读此警告。感谢阅读，祝你游戏愉快！"
+    }
+  ]
+}

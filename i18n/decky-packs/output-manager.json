@@ -1,0 +1,217 @@
+{
+  "schema_version": 1,
+  "id": "output-manager",
+  "version": "2",
+  "match_dirs": [
+    "output-manager"
+  ],
+  "match_names": [
+    "Output Manager"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Loading…",
+      "zh": "正在加载…"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Connectors",
+      "zh": "连接器"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No connectors shown. Use \"Manage Outputs\" below to unhide one.",
+      "zh": "未显示任何输出接口。请使用下方的“管理输出”取消隐藏。"
+    },
+    {
+      "ctx": "text",
+      "en": " • active",
+      "zh": " • 已激活"
+    },
+    {
+      "ctx": "text",
+      "en": " • switching…",
+      "zh": " • 切换中…"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Audio",
+      "zh": "音频"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use connector audio output",
+      "zh": "使用接口音频输出"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "This connector has no audio output",
+      "zh": "此接口没有音频输出"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "No audio outputs shown. Use \"Manage Outputs\" below to unhide one.",
+      "zh": "未显示音频输出设备。请使用下方的“管理输出”取消隐藏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage Outputs",
+      "zh": "管理输出设备"
+    },
+    {
+      "ctx": "text",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "← Back",
+      "zh": "← 返回"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Default Audio Device",
+      "zh": "默认音频设备"
+    },
+    {
+      "ctx": "text",
+      "en": " • selected",
+      "zh": " • 已选中"
+    },
+    {
+      "ctx": "text",
+      "en": "Connector audio",
+      "zh": "接口音频"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Default Connector",
+      "zh": "默认接口"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Edit Connector",
+      "zh": "编辑接口"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Edit Audio Output",
+      "zh": "编辑音频输出"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "This device isn't currently connected.",
+      "zh": "此设备当前未连接。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Connector name",
+      "zh": "连接器名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hidden",
+      "zh": "已隐藏"
+    },
+    {
+      "ctx": "text",
+      "en": "Default audio: ",
+      "zh": "默认音频："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Forget this output",
+      "zh": "忘记此显示输出"
+    },
+    {
+      "ctx": "text",
+      "en": "Default connector: ",
+      "zh": "默认接口: "
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Advanced Settings",
+      "zh": "高级设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Only change these settings if you know what you're doing. Incorrect values WILL break the plugin.",
+      "zh": "仅在明确了解其作用的情况下更改这些设置。错误的值将导致插件损坏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Target UID",
+      "zh": "目标 UID"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "The uid of your desktop user (typically 1000)",
+      "zh": "桌面用户的 UID（通常为 1000）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Username override",
+      "zh": "覆盖用户名"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Leave blank to auto-detect from Target UID or fallback to 'deck'",
+      "zh": "留空将根据目标 UID 自动检测，或回退为 'deck'"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Steam Deck Internal Display Connector",
+      "zh": "Steam Deck 内置显示屏接口"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "The Steam Decks internal display relies on special behaivours to switch.",
+      "zh": "Steam Deck 内置屏幕依赖特殊机制进行切换。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Output Manager v1.4.0 — switches GPU connectors and audio outputs from the Quick Access Menu.",
+      "zh": "Output Manager v1.4.0 — 通过快捷访问菜单切换 GPU 显示接口和音频输出。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "View on GitHub",
+      "zh": "在 GitHub 上查看"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Buy me a Coffee",
+      "zh": "请我喝杯咖啡"
+    }
+  ]
+}

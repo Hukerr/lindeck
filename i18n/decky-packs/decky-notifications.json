@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "decky-notifications",
+  "version": "2",
+  "match_dirs": [
+    "decky-notifications"
+  ],
+  "match_names": [
+    "Decky Notifications"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Clear",
+      "zh": "清除"
+    },
+    {
+      "ctx": "prop",
+      "key": "cancelText",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove device",
+      "zh": "移除设备"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Trusted Devices",
+      "zh": "受信任设备"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Recent Notifications",
+      "zh": "最近通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Pairing ",
+      "zh": "正在配对 "
+    },
+    {
+      "ctx": "text",
+      "en": "Click to accept",
+      "zh": "点击接受"
+    }
+  ]
+}

@@ -4,6 +4,28 @@
 
 ---
 
+## [v0.9.4] - 2026-12-13
+
+### Decky 插件汉化引擎重构与全商店 114 款插件 100% 实包覆盖
+
+针对此前真机反馈的「部分插件只汉化了一半、部分插件完全没汉化」问题，对镜像商店全部 **114 款**真实插件的最新版 `dist/index.js` 做了逐包实测，并从引擎、词典到升级体验完成了彻底重构：
+
+- **全商店 114 款插件 100% 实包验证覆盖（30 套手写残缺词典 → 87 套实包提取高覆盖词典）**：
+  - 全商店 **114 款**插件中：**27 款**原生中文（严格保护不误改）、**1 款**跟随 Steam 原生中文（修复 `Bluetooth` 单次封装调用 `LocalizationManager.m_mapTokens` 漏检为纯英文的问题）、**全部 86 款英文插件 + `Volume Mixer`** 均已基于真实 `dist/index.js` AST 安全提取并逐条精翻为简体中文，彻底消除此前 9 款旧词典 0~2 条命中直接失效与 58 款英文插件无词典可用的问题。
+  - **5,120 处实包命中 / 5,957 处安全 UI 替换**（此前仅约 150 处）：`CSS Loader`（9→95）、`Decky LSFG-VK`（11→153）、`TabMaster`（17→131）、`Wine Cellar`（5→54）、`PlayTime`（8→292）、`MoonDeck`（3→393）、`AutoFlatpaks`（3→113）、`Junk-Store`（7→98）、`Deck Settings`（4→97）、`MicroSDeck`（3→226）、`AutoSuspend`（1→83）、`MuraDeck`（2→60）、`Decky Ludusavi`（0→49）、`Pause Games`（0→16）、`DeckMTP`（2→7）、`Decky-Clipper`（0→5），并新增 `EmuDecky`、`Decky-Undervolt`、`XR Gaming`、`LetMeReShade`、`Syncthing`、`PlayCount`、`SuggestMe`、`AlarMe`、`Docky`、`DeckSP`、`Steamback` 等全量 57 款新词典。
+  - 全部 87 套词典由 `src-tauri/build.rs` 编译期自动离线内嵌，且同步推送至 GitHub / GitCode 的 `plugins-catalog` (`i18n-packs.json`)，全量实跑 Rust `lex_js` 与括号平衡校验 0 失败。
+
+- **Rust 安全汉化引擎升级（`core/decky_i18n.rs`）**：
+  - **支持 Rollup 提升变量与内联语言表（`ctx: "i18n_table"`）**：安全识别 `zhCn`/`en`/`enUS`/`template` 等内联嵌套语言表及 `@rollup/plugin-json` 提升到顶层的单赋值常量 `var foo$1 = "..."`（根治 `HLTB for Deck`、`Decky-Undervolt`、`Decky LSFG-VK`、`Decky Cloud Save` 等插件语言表漏翻问题），同时严格跳过 `ja`/`ko`/`de`/`fr`/`es`/`ru`/`zhTw` 等外语表。
+  - **扩充安全 UI 文本上下文**：新增弹窗正文 `body`、`subTitle`、`helperText`、`errorText`、`statusText`、`buttonText`、`dialogTitle` 等 30+ 常见 Decky UI 属性，支持嵌套三元（`a ? "X" : b ? "Y" : "Z"`）与逻辑短路（`cond && "文案"` / `val || "文案"`）及 `createElement` / `children: [...]` 括号内文案。
+  - **外部 gettext 目录补全**：`detect_external_zh_locale` 补齐 `localization/` 目录与 `locales/zh_CN/LC_MESSAGES/*.mo` 探测。
+
+- **「词典可升级」无损重打机制与防降级保护（`decky_i18n.rs` + `GameModeView.svelte`）**：
+  - **一键从原版备份无损补全**：对旧版 LinDeck 已经汉化过的插件，自动对比新版词典并基于未修改的 `dist/index.js.lindeck-orig` 原版备份预检命中数；当新版词典更完整时，在「已装管理、汉化与小黄鸭」页显示 **`词典可升级 (旧→新 处)`** 标签与 **`升级汉化`** 按钮，且顶部 **`一键汉化 / 升级词典`** 按钮可一次性全部重翻补全，同时完整保留原版英文备份随时可还原。
+  - **防旧缓存降级**：`load_effective_i18n_packs` 合并远端缓存 `i18n-packs.json` 时按版本号与词条数择优，防止离线旧缓存覆盖 AppImage 内置的新版词典；同步修复 `sync_decky_plugins.py` 仅在真实命中 `>= min_matches` 时才标记 `patch_available`。
+
+---
+
 ## [v0.9.3] - 2026-12-13
 
 ### 全栈深度安全加固与稳定性重构（10 项 P0 缺陷 + 25 项 P1 高危缺陷全量闭环）

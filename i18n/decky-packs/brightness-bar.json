@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "brightness-bar",
+  "version": "2",
+  "match_dirs": [
+    "decky-brightness-bar"
+  ],
+  "match_names": [
+    "Brightness Bar"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You can use this button to reload the brightness bar if it is not working correctly.",
+      "zh": "如果亮度条工作异常，你可以使用此按钮重新加载。"
+    },
+    {
+      "ctx": "text",
+      "en": "Reload",
+      "zh": "重新加载"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Customization",
+      "zh": "自定义"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Bar Color",
+      "zh": "进度条颜色"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Empty Bar Color",
+      "zh": "空进度条颜色"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Container Color",
+      "zh": "容器颜色"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Icon Color",
+      "zh": "图标颜色"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Container Radius",
+      "zh": "容器圆角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Container Shadow",
+      "zh": "容器阴影"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset to Defaults",
+      "zh": "恢复默认设置"
+    }
+  ]
+}

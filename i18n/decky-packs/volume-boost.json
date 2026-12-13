@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "volume-boost",
+  "version": "2",
+  "match_dirs": [
+    "volume-boost"
+  ],
+  "match_names": [
+    "Volume Boost"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync Channels",
+      "zh": "同步频道"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Link the left and right channel sliders",
+      "zh": "联动左右声道滑块"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "both channels",
+      "zh": "双声道"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "the left channel",
+      "zh": "左声道"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Adjust volume for the right channel",
+      "zh": "调整右声道音量"
+    },
+    {
+      "ctx": "text",
+      "en": "Note: Increasing volume above 100% may cause audio distortion or damage your speakers. Use at your own risk.",
+      "zh": "注意：将音量提高到 100% 以上可能会导致音频失真或损坏扬声器，请自行承担风险。"
+    }
+  ]
+}

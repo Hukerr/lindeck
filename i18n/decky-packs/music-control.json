@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "id": "music-control",
+  "version": "2",
+  "match_dirs": [
+    "MusicControl"
+  ],
+  "match_names": [
+    "Music Control"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "No Media Player Found",
+      "zh": "未找到媒体播放器"
+    },
+    {
+      "ctx": "text",
+      "en": "Playback Volume",
+      "zh": "播放音量"
+    },
+    {
+      "ctx": "text",
+      "en": "Currently Playing",
+      "zh": "正在播放"
+    },
+    {
+      "ctx": "text",
+      "en": "MusicControl allows you to control any media playback that is currently running that implements the MPRIS dbus interface. ",
+      "zh": "MusicControl 可让你控制任何正在运行且实现了 MPRIS D-Bus 接口的媒体播放。 "
+    },
+    {
+      "ctx": "text",
+      "en": "Examples of application that are supported:",
+      "zh": "支持的应用示例："
+    },
+    {
+      "ctx": "text",
+      "en": "Strawberry",
+      "zh": "草莓"
+    },
+    {
+      "ctx": "text",
+      "en": "For the plugin to be able to see the media player, you need to follow these steps:",
+      "zh": "要使插件能够识别媒体播放器，请按以下步骤操作："
+    },
+    {
+      "ctx": "text",
+      "en": "Install your music application through discover store.",
+      "zh": "请通过 Discover 软件商店安装你的音乐应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Add your music player as a non-steam game in desktop mode.",
+      "zh": "请在桌面模式中将你的音乐播放器添加为非 Steam 游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Launch your music player in game mode and start playback of music.",
+      "zh": "请在游戏模式中启动音乐播放器并开始播放音乐。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Usage",
+      "zh": "使用说明"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Troubleshooting",
+      "zh": "故障排查"
+    }
+  ]
+}

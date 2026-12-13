@@ -1,28 +1,280 @@
 {
   "schema_version": 1,
   "id": "decky-cloud-save",
-  "match_dirs": ["Decky Cloud Save", "decky-cloud-save"],
-  "match_names": ["Decky Cloud Save"],
+  "version": "2",
+  "match_dirs": [
+    "decky-cloud-save",
+    "Decky Cloud Save"
+  ],
+  "match_names": [
+    "Decky Cloud Save"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Sync Now", "zh": "立即云同步"},
-    {"ctx": "prop", "key": "label", "en": "Sync on Game Exit", "zh": "退出游戏后自动同步"},
-    {"ctx": "prop", "key": "label", "en": "Sync on Game Start", "zh": "启动游戏前自动同步"},
-    {"ctx": "prop", "key": "label", "en": "Cloud Provider", "zh": "云盘服务商"},
-    {"ctx": "prop", "key": "label", "en": "Destination Directory", "zh": "云端存放目录"},
-    {"ctx": "prop", "key": "label", "en": "Sync Paths", "zh": "自定义同步路径"},
-    {"ctx": "prop", "key": "label", "en": "Add Path", "zh": "添加存档路径"},
-    {"ctx": "prop", "key": "label", "en": "Bi-directional Sync", "zh": "双向增量同步"},
-    {"ctx": "prop", "key": "label", "en": "Configure Cloud", "zh": "配置云盘账号 (rclone)"},
-    {"ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示同步结果通知"},
-    {"ctx": "prop", "key": "label", "en": "View Logs", "zh": "查看同步日志"},
-    {"ctx": "prop", "key": "title", "en": "Cloud Save", "zh": "云存档同步"},
-    {"ctx": "prop", "key": "title", "en": "Sync Paths", "zh": "同步路径列表"},
-    {"ctx": "text", "en": "Sync Now", "zh": "立即同步"},
-    {"ctx": "text", "en": "Sync Successful", "zh": "同步成功"},
-    {"ctx": "text", "en": "Sync Failed", "zh": "同步失败"},
-    {"ctx": "text", "en": "Configure Cloud", "zh": "配置云盘"},
-    {"ctx": "text", "en": "Add Path", "zh": "添加路径"}
+    {
+      "ctx": "i18n_table",
+      "en": "Sync",
+      "zh": "同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Sync Now",
+      "zh": "立即同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Resync Now",
+      "zh": "立即重新同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Cloud Storage Provider is not configured. Please configure it in 'Cloud Provider'",
+      "zh": "尚未配置云存储服务商，请在“云存储服务商”中进行配置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Sync on game start & stop",
+      "zh": "在启动和退出游戏时同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Toast after auto sync",
+      "zh": "自动同步后显示通知弹窗"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Configuration",
+      "zh": "配置"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Sync Paths",
+      "zh": "同步路径"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Cloud Provider",
+      "zh": "云服务提供商"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Experimental Features",
+      "zh": "实验性功能"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Bidirectional Sync",
+      "zh": "双向同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Are you mad??",
+      "zh": "你疯了吗？？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "For your own safety, ability to sync the whole file system is disabled",
+      "zh": "为保障安全，已禁用同步整个文件系统的功能"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Confirm Add",
+      "zh": "确认添加"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Path {{path}} matches {{count}} file(s). Proceed?",
+      "zh": "路径 {{path}} 匹配到 {{count}} 个文件，是否继续？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Select Path to Sync",
+      "zh": "选择要同步的路径"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "File",
+      "zh": "文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Folder",
+      "zh": "文件夹"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Folder (exclude subfolders)",
+      "zh": "文件夹（不含子文件夹）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Add Path to Sync",
+      "zh": "添加同步路径"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Exclude Path from Sync",
+      "zh": "从同步中排除路径"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Confirm Remove",
+      "zh": "确认移除"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Removing Path {{path}} Proceed?",
+      "zh": "正在移除路径 {{path}}，是否继续？"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Includes vs Excludes",
+      "zh": "包含与排除"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Include or exclude subfolders",
+      "zh": "包含或排除子文件夹"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Bug: File Picker loads indefinitely",
+      "zh": "已知问题：文件选择器无限加载"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Cloud Save Path",
+      "zh": "云存档路径"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Configure Cloud Storage Provider",
+      "zh": "配置云存储提供商"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Currently using",
+      "zh": "当前使用"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Click one of the providers below to configure the backup destination.",
+      "zh": "点击下方任意服务商以配置备份目标。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Adding other providers",
+      "zh": "添加其他服务商"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Other (Advanced)",
+      "zh": "其他（高级）"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Includes",
+      "zh": "包含项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Excludes",
+      "zh": "排除项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Waiting for previous sync",
+      "zh": "等待上一次同步完成"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Synchronizing savedata",
+      "zh": "正在同步存档数据"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Error. Click here to see the errors.",
+      "zh": "发生错误，点击此处查看详情。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Sync completed in {{time}}s",
+      "zh": "同步完成，耗时 {{time}} 秒"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Conflicts occured while performing sync.",
+      "zh": "执行同步时发生冲突。"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Error sync logs",
+      "zh": "同步错误日志"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Resynchronizing savedata, please wait",
+      "zh": "正在重新同步存档数据，请稍候"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Log files",
+      "zh": "日志文件"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Plugin logs",
+      "zh": "插件日志"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Sync logs",
+      "zh": "同步日志"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "No available logs",
+      "zh": "暂无可用日志"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Deleting locks and syncing",
+      "zh": "正在删除锁定文件并同步"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Delete locks",
+      "zh": "删除锁文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "More details",
+      "zh": "更多详情"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Help",
+      "zh": "帮助"
+    },
+    {
+      "ctx": "text",
+      "en": "Help?",
+      "zh": "需要帮助？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Google Drive (may not work if Google does not trust the Steam Browser)",
+      "zh": "Google Drive（若 Google 不信任 Steam 浏览器，可能无法正常工作）"
+    }
   ]
 }

@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "id": "non-steam-badges",
+  "version": "2",
+  "match_dirs": [
+    "decky-nonsteam-badges"
+  ],
+  "match_names": [
+    "Non-Steam Badges"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A Decky plugin that helps identifying non-Steam games using themed badges",
+      "zh": "一个通过主题徽章帮助识别非 Steam 游戏的 Decky 插件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Left",
+      "zh": "左上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Right",
+      "zh": "右上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bottom Left",
+      "zh": "左下角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bottom Right",
+      "zh": "右下角"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Badge Positions",
+      "zh": "徽章位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Home",
+      "zh": "主页"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Position of the badge on the Home screen",
+      "zh": "徽标在主屏幕上的位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Library",
+      "zh": "库"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Position of the badge in the Library grid",
+      "zh": "徽章在游戏库网格中的位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Details",
+      "zh": "详情"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Position of the badge on the Details page",
+      "zh": "详情页上徽章的位置"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam Store Button",
+      "zh": "Steam 商店按钮"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show Steam store button on game details page, when available",
+      "zh": "可用时在游戏详情页显示 Steam 商店按钮"
+    }
+  ]
+}

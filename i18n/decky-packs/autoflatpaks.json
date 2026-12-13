@@ -1,30 +1,611 @@
 {
   "schema_version": 1,
   "id": "autoflatpaks",
-  "match_dirs": ["AutoFlatpaks", "decky-autoflatpaks", "autoflatpaks"],
-  "match_names": ["AutoFlatpaks"],
+  "version": "2",
+  "match_dirs": [
+    "decky-autoflatpaks",
+    "AutoFlatpaks",
+    "autoflatpaks"
+  ],
+  "match_names": [
+    "AutoFlatpaks"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Check for Updates", "zh": "检查软件更新"},
-    {"ctx": "prop", "key": "label", "en": "Update All", "zh": "一键全部更新"},
-    {"ctx": "prop", "key": "label", "en": "Auto Update", "zh": "自动后台更新"},
-    {"ctx": "prop", "key": "label", "en": "Auto-Update", "zh": "自动后台更新"},
-    {"ctx": "prop", "key": "label", "en": "Check on Startup", "zh": "开机时自动检查更新"},
-    {"ctx": "prop", "key": "label", "en": "Check Frequency", "zh": "检查更新频率"},
-    {"ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示更新通知"},
-    {"ctx": "prop", "key": "label", "en": "Update Notifications", "zh": "有更新时弹窗提醒"},
-    {"ctx": "prop", "key": "label", "en": "Uninstall Unused Runtimes", "zh": "清理未使用的运行库"},
-    {"ctx": "prop", "key": "label", "en": "Ignore List", "zh": "忽略更新列表"},
-    {"ctx": "prop", "key": "label", "en": "Installed Flatpaks", "zh": "已安装的 Flatpak 软件"},
-    {"ctx": "prop", "key": "title", "en": "Updates", "zh": "可用更新"},
-    {"ctx": "prop", "key": "title", "en": "Installed", "zh": "已装软件"},
-    {"ctx": "prop", "key": "description", "en": "Automatically update Flatpak apps when updates are found", "zh": "检测到 Flatpak 更新时自动下载安装"},
-    {"ctx": "text", "en": "Check for Updates", "zh": "检查软件更新"},
-    {"ctx": "text", "en": "Update All", "zh": "全部更新"},
-    {"ctx": "text", "en": "Up to date", "zh": "全部已是最新版本"},
-    {"ctx": "text", "en": "All Flatpaks are up to date", "zh": "所有 Flatpak 软件均为最新版本"},
-    {"ctx": "text", "en": "Checking for updates...", "zh": "正在检查更新..."},
-    {"ctx": "text", "en": "Updates Available", "zh": "发现可用更新"}
+    {
+      "ctx": "text",
+      "en": "Browse Page Navigation",
+      "zh": "浏览页面导航"
+    },
+    {
+      "ctx": "text",
+      "en": "The browse page houses a filter-able list of packages with button toggles and a single refresh button at the top. Each package row can be interacted with in a couple of ways:",
+      "zh": "浏览页面包含一个可筛选的软件包列表、切换按钮以及顶部的单个刷新按钮。每个软件包条目可通过以下几种方式交互："
+    },
+    {
+      "ctx": "text",
+      "en": "Pressing Y: Brings up the options menu where filtering and sorting options are available",
+      "zh": "按 Y 键：打开选项菜单，可使用筛选和排序功能"
+    },
+    {
+      "ctx": "text",
+      "en": "Pressing X: Applies the queued actions to the console (package updates/installs/removals/etc)",
+      "zh": "按 X 键：将队列中的操作应用到主机（软件包更新、安装、卸载等）"
+    },
+    {
+      "ctx": "text",
+      "en": "Pressing A on a package: Brings up a window with extra package information and description",
+      "zh": "在软件包上按 A 键：打开窗口以查看额外的软件包信息与说明"
+    },
+    {
+      "ctx": "text",
+      "en": ": Queues an action to mask or unmask the selected package",
+      "zh": "：将屏蔽或取消屏蔽所选软件包的操作加入队列"
+    },
+    {
+      "ctx": "text",
+      "en": ": Queues an action to update the selected package",
+      "zh": "：将更新所选软件包的任务加入队列"
+    },
+    {
+      "ctx": "text",
+      "en": ": Queues an action to install or uninstall the selected package",
+      "zh": ": 将安装或卸载所选软件包的操作加入队列"
+    },
+    {
+      "ctx": "text",
+      "en": "Installing Packages from Flathub",
+      "zh": "从 Flathub 安装软件包"
+    },
+    {
+      "ctx": "text",
+      "en": "Package installation/browsing (from flathub) is available by using the options menu and changing the status filter to either ",
+      "zh": "可通过打开选项菜单并将状态筛选器更改为 "
+    },
+    {
+      "ctx": "text",
+      "en": "Not Installed",
+      "zh": "未安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Filters",
+      "zh": "筛选条件"
+    },
+    {
+      "ctx": "text",
+      "en": "There is a small set of filters available to help users find the packages they want to manage that is divided into 4 main categories:",
+      "zh": "提供了一组简洁的筛选器，分为 4 个主要类别，帮助用户快速找到想要管理的软件包："
+    },
+    {
+      "ctx": "text",
+      "en": "Search: A searchbar with literal search (no fuzzy/relative searching)",
+      "zh": "搜索：支持精确字面搜索的搜索栏（不支持模糊/关联搜索）"
+    },
+    {
+      "ctx": "text",
+      "en": "Type: All types, Applications, Runtimes",
+      "zh": "类型：全部类型、应用程序、运行时"
+    },
+    {
+      "ctx": "text",
+      "en": "Status: All statuses, Installed, Not Installed, Queued, Updateable",
+      "zh": "状态：全部状态、已安装、未安装、已加入队列、可更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Mask: All, Masked, Unmasked",
+      "zh": "屏蔽状态：全部、已屏蔽、未屏蔽"
+    },
+    {
+      "ctx": "text",
+      "en": "Masking Packages",
+      "zh": "屏蔽软件包"
+    },
+    {
+      "ctx": "text",
+      "en": "QAM Navigation",
+      "zh": "快捷访问菜单导航"
+    },
+    {
+      "ctx": "text",
+      "en": "The QAM panel menu houses the settings for notifications and automatic updates available for flatpaks and consists of 5 main elements:",
+      "zh": "快捷访问菜单面板包含 Flatpak 的通知和自动更新设置，由 5 个主要部分组成："
+    },
+    {
+      "ctx": "text",
+      "en": "An auto-hiding status bar showing various app states, including:",
+      "zh": "一个自动隐藏的状态栏，用于显示各种应用状态，包括："
+    },
+    {
+      "ctx": "text",
+      "en": "queue progress",
+      "zh": "队列进度"
+    },
+    {
+      "ctx": "text",
+      "en": "checking for updates",
+      "zh": "正在检查更新"
+    },
+    {
+      "ctx": "text",
+      "en": "repairing packages",
+      "zh": "正在修复软件包"
+    },
+    {
+      "ctx": "text",
+      "en": "available updates (clickable)",
+      "zh": "可用更新（可点击）"
+    },
+    {
+      "ctx": "text",
+      "en": "A button bar to access the package manager, check for updates, and manually update all packages",
+      "zh": "用于访问软件包管理器、检查更新以及手动更新所有软件包的按钮栏"
+    },
+    {
+      "ctx": "text",
+      "en": "Settings for the interval of time to wait between automatic package checks",
+      "zh": "设置自动检查软件包更新的时间间隔"
+    },
+    {
+      "ctx": "text",
+      "en": "Settings to check for updates on boot and automatically install available package updates",
+      "zh": "用于设置开机检查更新并自动安装可用软件包的更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Settings for notifications: Toast Only, Sound Only, Toast+Sound, or No Notification",
+      "zh": "通知设置：仅弹窗、仅提示音、弹窗+提示音或无通知"
+    },
+    {
+      "ctx": "text",
+      "en": "Advanced Page",
+      "zh": "高级页面"
+    },
+    {
+      "ctx": "text",
+      "en": "The Advanced page houses more complex and/or system altering functions that can be used to maintain and manage more intricate flatpak setups.",
+      "zh": "“高级”页面包含更复杂和/或会修改系统的功能，可用于维护和管理更精细的 Flatpak 配置。"
+    },
+    {
+      "ctx": "text",
+      "en": "Aggressive Package Filtering: Hide packages on the Browse page that are irrelevant to most users, consisting of packages containing:",
+      "zh": "激进软件包过滤：在浏览页面隐藏与大多数用户无关的软件包，包括名称包含以下内容的包："
+    },
+    {
+      "ctx": "text",
+      "en": "Sources",
+      "zh": "来源"
+    },
+    {
+      "ctx": "text",
+      "en": "EoL (End of Life)",
+      "zh": "EoL（已停止维护）"
+    },
+    {
+      "ctx": "text",
+      "en": "Default AppData Location: The default location where autoflatpak-installed flatpaks will place their appdata",
+      "zh": "默认应用数据位置：通过 AutoFlatpaks 安装的 Flatpak 应用存放其应用数据的默认路径"
+    },
+    {
+      "ctx": "text",
+      "en": "Migrate AppData: Moving flatpak appdata from one location to another",
+      "zh": "迁移应用数据：将 Flatpak 应用数据从一个位置移动到另一个位置"
+    },
+    {
+      "ctx": "text",
+      "en": "Clean Unused Packages: List and remove packages as determined by the \"flatpak remove --unused\" command",
+      "zh": "清理未使用的软件包：列出并移除由 \"flatpak remove --unused\" 命令判定的软件包"
+    },
+    {
+      "ctx": "text",
+      "en": "Repair Broken Packages: A proxy button to run the \"flatpak repair\" command",
+      "zh": "修复损坏的软件包：用于运行 \"flatpak repair\" 命令的快捷按钮"
+    },
+    {
+      "ctx": "text",
+      "en": "AppData Locations",
+      "zh": "AppData 位置"
+    },
+    {
+      "ctx": "text",
+      "en": "Social Media",
+      "zh": "社交媒体"
+    },
+    {
+      "ctx": "text",
+      "en": "Work In Progress",
+      "zh": "开发中"
+    },
+    {
+      "ctx": "text",
+      "en": "While AutoFlatpaks isn't intended to be a fully featured flatpak manager/store, it may end up being close, or even seen as one by some standards.",
+      "zh": "虽然 AutoFlatpaks 并非旨在成为功能齐全的 Flatpak 管理器/商店，但在某些标准下它可能已相当接近，甚至可被视作其中之一。"
+    },
+    {
+      "ctx": "text",
+      "en": "The final UI and features are not set in stone, and may be expanded upon/removed. The notes left in WIP pages are merely notes and ideas so I won't forget.",
+      "zh": "最终界面和功能尚未定型，未来可能会扩展或移除。开发中页面留下的笔记仅是防忘备忘和构想。"
+    },
+    {
+      "ctx": "text",
+      "en": "This area will be a place to see information about the project including:",
+      "zh": "此区域用于查看项目相关信息，包括："
+    },
+    {
+      "ctx": "text",
+      "en": "List of things I intend to fix/add/remove",
+      "zh": "计划修复、新增或移除的功能清单"
+    },
+    {
+      "ctx": "text",
+      "en": "Convert FlatpakInfo modal to router page",
+      "zh": "将 FlatpakInfo 弹窗改为独立页面"
+    },
+    {
+      "ctx": "text",
+      "en": "Add AppData migration to FlatpakInfo",
+      "zh": "将 AppData 迁移添加到 FlatpakInfo"
+    },
+    {
+      "ctx": "text",
+      "en": "Flatseal-like permissions manager",
+      "zh": "类似 Flatseal 的权限管理器"
+    },
+    {
+      "ctx": "text",
+      "en": "Visual glitching, more info on discord forum post (?)",
+      "zh": "可能存在画面异常，详情请查看 Discord 论坛帖子（?）"
+    },
+    {
+      "ctx": "text",
+      "en": "Persist highlighted button while scrolling package list (?)",
+      "zh": "滚动软件包列表时保持按钮高亮 (?)"
+    },
+    {
+      "ctx": "text",
+      "en": "Add check for network connectivity before continuing intervalcheck (?)",
+      "zh": "在继续定时检查前添加网络连接检测（？）"
+    },
+    {
+      "ctx": "text",
+      "en": "Add remaining space check",
+      "zh": "添加剩余空间检查"
+    },
+    {
+      "ctx": "text",
+      "en": "Move logger into Advanced tab (?)",
+      "zh": "将日志记录器移至“高级”标签页（？）"
+    },
+    {
+      "ctx": "text",
+      "en": "Move QAM settings to Advanced tab (?)",
+      "zh": "将快捷访问菜单设置移至“高级”标签页（？）"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter Search refinement (regex, fuzzy?)",
+      "zh": "筛选搜索优化（正则、模糊匹配？）"
+    },
+    {
+      "ctx": "text",
+      "en": "A How-To page with functionality explained in bite-sized chunks",
+      "zh": "分模块简明介绍各项功能的使用指南页面"
+    },
+    {
+      "ctx": "text",
+      "en": "Add to Steam (?)",
+      "zh": "添加到 Steam（?）"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove minutes option",
+      "zh": "移除分钟选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Revise settings backend to reduce calls to python backend",
+      "zh": "改进设置后端以减少对 Python 后端的调用"
+    },
+    {
+      "ctx": "text",
+      "en": "Backend persistent browse filter/sort options (?)",
+      "zh": "后端持久化浏览筛选/排序选项（？）"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter advanced mask refinement (?)",
+      "zh": "优化高级筛选掩码（？）"
+    },
+    {
+      "ctx": "text",
+      "en": "Flathub API integration (x)",
+      "zh": "Flathub API 集成 (x)"
+    },
+    {
+      "ctx": "text",
+      "en": "List of masks from flatpak mask (x)",
+      "zh": "来自 flatpak mask 的屏蔽列表 (x)"
+    },
+    {
+      "ctx": "text",
+      "en": "List of pins from flatpak pin (x)",
+      "zh": "来自 flatpak pin (x) 的固定列表"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Aggressive Package Filtering",
+      "zh": "激进软件包过滤"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Filter out BaseApp, BaseExtension, Debug, Sources, and EoL packages",
+      "zh": "过滤掉 BaseApp、BaseExtension、Debug、Sources 和 EoL 软件包"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "This procedure is possibly destructive and it is recommended to close any currently running flatpaks before and while performing this action to prevent any possible issues.",
+      "zh": "此操作可能具有破坏性，建议在执行前及执行期间关闭所有正在运行的 Flatpak 应用，以免出现意外问题。"
+    },
+    {
+      "ctx": "text",
+      "en": "List of running packages:",
+      "zh": "正在运行的软件包列表："
+    },
+    {
+      "ctx": "text",
+      "en": "Default AppData Location",
+      "zh": "默认 AppData 位置"
+    },
+    {
+      "ctx": "text",
+      "en": "Change the default location of flatpak app data",
+      "zh": "更改 Flatpak 应用数据的默认位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Migrate Flatpak AppData Directory",
+      "zh": "迁移 Flatpak AppData 目录"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Migrate",
+      "zh": "迁移"
+    },
+    {
+      "ctx": "text",
+      "en": "Migrate AppData",
+      "zh": "迁移应用数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Migrate all flatpak app data from one location to another. USE AT YOUR OWN RISK",
+      "zh": "将所有 Flatpak 应用数据从一个位置迁移到另一个位置。风险自负"
+    },
+    {
+      "ctx": "text",
+      "en": "Repair Broken Packages",
+      "zh": "修复损坏的软件包"
+    },
+    {
+      "ctx": "prop",
+      "key": "strMiddleButtonText",
+      "en": "Run",
+      "zh": "运行"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Repair a flatpak installation by pruning and reinstalling invalid objects",
+      "zh": "通过清理并重新安装无效对象来修复 Flatpak 安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Unused Packages",
+      "zh": "未使用的软件包"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Remove Packages",
+      "zh": "移除软件包"
+    },
+    {
+      "ctx": "text",
+      "en": "Searching for unused packages...",
+      "zh": "正在搜索未使用的软件包..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Clean Unused Packages",
+      "zh": "清理未使用的软件包"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "List and uninstall all orphaned/unused packages no longer required by any package",
+      "zh": "列出并卸载所有不再被任何软件包依赖的孤立/未使用软件包"
+    },
+    {
+      "ctx": "text",
+      "en": "System Maintenance",
+      "zh": "系统维护"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "List Options",
+      "zh": "列表选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter: Search",
+      "zh": "筛选：搜索"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter: Type",
+      "zh": "筛选：类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Runtime",
+      "zh": "运行时"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter: Status",
+      "zh": "筛选：状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Installed",
+      "zh": "已安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Queued",
+      "zh": "排队中"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Updateable",
+      "zh": "可更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter: Mask",
+      "zh": "筛选：屏蔽"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Masked",
+      "zh": "已屏蔽"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unmasked",
+      "zh": "未屏蔽"
+    },
+    {
+      "ctx": "text",
+      "en": "Sort Order",
+      "zh": "排序方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Alphabetical (A to Z))",
+      "zh": "按字母顺序（A 到 Z）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Alphabetical (Z to A)",
+      "zh": "按字母排序（Z 到 A）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Size (Largest)",
+      "zh": "大小（从大到小）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Size (Smallest)",
+      "zh": "大小（从小到大）"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed Size: ",
+      "zh": "已安装大小："
+    },
+    {
+      "ctx": "text",
+      "en": "Reference: ",
+      "zh": "引用："
+    },
+    {
+      "ctx": "text",
+      "en": "Description: ",
+      "zh": "描述："
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Browse",
+      "zh": "浏览"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Logger",
+      "zh": "日志记录器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Advanced",
+      "zh": "高级"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "text",
+      "en": "Toast",
+      "zh": "通知弹窗"
+    },
+    {
+      "ctx": "text",
+      "en": "Sound",
+      "zh": "声音"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Available Updates",
+      "zh": "可用更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Update Interval",
+      "zh": "更新间隔"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Check on Boot",
+      "zh": "开机时检查"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unattended Upgrades",
+      "zh": "无人值守更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Notifications",
+      "zh": "通知"
+    }
   ]
 }

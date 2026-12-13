@@ -1,0 +1,1060 @@
+{
+  "schema_version": 1,
+  "id": "xr-gaming",
+  "version": "2",
+  "match_dirs": [
+    "decky-XRGaming"
+  ],
+  "match_names": [
+    "XR Gaming"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Virtual display, VR-Lite, and Follow modes for supported XR glasses",
+      "zh": "为受支持的 XR 眼镜提供虚拟屏幕、VR-Lite 和跟随模式"
+    },
+    {
+      "ctx": "text",
+      "en": "In the ",
+      "zh": "在 "
+    },
+    {
+      "ctx": "text",
+      "en": "Game details view",
+      "zh": "游戏详情视图"
+    },
+    {
+      "ctx": "text",
+      "en": ", click the ",
+      "zh": "，点击 "
+    },
+    {
+      "ctx": "text",
+      "en": " icon, and set the resolution to ",
+      "zh": " 图标，并将分辨率设置为 "
+    },
+    {
+      "ctx": "text",
+      "en": "Native",
+      "zh": "原生"
+    },
+    {
+      "ctx": "text",
+      "en": "Settings->Display",
+      "zh": "设置->显示"
+    },
+    {
+      "ctx": "text",
+      "en": ", enable the ",
+      "zh": "，启用 "
+    },
+    {
+      "ctx": "text",
+      "en": "Automatically Set Resolution",
+      "zh": "自动设置分辨率"
+    },
+    {
+      "ctx": "text",
+      "en": ", disable the ",
+      "zh": " 中，禁用 "
+    },
+    {
+      "ctx": "text",
+      "en": " toggle, and set the resolution to the highest value, typically a 32:9 aspect ratio like ",
+      "zh": " 开关，并将分辨率设为最高值，通常为 32:9 宽高比，例如 "
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Limitations",
+      "zh": "限制说明"
+    },
+    {
+      "ctx": "text",
+      "en": "In Vulkan-only mode, the virtual display will only work under certain conditions:",
+      "zh": "在仅 Vulkan 模式下，虚拟显示器仅在特定条件下生效："
+    },
+    {
+      "ctx": "text",
+      "en": "ONLY on ",
+      "zh": "仅在 "
+    },
+    {
+      "ctx": "text",
+      "en": " content. Not on Steam itself.",
+      "zh": " 内容上，而非 Steam 界面本身。"
+    },
+    {
+      "ctx": "text",
+      "en": "ONLY when playing a ",
+      "zh": "仅在游玩 "
+    },
+    {
+      "ctx": "text",
+      "en": "Vulkan game",
+      "zh": "Vulkan 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "ONLY when the game is running ",
+      "zh": "仅在游戏运行时 "
+    },
+    {
+      "ctx": "text",
+      "en": "on this device",
+      "zh": "在此设备上"
+    },
+    {
+      "ctx": "text",
+      "en": "Vulkan games installed through other apps or launchers may not work, such as the Heroic Flatpak app.",
+      "zh": "通过其他应用或启动器（如 Heroic Flatpak 应用）安装的 Vulkan 游戏可能无法正常工作。"
+    },
+    {
+      "ctx": "text",
+      "en": "If you're encountering a black screen, try using the Recenter button.",
+      "zh": "如果遇到黑屏，请尝试点击“重新居中”按钮。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Optimizing Performance",
+      "zh": "性能优化"
+    },
+    {
+      "ctx": "text",
+      "en": "Virtual display works best with low input lag and higher game frame rates. Here are some recommended settings:",
+      "zh": "虚拟显示器在低输入延迟和更高游戏帧率下表现最佳。以下是一些推荐设置："
+    },
+    {
+      "ctx": "text",
+      "en": "the Deck's ... Performance menu",
+      "zh": "Deck 的 ... 性能菜单"
+    },
+    {
+      "ctx": "text",
+      "en": ", flip on ",
+      "zh": "，开启 "
+    },
+    {
+      "ctx": "text",
+      "en": "Disable Frame Limit",
+      "zh": "禁用帧率限制"
+    },
+    {
+      "ctx": "text",
+      "en": " and enable ",
+      "zh": " 并启用 "
+    },
+    {
+      "ctx": "text",
+      "en": "Allow Tearing",
+      "zh": "允许撕裂"
+    },
+    {
+      "ctx": "text",
+      "en": "After launching a game, go into the ",
+      "zh": "启动游戏后，前往 "
+    },
+    {
+      "ctx": "text",
+      "en": "graphics/video settings",
+      "zh": "画面/视频设置"
+    },
+    {
+      "ctx": "text",
+      "en": ", set the resolution to ",
+      "zh": "，将分辨率设为 "
+    },
+    {
+      "ctx": "text",
+      "en": "any 16:9 aspect ratio",
+      "zh": "任意 16:9 宽高比"
+    },
+    {
+      "ctx": "text",
+      "en": " (lower is better for performance, but keep the glasses' aspect ratio), ",
+      "zh": "（数值越低性能越好，但请保持眼镜的宽高比），"
+    },
+    {
+      "ctx": "text",
+      "en": "disable VSync",
+      "zh": "禁用垂直同步"
+    },
+    {
+      "ctx": "text",
+      "en": ", and tune your settings for higher performance/lower quality.",
+      "zh": "，并调整设置以获得更高性能/更低画质。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Usage",
+      "zh": "使用说明"
+    },
+    {
+      "ctx": "text",
+      "en": "NOTE: This mode DOES NOT add stereoscopic depth to games that don't already support it natively.",
+      "zh": "注意：此模式不会为本身不支持立体 3D 的游戏增加立体景深效果。"
+    },
+    {
+      "ctx": "text",
+      "en": "Enabling this toggle will switch your glasses to side-by-side mode, which will make it difficult to navigate non-game content -- such as Steam",
+      "zh": "开启此开关会将眼镜切换为左右分屏（SBS）模式，这会导致浏览非游戏内容（如 Steam 界面）变得困难"
+    },
+    {
+      "ctx": "text",
+      "en": "For the best experience, wait until after you've launched a game to enable SBS mode, ",
+      "zh": "为获得最佳体验，请在启动游戏后再启用 SBS 模式，"
+    },
+    {
+      "ctx": "text",
+      "en": "and disable it before exiting the game.",
+      "zh": "并在退出游戏前将其关闭。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Recommended Settings",
+      "zh": "推荐设置"
+    },
+    {
+      "ctx": "text",
+      "en": "The following settings are recommended for a consistent experience across games:",
+      "zh": "建议采用以下设置，以在各款游戏中获得一致的体验："
+    },
+    {
+      "ctx": "text",
+      "en": ", move the ",
+      "zh": "，移动 "
+    },
+    {
+      "ctx": "text",
+      "en": "Scaling Mode",
+      "zh": "缩放模式"
+    },
+    {
+      "ctx": "text",
+      "en": " slider to ",
+      "zh": " 滑块调整至 "
+    },
+    {
+      "ctx": "text",
+      "en": "Stretch",
+      "zh": "拉伸"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Controls",
+      "zh": "控制"
+    },
+    {
+      "ctx": "text",
+      "en": "You can enable or disable SBS mode directly from the glasses by ",
+      "zh": "你可以直接通过眼镜启用或禁用 SBS 模式，方法为 "
+    },
+    {
+      "ctx": "text",
+      "en": "consulting the owner's manual",
+      "zh": "查阅用户手册"
+    },
+    {
+      "ctx": "text",
+      "en": "You'll see some new controls in the plugin sidebar menu when SBS is enabled:",
+      "zh": "启用 SBS 后，插件侧边栏菜单中会出现一些新的控制项："
+    },
+    {
+      "ctx": "text",
+      "en": "Display distance",
+      "zh": "显示距离"
+    },
+    {
+      "ctx": "text",
+      "en": " uses stereoscopic depth perception to make the screen appear farther or closer. Since items that are closer also appear larger, you'll probably want to use the ",
+      "zh": " 利用立体景深感使屏幕看起来更远或更近。由于更近的物体看起来也更大，你可能需要配合使用 "
+    },
+    {
+      "ctx": "text",
+      "en": "Display size",
+      "zh": "显示尺寸"
+    },
+    {
+      "ctx": "text",
+      "en": "Content is stretched",
+      "zh": "画面被拉伸"
+    },
+    {
+      "ctx": "text",
+      "en": "Content is 3D",
+      "zh": "内容为 3D"
+    },
+    {
+      "ctx": "text",
+      "en": " indicates that the game is rendering as stereoscopic, side-by-side 3D, either natively or using a tool that adds stereoscopic depth.",
+      "zh": " 表示游戏正以左右分屏立体 3D 模式渲染（原生支持或通过立体景深工具实现）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Virtual Display",
+      "zh": "虚拟显示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Side-by-side mode",
+      "zh": "左右并排（SBS）模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "strMiddleButtonText",
+      "en": "Don't show again",
+      "zh": "不再显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Side-by-side",
+      "zh": "左右分屏"
+    },
+    {
+      "ctx": "text",
+      "en": "Change the display distance. View 3D content.",
+      "zh": "调整画面距离，观看 3D 内容。"
+    },
+    {
+      "ctx": "text",
+      "en": "Smooth Follow",
+      "zh": "平滑跟随"
+    },
+    {
+      "ctx": "text",
+      "en": "Display follows you. Tracks movements with smooth accelerations.",
+      "zh": "画面随视线平滑跟随，以柔顺加速度追踪头部移动。"
+    },
+    {
+      "ctx": "text",
+      "en": "Auto re-centering",
+      "zh": "自动回中"
+    },
+    {
+      "ctx": "text",
+      "en": "Virtual display automatically re-centers itself based on look-away distance or duration.",
+      "zh": "虚拟显示器会根据视线移开的距离或时长自动重新居中。"
+    },
+    {
+      "ctx": "text",
+      "en": "Your ",
+      "zh": "你的 "
+    },
+    {
+      "ctx": "text",
+      "en": "Supporter Tier",
+      "zh": "赞助者等级"
+    },
+    {
+      "ctx": "text",
+      "en": " access ends in ",
+      "zh": " 访问权限剩余 "
+    },
+    {
+      "ctx": "text",
+      "en": " USD more to renew for another year.",
+      "zh": " 美元即可续费一年。"
+    },
+    {
+      "ctx": "text",
+      "en": " trial ends in ",
+      "zh": " 试用剩余 "
+    },
+    {
+      "ctx": "text",
+      "en": "Donate $",
+      "zh": "捐赠 $"
+    },
+    {
+      "ctx": "text",
+      "en": " USD to get Supporter Tier access for 12 months, or $",
+      "zh": " 美元即可获得 12 个月支持者等级权限，或 $"
+    },
+    {
+      "ctx": "text",
+      "en": " USD for lifetime access.",
+      "zh": " 美元即可永久解锁。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supporter Tier - Device offline",
+      "zh": "支持者等级 - 设备离线"
+    },
+    {
+      "ctx": "text",
+      "en": "Your device needs to be connected to the internet to retrieve your Supporter Tier status.",
+      "zh": "你的设备需要连接互联网才能获取赞助者等级状态。"
+    },
+    {
+      "ctx": "text",
+      "en": "Retrieving license",
+      "zh": "正在获取许可证"
+    },
+    {
+      "ctx": "text",
+      "en": "I'm online now",
+      "zh": "我已联网"
+    },
+    {
+      "ctx": "text",
+      "en": "Try a new token",
+      "zh": "尝试新令牌"
+    },
+    {
+      "ctx": "text",
+      "en": "Refreshing license",
+      "zh": "正在刷新许可证"
+    },
+    {
+      "ctx": "text",
+      "en": "I've already donated",
+      "zh": "我已捐赠"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supporter Tier - Renewal",
+      "zh": "支持者档位 - 续费"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supporter Tier - Donate",
+      "zh": "支持者等级 - 捐赠"
+    },
+    {
+      "ctx": "text",
+      "en": "To scan the code, you can view this dialog with your glasses unplugged.",
+      "zh": "要扫描二维码，你可以先拔下眼镜再查看此弹窗。"
+    },
+    {
+      "ctx": "text",
+      "en": "Okay, I've donated",
+      "zh": "好的，我已捐赠"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supporter Tier - Verify Token",
+      "zh": "支持者等级 - 验证令牌"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Token",
+      "zh": "令牌"
+    },
+    {
+      "ctx": "text",
+      "en": "✔ Success!",
+      "zh": "✔ 成功！"
+    },
+    {
+      "ctx": "text",
+      "en": "Checking token",
+      "zh": "正在检查令牌"
+    },
+    {
+      "ctx": "text",
+      "en": "I need a new token",
+      "zh": "我需要新的令牌"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Supporter Tier - Request Token",
+      "zh": "支持者等级 - 申请令牌"
+    },
+    {
+      "ctx": "text",
+      "en": "Enter the same email address you use as your Ko-fi login.",
+      "zh": "输入你用于登录 Ko-fi 的相同电子邮箱地址。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Email",
+      "zh": "电子邮箱"
+    },
+    {
+      "ctx": "text",
+      "en": "Send verification",
+      "zh": "发送验证"
+    },
+    {
+      "ctx": "text",
+      "en": "Supporter Tier: ",
+      "zh": "赞助等级："
+    },
+    {
+      "ctx": "text",
+      "en": "In trial",
+      "zh": "试用中"
+    },
+    {
+      "ctx": "text",
+      "en": "Trial ends in ",
+      "zh": "试用期剩余 "
+    },
+    {
+      "ctx": "text",
+      "en": "(only tagged ",
+      "zh": "（仅标记为 "
+    },
+    {
+      "ctx": "text",
+      "en": " features will be locked)",
+      "zh": " 功能将被锁定)"
+    },
+    {
+      "ctx": "text",
+      "en": "Become a supporter",
+      "zh": "成为赞助者"
+    },
+    {
+      "ctx": "text",
+      "en": "Lifetime",
+      "zh": "终身"
+    },
+    {
+      "ctx": "text",
+      "en": "Unlocked",
+      "zh": "已解锁"
+    },
+    {
+      "ctx": "text",
+      "en": " You rock! Thanks!",
+      "zh": " 你太棒了！非常感谢！"
+    },
+    {
+      "ctx": "text",
+      "en": "Renew now",
+      "zh": "立即续费"
+    },
+    {
+      "ctx": "text",
+      "en": "Locked",
+      "zh": "已锁定"
+    },
+    {
+      "ctx": "text",
+      "en": "Unlock now",
+      "zh": "立即解锁"
+    },
+    {
+      "ctx": "text",
+      "en": "Virtual display",
+      "zh": "虚拟显示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Follow",
+      "zh": "关注"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Smallest",
+      "zh": "最小"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Biggest",
+      "zh": "最大"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Closest",
+      "zh": "最近"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Farthest",
+      "zh": "最远"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Lower",
+      "zh": "更低"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Higher",
+      "zh": "更高"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Centimeters (cm)",
+      "zh": "厘米 (cm)"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Inches (in)",
+      "zh": "英寸 (in)"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Adjust perceived display depth for eye comfort.",
+      "zh": "调整视觉显示景深，提升眼部舒适度。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Display distances are approximate.",
+      "zh": "显示距离为估算值。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Joystick mode",
+      "zh": "摇杆模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Try as a last resort if your game doesn't support mouse-look.",
+      "zh": "如果游戏不支持鼠标视角，可将其作为最后的备选方案尝试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Distance units",
+      "zh": "距离单位"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Horizontal follow",
+      "zh": "水平跟随"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Smooth follow will track horizontal movements.",
+      "zh": "平滑跟随将追踪水平方向移动。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Vertical follow",
+      "zh": "垂直跟随"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Smooth follow will track vertical movements.",
+      "zh": "平滑跟随将追踪垂直方向的移动。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Tilt/roll follow",
+      "zh": "俯仰/横滚跟随"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Smooth follow will track roll/tilt movements.",
+      "zh": "平滑跟随将追踪滚转/倾斜动作。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Movement look-ahead",
+      "zh": "移动前瞻"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Use Default unless screen is noticeably ahead or behind your movements. May introduce jitter at higher values.",
+      "zh": "除非画面明显超前或滞后于头部移动，否则请使用默认值。数值过高可能会导致画面抖动。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Neck-saver horizontal",
+      "zh": "护颈水平模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Increase to amplify left/right neck movements.",
+      "zh": "调高以放大左右转头幅度。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Neck-saver vertical",
+      "zh": "护颈垂直模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Increase to amplify up/down neck movements.",
+      "zh": "调大此值可放大上下转头动作的幅度。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Dead-zone threshold (degrees)",
+      "zh": "死区阈值（度）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Stabilize movements below this angle.",
+      "zh": "稳定低于此角度的移动。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Multi-tap enabled",
+      "zh": "已启用多次轻点"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable double-tap to recenter and triple-tap to recalibrate.",
+      "zh": "启用双击重新居中、三击重新校准。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "OpenTrack listener",
+      "zh": "OpenTrack 监听器"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Listen for OpenTrack UDP data.",
+      "zh": "监听 OpenTrack UDP 数据。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Or triple-tap your headset.",
+      "zh": "或轻敲头显三次。"
+    },
+    {
+      "ctx": "text",
+      "en": "Calibrating headset",
+      "zh": "正在校准头显"
+    },
+    {
+      "ctx": "text",
+      "en": "Recalibrate headset",
+      "zh": "重新校准头显"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disable gamescope integration",
+      "zh": "禁用 Gamescope 集成"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "XR effects will only apply to Vulkan games",
+      "zh": "XR 效果仅适用于 Vulkan 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invert IMU X-axis",
+      "zh": "反转 IMU X 轴"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Use ONLY if movement is incorrect",
+      "zh": "仅在移动方向异常时使用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invert IMU Y-axis",
+      "zh": "反转 IMU Y 轴"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invert IMU Z-axis",
+      "zh": "反转 IMU Z 轴"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manual IMU pitch adjustment",
+      "zh": "手动 IMU 俯仰角调节"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "IMU pitch adjustment (degrees)",
+      "zh": "IMU 俯仰角微调（度）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Clear your \"Don't show again\" settings.",
+      "zh": "清除你的“不再显示”设置。"
+    },
+    {
+      "ctx": "text",
+      "en": "Show all guides",
+      "zh": "显示全部指南"
+    },
+    {
+      "ctx": "text",
+      "en": "Vulkan-only mode",
+      "zh": "仅 Vulkan 模式"
+    },
+    {
+      "ctx": "text",
+      "en": "XR effects will only apply in-game",
+      "zh": "XR 效果仅在游戏内生效"
+    },
+    {
+      "ctx": "text",
+      "en": "Is your ",
+      "zh": "你的 "
+    },
+    {
+      "ctx": "text",
+      "en": " moving wrong?",
+      "zh": " 移动方向有误？"
+    },
+    {
+      "ctx": "text",
+      "en": "The Beast factory calibration can be inconsistent. See the ",
+      "zh": "The Beast 的出厂校准可能存在偏差。请参阅 "
+    },
+    {
+      "ctx": "text",
+      "en": "advanced settings",
+      "zh": "高级设置"
+    },
+    {
+      "ctx": "text",
+      "en": " below for IMU adjustment options.",
+      "zh": " 以查看 IMU 调节选项。"
+    },
+    {
+      "ctx": "text",
+      "en": "An external application may be using your headset data: ",
+      "zh": "可能有外部应用正在占用你的头显数据："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Disables external access to headset data",
+      "zh": "禁止外部访问头显数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Disable data broadcast",
+      "zh": "禁用数据广播"
+    },
+    {
+      "ctx": "text",
+      "en": "An external application may be trying to use your headset data: ",
+      "zh": "可能有外部应用正在尝试使用你的头显数据："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Allows for external access to headset data",
+      "zh": "允许外部访问头显数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable data broadcast",
+      "zh": "启用数据广播"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mouse sensitivity",
+      "zh": "鼠标灵敏度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invert horizontal look",
+      "zh": "反转水平视角"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Inverts horizontal movements in VR-Lite mode.",
+      "zh": "在 VR-Lite 模式下反转水平移动方向。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Invert vertical look",
+      "zh": "反转垂直视角"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Inverts vertical movements in VR-Lite mode.",
+      "zh": "在 VR-Lite 模式下反转垂直移动方向。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Display position",
+      "zh": "显示位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Smooth follow",
+      "zh": "平滑跟随"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Display movements are more elastic",
+      "zh": "画面移动更具弹性"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Smooth follow threshold",
+      "zh": "平滑跟随阈值"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How closely the display follows you",
+      "zh": "画面跟随你的紧密度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatic recentering",
+      "zh": "自动重新居中"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Recenter under certain conditions",
+      "zh": "在特定条件下自动重新居中"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Display distance setting also affects perceived display size.",
+      "zh": "显示距离设置也会影响视觉上的屏幕大小。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Or double-tap your headset.",
+      "zh": "或双击你的头显。"
+    },
+    {
+      "ctx": "text",
+      "en": "Recenter display",
+      "zh": "重置画面中心"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Curved display",
+      "zh": "曲面显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Wrap the display around your field of view.",
+      "zh": "使画面环绕你的视野。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable if your content goes from the left edge to the right edge of the screen",
+      "zh": "如果画面内容铺满屏幕左右边缘，请启用此项"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "For when the source content is 3D SBS",
+      "zh": "适用于片源为左右 3D (SBS) 格式的内容"
+    },
+    {
+      "ctx": "text",
+      "en": "Show advanced settings",
+      "zh": "显示高级设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide advanced settings",
+      "zh": "隐藏高级设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Need help?",
+      "zh": "需要帮助？"
+    },
+    {
+      "ctx": "text",
+      "en": "News. Discussions. Help.",
+      "zh": "新闻、讨论与帮助。"
+    },
+    {
+      "ctx": "text",
+      "en": "Join the chat!",
+      "zh": "加入讨论！"
+    },
+    {
+      "ctx": "text",
+      "en": "Restarting driver",
+      "zh": "正在重启驱动"
+    },
+    {
+      "ctx": "text",
+      "en": "Force reset driver",
+      "zh": "强制重置驱动"
+    },
+    {
+      "ctx": "text",
+      "en": "Installing...",
+      "zh": "正在安装..."
+    }
+  ]
+}

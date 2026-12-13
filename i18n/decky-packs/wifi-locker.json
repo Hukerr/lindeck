@@ -1,25 +1,160 @@
 {
   "schema_version": 1,
   "id": "wifi-locker",
-  "match_dirs": ["WiFi Locker", "decky-wifi-locker", "wifi-locker"],
-  "match_names": ["WiFi Locker"],
+  "version": "2",
+  "match_dirs": [
+    "decky-wifi-locker",
+    "WiFi Locker",
+    "wifi-locker"
+  ],
+  "match_names": [
+    "WiFi Locker"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Lock WiFi", "zh": "锁定当前 Wi-Fi 频段"},
-    {"ctx": "prop", "key": "label", "en": "Unlock WiFi", "zh": "解除 Wi-Fi 锁定"},
-    {"ctx": "prop", "key": "label", "en": "Lock BSSID", "zh": "锁定当前路由器 BSSID"},
-    {"ctx": "prop", "key": "label", "en": "Auto Lock", "zh": "连接后自动锁定"},
-    {"ctx": "prop", "key": "label", "en": "Lock Current Connection", "zh": "锁定当前无线连接"},
-    {"ctx": "prop", "key": "label", "en": "Disable Power Management", "zh": "禁用网卡省电模式"},
-    {"ctx": "prop", "key": "label", "en": "Current Connection", "zh": "当前无线网络"},
-    {"ctx": "prop", "key": "label", "en": "Refresh", "zh": "刷新状态"},
-    {"ctx": "prop", "key": "title", "en": "WiFi Locker", "zh": "Wi-Fi 锁频防抖动"},
-    {"ctx": "prop", "key": "title", "en": "Connection Info", "zh": "当前连接信息"},
-    {"ctx": "prop", "key": "description", "en": "Locks WiFi to the current access point to prevent background scanning lag", "zh": "锁定当前路由器热点，防止系统后台扫描 Wi-Fi 导致串流与联机掉帧卡顿"},
-    {"ctx": "text", "en": "Lock WiFi", "zh": "锁定当前 Wi-Fi"},
-    {"ctx": "text", "en": "Unlock WiFi", "zh": "解除锁定"},
-    {"ctx": "text", "en": "Not connected to WiFi", "zh": "当前未连接 Wi-Fi"},
-    {"ctx": "text", "en": "Not Connected", "zh": "未连接"}
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Lock WiFi to a specific access point to prevent background scanning.",
+      "zh": "将 Wi-Fi 锁定至特定接入点以防止后台扫描。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to get WiFi status",
+      "zh": "获取 Wi-Fi 状态失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "WiFi Locked",
+      "zh": "Wi-Fi 已锁定"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to lock WiFi",
+      "zh": "锁定 Wi-Fi 失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "WiFi Unlocked",
+      "zh": "Wi-Fi 已解锁"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to unlock WiFi",
+      "zh": "解锁 Wi-Fi 失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "State Reset",
+      "zh": "状态重置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to reset lock state",
+      "zh": "重置锁定状态失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About WiFi Locker",
+      "zh": "关于 WiFi Locker"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "What This Does",
+      "zh": "功能说明"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Locks your WiFi to the current access point, preventing background scanning.",
+      "zh": "将 Wi-Fi 锁定到当前接入点，防止后台扫描。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Benefits",
+      "zh": "优势"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Reduces latency spikes during gaming, improves connection stability, and may help save battery life.",
+      "zh": "减少游戏过程中的延迟波动、提升连接稳定性，并可能有助于节省电量。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When To Use",
+      "zh": "使用时机"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Use when you're in a fixed location with a good WiFi signal. Remember to unlock when you move to a different location.",
+      "zh": "适合在 Wi-Fi 信号良好的固定位置使用。移动到其他位置时请记得解锁。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Unknown",
+      "zh": "未知"
+    },
+    {
+      "ctx": "text",
+      "en": "Unlocking...",
+      "zh": "正在解锁..."
+    },
+    {
+      "ctx": "text",
+      "en": "Unlock WiFi",
+      "zh": "解锁 Wi-Fi"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "WiFi is not locked",
+      "zh": "Wi-Fi 未锁定"
+    },
+    {
+      "ctx": "text",
+      "en": "Locking...",
+      "zh": "正在锁定..."
+    },
+    {
+      "ctx": "text",
+      "en": "Lock WiFi to Current AP",
+      "zh": "将 Wi-Fi 锁定至当前 AP"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Troubleshooting",
+      "zh": "故障排查"
+    },
+    {
+      "ctx": "text",
+      "en": "Use this ONLY if the lock status seems incorrect or stuck.",
+      "zh": "仅在锁定状态似乎异常或卡住时使用此项。"
+    },
+    {
+      "ctx": "text",
+      "en": "Resetting...",
+      "zh": "正在重置..."
+    },
+    {
+      "ctx": "text",
+      "en": "Force Reset Lock State",
+      "zh": "强制重置锁定状态"
+    }
   ]
 }

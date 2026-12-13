@@ -1,25 +1,68 @@
 {
   "schema_version": 1,
   "id": "fantastic",
-  "match_dirs": ["Fantastic", "fantastic"],
-  "match_names": ["Fantastic"],
+  "version": "2",
+  "match_dirs": [
+    "Fantastic",
+    "fantastic"
+  ],
+  "match_names": [
+    "Fantastic"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Custom Fan Curve", "zh": "启用自定义风扇曲线"},
-    {"ctx": "prop", "key": "label", "en": "Interpolate", "zh": "平滑曲线插值"},
-    {"ctx": "prop", "key": "label", "en": "Fan Curve", "zh": "温控风扇曲线"},
-    {"ctx": "prop", "key": "label", "en": "Fan Speed", "zh": "当前风扇转速"},
-    {"ctx": "prop", "key": "label", "en": "Temperature", "zh": "当前芯片温度"},
-    {"ctx": "prop", "key": "label", "en": "Add Point", "zh": "添加温控节点"},
-    {"ctx": "prop", "key": "label", "en": "Remove Point", "zh": "移除温控节点"},
-    {"ctx": "prop", "key": "label", "en": "Reset Curve", "zh": "重置默认风扇曲线"},
-    {"ctx": "prop", "key": "label", "en": "Show Graph", "zh": "显示曲线图表"},
-    {"ctx": "prop", "key": "label", "en": "Per-Game Profile", "zh": "按游戏独立配置"},
-    {"ctx": "prop", "key": "title", "en": "Fan Control", "zh": "风扇温控"},
-    {"ctx": "prop", "key": "title", "en": "Custom Fan Curve", "zh": "自定义风扇曲线"},
-    {"ctx": "prop", "key": "description", "en": "Overrides SteamOS default fan control with your custom temperature curve", "zh": "使用自定义温度-转速曲线接管 SteamOS 默认风扇调速"},
-    {"ctx": "text", "en": "Custom Fan Curve", "zh": "自定义风扇曲线"},
-    {"ctx": "text", "en": "Fan Speed", "zh": "风扇转速"}
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "If you can read this, something probably went wrong :(",
+      "zh": "如果你看到了这段文字，说明可能出了点问题 :("
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current Fan Speed",
+      "zh": "当前风扇转速"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current Temperature",
+      "zh": "当前温度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom Fan Curve",
+      "zh": "自定义风扇曲线"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Overrides SteamOS fan curve",
+      "zh": "覆盖 SteamOS 风扇曲线"
+    },
+    {
+      "ctx": "text",
+      "en": "Fan",
+      "zh": "风扇"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Linear Interpolation",
+      "zh": "线性插值"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Pretends a straight line connects points",
+      "zh": "以直线连接各控制点"
+    }
   ]
 }

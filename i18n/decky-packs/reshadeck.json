@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "reshadeck",
+  "version": "2",
+  "match_dirs": [
+    "reshadeck"
+  ],
+  "match_names": [
+    "Reshadeck"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Waking Up Screen",
+      "zh": "正在唤醒屏幕"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "No Shader",
+      "zh": "无着色器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "No Screensaver",
+      "zh": "禁用屏幕保护"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Select Shader",
+      "zh": "选择着色器"
+    },
+    {
+      "ctx": "text",
+      "en": "Select Screensaver",
+      "zh": "选择屏保"
+    },
+    {
+      "ctx": "text",
+      "en": "Starting Screensaver",
+      "zh": "正在启动屏保"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Screensaver",
+      "zh": "启动屏保"
+    },
+    {
+      "ctx": "text",
+      "en": "Place any custom shaders in ",
+      "zh": "将自定义着色器放置于 "
+    },
+    {
+      "ctx": "text",
+      "en": " so that the .fx files are in the root of the Shaders folder.",
+      "zh": " 使 .fx 文件位于 Shaders 文件夹的根目录中。"
+    },
+    {
+      "ctx": "text",
+      "en": "WARNING: Shaders can lead to dropped frames and possibly even severe performance problems.",
+      "zh": "警告：着色器可能导致掉帧，甚至引发严重的性能问题。"
+    }
+  ]
+}

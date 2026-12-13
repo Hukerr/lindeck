@@ -1,36 +1,2373 @@
 {
   "schema_version": 1,
   "id": "moondeck",
-  "match_dirs": ["MoonDeck", "moondeck"],
-  "match_names": ["MoonDeck"],
+  "version": "2",
+  "match_dirs": [
+    "moondeck",
+    "MoonDeck"
+  ],
+  "match_names": [
+    "MoonDeck"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Host", "zh": "串流主机"},
-    {"ctx": "prop", "key": "label", "en": "Current Host", "zh": "当前串流主机"},
-    {"ctx": "prop", "key": "label", "en": "Host Selection", "zh": "选择串流主机"},
-    {"ctx": "prop", "key": "label", "en": "Server Status", "zh": "主机服务状态"},
-    {"ctx": "prop", "key": "label", "en": "Wake on LAN", "zh": "网络唤醒主机 (WOL)"},
-    {"ctx": "prop", "key": "label", "en": "Suspend Host", "zh": "使主机进入睡眠"},
-    {"ctx": "prop", "key": "label", "en": "Shutdown Host", "zh": "关闭远程主机"},
-    {"ctx": "prop", "key": "label", "en": "Restart Host", "zh": "重启远程主机"},
-    {"ctx": "prop", "key": "label", "en": "Resolution", "zh": "串流分辨率"},
-    {"ctx": "prop", "key": "label", "en": "Use Custom Resolution", "zh": "使用自定义分辨率"},
-    {"ctx": "prop", "key": "label", "en": "Enable MoonDeck", "zh": "启用 MoonDeck 串流"},
-    {"ctx": "prop", "key": "label", "en": "Game Session", "zh": "当前串流会话"},
-    {"ctx": "prop", "key": "label", "en": "End Stream", "zh": "结束当前串流"},
-    {"ctx": "prop", "key": "label", "en": "Host Settings", "zh": "主机配置"},
-    {"ctx": "prop", "key": "label", "en": "Game Settings", "zh": "游戏串流配置"},
-    {"ctx": "prop", "key": "label", "en": "Button Position", "zh": "串流按钮位置"},
-    {"ctx": "prop", "key": "label", "en": "Scan Hosts", "zh": "扫描局域网主机"},
-    {"ctx": "prop", "key": "label", "en": "Pair Host", "zh": "配对串流主机"},
-    {"ctx": "prop", "key": "title", "en": "Quick Settings", "zh": "快捷设置"},
-    {"ctx": "prop", "key": "title", "en": "Host Settings", "zh": "主机配置"},
-    {"ctx": "prop", "key": "title", "en": "Game Settings", "zh": "游戏配置"},
-    {"ctx": "prop", "key": "title", "en": "Shortcuts", "zh": "串流快捷方式"},
-    {"ctx": "prop", "key": "title", "en": "Runner", "zh": "串流客户端"},
-    {"ctx": "text", "en": "Wake on LAN", "zh": "网络唤醒主机"},
-    {"ctx": "text", "en": "End Stream", "zh": "结束串流"},
-    {"ctx": "text", "en": "No Host Selected", "zh": "未选择串流主机"}
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to purge?",
+      "zh": "确定要彻底清除吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to sync?",
+      "zh": "确定要同步吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add",
+      "zh": "添加"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Edit",
+      "zh": "编辑"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Forget",
+      "zh": "忘记"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select resolution",
+      "zh": "选择分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "SETTINGS ARE STILL BEING LOADED",
+      "zh": "设置仍在加载中"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Please wait or check the logs for exceptions!",
+      "zh": "请稍候，或检查日志中是否有异常！"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Sync Non-Steam Apps",
+      "zh": "同步非 Steam 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Sync GameStream Apps",
+      "zh": "同步 GameStream 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "EXTERNAL APPS",
+      "zh": "外部应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Game Session",
+      "zh": "游戏会话"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "AppId as game title",
+      "zh": "使用 AppId 作为游戏标题"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Close Steam on host",
+      "zh": "关闭主机上的 Steam"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Kill Session",
+      "zh": "终止会话"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Last somewhat graceful resort for when MoonDeck or host misbehaves.",
+      "zh": "当 MoonDeck 或主机出现异常时，较为温和的最后补救手段。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Exit MoonDeck",
+      "zh": "退出 MoonDeck"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "STREAMING APP NAME",
+      "zh": "串流应用名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Wake On LAN",
+      "zh": "网络唤醒 (WOL)"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Restart PC",
+      "zh": "重启电脑"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Shutdown PC",
+      "zh": "关闭 PC"
+    },
+    {
+      "ctx": "text",
+      "en": "Hibernate PC",
+      "zh": "休眠电脑"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Suspend PC",
+      "zh": "休眠电脑"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select host",
+      "zh": "选择主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "HOST IS NOT SELECTED",
+      "zh": "未选择主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Go to settings to select host",
+      "zh": "前往设置以选择主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable linked displays",
+      "zh": "启用关联显示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable custom resolution",
+      "zh": "启用自定义分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Would you like to launch MoonDeck stream?",
+      "zh": "是否启动 MoonDeck 串流？"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Yes",
+      "zh": "是"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Close Steam Client",
+      "zh": "关闭 Steam 客户端"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Close Big Picture Mode",
+      "zh": "关闭大屏幕模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Do Nothing",
+      "zh": "无操作"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "App name",
+      "zh": "应用名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save app name",
+      "zh": "保存应用名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Go to host selection page to select host",
+      "zh": "前往主机选择页面选择主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "These settings only apply for MoonDeck and NonSteam apps.",
+      "zh": "这些设置仅适用于 MoonDeck 和非 Steam 应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "General",
+      "zh": "常规"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Launch in Big Picture Mode",
+      "zh": "以大屏幕模式启动"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "If enabled, Buddy will open Steam in big picture mode before starting the app.",
+      "zh": "启用后，Buddy 将在启动应用前以大屏幕模式打开 Steam。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Hibernate PC instead of suspending it (putting it to sleep).",
+      "zh": "让电脑深度休眠（Hibernate）而非普通休眠（睡眠）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When the gaming session ends:",
+      "zh": "游戏会话结束时："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "GameStream App",
+      "zh": "GameStream 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "This is the app that will be used by MoonDeck when starting gamestream.",
+      "zh": "这是 MoonDeck 启动 GameStream 串流时使用的应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Can be customized to have some specific \"do/undo\" logic on the host.",
+      "zh": "可自定义主机端特定的“执行/撤销”逻辑。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "If the list is empty, the MoonDeckStream name is used by default.",
+      "zh": "如果列表为空，将默认使用 MoonDeckStream 名称。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected app name",
+      "zh": "已选应用名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select theme for MoonDeck button",
+      "zh": "选择 MoonDeck 按钮主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select theme",
+      "zh": "选择主题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show focus ring around the button",
+      "zh": "在按钮周围显示焦点框"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Position",
+      "zh": "位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Horizontal alignment",
+      "zh": "水平对齐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select side",
+      "zh": "选择侧边"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Vertical alignment",
+      "zh": "垂直对齐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "HLTB offset for Clean style",
+      "zh": "简洁样式的 HLTB 偏移量"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Apply default offset so that the HLTB and MoonDeck button don't overlap",
+      "zh": "应用默认偏移量，避免 HLTB 与 MoonDeck 按钮重叠"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "X position offset",
+      "zh": "X 轴位置偏移"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "CSS style (2px, 3vw, etc.) string that will be used when calculating X position.",
+      "zh": "用于计算 X 轴位置的 CSS 样式字符串（如 2px、3vw 等）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Y position offset",
+      "zh": "Y 轴位置偏移"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "CSS style (2px, 3vw, etc.) string that will be used when calculating Y position.",
+      "zh": "用于计算 Y 轴位置的 CSS 样式字符串（如 2px、3vw 等）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Z-Index",
+      "zh": "Z-Index 层级"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "CSS style string that will be used to set z-index.",
+      "zh": "用于设置 z-index 的 CSS 样式字符串。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped external dependency 'pyglet' to 2.1.16 so that MoonDeck does not crash on SteamOS 3.9.1.",
+      "zh": "• 将外部依赖 'pyglet' 升级至 2.1.16，修复 MoonDeck 在 SteamOS 3.9.1 上崩溃的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped MoonDeckBuddy minimum version to v1.11.0.",
+      "zh": "• 将 MoonDeckBuddy 最低版本要求提升至 v1.11.0。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to automatically try and close a Steam app on host.",
+      "zh": "• 新增在主机上自动尝试关闭 Steam 应用的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck Runner will no longer render in the background while unfocused, fixing VRR issues.",
+      "zh": "• MoonDeck Runner 在失去焦点时不再于后台渲染，修复了 VRR 相关问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck Runner will no longer time out while the game is updating on host.",
+      "zh": "• 主机端更新游戏期间，MoonDeck Runner 将不再超时。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Moonlight executable is now used to retrieve GameStream app list. Make sure Moonlight is updated to v6.2.0 or newer!",
+      "zh": "• 现在使用 Moonlight 可执行文件获取 GameStream 应用列表。请确保 Moonlight 已更新至 v6.2.0 或更高版本！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed fallback resolution rounding errors with different display pixel ratios.",
+      "zh": "• 修复了在不同显示像素比下回退分辨率的舍入误差。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck no longer forces the x86_64 architecture when launching the Moonlight flatpak - flatpak's default (current) installation is used instead.",
+      "zh": "• MoonDeck 在启动 Moonlight Flatpak 时不再强制使用 x86_64 架构，改为使用 Flatpak 默认（当前）安装的版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed unhandled exception when trying to terminate moonlight process.",
+      "zh": "• 修复尝试终止 Moonlight 进程时出现未处理异常的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed an issue where a secondary mouse cursor will be visible because of the new MoonDeck Runner window.",
+      "zh": "• 修复了新版 MoonDeck Runner 窗口导致出现第二个鼠标光标的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed an issue where switching between apps is incorrectly detected as MoonDeck Runner exit.",
+      "zh": "• 修复了在应用间切换时被误判为 MoonDeck Runner 退出的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck now perform a graceful termination on runner exit.",
+      "zh": "• MoonDeck 现在会在运行器退出时执行正常终止流程。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped MoonDeckBuddy minimum version to v1.10.0.",
+      "zh": "• 将 MoonDeckBuddy 最低版本要求提升至 v1.10.0。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck will now automatically switch Steam account on host if needed.",
+      "zh": "• MoonDeck 现在会在需要时自动切换主机上的 Steam 账号。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck will no longer remove manually added non-MoonDeck apps from MoonDeck collection.",
+      "zh": "• MoonDeck 不再从 MoonDeck 收藏中移除手动添加的非 MoonDeck 应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Improved the WOL to try and interrupt Buddy if it's restarting/shutting down/suspending host.",
+      "zh": "• 改进了网络唤醒（WOL），当 Buddy 正在重启、关机或休眠主机时会尝试中断该操作。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Whether Buddy is suspending or hibernating host is now controllable from MoonDeck settings.",
+      "zh": "• 现在可在 MoonDeck 设置中控制 Buddy 使主机进入睡眠（休眠）还是深度休眠。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• When host is suspended, the stream will no longer be ended and Steam will not close.",
+      "zh": "• 主机休眠时不再结束串流，也不会关闭 Steam。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck Runner now has a permanent window in the background which fixes various issues with resume/suspend handling just by existing.",
+      "zh": "• MoonDeck Runner 现已在后台保留常驻窗口，仅凭其存在即可修复多种休眠与唤醒处理问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck can now suspend the host PC whenever the SteamDeck is being suspended.",
+      "zh": "• MoonDeck 现在可在 Steam Deck 休眠时同步休眠主机电脑。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to send WOL only once if the host PC is off and there is enough time.",
+      "zh": "• 新增选项：在主机电脑关机且时间充足时，仅发送一次网络唤醒（WOL）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Allow WOL to be sent via custom executable.",
+      "zh": "• 支持通过自定义可执行文件发送 WOL 网络唤醒信号。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• WOL port can now be specified.",
+      "zh": "• 现在可以指定 WOL 端口。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Terminate Moonlight earlier when SteamDeck gets suspended - this should result in less graphical glitches during suspend.",
+      "zh": "• 在 Steam Deck 休眠时更早终止 Moonlight，以减少休眠期间的画面异常。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to change video codec used by Moonlight.",
+      "zh": "• 新增更改 Moonlight 所用视频编解码器的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a toggle for Moonlight's V-sync option.",
+      "zh": "• 新增 Moonlight 垂直同步选项开关。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a toggle for Moonlight's frame pacing option.",
+      "zh": "• 新增 Moonlight 帧步调选项开关。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a toggle for showing performance stats in Moonlight.",
+      "zh": "• 新增在 Moonlight 中显示性能统计信息的开关。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed sidebar navigation issue in latest beta.",
+      "zh": "修复了最新测试版中的侧边栏导航问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped MoonDeckBuddy minimum version to v1.9.0.",
+      "zh": "• 将 MoonDeckBuddy 最低版本要求提升至 v1.9.0。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added MoonDeck CLI to the repo while fixing some edge case bugs on the python side.",
+      "zh": "• 在仓库中新增了 MoonDeck CLI，并修复了 Python 端的一些边界情况错误。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Renamed \"Sunshine Apps\" to \"GameStream Apps\" since that's how it is always called in the source code.",
+      "zh": "• 将“Sunshine Apps”重命名为“GameStream Apps”，以与源代码中的一贯称呼保持一致。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• For GameStream apps \"--no-quit-after\" is no longer enforced (Moonlight will use its own setting).",
+      "zh": "• 对 GameStream 应用不再强制添加 \"--no-quit-after\" 参数（Moonlight 将使用其自身设置）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Hostname is now displayed on the WOL screen when launching app.",
+      "zh": "• 启动应用时，网络唤醒（WOL）界面现已显示主机名。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Buddy can now be configured to close the Big Picture Mode when app streaming finishes.",
+      "zh": "• 现可配置 Buddy 在应用串流结束后关闭大屏幕模式。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added audio device and Moonlight audio option linking feature.",
+      "zh": "• 新增音频设备与 Moonlight 音频选项的关联功能。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added HDR toggle option (including custom resolutions).",
+      "zh": "• 新增 HDR 开关选项（包含自定义分辨率）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• It is now checked whether the flatpak is installed or not.",
+      "zh": "• 新增检查 Flatpak 是否已安装的功能。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Replaced tkinter package with pyglet for drawing loading screen. Should be more bazzite-friendly.",
+      "zh": "• 将加载画面绘制库从 tkinter 替换为 pyglet，对 Bazzite 系统更友好。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added non-Steam app syncing support.",
+      "zh": "• 新增非 Steam 应用同步支持。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped MoonDeckBuddy minimum version to v1.8.0.",
+      "zh": "• 将 MoonDeckBuddy 最低版本要求提升至 v1.8.0。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Moved some Buddy related settings to a dedicated settings tab.",
+      "zh": "• 将部分 Buddy 相关设置移至专属设置标签页。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Configuration for whether to for big picture mode or not has been moved from Buddy to MoonDeck.",
+      "zh": "• 是否强制启用大屏幕模式的配置已从 Buddy 移至 MoonDeck。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• All synced Sunshine and Non-Steam apps will be added to the MoonDeck library collection.",
+      "zh": "• 所有已同步的 Sunshine 和非 Steam 应用都将添加到 MoonDeck 游戏库收藏中。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to apply resolution override to the internal display.",
+      "zh": "• 新增对内置屏幕应用分辨率覆盖的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Removed \"pass to moonlight\" button from quick access menu.",
+      "zh": "• 从快捷访问菜单移除了“转交给 Moonlight”按钮。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Sunshine apps will now work in a similar fashion as MoonDeck apps (once they are synced for the first time).",
+      "zh": "• Sunshine 应用（首次同步后）现在将以与 MoonDeck 应用类似的方式运行。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Removed the resolution change option completely.",
+      "zh": "• 完全移除了分辨率更改选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped MoonDeckBuddy minimum version to v1.7.0 and updated the runner logic.",
+      "zh": "• 将 MoonDeckBuddy 最低版本要求提升至 v1.7.0 并更新了运行器逻辑。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Added MoonDeck button for betas.",
+      "zh": "为测试版添加了 MoonDeck 按钮。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Deprecated the resolution change for linux and removed it for Windows.",
+      "zh": "• 已弃用 Linux 下的分辨率更改功能，并在 Windows 上移除该功能。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added MoonDeck button for demos.",
+      "zh": "• 为试玩版游戏新增 MoonDeck 按钮。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Added python executable override to be used for a runner script (for immutable distros without required system packages).",
+      "zh": "新增用于运行脚本的 Python 可执行文件路径覆盖（适用于缺少必需系统软件包的不可变发行版）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed exception (introduced with 1.8.1) when a fresh settings file is being created.",
+      "zh": "修复创建全新配置文件时出现的异常（1.8.1 引入）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an optional prompt to confirm whether you really want to start the stream or not.",
+      "zh": "• 新增可选确认提示，用于确认是否确实要开始串流。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Removed the WOL broadcast for IPv6.",
+      "zh": "• 移除了 IPv6 的网络唤醒（WOL）广播。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to configure Steam Input state for external controllers.",
+      "zh": "• 新增配置外接手柄 Steam 输入状态的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Migrate plugin to use new Decky API.",
+      "zh": "• 将插件迁移至新版 Decky API。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Sunshine app sync button can now be added to the Quick Access Menu.",
+      "zh": "• 现可将 Sunshine 应用同步按钮添加到快捷访问菜单。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Last used app resolution override will be used when adding new Sunshine apps.",
+      "zh": "• 添加新的 Sunshine 应用时，将沿用上次使用的应用分辨率覆盖设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck shortcuts can now be disabled if only Sunshine apps are needed.",
+      "zh": "• 若只需使用 Sunshine 应用，现在可禁用 MoonDeck 快捷方式。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Removed fps and bitrate limits.",
+      "zh": "• 移除了 FPS 和码率限制。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fix IPv6 handling for WOL.",
+      "zh": "• 修复 WOL 的 IPv6 处理问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Expose more runner timeout settings.",
+      "zh": "• 开放了更多运行器超时设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Sunshine app generator will now use custom Moonlight executable if selected.",
+      "zh": "• 如已选择自定义 Moonlight 可执行文件，Sunshine 应用生成器现在将使用该文件。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Sunshine app generator now properly escapes hostname and app name.",
+      "zh": "• Sunshine 应用生成器现已正确转义主机名和应用名称。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Exotic hostnames with HTML characters are now properly parsed.",
+      "zh": "• 现已能正确解析包含 HTML 字符的特殊主机名。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to set z-index to the button.",
+      "zh": "• 新增用于设置按钮 z-index 层级的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed incoming breaking change from Sunshine (mac address no longer being exposed via HTTP port). Requires new Buddy 1.6.0 version!",
+      "zh": "修复了 Sunshine 即将引入的破坏性变更（不再通过 HTTP 端口暴露 MAC 地址）。需要新版 Buddy 1.6.0！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Migrated plugin to use global DFL version.",
+      "zh": "• 将插件迁移至全局 DFL 版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed issue where MoonDeckStream would close on host when stream is terminated (in some cases).",
+      "zh": "• 修复了部分情况下串流终止时主机端 MoonDeckStream 会关闭的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Moonlight log is now properly written to (tnx python for this stupid non-sense).",
+      "zh": "• 修复了 Moonlight 日志写入问题（感谢 Python 的离谱坑）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Updated MobX patching strategy. Nothing observable, just some errors are gone...",
+      "zh": "• 更新了 MobX 补丁策略。用户界面无明显变化，仅消除了一些报错…"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bumped DFL version.",
+      "zh": "• 升级了 DFL 版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Activated host selection dropdown even when there is only 1 host in QAM, so that the navigation is less broken.",
+      "zh": "• 即使快捷访问菜单中仅有 1 台主机，也会启用主机选择下拉菜单，以改善导航体验。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a setting for a custom Moonlight executable (AppImage or whatever).",
+      "zh": "• 新增自定义 Moonlight 可执行文件（AppImage 等）的设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fix issues with MobX@6 on beta.",
+      "zh": "• 修复测试版中 MobX@6 的兼容性问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Moved settings button to be inline with the title.",
+      "zh": "• 将设置按钮移至标题同行显示。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed round CSS style not applying to the MoonDeck button.",
+      "zh": "• 修复了圆形 CSS 样式未应用到 MoonDeck 按钮的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added auto-WOL functionality. Can be disabled in the runner settings.",
+      "zh": "• 新增自动网络唤醒（Auto-WOL）功能，可在运行器设置中禁用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Added a feature to link display to custom resolution. The resolution is then automatically selected before starting stream.",
+      "zh": "新增将显示器与自定义分辨率关联的功能。开始串流前将自动选择对应分辨率。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a wait with timeout for stream to end after a successful session so that Sunshine can cleanup properly.",
+      "zh": "• 会话成功结束后新增带超时的等待机制，确保 Sunshine 正常清理资源。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Removed the IP restriction for static address - you can now use domain names.",
+      "zh": "• 移除了静态地址的 IP 限制——现在可以使用域名。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a dropdown for selecting hosts in quick access menu.",
+      "zh": "• 在快捷访问菜单中新增用于选择主机的下拉菜单。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed a bug where a host might be added automatically as a new host entry if the server's id changes.",
+      "zh": "• 修复了服务器 ID 变更时主机可能被自动重复添加为新条目的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed some minor UI bugs.",
+      "zh": "• 修复了若干界面小问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added options to override various timeouts in runner script and also to enable debug logs.",
+      "zh": "• 新增选项以覆盖运行脚本中的各项超时时间，并支持开启调试日志。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added option to override FPS in Moonlight.",
+      "zh": "• 新增在 Moonlight 中覆盖 FPS 的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Grouped, split and renamed various MoonDeck configuration pages.",
+      "zh": "• 重新分组、拆分并重命名了多个 MoonDeck 配置页面。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Bitrate (and FPS) can now be overridden without specifying custom resolution.",
+      "zh": "• 现已支持在不指定自定义分辨率的情况下覆盖码率（及 FPS）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Adding missing dependencies/handling some edge cases to make plugin more compatible with other linux distros.",
+      "zh": "补充缺失的依赖并处理部分边缘情况，以提升插件对其他 Linux 发行版的兼容性。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Remove the leftover error from 1.6.6 release.",
+      "zh": "移除了 1.6.6 版本遗留的报错问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed the breaking changes on stable (could not add new shortcuts once again).",
+      "zh": "修复了稳定版中的破坏性变更（再次无法添加新快捷方式的问题）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed the breaking changes on beta (could not add new shortcuts).",
+      "zh": "修复测试版破坏性变更导致无法添加新快捷方式的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed a bug where you could not select custom resolution in Sunshine Apps page if there was only 1 resolution entry in the list.",
+      "zh": "修复了当列表中仅有 1 个分辨率条目时，无法在 Sunshine 应用页面选择自定义分辨率的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Increase compatibility with other plugins, like Game Theme Music.",
+      "zh": "提高与 Game Theme Music 等其他插件的兼容性。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• GameStream server port is no longer hard-coded and will now be properly detected or can be entered when adding host manually.",
+      "zh": "• GameStream 服务器端口不再硬编码，现在会自动正确检测，或在手动添加主机时自行输入。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Make the plugin more compatible with other plugins that inject into app page (no more 'null' error pages).",
+      "zh": "• 提升了与其他注入应用页面的插件的兼容性（不再出现 'null' 错误页）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Make MoonDeck more game-launcher friendly (like EALink).",
+      "zh": "• 让 MoonDeck 对第三方游戏启动器（如 EALink）更加友好。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added a new feature to sync Sunshine apps with MoonDeck (breaking change).",
+      "zh": "• 新增将 Sunshine 应用同步至 MoonDeck 的功能（破坏性变更）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Updated decky's frontend lib version.",
+      "zh": "• 更新了 Decky 前端库版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed some typos and descriptions.",
+      "zh": "• 修正了若干拼写错误与描述文案。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added better logging on python backend.",
+      "zh": "• 改进了 Python 后端的日志记录。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added \"pass to Moonlight\" option in in QAM.",
+      "zh": "• 在快捷访问菜单中新增了“传递至 Moonlight”选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Separated resolution options into separate sections.",
+      "zh": "• 将分辨率选项拆分为独立的设置区块。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option not to pass the resolution to Buddy in case you want to use do/undo in Sunshine for changing resolution.",
+      "zh": "• 新增不向 Buddy 传递分辨率的选项，方便通过 Sunshine 的 do/undo 脚本切换分辨率。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Added app resolution override handling feature. Options can be found in host settings.",
+      "zh": "新增应用分辨率覆盖处理功能，相关选项可在主机设置中找到。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed some UI bugs when modifying host settings.",
+      "zh": "• 修复了修改主机设置时的若干界面 Bug。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option in the host settings to use custom app name for gamestream.",
+      "zh": "• 在主机设置中新增为 GameStream 使用自定义应用名称的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Updated dependency to Decky's Frontend Library.",
+      "zh": "更新了 Decky 前端库（DFL）依赖。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed breaking changes from Valve.",
+      "zh": "修复了 Valve 更新导致的破坏性变更。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Enabled saving of Moonlight output for easier debugging.",
+      "zh": "• 启用了 Moonlight 输出日志保存，便于调试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Branch will no longer be specified for Moonlight. The default one (stable or beta) will be selected by flatpak.",
+      "zh": "• 不再为 Moonlight 指定分支，将由 Flatpak 自动选择默认分支（稳定版或测试版）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to override default bitrate.",
+      "zh": "• 新增覆盖默认码率的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added links to MoonDeck's wiki page.",
+      "zh": "• 新增指向 MoonDeck Wiki 页面的链接。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Resolution change (if any) is now done before the gamestream is started for more stability.",
+      "zh": "分辨率切换（如有）现在会在串流启动前完成，以提升稳定性。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Bumped DFL version to fix incoming breaking changes from Valve.",
+      "zh": "升级 DFL 版本以修复 Valve 即将带来的破坏性变更。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• MoonDeck app can now run alongside other apps. Might be useful with the new multitasking support/bugfix on Steam.",
+      "zh": "• MoonDeck 应用现可与其他应用同时运行，可配合 Steam 的新多任务支持/修复使用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option (enabled by default) not to close the Steam once the gaming session ends successfully.",
+      "zh": "• 新增选项（默认启用），使游戏会话正常结束后不关闭 Steam。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fixed an issue where valid expections are treated as invalid. As a result the log file would grow big.",
+      "zh": "修复了有效异常被误判为无效导致日志文件不断增大的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Changed the underlying communication protocol with Buddy to HTTPS (should have no user impact).",
+      "zh": "• 将与 Buddy 的底层通信协议更改为 HTTPS（对用户无影响）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Invalidated SSL keys to force update to the new Buddy version, since the legacy version check will not work.",
+      "zh": "• 由于旧版版本检查已失效，已使旧 SSL 密钥失效以强制更新至新版 Buddy。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added an option to suspend (put to sleep) host PC.",
+      "zh": "• 新增让主机电脑休眠（睡眠）的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Custom resolution now takes priority over automatic one since it mostly detects native resolution even with external display.",
+      "zh": "• 自定义分辨率现优先于自动分辨率，因为自动检测即使在外接显示器时也大多会识别为原生分辨率。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Multiple custom resolutions can be saved now per host.",
+      "zh": "• 现在可为每台主机保存多个自定义分辨率。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Custom resolution can now be toggled and selected in quick access menu (if there is at least 1 list entry).",
+      "zh": "• 现在可在快捷访问菜单中开关并选择自定义分辨率（列表中至少有 1 项时）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Removed early resolution change option as it is a leftover from NVidia times.",
+      "zh": "• 移除了源自 NVIDIA 时期的提前更改分辨率选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added this changelog page.",
+      "zh": "• 新增此更新日志页面。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Discontinued support for NVidia's GameStream service.",
+      "zh": "• 停止对 NVIDIA GameStream 服务的支持。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added support for Sunshine's GameStream service. New instructions need to be followed to setup Buddy again!",
+      "zh": "• 新增对 Sunshine 的 GameStream 服务的支持。需要按照新说明重新配置 Buddy！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added option to manually enter host IP address.",
+      "zh": "• 新增手动输入主机 IP 地址的选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed broken modals by updating DFL.",
+      "zh": "• 通过更新 DFL 修复了损坏的弹窗界面。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Added resolution options per host.",
+      "zh": "• 新增按主机单独配置的分辨率选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• Fixed issues with with plugin not initalizing in beta.",
+      "zh": "• 修复插件在测试版中无法初始化的问题。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Initial release.",
+      "zh": "初始版本发布。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Contains configurable settings that are applied for the game sessions. Additional settings can be found in the quick access menu when the game is running.",
+      "zh": "包含应用于游戏会话的可配置选项。游戏运行时，可在快捷访问菜单中找到更多设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected Steam Input option",
+      "zh": "已选 Steam 输入选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Do nothing",
+      "zh": "无操作"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Choose how to configure Steam Input before the game is launched for the external controllers.",
+      "zh": "选择在游戏启动前如何为外接手柄配置 Steam 输入。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Disabling Steam Input is preferable in most cases as the Moonlight can then see the actual controller instead of a generic XBox one that Steam exposes.",
+      "zh": "多数情况下建议禁用 Steam 输入，这样 Moonlight 即可识别实际手柄，而非 Steam 模拟的通用 Xbox 手柄。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "This means that the motion data becomes available for PS4/Dualsense controllers and the rumble works better in most cases.",
+      "zh": "这意味着 PS4/DualSense 手柄的体感数据将可用，且在大多数情况下震动效果更佳。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Automatic title switch to AppId (MoonDeck app only)",
+      "zh": "自动将标题切换为 AppID（仅限 MoonDeck 应用）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "The game might lose controller focus when opening side panels, which comes back automatically or when you start clicking stuff.",
+      "zh": "打开侧边栏时游戏可能会失去手柄焦点，通常会自行恢复或在点击操作后恢复。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "While the AppId is set, you can't close the game via left panel's exit button. Use the right panel instead to stop streaming abruptly.",
+      "zh": "设置 AppId 后，无法通过左侧面板的退出按钮关闭游戏。如需立即停止串流，请使用右侧面板。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Close Steam app on host on user game exit",
+      "zh": "退出游戏时关闭主机上的 Steam 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Whenever the MoonDeck runner is manually terminated (after it launches the app on host), Buddy will try to close the Steam app on host.",
+      "zh": "每当手动终止 MoonDeck Runner（在其于主机启动应用后）时，Buddy 将尝试关闭主机上的 Steam 应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "This only works if the app is already running on host. If it is updating or being installed, it will not work.",
+      "zh": "仅当应用已在主机上运行时有效；若应用正在更新或安装中，则无法生效。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Resume stream after system suspension",
+      "zh": "系统休眠唤醒后恢复串流"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Will try to resume stream once the system resumes from suspension.",
+      "zh": "系统从休眠恢复后将尝试恢复串流。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Suspend (or hibernate) the PC when the system is being suspended",
+      "zh": "系统休眠时使电脑进入睡眠（或休眠）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Use with caution and only if your PC is capable!",
+      "zh": "请谨慎使用，仅在你的电脑性能足够时开启！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Some PCs don't like being suspended, especially under heavy load like a game and might crash!",
+      "zh": "部分 PC 在高负载（如运行游戏）下执行休眠可能会发生崩溃！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Sync with Buddy",
+      "zh": "与 Buddy 同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync all GameStream apps via Buddy",
+      "zh": "通过 Buddy 同步所有 GameStream 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Steam client might be restarted afterwards!",
+      "zh": "操作后 Steam 客户端可能会重启！"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Sync Apps",
+      "zh": "同步应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show button in Quick Access Menu",
+      "zh": "在快捷访问菜单中显示按钮"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Confirmation dialog will not be displayed when using it!",
+      "zh": "使用此功能时不会显示确认弹窗！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Generated Shortcuts",
+      "zh": "已生成的快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Open",
+      "zh": "打开"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "What are the GameStream Apps?",
+      "zh": "什么是 GameStream 应用？"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "These are the non-Steam shortcuts generated by MoonDeck from GameStream's app list (the ones you see in Moonlight client).",
+      "zh": "这些是 MoonDeck 根据 GameStream 应用列表（即你在 Moonlight 客户端中看到的列表）生成的非 Steam 快捷方式。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Buddy needs to be configured to access the app list, otherwise this feature will not work!",
+      "zh": "需要配置 Buddy 以访问应用列表，否则此功能将无法使用！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "MoonDeck will try to preserve shortcuts if their identifier or executable does not change. This should keep any custom artwork added to the shortcuts.",
+      "zh": "只要标识符或可执行文件未变，MoonDeck 会尽量保留现有快捷方式，从而保留你为其添加的自定义封面图片。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "All synced apps will be added to the MoonDeck library collection.",
+      "zh": "所有已同步的应用都将添加到 MoonDeck 库收藏夹中。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Cleanup",
+      "zh": "清理"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Purge all generated shortcuts!",
+      "zh": "清除所有已生成的快捷方式！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "MoonDeck client ID",
+      "zh": "MoonDeck 客户端 ID"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "GameStream client ID",
+      "zh": "GameStream 客户端 ID"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Operating System",
+      "zh": "操作系统"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hostname",
+      "zh": "主机名"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "MAC address",
+      "zh": "MAC 地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Address",
+      "zh": "地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Address type",
+      "zh": "地址类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Static",
+      "zh": "静态"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Dynamic",
+      "zh": "动态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Host info port",
+      "zh": "主机信息端口"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Buddy port",
+      "zh": "Buddy 端口"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Port (the lower one)",
+      "zh": "端口（较小值）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Add host",
+      "zh": "添加主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Check connectivity",
+      "zh": "检查连通性"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Enter the following PIN on the host PC",
+      "zh": "请在主机电脑上输入以下 PIN 码"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Pair",
+      "zh": "配对"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to forget?",
+      "zh": "确定要忘记吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select host to add",
+      "zh": "选择要添加的主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "cancelText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Scanning...",
+      "zh": "正在扫描..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Scan",
+      "zh": "扫描"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pair with Buddy",
+      "zh": "与 Buddy 配对"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "GameStream Server",
+      "zh": "GameStream 服务器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current host",
+      "zh": "当前主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Select the GameStream host you would like to connect to.",
+      "zh": "选择要连接的 GameStream 主机。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Scan local network",
+      "zh": "扫描局域网"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "The GameStream service broadcasts itself on the local network for discovery (proxy on the host might prevent that).",
+      "zh": "GameStream 服务会在局域网内广播以便发现（主机上的代理可能会阻止此广播）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Add host manually",
+      "zh": "手动添加主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Forget current host",
+      "zh": "忘记当前主机"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "These shortcuts are exposed here for debugging purposes mostly. Any changes you make here could break something or could be just discarded.",
+      "zh": "此处列出的快捷方式主要用于调试。在此所做的任何更改都可能导致功能异常或直接被丢弃。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable the MoonDeck shortcuts",
+      "zh": "启用 MoonDeck 快捷方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Disabling this will remove the MoonDeck button!",
+      "zh": "禁用此项将移除 MoonDeck 按钮！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable confirmation prompt dialog for starting the stream",
+      "zh": "启动串流前显示确认弹窗"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "In case you misclick a lot, you might want to enable this to prevent accidental streams.",
+      "zh": "如果你经常误触，可以启用此项以防意外启动串流。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Purge all the MoonDeck shortcuts!",
+      "zh": "清除所有 MoonDeck 快捷方式！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Steam client will be restarted afterwards!",
+      "zh": "操作后 Steam 客户端将会重启！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select override type",
+      "zh": "选择覆盖类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "App Resolution Override",
+      "zh": "应用分辨率覆盖"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Sets the app shortcut resolution property which informs the Gamescope on how to perform scaling.",
+      "zh": "设置应用快捷方式的分辨率属性，以告知 Gamescope 如何进行缩放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "The following options are available:",
+      "zh": "可使用以下选项："
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• \"Custom Resolution\" (MoonDeck's default) - if custom resolution is enabled and selected, it will be used for scaling.",
+      "zh": "• “自定义分辨率”（MoonDeck 默认）— 若已启用并选择自定义分辨率，将使用其进行缩放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• \"Display Resolution\" - will use the resolution of the primary display for scaling.",
+      "zh": "• “显示器分辨率” - 将使用主显示器的分辨率进行缩放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• \"Native\" - technically should be the same as \"Display Resolution\", however one user reported that it still performs some unnecessary scaling once the stream starts.",
+      "zh": "• “原生”- 理论上应与“显示器分辨率”相同，但有用户反馈串流开始后仍会进行不必要的缩放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "• \"Default\" - this is the Valve's default scaling option. It is just bad...",
+      "zh": "• “默认”——Valve 默认的缩放选项，效果很差..."
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "\"Custom Resolution\" -> \"Display Resolution\" -> \"Native\"",
+      "zh": "“自定义分辨率” -> “显示器分辨率” -> “原生”"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected override",
+      "zh": "已选覆盖项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Also apply to internal display",
+      "zh": "同时应用于内置屏幕"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "By default the override is for external displays only, but this can be changed with this option.",
+      "zh": "默认情况下仅对外接显示器应用覆盖设置，但可通过此选项更改。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select audio device",
+      "zh": "选择音频设备"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select audio option",
+      "zh": "选择音频选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save link",
+      "zh": "保存链接"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable audio linking",
+      "zh": "启用音频联动"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Here you can link the audio output to the Moonlight's audio option. MoonDeck will then automatically select the linked audio option based on the currently active audio output.",
+      "zh": "在此可将音频输出设备与 Moonlight 的音频选项关联。MoonDeck 将根据当前活动的音频输出自动选择对应的音频选项。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Link audio output",
+      "zh": "关联音频输出"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Link",
+      "zh": "链接"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Audio",
+      "zh": "音频"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Default audio setting",
+      "zh": "默认音频设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Audio setting to be used when starting stream.",
+      "zh": "开始串流时使用的音频设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Don't override",
+      "zh": "不覆盖"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use custom Moonlight executable",
+      "zh": "使用自定义 Moonlight 可执行文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Use provided executable instead of Flatpak version",
+      "zh": "使用指定的可执行文件代替 Flatpak 版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Browse",
+      "zh": "浏览"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pass audio, resolution and other options to Moonlight to use instead of Moonlight's default ones",
+      "zh": "将音频、分辨率及其他选项传递给 Moonlight，以替代 Moonlight 的默认设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Disable this if you want to use the settings from the Moonlight app itself",
+      "zh": "如需直接使用 Moonlight 应用自身的设置，请禁用此项"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Video codec",
+      "zh": "视频编解码器"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Codec to use when streaming. Current Moonlight setting will be used unless overriden.",
+      "zh": "串流时使用的编解码器。除非手动覆盖，否则将使用当前 Moonlight 设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toggle V-sync",
+      "zh": "切换垂直同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "V-sync option to use when streaming. Current Moonlight setting will be used unless overriden.",
+      "zh": "串流时使用的垂直同步选项。除非覆盖，否则将使用当前的 Moonlight 设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toggle frame pacing",
+      "zh": "切换帧步调"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Frame pacing option to use when streaming. Current Moonlight setting will be used unless overriden.",
+      "zh": "串流时使用的帧同步选项。若未覆盖，将使用当前 Moonlight 设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toggle performance stats",
+      "zh": "开关性能统计"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Show or hide performance stats when streaming. Current Moonlight setting will be used unless overriden.",
+      "zh": "串流时显示或隐藏性能统计信息。除非在此覆盖，否则将使用当前 Moonlight 设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select display",
+      "zh": "选择显示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable display linking",
+      "zh": "启用显示器联动"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Link display to custom resolution",
+      "zh": "将显示器关联到自定义分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Enter custom resolution",
+      "zh": "输入自定义分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Width",
+      "zh": "宽度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Height",
+      "zh": "高度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bitrate in kbps (optional)",
+      "zh": "码率（kbps，可选）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "FPS (optional)",
+      "zh": "FPS（可选）"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Save resolution",
+      "zh": "保存分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Resolution",
+      "zh": "分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Default bitrate in kbps (optional)",
+      "zh": "默认码率（kbps，可选）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Bitrate to be applied when starting stream. Will be overridden by the one from custom resolution if provided.",
+      "zh": "启动串流时应用的码率。若自定义分辨率中已设置码率，则会被后者覆盖。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Default FPS (optional)",
+      "zh": "默认 FPS（可选）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Default HDR",
+      "zh": "默认 HDR"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "HDR to be applied when starting stream. Will be overridden by the one from custom resolution if provided.",
+      "zh": "启动串流时应用的 HDR 设置。若自定义分辨率已指定 HDR，则会被其覆盖。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use SteamDeck's primary resolution as fallback",
+      "zh": "使用 Steam Deck 主屏幕分辨率作为回退"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "If custom resolution is disabled, SteamDeck's primary resolution will be used - that of internal or external display.",
+      "zh": "若禁用自定义分辨率，将使用 Steam Deck 的主显示器（内置屏幕或外接显示器）分辨率。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use custom resolution from the list",
+      "zh": "使用列表中的自定义分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "This setting has no effect if the custom resolution list is empty.",
+      "zh": "如果自定义分辨率列表为空，此设置不会生效。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Selected custom resolution",
+      "zh": "已选自定义分辨率"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync all Non-Steam apps via Buddy",
+      "zh": "通过 Buddy 同步所有非 Steam 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Steam client will be started on the running host if needed and the SteamDeck client might be restarted afterwards!",
+      "zh": "如有需要，将在运行中的主机上启动 Steam 客户端，且 Steam Deck 客户端之后可能会重启！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "What are the Non-Steam Apps?",
+      "zh": "什么是非 Steam 应用？"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "These are the non-Steam shortcuts generated by MoonDeck from the shortcuts.vdf file on host.",
+      "zh": "这些是 MoonDeck 根据主机上的 shortcuts.vdf 文件生成的非 Steam 快捷方式。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Buddy will sync the shortcuts from the host that belong to the same account as currently logged in on SteamDeck.",
+      "zh": "Buddy 将同步主机上与当前 Steam Deck 所登录账号相同的快捷方式。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom Python executable",
+      "zh": "自定义 Python 可执行文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Some immutable distros ship with Python without tkinter, which is required for the runner to work. You can install Python via homebrew and link it here.",
+      "zh": "部分不可变发行版自带的 Python 不含 tkinter，而运行器需要该组件才能工作。你可以通过 Homebrew 安装 Python 并在此处指定路径。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Debug logs",
+      "zh": "调试日志"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Timeouts",
+      "zh": "超时设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Warning! Changing anything here to anything than the default values could easily break the runner!",
+      "zh": "警告！将此处的任何项修改为非默认值都可能导致运行器无法正常工作！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "HTTP/HTTPS request(s) to Buddy timeouts.",
+      "zh": "向 Buddy 发送 HTTP/HTTPS 请求的超时设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "GameStream service initial ping timeout.",
+      "zh": "GameStream 服务初始 Ping 超时时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Required initial host conditions for streaming timeout.",
+      "zh": "串流所需的初始主机状态等待超时。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "MoonDeckStream-related readiness timeout.",
+      "zh": "MoonDeckStream 相关就绪超时时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Steam-related readiness timeout. Used for waiting till Steam fully reaches desktop or BPM state.",
+      "zh": "Steam 就绪超时时间。用于等待 Steam 完全进入桌面模式或大屏幕模式（BPM）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Timeout for how long to wait for the user account to be switched if needed.",
+      "zh": "需要切换用户账号时的等待超时时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "App launch on host timeout.",
+      "zh": "主机启动应用超时。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Additional app launch timeout to deal with game launchers.",
+      "zh": "用于应对游戏启动器的额外应用启动超时时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Timeout for when we are waiting for stream to end after successful session.",
+      "zh": "会话成功后等待串流结束的超时时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Timeout for how long to wait until host is available. Setting this to 0 disables the automatic WOL.",
+      "zh": "等待主机就绪的超时时间。设为 0 将禁用自动 WOL 网络唤醒。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Timeout for how long to wait until Steam launches MoonDeck app.",
+      "zh": "等待 Steam 启动 MoonDeck 应用的超时时间。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "How to get this plugin working?",
+      "zh": "如何配置并使用此插件？"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step 1 - Configure Moonlight client to work with GameStream service (e.g. Sunshine)",
+      "zh": "第 1 步 - 配置 Moonlight 客户端以连接 GameStream 服务（例如 Sunshine）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Download the flatpak version or AppImage (via Desktop) of the Moonlight client and make sure it is configured.",
+      "zh": "下载 Flatpak 版或 AppImage 版（通过桌面模式）Moonlight 客户端并确保已完成配置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step 2 - Download and setup Buddy on host PC",
+      "zh": "第 2 步 - 在主机电脑上下载并配置 Buddy"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Requires Buddy v1.9.0 or above.",
+      "zh": "需要 Buddy v1.9.0 或更高版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Click me!",
+      "zh": "点我！"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step 3 - Scan for the host PC on the local network",
+      "zh": "第 3 步 - 在局域网中扫描主机电脑"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "On the left navigation panel go to \"Host Selection\", click scan button and select your host PC.",
+      "zh": "在左侧导航栏前往“主机选择”，点击扫描按钮并选择你的主机电脑。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step 4 - Pair the MoonDeck with Buddy",
+      "zh": "第 4 步 - 将 MoonDeck 与 Buddy 配对"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step 5 - Verify that the pairing was successful",
+      "zh": "第 5 步 - 验证配对是否成功"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "If the pairing was successful, you will see the previous panel change to this ^. Otherwise try again.",
+      "zh": "如果配对成功，你会看到上一个面板变为此状态 ^；否则请重试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Step 6 - Launch the game via MoonDeck",
+      "zh": "第 6 步 - 通过 MoonDeck 启动游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Go to any of your owned games and click the button with the MoonDeck icon!",
+      "zh": "打开任意已拥有的游戏，点击带有 MoonDeck 图标的按钮即可！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Troubleshooting",
+      "zh": "故障排查"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "If you encounter any issues, be sure to check this!",
+      "zh": "如果遇到任何问题，请务必查看此处！"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "GameStream Service",
+      "zh": "GameStream 服务"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "The PC is offline or the gamestream service is unreachable on the host PC.",
+      "zh": "主机 PC 已离线，或无法连接到主机 PC 上的 GameStream 服务。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Everything is OK and ready to roll.",
+      "zh": "一切就绪，可以开始使用了。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "An exception has been raised in the backend. Need to check the logs!",
+      "zh": "后端发生异常，请检查日志！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Connection is established, but MoonDeck and Buddy needs to be paired.",
+      "zh": "连接已建立，但 MoonDeck 与 Buddy 需要进行配对。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Could not establish connection to Buddy. If this is not expected, enable the verbose logging for Buddy on the host PC and check what's happening there.",
+      "zh": "无法连接到 Buddy。如非预期情况，请在主机电脑上为 Buddy 开启详细日志并排查原因。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Everything if OK and Buddy is ready to serve.",
+      "zh": "一切正常，Buddy 已准备就绪。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Buddy is currently pairing with the MoonDeck.",
+      "zh": "Buddy 正在与 MoonDeck 配对。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Buddy has issued the command for the host PC to restart and is now waiting for it to happen.",
+      "zh": "Buddy 已向主机电脑发送重启指令，正在等待重启。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Buddy has issued the command for the host PC to shutdown and is now waiting for it to happen.",
+      "zh": "Buddy 已向主机 PC 发送关机命令，正在等待关机完成。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Buddy has issued the command for the host PC to suspend (sleep) and is now waiting for it to happen.",
+      "zh": "Buddy 已向主机发出休眠（睡眠）指令，正在等待其生效。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Buddy has issued the command for the host PC to hibernate and is now waiting for it to happen.",
+      "zh": "Buddy 已向主机电脑发送深度休眠指令，正在等待执行。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "SSL certification could not be verified. Maybe a 100 years has already elapsed since this plugin was written or either Buddy or MoonDeck needs to be updated to the latest version.",
+      "zh": "无法验证 SSL 证书。也许距离此插件编写已过去 100 年，或者 Buddy / MoonDeck 需要更新至最新版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Buddy or MoonDeck needs to be updated to the latest version.",
+      "zh": "需要将 Buddy 或 MoonDeck 更新至最新版本。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Send WOL once",
+      "zh": "仅发送一次 WOL"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "By default MoonDeck runner sends WOL multiple times.",
+      "zh": "默认情况下，MoonDeck 运行器会多次发送 WOL 唤醒包。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "This setting makes it send WOL only once when both Buddy and Host are definitelly off and there is still time for WOL.",
+      "zh": "启用此设置后，仅在确认 Buddy 和主机均已关机且仍在 WOL 超时时间内时，才发送一次 WOL 唤醒包。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use custom WOL executable",
+      "zh": "使用自定义 WOL 可执行文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Use provided executable to send Wake On Lan (WOL) to the host.",
+      "zh": "使用提供的可执行文件向主机发送网络唤醒（WOL）信号。"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "The executable will be receive the following arguments: HOSTNAME, IP_ADDRESS, PORT, MAC",
+      "zh": "可执行文件将接收以下参数：HOSTNAME、IP_ADDRESS、PORT、MAC"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "WOL port",
+      "zh": "WOL 端口"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Port to be used for sending out WOL request.",
+      "zh": "用于发送网络唤醒（WOL）请求的端口。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Setup Guide",
+      "zh": "配置指南"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Status Indicators",
+      "zh": "状态指示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Changelog",
+      "zh": "更新日志"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Host Selection",
+      "zh": "主机选择"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Host Info",
+      "zh": "主机信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Moonlight Settings",
+      "zh": "Moonlight 设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Buddy Settings",
+      "zh": "Buddy 设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Runner Settings",
+      "zh": "运行器设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "WOL Settings",
+      "zh": "WOL 设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "MoonDeck Apps",
+      "zh": "MoonDeck 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "GameStream Apps",
+      "zh": "GameStream 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Non-Steam Apps",
+      "zh": "非 Steam 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Button Style",
+      "zh": "按钮样式"
+    }
   ]
 }

@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "picture-in-picture",
+  "version": "2",
+  "match_dirs": [
+    "decky-pip"
+  ],
+  "match_names": [
+    "Picture in Picture"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Watch your favorite stream while you game!",
+      "zh": "边玩游戏边看你喜爱的直播！"
+    },
+    {
+      "ctx": "text",
+      "en": "Address",
+      "zh": "地址"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Left",
+      "zh": "左上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Right",
+      "zh": "右上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bottom Right",
+      "zh": "右下角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bottom Left",
+      "zh": "左下角"
+    },
+    {
+      "ctx": "text",
+      "en": "Open",
+      "zh": "打开"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Expand",
+      "zh": "展开"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "View",
+      "zh": "查看"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Size",
+      "zh": "大小"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Margin",
+      "zh": "边距"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    }
+  ]
+}

@@ -1,28 +1,971 @@
 {
   "schema_version": 1,
   "id": "themedeck",
-  "match_dirs": ["ThemeDeck", "themedeck"],
-  "match_names": ["ThemeDeck"],
+  "version": "2",
+  "match_dirs": [
+    "ThemeDeck",
+    "themedeck"
+  ],
+  "match_names": [
+    "ThemeDeck"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Volume", "zh": "背景音乐音量"},
-    {"ctx": "prop", "key": "label", "en": "Music Volume", "zh": "音乐音量"},
-    {"ctx": "prop", "key": "label", "en": "Enable Music", "zh": "启用游戏页主题曲"},
-    {"ctx": "prop", "key": "label", "en": "Loop Music", "zh": "循环播放音乐"},
-    {"ctx": "prop", "key": "label", "en": "Fade In/Out", "zh": "淡入淡出过渡"},
-    {"ctx": "prop", "key": "label", "en": "Music Directory", "zh": "本地音乐文件夹"},
-    {"ctx": "prop", "key": "label", "en": "Select Audio File", "zh": "选择本地音频文件"},
-    {"ctx": "prop", "key": "label", "en": "Remove Theme", "zh": "移除当前主题曲"},
-    {"ctx": "prop", "key": "label", "en": "Play on Game Page", "zh": "进入游戏详情页自动播放"},
-    {"ctx": "prop", "key": "label", "en": "Stop When Launching Game", "zh": "启动游戏时自动停止"},
-    {"ctx": "prop", "key": "label", "en": "Rescan Library", "zh": "重新扫描本地曲库"},
-    {"ctx": "prop", "key": "title", "en": "ThemeDeck", "zh": "本地游戏主题曲"},
-    {"ctx": "prop", "key": "title", "en": "Playback", "zh": "播放设置"},
-    {"ctx": "prop", "key": "title", "en": "Library", "zh": "本地曲库"},
-    {"ctx": "text", "en": "Select Audio File", "zh": "选择音频文件"},
-    {"ctx": "text", "en": "Remove Theme", "zh": "移除主题曲"},
-    {"ctx": "text", "en": "Now Playing", "zh": "正在播放"},
-    {"ctx": "text", "en": "No theme assigned", "zh": "尚未设置主题曲"}
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "ThemeDeck assigns local music to game pages, plus optional global and store-only tracks with independent controls.",
+      "zh": "ThemeDeck 可为游戏页面分配本地背景音乐，并支持可选的全局曲目与仅限商店页面的曲目，各项均支持独立控制。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Has music assigned",
+      "zh": "已指定背景音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Has no music assigned",
+      "zh": "未指定音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "ThemeDeck: Most recently assigned music",
+      "zh": "ThemeDeck：最近指定的音乐"
+    },
+    {
+      "ctx": "text",
+      "en": "Song storage",
+      "zh": "曲目存储"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage songs downloaded by ThemeDeck and cached YouTube previews. Your own music outside these folders is not listed or deleted.",
+      "zh": "管理由 ThemeDeck 下载的歌曲及缓存的 YouTube 试听片段。这些文件夹之外的自有音乐不会被列出或删除。"
+    },
+    {
+      "ctx": "text",
+      "en": "Deleting a file permanently removes it and clears all its assignments. Your own music outside ThemeDeck folders is excluded.",
+      "zh": "删除文件将永久移除该文件并清除其所有分配设置。ThemeDeck 文件夹之外的个人音乐不受影响。"
+    },
+    {
+      "ctx": "text",
+      "en": "Total: ",
+      "zh": "总计: "
+    },
+    {
+      "ctx": "text",
+      "en": " · Downloads: ",
+      "zh": " · 下载量："
+    },
+    {
+      "ctx": "text",
+      "en": " · Previews: ",
+      "zh": " · 试听："
+    },
+    {
+      "ctx": "text",
+      "en": " · Unused: ",
+      "zh": " · 未使用: "
+    },
+    {
+      "ctx": "text",
+      "en": "A preview or download is in progress. Deletion is paused; refresh after it finishes.",
+      "zh": "正在试听或下载，已暂停删除操作；请在完成后刷新。"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh storage",
+      "zh": "刷新存储空间"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Delete all unused cached previews? Assigned files will be kept. You can download previews again.",
+      "zh": "是否删除所有未使用的缓存预览？已分配的文件将被保留，预览可随时重新下载。"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear cached previews",
+      "zh": "清除缓存的试听片段"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Permanently delete all unassigned ThemeDeck downloads and previews? Assigned songs and your own local music will be kept.",
+      "zh": "确定永久删除所有未分配的 ThemeDeck 下载与预览文件吗？已分配的曲目和你自己的本地音乐将被保留。"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete all unused files",
+      "zh": "删除所有未使用的文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear missing-file assignments (",
+      "zh": "清除缺失文件的分配 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Working…",
+      "zh": "处理中…"
+    },
+    {
+      "ctx": "text",
+      "en": "Confirm clear assignments",
+      "zh": "确认清除音乐分配"
+    },
+    {
+      "ctx": "text",
+      "en": "Confirm permanent deletion",
+      "zh": "确认永久删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Files — largest first",
+      "zh": "文件——从大到小"
+    },
+    {
+      "ctx": "text",
+      "en": "No files in this category.",
+      "zh": "此分类下暂无文件。"
+    },
+    {
+      "ctx": "text",
+      "en": "Preview cache",
+      "zh": "预览缓存"
+    },
+    {
+      "ctx": "text",
+      "en": "Download",
+      "zh": "下载"
+    },
+    {
+      "ctx": "text",
+      "en": "Unused — no assignments",
+      "zh": "未使用 — 无分配"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete from disk…",
+      "zh": "从磁盘删除…"
+    },
+    {
+      "ctx": "text",
+      "en": "Show more files (",
+      "zh": "显示更多文件（"
+    },
+    {
+      "ctx": "text",
+      "en": "Permanently delete “",
+      "zh": "永久删除 “"
+    },
+    {
+      "ctx": "text",
+      "en": ") from disk? This also clears: ",
+      "zh": ")？该操作会从磁盘删除文件，并同时清除："
+    },
+    {
+      "ctx": "text",
+      "en": "Deleting…",
+      "zh": "正在删除…"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete downloaded file from disk…",
+      "zh": "从磁盘删除已下载的文件…"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't determine current game app id",
+      "zh": "无法获取当前游戏的 AppID"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose ThemeDeck music...",
+      "zh": "选择 ThemeDeck 音乐..."
+    },
+    {
+      "ctx": "text",
+      "en": "NOW PLAYING",
+      "zh": "正在播放"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Previous track",
+      "zh": "上一首"
+    },
+    {
+      "ctx": "text",
+      "en": "Play",
+      "zh": "播放"
+    },
+    {
+      "ctx": "text",
+      "en": "Pause",
+      "zh": "暂停"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Next track",
+      "zh": "下一首"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Choose ThemeDeck music",
+      "zh": "选择 ThemeDeck 音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Time remaining",
+      "zh": "剩余时间"
+    },
+    {
+      "ctx": "text",
+      "en": "New songs are added to this playlist. Use the arrows to change playback order.",
+      "zh": "新曲目会添加到此播放列表中。使用箭头调整播放顺序。"
+    },
+    {
+      "ctx": "text",
+      "en": "No songs yet. Search YouTube to add your first song.",
+      "zh": "暂无歌曲。搜索 YouTube 添加你的第一首歌曲。"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove",
+      "zh": "移除"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to load saved tracks",
+      "zh": "加载已保存的曲目失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Updating YouTube support (yt-dlp and Deno). This can take a minute.",
+      "zh": "正在更新 YouTube 支持组件（yt-dlp 和 Deno），这可能需要大约一分钟。"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Stopping after current operation...",
+      "zh": "当前操作完成后停止..."
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "YouTube support is not ready. Use Update YouTube support first.",
+      "zh": "YouTube 支持尚未就绪，请先使用“更新 YouTube 支持”。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "No games found in library.",
+      "zh": "游戏库中未找到游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save global track volume",
+      "zh": "无法保存全局曲目音量"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save global song start truncation",
+      "zh": "无法保存全局曲目开头截断设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save global track loop setting",
+      "zh": "无法保存全局曲目循环设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to remove global track",
+      "zh": "移除全局曲目失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save store track volume",
+      "zh": "无法保存商店背景音乐音量"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save store song start truncation",
+      "zh": "无法保存商店音乐开头截断设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save store track loop setting",
+      "zh": "无法保存商店曲目循环设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to remove store track",
+      "zh": "移除商店曲目失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Latest change: ",
+      "zh": "最新变更: "
+    },
+    {
+      "ctx": "text",
+      "en": "Build ID: ",
+      "zh": "生成 ID："
+    },
+    {
+      "ctx": "text",
+      "en": "To assign music tracks, go to a game's page, select the \"gear\" icon, then \"Choose ThemeDeck music...\"",
+      "zh": "要分配背景音乐，请前往游戏详情页，选择“齿轮”图标，然后点击“选择 ThemeDeck 音乐...”"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto play on game page",
+      "zh": "在游戏页面自动播放"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Start music as soon as you open a game's details view.",
+      "zh": "打开游戏详情页时立即播放音乐。"
+    },
+    {
+      "ctx": "text",
+      "en": "Stop music after pressing Play",
+      "zh": "点击“开始游戏”后停止音乐"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose when ThemeDeck music should stop during game launch:",
+      "zh": "选择游戏启动时 ThemeDeck 音乐停止的时机："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "At launch start",
+      "zh": "启动游戏时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "At launch finish",
+      "zh": "启动完成时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Allow music while games/apps run in the background",
+      "zh": "允许游戏或应用在后台运行时继续播放音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Resume music when browsing Steam while a game or app is still running. Stops when you return to the game.",
+      "zh": "在游戏或应用仍在后台运行、你浏览 Steam 界面时恢复播放音乐；返回游戏时自动停止。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show game-page now playing card",
+      "zh": "在游戏页面显示“正在播放”卡片"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Displays artist/track while game music is playing.",
+      "zh": "播放游戏音乐时显示歌手和曲目名称。"
+    },
+    {
+      "ctx": "text",
+      "en": "Now playing card anchor",
+      "zh": "“正在播放”卡片停靠位置"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose where the card starts before fine-tuning offsets.",
+      "zh": "在微调偏移量之前，先选择卡片的起始位置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top left",
+      "zh": "左上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top right",
+      "zh": "右上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bottom left",
+      "zh": "左下角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bottom right",
+      "zh": "右下角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Horizontal offset",
+      "zh": "水平偏移"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Vertical offset",
+      "zh": "垂直偏移"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Card max width",
+      "zh": "卡片最大宽度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable global/ambient track",
+      "zh": "启用全局/环境音轨"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep global track assigned, but toggle its playback on non-game pages.",
+      "zh": "保留已分配的全局曲目，仅切换其在非游戏页面的播放状态。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable store track",
+      "zh": "启用商店曲目"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep store track assigned, but toggle its playback on store pages.",
+      "zh": "保留已分配的商店背景音乐，仅开关其在商店页面的播放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disable global/ambient track while in game store",
+      "zh": "浏览游戏商店时禁用全局/环境音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "When enabled, global ambient music is muted on store pages.",
+      "zh": "启用后，在商店页面将静音全局背景音乐。"
+    },
+    {
+      "ctx": "text",
+      "en": "Global/ambient interruption behavior",
+      "zh": "全局/环境音乐打断行为"
+    },
+    {
+      "ctx": "text",
+      "en": "When game/store music interrupts global ambient:",
+      "zh": "当游戏/商店音乐打断全局环境音乐时："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Stop (restart)",
+      "zh": "停止（重新开始）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mute",
+      "zh": "静音"
+    },
+    {
+      "ctx": "text",
+      "en": "Choose global/ambient track...",
+      "zh": "选择全局/环境曲目..."
+    },
+    {
+      "ctx": "text",
+      "en": "Choose store-only track...",
+      "zh": "选择商店专属曲目..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use Firefox cookies for YouTube",
+      "zh": "对 YouTube 使用 Firefox Cookie"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable only when YouTube asks you to sign in or confirm you are not a bot. Firefox must be signed into YouTube.",
+      "zh": "仅在 YouTube 要求登录或进行人机验证时启用。需要已在 Firefox 中登录 YouTube。"
+    },
+    {
+      "ctx": "text",
+      "en": "Use this if YouTube search, previews, or downloads stop working.",
+      "zh": "如果 YouTube 搜索、试听或下载失效，请使用此项。"
+    },
+    {
+      "ctx": "text",
+      "en": "yt-dlp not installed",
+      "zh": "未安装 yt-dlp"
+    },
+    {
+      "ctx": "text",
+      "en": "Deno not configured",
+      "zh": "未配置 Deno"
+    },
+    {
+      "ctx": "text",
+      "en": "Updating...",
+      "zh": "正在更新..."
+    },
+    {
+      "ctx": "text",
+      "en": "Update YouTube support",
+      "zh": "更新 YouTube 支持"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage downloaded songs and preview cache",
+      "zh": "管理已下载歌曲与试听缓存"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Auto-assign missing game tracks (yt-dlp)",
+      "zh": "自动为缺少音乐的游戏分配曲目 (yt-dlp)"
+    },
+    {
+      "ctx": "text",
+      "en": "Uses first YouTube result per game and only targets games with no assigned track.",
+      "zh": "为每款游戏选用首个 YouTube 搜索结果，且仅针对尚未分配曲目的游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Games currently without music assigned:",
+      "zh": "当前未分配音乐的游戏："
+    },
+    {
+      "ctx": "text",
+      "en": "Total library games detected: ",
+      "zh": "已检测到游戏库中的游戏总数: "
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Download music for all games",
+      "zh": "为所有游戏下载音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Download music only for installed games",
+      "zh": "仅为已安装的游戏下载音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Download music only for uninstalled games",
+      "zh": "仅为未安装的游戏下载音乐"
+    },
+    {
+      "ctx": "text",
+      "en": "Current game: ",
+      "zh": "当前游戏: "
+    },
+    {
+      "ctx": "text",
+      "en": "Hide games without music",
+      "zh": "隐藏无背景音乐的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Show games without music",
+      "zh": "显示无背景音乐的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": " names resolved",
+      "zh": " 个名称已解析"
+    },
+    {
+      "ctx": "text",
+      "en": "Resolving game names...",
+      "zh": "正在解析游戏名称..."
+    },
+    {
+      "ctx": "text",
+      "en": "No games are missing music.",
+      "zh": "没有缺少音乐的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Global / ambient track",
+      "zh": "全局/环境音轨"
+    },
+    {
+      "ctx": "text",
+      "en": "No global track selected.",
+      "zh": "未选择全局曲目。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Pause preview",
+      "zh": "暂停试听"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Preview track",
+      "zh": "试听曲目"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Remove global ambient music",
+      "zh": "移除全局环境音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Volume",
+      "zh": "音量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Start skip",
+      "zh": "跳过开头"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Loop track",
+      "zh": "单曲循环"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Play continuously when this track is active.",
+      "zh": "启用此音轨时持续循环播放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Store-only track",
+      "zh": "仅商店曲目"
+    },
+    {
+      "ctx": "text",
+      "en": "No store-only track selected.",
+      "zh": "未选择商店专用曲目。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Remove store-only music",
+      "zh": "移除商店专属音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "ThemeDeck master volume",
+      "zh": "ThemeDeck 主音量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Master volume override",
+      "zh": "主音量覆盖"
+    },
+    {
+      "ctx": "text",
+      "en": "At 100%, ThemeDeck respects each game/global/store track volume. Below 100%, all ThemeDeck music plays at this volume instead.",
+      "zh": "设为 100% 时，ThemeDeck 将遵循各游戏、全局及商店音轨各自的音量；低于 100% 时，所有 ThemeDeck 音乐将统一按此音量播放。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to read yt-dlp status",
+      "zh": "读取 yt-dlp 状态失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Enter a search query first",
+      "zh": "请先输入搜索关键词"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save volume",
+      "zh": "无法保存音量"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save song start truncation",
+      "zh": "无法保存歌曲开头截断设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Couldn't save loop setting",
+      "zh": "无法保存循环播放设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Home",
+      "zh": "主页"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Music",
+      "zh": "音乐"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Downloads",
+      "zh": "下载"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "SD card",
+      "zh": "SD 卡"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Root",
+      "zh": "根目录"
+    },
+    {
+      "ctx": "text",
+      "en": "Invalid game id.",
+      "zh": "无效的游戏 ID。"
+    },
+    {
+      "ctx": "text",
+      "en": "Music for ",
+      "zh": "游戏音乐："
+    },
+    {
+      "ctx": "text",
+      "en": "Done",
+      "zh": "完成"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Search YouTube • Add music",
+      "zh": "搜索 YouTube • 添加音乐"
+    },
+    {
+      "ctx": "text",
+      "en": "Download & Add keeps your existing songs.",
+      "zh": "“下载并添加”会保留你现有的曲目。"
+    },
+    {
+      "ctx": "text",
+      "en": "Find a soundtrack, preview it, then download.",
+      "zh": "查找原声带，试听后再下载。"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide setup",
+      "zh": "隐藏配置向导"
+    },
+    {
+      "ctx": "text",
+      "en": "YouTube setup",
+      "zh": "YouTube 设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Search YouTube for game music, download audio locally, and assign it to this game. Enable Firefox cookies below if YouTube asks you to sign in.",
+      "zh": "在 YouTube 上搜索游戏音乐、下载音频到本地并分配给此游戏。如果 YouTube 提示需要登录，请在下方启用 Firefox Cookie。"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Installing/updating yt-dlp and Deno. This can take a minute.",
+      "zh": "正在安装/更新 yt-dlp 和 Deno，可能需要一分钟。"
+    },
+    {
+      "ctx": "text",
+      "en": "Installing...",
+      "zh": "正在安装..."
+    },
+    {
+      "ctx": "text",
+      "en": "Set up YouTube support",
+      "zh": "配置 YouTube 支持"
+    },
+    {
+      "ctx": "text",
+      "en": "Install YouTube support",
+      "zh": "安装 YouTube 支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Firefox must be installed and signed into YouTube. Leave this disabled unless YouTube requires authentication.",
+      "zh": "必须已安装 Firefox 并登录 YouTube。除非 YouTube 要求身份验证，否则请保持禁用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Searching...",
+      "zh": "正在搜索..."
+    },
+    {
+      "ctx": "text",
+      "en": "Search YouTube",
+      "zh": "搜索 YouTube"
+    },
+    {
+      "ctx": "text",
+      "en": "Selected",
+      "zh": "已选择"
+    },
+    {
+      "ctx": "text",
+      "en": "Currently assigned",
+      "zh": "当前已分配"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Stop Preview",
+      "zh": "停止试听"
+    },
+    {
+      "ctx": "text",
+      "en": "Play Preview",
+      "zh": "播放预览"
+    },
+    {
+      "ctx": "text",
+      "en": "Downloading...",
+      "zh": "正在下载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Download & Add",
+      "zh": "下载并添加"
+    },
+    {
+      "ctx": "text",
+      "en": "No results yet. Search for a game soundtrack above.",
+      "zh": "暂无结果。请在上方搜索游戏原声带。"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide playlist settings",
+      "zh": "隐藏播放列表设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Playlist settings",
+      "zh": "播放列表设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide local files",
+      "zh": "隐藏本地文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Browse local files",
+      "zh": "浏览本地文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide song storage",
+      "zh": "隐藏歌曲存储"
+    },
+    {
+      "ctx": "text",
+      "en": "Unassign all songs",
+      "zh": "取消分配所有曲目"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Loop playlist",
+      "zh": "循环播放列表"
+    },
+    {
+      "ctx": "text",
+      "en": "No music selected yet.",
+      "zh": "尚未选择音乐。"
+    },
+    {
+      "ctx": "text",
+      "en": "Local audio files",
+      "zh": "本地音频文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Add",
+      "zh": "添加"
+    },
+    {
+      "ctx": "text",
+      "en": "Assign",
+      "zh": "分配"
+    },
+    {
+      "ctx": "text",
+      "en": "No folders or audio files here.",
+      "zh": "此处没有文件夹或音频文件。"
+    }
   ]
 }

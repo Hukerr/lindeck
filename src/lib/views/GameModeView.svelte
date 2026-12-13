@@ -904,9 +904,16 @@
         p.i18n_can_apply ||
         p.i18n_needs_repatch ||
         p.i18n_status === "patch_available" ||
+        p.i18n_status === "pack_upgradable" ||
         p.i18n_status === "needs_repatch",
     );
   });
+
+  let hasUpgradableI18n = $derived(
+    localizablePlugins.some(
+      (p) => p.i18n_status === "pack_upgradable" || p.i18n_status === "needs_repatch" || p.i18n_needs_repatch,
+    ),
+  );
 
   let filteredInstalledPlugins = $derived.by(() => {
     if (installedFilter === "enabled") return installedPlugins.filter((p) => p.enabled);
@@ -1703,7 +1710,7 @@
                   批量汉化中...
                 {:else}
                   <Languages class="h-3.5 w-3.5" />
-                  一键汉化全部英文插件 ({localizablePlugins.length})
+                  {hasUpgradableI18n ? "一键汉化 / 升级词典" : "一键汉化全部英文插件"} ({localizablePlugins.length})
                 {/if}
               </button>
             {/if}
@@ -1807,6 +1814,10 @@
                       <span class="ld-badge-teal rounded-md border px-1.5 py-0.5 text-[10px] font-medium">
                         已汉化 ({plugin.i18n_patched_entries ?? 0}条)
                       </span>
+                    {:else if i18nSt === "pack_upgradable"}
+                      <span class="rounded-md bg-accent-soft border border-accent/30 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                        {plugin.i18n_label || "词典可升级"}
+                      </span>
                     {:else if i18nSt === "needs_repatch" || plugin.i18n_needs_repatch}
                       <span class="rounded-md bg-amber-500/14 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
                         插件已更新
@@ -1852,6 +1863,31 @@
                         <Languages class="h-3 w-3" />
                       {/if}
                       重新汉化
+                    </button>
+                    {#if plugin.i18n_can_restore}
+                      <button
+                        type="button"
+                        disabled={busyI18n}
+                        onclick={() => handleRestorePluginI18n(plugin)}
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw class="h-3 w-3" />
+                        还原英文
+                      </button>
+                    {/if}
+                  {:else if i18nSt === "pack_upgradable"}
+                    <button
+                      type="button"
+                      disabled={busyI18n}
+                      onclick={() => handleLocalizeSinglePlugin(plugin)}
+                      class="ld-btn-teal inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {#if busyI18nPluginDir === plugin.dir_name}
+                        <RefreshCw class="h-3 w-3 animate-spin" />
+                      {:else}
+                        <Languages class="h-3 w-3" />
+                      {/if}
+                      升级汉化
                     </button>
                     {#if plugin.i18n_can_restore}
                       <button

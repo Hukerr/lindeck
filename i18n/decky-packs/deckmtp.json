@@ -1,26 +1,52 @@
 {
   "schema_version": 1,
   "id": "deckmtp",
-  "match_dirs": ["DeckMTP", "deckmtp"],
-  "match_names": ["DeckMTP"],
+  "version": "2",
+  "match_dirs": [
+    "DeckMTP",
+    "deckmtp"
+  ],
+  "match_names": [
+    "DeckMTP"
+  ],
   "mode": "js_ui_literals",
-  "min_matches": 3,
+  "min_matches": 2,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Enable MTP", "zh": "开启 USB 传文件 (MTP)"},
-    {"ctx": "prop", "key": "label", "en": "USB Mode", "zh": "USB 端口工作模式"},
-    {"ctx": "prop", "key": "label", "en": "Auto-enable on startup", "zh": "开机自动开启 MTP"},
-    {"ctx": "prop", "key": "label", "en": "Show SD Card", "zh": "共享 TF 存储卡目录"},
-    {"ctx": "prop", "key": "label", "en": "Show Internal Storage", "zh": "共享内置存储目录"},
-    {"ctx": "prop", "key": "label", "en": "Shared Drives", "zh": "共享磁盘列表"},
-    {"ctx": "prop", "key": "label", "en": "Add Directory", "zh": "添加共享文件夹"},
-    {"ctx": "prop", "key": "label", "en": "Remove Directory", "zh": "移除共享文件夹"},
-    {"ctx": "prop", "key": "label", "en": "Reset to Defaults", "zh": "恢复默认共享设置"},
-    {"ctx": "prop", "key": "title", "en": "Drives", "zh": "共享存储位置"},
-    {"ctx": "prop", "key": "description", "en": "Toggle MTP file transfer over USB", "zh": "通过 USB 数据线将 Steam Deck 作为媒体设备连接电脑传输文件"},
-    {"ctx": "text", "en": "Enable MTP", "zh": "开启 USB 传文件"},
-    {"ctx": "text", "en": "Internal Storage", "zh": "内置存储"},
-    {"ctx": "text", "en": "SD Card", "zh": "TF 存储卡"},
-    {"ctx": "text", "en": "Add Directory", "zh": "添加共享目录"},
-    {"ctx": "text", "en": "BIOS USB DRD required", "zh": "需在 BIOS 中启用 USB DRD 模式"}
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable MTP",
+      "zh": "启用 MTP"
+    },
+    {
+      "ctx": "text",
+      "en": "DRD is disabled",
+      "zh": "DRD 已禁用"
+    },
+    {
+      "ctx": "text",
+      "en": "In order for MTP file transfer to work correctly, DRD (Dual-Role Device) must be enabled in the BIOS settings, under ",
+      "zh": "为使 MTP 文件传输正常工作，必须在 BIOS 设置中启用 DRD（双角色设备），路径位于 "
+    },
+    {
+      "ctx": "text",
+      "en": "Advanced",
+      "zh": "高级"
+    },
+    {
+      "ctx": "text",
+      "en": "USB Configuration",
+      "zh": "USB 配置"
+    },
+    {
+      "ctx": "text",
+      "en": "USB Dual-Role Device",
+      "zh": "USB 双角色设备"
+    },
+    {
+      "ctx": "text",
+      "en": "WARNING: USB doesn't work under Windows if DRD is enabled. Additionally, booting from USB might not work. Disabling DRD will solve these issues, if needed.",
+      "zh": "警告：启用 DRD 后，Windows 下将无法使用 USB，且可能无法从 USB 启动。如有需要，禁用 DRD 即可解决这些问题。"
+    }
   ]
 }

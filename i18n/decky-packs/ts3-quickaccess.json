@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "id": "ts3-quickaccess",
+  "version": "2",
+  "match_dirs": [
+    "ts3-qs4sd"
+  ],
+  "match_names": [
+    "TS3 QuickAccess"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "TeamSpeak 3 is not installed. Please switch to desktop mode and ",
+      "zh": "未安装 TeamSpeak 3。请切换至桌面模式并 "
+    },
+    {
+      "ctx": "text",
+      "en": "download TeamSpeak 3 from the Discover store. Make sure to add ",
+      "zh": "从 Discover 商店下载 TeamSpeak 3。请确保添加 "
+    },
+    {
+      "ctx": "text",
+      "en": "all TeamSpeak servers you want to connect to as bookmarks. ",
+      "zh": "所有要连接的 TeamSpeak 服务器保存为书签。 "
+    },
+    {
+      "ctx": "text",
+      "en": "Then come back here.",
+      "zh": "然后返回此处。"
+    },
+    {
+      "ctx": "text",
+      "en": "Disconnect",
+      "zh": "断开连接"
+    },
+    {
+      "ctx": "text",
+      "en": "Channel Browser",
+      "zh": "频道浏览器"
+    },
+    {
+      "ctx": "text",
+      "en": "Online",
+      "zh": "在线"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "CHANNEL BROWSER",
+      "zh": "频道浏览器"
+    },
+    {
+      "ctx": "text",
+      "en": "Enter Password",
+      "zh": "输入密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Volumes",
+      "zh": "存储卷"
+    },
+    {
+      "ctx": "text",
+      "en": "Show applications",
+      "zh": "显示应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide applications",
+      "zh": "隐藏应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Microphone",
+      "zh": "麦克风"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Push to Talk",
+      "zh": "按键说话"
+    },
+    {
+      "ctx": "text",
+      "en": "Press a button...",
+      "zh": "请按任意按键..."
+    },
+    {
+      "ctx": "text",
+      "en": "Bind PTT hotkey",
+      "zh": "绑定按键通话（PTT）快捷键"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear PTT hotkey",
+      "zh": "清除按键说话 (PTT) 快捷键"
+    }
+  ]
+}

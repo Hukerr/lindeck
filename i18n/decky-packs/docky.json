@@ -1,0 +1,1311 @@
+{
+  "schema_version": 1,
+  "id": "docky",
+  "version": "2",
+  "match_dirs": [
+    "Docky"
+  ],
+  "match_names": [
+    "Docky"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "PCSX2 controller profile",
+      "zh": "PCSX2 手柄配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "PCSX2 Controller Profile",
+      "zh": "PCSX2 手柄配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Force (apply even while PCSX2 runs)",
+      "zh": "强制应用（即使 PCSX2 正在运行）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Controller profiles folder",
+      "zh": "手柄配置文件文件夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Folder holding the PCSX2 input-profile .ini files. Change this if PCSX2 isn't the RetroDECK Flatpak (EmuDeck, standalone, etc.). The main PCSX2.ini is found alongside it.",
+      "zh": "存放 PCSX2 输入配置文件（.ini）的文件夹。如果 PCSX2 并非 RetroDECK Flatpak 版本（如 EmuDeck、独立版等），请更改此路径。主配置文件 PCSX2.ini 位于其同级目录。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunshine: start streaming",
+      "zh": "Sunshine：开始串流"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunshine: restart streaming",
+      "zh": "Sunshine：重启串流"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunshine: stop streaming",
+      "zh": "Sunshine：停止串流"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunshine: force composition (fix docked stretch)",
+      "zh": "Sunshine：强制合成（修复底座模式画面拉伸）"
+    },
+    {
+      "ctx": "text",
+      "en": "Action",
+      "zh": "操作"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Toggle",
+      "zh": "切换"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Display: HDR on/off (Game Mode)",
+      "zh": "显示：HDR 开关（游戏模式）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunshine: set video encoder",
+      "zh": "Sunshine：设置视频编码器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Encoder",
+      "zh": "编码器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "VAAPI (recommended)",
+      "zh": "VAAPI（推荐）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Software (CPU)",
+      "zh": "软件（CPU）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Audio: switch output device (fix dock audio)",
+      "zh": "音频：切换输出设备（修复底座音频）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Output",
+      "zh": "输出"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "HDMI / external (dock)",
+      "zh": "HDMI / 外接显示器（扩展坞）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Internal speakers",
+      "zh": "内置扬声器"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Headphones",
+      "zh": "耳机"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Controller: built-in (fix dock controller order)",
+      "zh": "手柄：内置方案（修复底座模式手柄顺序）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Built-in controller",
+      "zh": "内置手柄"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "On (enabled)",
+      "zh": "开启（已启用）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Off (disabled — let external be P1)",
+      "zh": "关闭（已禁用——让外接手柄作为 P1）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Performance: set TDP watts (docked power)",
+      "zh": "性能：设置 TDP 瓦数（底座供电）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "TDP profile",
+      "zh": "TDP 配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "…or custom watts (e.g. 15)",
+      "zh": "…或自定义瓦数（如 15）"
+    },
+    {
+      "ctx": "prop",
+      "key": "summary",
+      "en": "TDP profile: ",
+      "zh": "TDP 配置文件："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Performance: fan control (profile / manual / auto)",
+      "zh": "性能：风扇控制（配置文件 / 手动 / 自动）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Fan profile",
+      "zh": "风扇配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Performance: hand control back to SteamOS (fan + TDP defaults)",
+      "zh": "性能：将控制权交还 SteamOS（恢复风扇与 TDP 默认值）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Maintenance: update Flatpak app(s)",
+      "zh": "维护：更新 Flatpak 应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "App id (blank = all)",
+      "zh": "应用 ID（留空 = 全部）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Run command",
+      "zh": "运行命令"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Command (shell)",
+      "zh": "命令 (Shell)"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Working dir (optional)",
+      "zh": "工作目录（可选）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bash script",
+      "zh": "Bash 脚本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Script",
+      "zh": "脚本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Python script",
+      "zh": "Python 脚本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Copy file",
+      "zh": "复制文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Source",
+      "zh": "来源"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Destination",
+      "zh": "目标位置"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Move file",
+      "zh": "移动文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Symlink",
+      "zh": "符号链接"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Target",
+      "zh": "目标"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Link path",
+      "zh": "链接路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Replace if it exists",
+      "zh": "若已存在则替换"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Write file",
+      "zh": "写入文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Path",
+      "zh": "路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Content",
+      "zh": "内容"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mode (octal, optional)",
+      "zh": "权限模式（八进制，可选）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Delete path",
+      "zh": "删除路径"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Recursive (delete dirs)",
+      "zh": "递归（删除目录）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Smooth (interpolate between points)",
+      "zh": "平滑（在控制点间插值）"
+    },
+    {
+      "ctx": "text",
+      "en": "Curve points",
+      "zh": "曲线节点"
+    },
+    {
+      "ctx": "text",
+      "en": "Add at least two points to define a curve.",
+      "zh": "请至少添加两个点以定义曲线。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Temperature °C",
+      "zh": "温度 °C"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Fan RPM",
+      "zh": "风扇转速"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove point",
+      "zh": "移除控制点"
+    },
+    {
+      "ctx": "text",
+      "en": "+ Add point",
+      "zh": "+ 添加节点"
+    },
+    {
+      "ctx": "text",
+      "en": " — settings",
+      "zh": " — 设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Done",
+      "zh": "完成"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Docky built-in task",
+      "zh": "Docky 内置任务"
+    },
+    {
+      "ctx": "text",
+      "en": "No PCSX2 profiles found",
+      "zh": "未找到 PCSX2 配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "No profiles yet — make one in the Fan/TDP tab",
+      "zh": "暂无配置文件 — 请在风扇/TDP 标签页中创建"
+    },
+    {
+      "ctx": "text",
+      "en": "Add a task",
+      "zh": "添加任务"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Task type",
+      "zh": "任务类型"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Built-in task",
+      "zh": "内置任务"
+    },
+    {
+      "ctx": "text",
+      "en": "Requires the “",
+      "zh": "需要“"
+    },
+    {
+      "ctx": "text",
+      "en": "” plugin, which isn’t installed.",
+      "zh": "”插件，该插件尚未安装。"
+    },
+    {
+      "ctx": "text",
+      "en": "Unknown task type “",
+      "zh": "未知任务类型：“"
+    },
+    {
+      "ctx": "text",
+      "en": "”. It may belong to a newer version of Docky.",
+      "zh": "”。它可能属于较新版本的 Docky。"
+    },
+    {
+      "ctx": "text",
+      "en": "+ Add task",
+      "zh": "+ 添加任务"
+    },
+    {
+      "ctx": "text",
+      "en": "No profiles yet",
+      "zh": "暂无配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "+ Add",
+      "zh": "+ 添加"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto (SteamOS)",
+      "zh": "自动（SteamOS）"
+    },
+    {
+      "ctx": "text",
+      "en": "‹ All actions",
+      "zh": "‹ 所有操作"
+    },
+    {
+      "ctx": "text",
+      "en": "Tasks",
+      "zh": "任务"
+    },
+    {
+      "ctx": "text",
+      "en": "No tasks yet",
+      "zh": "暂无任务"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove task",
+      "zh": "移除任务"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete action",
+      "zh": "删除操作"
+    },
+    {
+      "ctx": "text",
+      "en": "+ New action",
+      "zh": "+ 新建操作"
+    },
+    {
+      "ctx": "text",
+      "en": "No actions yet. Use “+ New action” to create one.",
+      "zh": "暂无操作。请使用“+ 新建操作”来创建一个。"
+    },
+    {
+      "ctx": "text",
+      "en": "‹ All modes",
+      "zh": "‹ 所有模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Actions run in this mode",
+      "zh": "在此模式下运行的操作"
+    },
+    {
+      "ctx": "text",
+      "en": "No actions to assign. Create some in the Actions tab.",
+      "zh": "没有可分配的操作。请先在“操作”标签页中创建。"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete mode",
+      "zh": "删除模式"
+    },
+    {
+      "ctx": "text",
+      "en": "+ New mode",
+      "zh": "+ 新建模式"
+    },
+    {
+      "ctx": "text",
+      "en": "No modes yet. Use “+ New mode” to create one.",
+      "zh": "暂无模式。使用“+ 新建模式”来创建一个。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Action — ",
+      "zh": "操作 — "
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mode — ",
+      "zh": "模式 — "
+    },
+    {
+      "ctx": "text",
+      "en": "Favorites",
+      "zh": "收藏夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Pinned actions and modes appear in the panel’s Favorites section, in this order. Use ▲▼ to sort.",
+      "zh": "固定的操作与模式将按此顺序显示在面板的“收藏”区域。使用 ▲▼ 调整顺序。"
+    },
+    {
+      "ctx": "text",
+      "en": "No favorites yet.",
+      "zh": "暂无收藏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove",
+      "zh": "移除"
+    },
+    {
+      "ctx": "text",
+      "en": "Add a favorite",
+      "zh": "添加收藏"
+    },
+    {
+      "ctx": "text",
+      "en": "Create actions or modes first.",
+      "zh": "请先创建操作或模式。"
+    },
+    {
+      "ctx": "text",
+      "en": "Everything is already favorited.",
+      "zh": "所有项目均已收藏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sunshine engine",
+      "zh": "Sunshine 引擎"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Integrated (Docky)",
+      "zh": "内置集成（Docky）"
+    },
+    {
+      "ctx": "text",
+      "en": "decky-sunshine isn’t installed — install it from the Decky store, or use Auto / Integrated.",
+      "zh": "未安装 decky-sunshine——请从 Decky 商店安装，或使用“自动 / 内置”模式。"
+    },
+    {
+      "ctx": "text",
+      "en": "decky-sunshine is also installed. With Integrated, both may try to launch Sunshine and fight over the streaming port. Use Auto (recommended), or disable decky-sunshine’s autostart.",
+      "zh": "检测到同时安装了 decky-sunshine。使用“内置”模式时，两者可能同时启动 Sunshine 并争抢串流端口。建议使用“自动”（推荐），或禁用 decky-sunshine 的开机自启。"
+    },
+    {
+      "ctx": "text",
+      "en": "Checking…",
+      "zh": "正在检查…"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Current version",
+      "zh": "当前版本"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Latest version",
+      "zh": "最新版本"
+    },
+    {
+      "ctx": "text",
+      "en": "Update available",
+      "zh": "有可用更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Up to date",
+      "zh": "已是最新"
+    },
+    {
+      "ctx": "text",
+      "en": "Install & enable Sunshine",
+      "zh": "安装并启用 Sunshine"
+    },
+    {
+      "ctx": "text",
+      "en": "Update Sunshine",
+      "zh": "更新 Sunshine"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "text",
+      "en": "Install & updates are managed in decky-sunshine.",
+      "zh": "安装与更新由 decky-sunshine 管理。"
+    },
+    {
+      "ctx": "text",
+      "en": "Behavior",
+      "zh": "行为"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Start Sunshine at boot",
+      "zh": "开机自动启动 Sunshine"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Checking Sunshine…",
+      "zh": "正在检查 Sunshine…"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Launch Sunshine when Docky loads after a reboot",
+      "zh": "重启后 Docky 加载时自动启动 Sunshine"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Sunshine is off in this mode",
+      "zh": "此模式下 Sunshine 已关闭"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Managed by decky-sunshine in this mode",
+      "zh": "此模式下由 decky-sunshine 管理"
+    },
+    {
+      "ctx": "text",
+      "en": "Dock",
+      "zh": "底座"
+    },
+    {
+      "ctx": "text",
+      "en": "How a dock is detected, and which mode to switch to on dock / undock.",
+      "zh": "底座检测方式，以及接入/拔出底座时要切换的模式。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Require an external display",
+      "zh": "需要外接显示器"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Docked only when a monitor is actually connected. Uncheck to detect a dock that has no display attached.",
+      "zh": "仅在实际连接显示器时视为已接入扩展坞。取消勾选以检测未连接显示器的扩展坞。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Require AC power",
+      "zh": "需要连接电源"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Count external power as docked. Note: a plain wall charger counts too.",
+      "zh": "将接通外接电源视为底座模式。注意：普通充电器也会被计入。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Require a USB hub (dock)",
+      "zh": "需要连接 USB 集线器（底座）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Count an attached USB hub / dock as docked. Enable both to mean a real dock (AC + hub).",
+      "zh": "将连接的 USB 集线器/扩展坞视为已连接底座模式。同时启用两项表示真正的底座（电源 + 集线器）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When docked → mode",
+      "zh": "接入底座时 → 模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When undocked → mode",
+      "zh": "拔出底座时 → 模式"
+    },
+    {
+      "ctx": "text",
+      "en": "AC power",
+      "zh": "外接电源"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When AC connects → mode",
+      "zh": "接通电源时 → 模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When on battery → mode",
+      "zh": "使用电池时 → 模式"
+    },
+    {
+      "ctx": "text",
+      "en": "External controller",
+      "zh": "外接手柄"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When a controller connects → mode",
+      "zh": "连接手柄时 → 切换模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "When it disconnects → mode",
+      "zh": "断开连接时 → 切换模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Resume & startup",
+      "zh": "唤醒与启动"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "On wake from sleep → mode",
+      "zh": "从休眠唤醒时 → 模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "On startup (boot) → mode",
+      "zh": "开机启动时 → 模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Poll interval (seconds)",
+      "zh": "轮询间隔（秒）"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable each trigger from the panel's Triggers section; map it to a mode here.",
+      "zh": "请在面板的“触发器”区域启用各触发器，并在此将其映射到对应模式。"
+    },
+    {
+      "ctx": "text",
+      "en": "‹ All fan profiles",
+      "zh": "‹ 全部风扇配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Mode",
+      "zh": "模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Curve (temperature → RPM)",
+      "zh": "曲线（温度 → 转速 RPM）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manual (fixed RPM)",
+      "zh": "手动（固定转速 RPM）"
+    },
+    {
+      "ctx": "text",
+      "en": "Applying this profile hands the fan back to SteamOS.",
+      "zh": "应用此配置文件会将风扇控制权交还给 SteamOS。"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete profile",
+      "zh": "删除配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "+ New fan profile",
+      "zh": "+ 新建风扇配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "No fan profiles yet. Create curves/manual presets here, then apply them from the panel, a task, or a mode.",
+      "zh": "暂无风扇配置文件。可在此创建曲线或手动预设，然后从面板、任务或模式中应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "‹ All TDP profiles",
+      "zh": "‹ 所有 TDP 配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "TDP (watts)",
+      "zh": "TDP（瓦）"
+    },
+    {
+      "ctx": "text",
+      "en": "The slider goes to ",
+      "zh": "滑块最大可调至 "
+    },
+    {
+      "ctx": "text",
+      "en": "W; an unlocked BIOS is required to exceed the stock 15W cap.",
+      "zh": "W；超过原厂 15W 上限需要解锁 BIOS。"
+    },
+    {
+      "ctx": "text",
+      "en": "+ New TDP profile",
+      "zh": "+ 新建 TDP 配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "No TDP profiles yet. Create wattage presets here, then apply them from the panel, a task, or a mode.",
+      "zh": "暂无 TDP 配置文件。可在此创建功耗预设，然后在面板、任务或模式中应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Edit configuration",
+      "zh": "编辑配置"
+    },
+    {
+      "ctx": "text",
+      "en": "Unsaved changes",
+      "zh": "未保存的更改"
+    },
+    {
+      "ctx": "text",
+      "en": "Saved",
+      "zh": "已保存"
+    },
+    {
+      "ctx": "text",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Discard — confirm",
+      "zh": "放弃 — 确认"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Actions",
+      "zh": "操作"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Modes",
+      "zh": "模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Fan",
+      "zh": "风扇"
+    },
+    {
+      "ctx": "text",
+      "en": "Triggers",
+      "zh": "触发条件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Apply a profile…",
+      "zh": "应用配置文件…"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "(no profiles yet)",
+      "zh": "（暂无配置文件）"
+    },
+    {
+      "ctx": "text",
+      "en": "Fan control",
+      "zh": "风扇控制"
+    },
+    {
+      "ctx": "text",
+      "en": "No controllable fan found on this device.",
+      "zh": "在此设备上未找到可控风扇。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Saved profiles",
+      "zh": "已保存的配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manual fan speed",
+      "zh": "手动风扇转速"
+    },
+    {
+      "ctx": "text",
+      "en": "Apply ",
+      "zh": "应用 "
+    },
+    {
+      "ctx": "text",
+      "en": "Save & apply curve",
+      "zh": "保存并应用曲线"
+    },
+    {
+      "ctx": "text",
+      "en": "SteamOS controls the fan. Pick Curve or Manual to take over.",
+      "zh": "当前由 SteamOS 控制风扇。请选择“曲线”或“手动”以接管控制。"
+    },
+    {
+      "ctx": "text",
+      "en": "Save current as a profile",
+      "zh": "将当前设置保存为配置文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Profile name",
+      "zh": "配置文件名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Save as profile",
+      "zh": "另存为配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Pair a device",
+      "zh": "配对设备"
+    },
+    {
+      "ctx": "text",
+      "en": "Set a Sunshine login (used to authorize pairing). This resets Sunshine's username/password — existing paired devices are kept.",
+      "zh": "设置 Sunshine 登录凭据（用于授权配对）。这将重置 Sunshine 的用户名和密码，但会保留已配对设备。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Username",
+      "zh": "用户名"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Password",
+      "zh": "密码"
+    },
+    {
+      "ctx": "text",
+      "en": "Save login",
+      "zh": "保存登录信息"
+    },
+    {
+      "ctx": "text",
+      "en": "In Moonlight, select this Deck — it shows a PIN. Enter that PIN here.",
+      "zh": "在 Moonlight 中选择此 Deck，屏幕会显示一个 PIN 码，请在此处输入该 PIN 码。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Device name (optional)",
+      "zh": "设备名称（可选）"
+    },
+    {
+      "ctx": "text",
+      "en": "Pair",
+      "zh": "配对"
+    },
+    {
+      "ctx": "text",
+      "en": "Change login",
+      "zh": "更改登录信息"
+    },
+    {
+      "ctx": "text",
+      "en": "Paired devices",
+      "zh": "已配对设备"
+    },
+    {
+      "ctx": "text",
+      "en": "Disable",
+      "zh": "禁用"
+    },
+    {
+      "ctx": "text",
+      "en": "Enable",
+      "zh": "启用"
+    },
+    {
+      "ctx": "text",
+      "en": "Unpair",
+      "zh": "取消配对"
+    },
+    {
+      "ctx": "text",
+      "en": "Unpair all",
+      "zh": "取消全部配对"
+    },
+    {
+      "ctx": "text",
+      "en": "Docky status",
+      "zh": "Docky 状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Environment",
+      "zh": "环境"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Active mode",
+      "zh": "当前模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Enable HEVC / HDR?",
+      "zh": "启用 HEVC / HDR？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "HEVC is required for HDR streaming, but on the Steam Deck it is known to ",
+      "zh": "HDR 串流需要使用 HEVC，但在 Steam Deck 上已知会导致 "
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Enable anyway",
+      "zh": "仍然启用"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading…",
+      "zh": "正在加载…"
+    },
+    {
+      "ctx": "text",
+      "en": "Retry",
+      "zh": "重试"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Reload",
+      "zh": "重新加载"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fan → auto and TDP back to the stock cap; SteamOS defaults take over",
+      "zh": "风扇 → 自动，TDP 恢复原厂上限，由 SteamOS 默认策略接管"
+    },
+    {
+      "ctx": "text",
+      "en": "⏏ Hand Fan & TDP control back to SteamOS",
+      "zh": "⏏ 将风扇与 TDP 控制权交还给 SteamOS"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Action · ",
+      "zh": "操作 · "
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Mode · active",
+      "zh": "模式 · 已启用"
+    },
+    {
+      "ctx": "text",
+      "en": "Run",
+      "zh": "运行"
+    },
+    {
+      "ctx": "text",
+      "en": "No favorites yet. Open Settings (gear) → Favorites to pin actions and modes here.",
+      "zh": "暂无收藏项。打开设置（齿轮图标）→ 收藏夹，即可将操作和模式固定到此处。"
+    },
+    {
+      "ctx": "text",
+      "en": "Not installed",
+      "zh": "未安装"
+    },
+    {
+      "ctx": "text",
+      "en": "Stopped",
+      "zh": "已停止"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Fix stretched image when docked",
+      "zh": "修复底座模式下画面拉伸问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Forces gamescope composition; re-applied automatically after reboots.",
+      "zh": "强制启用 gamescope 合成；重启后自动重新应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "HEVC / HDR support",
+      "zh": "HEVC / HDR 支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Required for HDR. Expect stutter, lower performance, and possible black screens — leave off unless you specifically want HDR.",
+      "zh": "启用 HDR 所需。可能会导致卡顿、性能下降及黑屏 — 除非明确需要使用 HDR，否则请保持关闭。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Keep Sunshine running",
+      "zh": "保持 Sunshine 运行"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Relaunch Sunshine automatically if it crashes.",
+      "zh": "Sunshine 崩溃时自动重新启动。"
+    },
+    {
+      "ctx": "text",
+      "en": "Manual",
+      "zh": "手动"
+    },
+    {
+      "ctx": "text",
+      "en": "Custom curve",
+      "zh": "自定义曲线"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Apply profile",
+      "zh": "应用配置文件"
+    },
+    {
+      "ctx": "text",
+      "en": "Curve",
+      "zh": "曲线"
+    },
+    {
+      "ctx": "text",
+      "en": "Edit fan curve…",
+      "zh": "编辑风扇曲线…"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage fan profiles…",
+      "zh": "管理风扇配置文件…"
+    },
+    {
+      "ctx": "text",
+      "en": "No adjustable TDP on this device.",
+      "zh": "此设备不支持调节 TDP。"
+    },
+    {
+      "ctx": "text",
+      "en": "Now ",
+      "zh": "当前 "
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Manual TDP (W)",
+      "zh": "手动 TDP（W）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Keep enforced",
+      "zh": "持续强制生效"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Re-apply continuously so Steam's TDP slider can't override it",
+      "zh": "持续重新应用，防止被 Steam 自带的 TDP 滑块覆盖"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage TDP profiles…",
+      "zh": "管理 TDP 配置文件…"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Dock / undock",
+      "zh": "接入 / 断开扩展坞"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Switch modes when you dock or undock",
+      "zh": "接入或断开底座时自动切换模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Switch modes when AC power connects/disconnects",
+      "zh": "接通/断开交流电源时切换模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Switch modes when a controller connects/disconnects",
+      "zh": "当手柄连接或断开时切换模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Resume from sleep",
+      "zh": "从休眠唤醒"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Re-apply a mode when the Deck wakes",
+      "zh": "Steam Deck 唤醒时重新应用模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Startup",
+      "zh": "启动"
+    },
+    {
+      "ctx": "prop",
+      "key": "desc",
+      "en": "Apply a mode when Docky loads at boot",
+      "zh": "开机加载 Docky 时自动应用模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Map each trigger to a mode in Settings (gear) → Triggers.",
+      "zh": "在“设置”（齿轮图标）→“触发器”中将每个触发器映射到对应模式。"
+    }
+  ]
+}

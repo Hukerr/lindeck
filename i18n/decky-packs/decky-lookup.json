@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "decky-lookup",
+  "version": "2",
+  "match_dirs": [
+    "Decky-Lookup"
+  ],
+  "match_names": [
+    "Decky-Lookup"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 2,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A plugin to quickly access useful sites for the running game.",
+      "zh": "一个用于快速访问当前运行游戏相关实用网站的插件。"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Google",
+      "zh": "打开 Google"
+    },
+    {
+      "ctx": "text",
+      "en": "Open PC Gaming Wiki",
+      "zh": "打开 PC Gaming Wiki"
+    },
+    {
+      "ctx": "text",
+      "en": "Open ProtonDB",
+      "zh": "打开 ProtonDB"
+    },
+    {
+      "ctx": "text",
+      "en": "Open HowLongToBeat",
+      "zh": "打开 HowLongToBeat"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Steam Deck HQ",
+      "zh": "打开 Steam Deck HQ"
+    },
+    {
+      "ctx": "text",
+      "en": "Open GameFAQs",
+      "zh": "打开 GameFAQs"
+    }
+  ]
+}

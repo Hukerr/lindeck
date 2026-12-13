@@ -1,35 +1,238 @@
 {
   "schema_version": 1,
   "id": "hltb-for-deck",
-  "match_dirs": ["HLTB for Deck", "hltb-for-deck"],
-  "match_names": ["HLTB for Deck"],
+  "version": "2",
+  "match_dirs": [
+    "hltb-for-deck",
+    "HLTB for Deck"
+  ],
+  "match_names": [
+    "HLTB for Deck"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Main Story", "zh": "主线通关"},
-    {"ctx": "prop", "key": "label", "en": "Main + Extras", "zh": "主线 + 支线"},
-    {"ctx": "prop", "key": "label", "en": "Main + Sides", "zh": "主线 + 支线"},
-    {"ctx": "prop", "key": "label", "en": "Completionist", "zh": "全收集白金"},
-    {"ctx": "prop", "key": "label", "en": "All Styles", "zh": "综合平均"},
-    {"ctx": "prop", "key": "label", "en": "Hide HLTB", "zh": "隐藏通关时长"},
-    {"ctx": "prop", "key": "label", "en": "Show View Details", "zh": "显示详情按钮"},
-    {"ctx": "prop", "key": "label", "en": "Horizontal Alignment", "zh": "水平对齐位置"},
-    {"ctx": "prop", "key": "label", "en": "Style", "zh": "卡片样式"},
-    {"ctx": "prop", "key": "label", "en": "Clear Cache", "zh": "清除缓存"},
-    {"ctx": "prop", "key": "label", "en": "Reset Settings", "zh": "重置设置"},
-    {"ctx": "prop", "key": "title", "en": "Cache", "zh": "本地缓存"},
-    {"ctx": "prop", "key": "title", "en": "Display", "zh": "界面显示"},
-    {"ctx": "prop", "key": "description", "en": "Hides the HLTB stats on the game page", "zh": "在游戏详情页隐藏通关时长面板"},
-    {"ctx": "prop", "key": "description", "en": "Clears all cached HLTB game data", "zh": "清除所有已缓存的通关时长数据"},
-    {"ctx": "text", "en": "Main Story", "zh": "主线通关"},
-    {"ctx": "text", "en": "Main + Extras", "zh": "主线 + 支线"},
-    {"ctx": "text", "en": "Main + Sides", "zh": "主线 + 支线"},
-    {"ctx": "text", "en": "Completionist", "zh": "全收集"},
-    {"ctx": "text", "en": "All Styles", "zh": "综合时长"},
-    {"ctx": "text", "en": "View Details", "zh": "查看详情"},
-    {"ctx": "text", "en": "Clear Cache", "zh": "清除缓存"},
-    {"ctx": "text", "en": "No Data", "zh": "暂无数据"},
-    {"ctx": "text", "en": "Clean Left", "zh": "简洁居左"},
-    {"ctx": "text", "en": "Clean Default", "zh": "简洁默认"}
+    {
+      "ctx": "i18n_table",
+      "en": "\"Clean\"",
+      "zh": "“简洁”"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "\"Clean\" Left",
+      "zh": "“简洁”靠左"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "\"Clean\" Default",
+      "zh": "“简洁”默认样式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "HLTB Style",
+      "zh": "HLTB 样式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "The \"Clean\" styles are intended to work with the CSS Loader Theme \"Clean Gameview\"",
+      "zh": "“Clean”样式专为配合 CSS Loader 主题“Clean Gameview”使用而设计"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Appearance",
+      "zh": "外观"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Customize appearance",
+      "zh": "自定义外观"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Enable custom colors, opacity and text size for the HLTB bar",
+      "zh": "为 HLTB 信息栏启用自定义颜色、不透明度和文字大小"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Background opacity",
+      "zh": "背景不透明度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Darkens the bar so stats stay readable over bright hero art",
+      "zh": "调暗信息栏背景，确保在明亮的封面图上也能清晰阅读数据"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "\"View Details\" color",
+      "zh": "“查看详情”颜色"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Color of the \"View Details\" link",
+      "zh": "“查看详情”链接的颜色"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Steam blue",
+      "zh": "Steam 蓝"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Match stats text",
+      "zh": "匹配统计文本"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Text shadow",
+      "zh": "文字阴影"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Adds a shadow behind the stats for extra contrast",
+      "zh": "在统计数据后方添加阴影以增强对比度"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Text size",
+      "zh": "文字大小"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Scales the stat numbers and labels",
+      "zh": "缩放统计数值与标签大小"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Bottom border",
+      "zh": "底部边框"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Shows a divider line under the HLTB bar",
+      "zh": "在 HLTB 栏下方显示分隔线"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Reset appearance",
+      "zh": "重置外观"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Hide \"View Details\"",
+      "zh": "隐藏“查看详情”"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Hides \"View Details\" button on HLTB Stats",
+      "zh": "在 HLTB 统计中隐藏“查看详情”按钮"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Toggle main stat",
+      "zh": "切换主要统计项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Shows/Hides just the main stat",
+      "zh": "仅显示/隐藏主要统计项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Toggle main+ stat",
+      "zh": "切换“主线+支线”统计显示"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Shows/Hides just the main+ stat",
+      "zh": "仅显示/隐藏“主线+支线”统计"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Toggle completionist stat",
+      "zh": "开关全收集时长统计"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Shows/Hides just the completionist stat",
+      "zh": "仅显示/隐藏全收集统计"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Toggle \"all play styles\" stat",
+      "zh": "切换“所有游玩风格”统计"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Shows/Hides just the all play styles stat",
+      "zh": "仅显示/隐藏“所有游玩方式”统计项"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Clear Cache",
+      "zh": "清除缓存"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "hours",
+      "zh": "小时"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Main Story",
+      "zh": "主线通关"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Main + Extras",
+      "zh": "主线+支线"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Completionist",
+      "zh": "全收集"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "All Styles",
+      "zh": "所有样式"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "View Details",
+      "zh": "查看详情"
+    },
+    {
+      "ctx": "i18n_table",
+      "en": "Show/Hide HLTB Stats",
+      "zh": "显示/隐藏 HLTB 统计"
+    },
+    {
+      "ctx": "text",
+      "en": "Main Story",
+      "zh": "主线通关"
+    },
+    {
+      "ctx": "text",
+      "en": "Main + Extras",
+      "zh": "主线+支线"
+    },
+    {
+      "ctx": "text",
+      "en": "Completionist",
+      "zh": "全收集"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hide HLTB",
+      "zh": "隐藏通关时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Clear Cache",
+      "zh": "清理缓存"
+    }
   ]
 }

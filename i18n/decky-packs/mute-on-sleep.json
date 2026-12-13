@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "mute-on-sleep",
+  "version": "2",
+  "match_dirs": [
+    "MuteOnSleep"
+  ],
+  "match_names": [
+    "MuteOnSleep"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 1,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Mute On Sleep",
+      "zh": "休眠时静音"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mute on sleep",
+      "zh": "休眠时静音"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "When enabled, volume is set to 0% right before the Deck goes to sleep",
+      "zh": "启用后，Steam Deck 进入休眠前会将音量设为 0%"
+    },
+    {
+      "ctx": "prop",
+      "key": "children",
+      "en": "Note: Because volume is muted right before sleep, other plugins that play sounds (e.g. animation changers) may also be silenced at that moment.",
+      "zh": "注意：由于休眠前会立即静音，其他播放提示音的插件（如开机/休眠动画插件）在此时也可能被静音。"
+    }
+  ]
+}

@@ -1,31 +1,215 @@
 {
   "schema_version": 1,
   "id": "animation-changer",
-  "match_dirs": ["Animation Changer", "SDH-AnimationChanger", "animation-changer"],
-  "match_names": ["Animation Changer"],
+  "version": "2",
+  "match_dirs": [
+    "SDH-AnimationChanger",
+    "Animation Changer",
+    "animation-changer"
+  ],
+  "match_names": [
+    "Animation Changer"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Boot Animation", "zh": "开机动画"},
-    {"ctx": "prop", "key": "label", "en": "Suspend Animation", "zh": "休眠动画"},
-    {"ctx": "prop", "key": "label", "en": "Throbber Animation", "zh": "加载转圈动画"},
-    {"ctx": "prop", "key": "label", "en": "Shuffle Animations", "zh": "随机轮播动画"},
-    {"ctx": "prop", "key": "label", "en": "Randomize on Boot", "zh": "每次开机随机更换"},
-    {"ctx": "prop", "key": "label", "en": "Browse Animations", "zh": "浏览在线动画库"},
-    {"ctx": "prop", "key": "label", "en": "Manage Downloads", "zh": "管理已下载动画"},
-    {"ctx": "prop", "key": "label", "en": "Local Animations", "zh": "本地动画列表"},
-    {"ctx": "prop", "key": "label", "en": "Reload Local Animations", "zh": "重新扫描本地动画"},
-    {"ctx": "prop", "key": "label", "en": "Reset to Default", "zh": "恢复默认开机动画"},
-    {"ctx": "prop", "key": "label", "en": "Filter", "zh": "筛选类型"},
-    {"ctx": "prop", "key": "label", "en": "Sort", "zh": "排序方式"},
-    {"ctx": "prop", "key": "label", "en": "Search", "zh": "搜索动画"},
-    {"ctx": "prop", "key": "title", "en": "Animations", "zh": "当前动画配置"},
-    {"ctx": "prop", "key": "title", "en": "Browse", "zh": "在线浏览"},
-    {"ctx": "prop", "key": "title", "en": "Downloads", "zh": "已下载动画"},
-    {"ctx": "prop", "key": "strTitle", "en": "Delete Animation", "zh": "删除动画"},
-    {"ctx": "prop", "key": "strOKButtonText", "en": "Delete", "zh": "确认删除"},
-    {"ctx": "prop", "key": "strCancelButtonText", "en": "Cancel", "zh": "取消"},
-    {"ctx": "text", "en": "Browse Animations", "zh": "浏览在线动画"},
-    {"ctx": "text", "en": "Manage Downloads", "zh": "管理已下载动画"}
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Newest",
+      "zh": "最新"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Oldest",
+      "zh": "最早"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Alphabetical",
+      "zh": "按字母顺序"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Most Popular",
+      "zh": "最受欢迎"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Most Liked",
+      "zh": "最多点赞"
+    },
+    {
+      "ctx": "text",
+      "en": "Boot",
+      "zh": "启动"
+    },
+    {
+      "ctx": "text",
+      "en": "Suspend",
+      "zh": "休眠"
+    },
+    {
+      "ctx": "text",
+      "en": "Updated",
+      "zh": "已更新"
+    },
+    {
+      "ctx": "text",
+      "en": "Uploaded by ",
+      "zh": "上传者: "
+    },
+    {
+      "ctx": "text",
+      "en": "Downloaded",
+      "zh": "已下载"
+    },
+    {
+      "ctx": "text",
+      "en": "Downloading…",
+      "zh": "正在下载…"
+    },
+    {
+      "ctx": "text",
+      "en": "Download Animation",
+      "zh": "下载动画"
+    },
+    {
+      "ctx": "text",
+      "en": "Delete Animation",
+      "zh": "删除动画"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Search Animations…",
+      "zh": "搜索动画…"
+    },
+    {
+      "ctx": "text",
+      "en": "Reload",
+      "zh": "重新加载"
+    },
+    {
+      "ctx": "text",
+      "en": "Ensure that the Startup Movie is set to deck_startup.web in the Settings Customization tab.",
+      "zh": "请确保在“设置”的“自定义”选项卡中，将开机动画设为 deck_startup.web。"
+    },
+    {
+      "ctx": "text",
+      "en": "Select animations in the quick access menu and they should immediately take effect.",
+      "zh": "在快捷访问菜单中选择动画，更改将立即生效。"
+    },
+    {
+      "ctx": "text",
+      "en": "A restart may be needed to switch back to stock, or use the Settings Customization menu.",
+      "zh": "切换回默认样式可能需要重启，或使用“设置自定义”菜单。"
+    },
+    {
+      "ctx": "text",
+      "en": "Developers",
+      "zh": "开发者"
+    },
+    {
+      "ctx": "text",
+      "en": "Credits",
+      "zh": "致谢"
+    },
+    {
+      "ctx": "text",
+      "en": "Animations from steamdeckrepo.com",
+      "zh": "来自 steamdeckrepo.com 的动画"
+    },
+    {
+      "ctx": "text",
+      "en": "Support",
+      "zh": "支持"
+    },
+    {
+      "ctx": "text",
+      "en": "See the Steam Deck Homebrew Discord server for support.",
+      "zh": "如需支持，请访问 Steam Deck Homebrew Discord 服务器。"
+    },
+    {
+      "ctx": "text",
+      "en": "More Info",
+      "zh": "更多信息"
+    },
+    {
+      "ctx": "text",
+      "en": "For more information about Animation Changer including how to manually install animations, please see the README.",
+      "zh": "有关 Animation Changer 的更多信息（包括如何手动安装动画），请参阅 README。"
+    },
+    {
+      "ctx": "text",
+      "en": "View README",
+      "zh": "查看 README"
+    },
+    {
+      "ctx": "text",
+      "en": "No Animations Downloaded",
+      "zh": "尚未下载动画"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage Animations",
+      "zh": "管理动画"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Animations",
+      "zh": "动画"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Throbber",
+      "zh": "加载动画"
+    },
+    {
+      "ctx": "text",
+      "en": "Shuffle",
+      "zh": "随机播放"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Shuffle on Boot",
+      "zh": "开机时随机切换"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Force IPv4",
+      "zh": "强制使用 IPv4"
+    },
+    {
+      "ctx": "text",
+      "en": "Reload Config",
+      "zh": "重新加载配置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Browse Animations",
+      "zh": "浏览动画"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Installed Animations",
+      "zh": "已安装的动画"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About Animation Changer",
+      "zh": "关于 Animation Changer"
+    }
   ]
 }

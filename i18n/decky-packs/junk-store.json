@@ -1,27 +1,563 @@
 {
   "schema_version": 1,
   "id": "junk-store",
-  "match_dirs": ["Junk-Store", "junk-store", "JunkStore"],
-  "match_names": ["Junk-Store", "Junk Store"],
+  "version": "2",
+  "match_dirs": [
+    "Junk-Store",
+    "junk-store",
+    "JunkStore"
+  ],
+  "match_names": [
+    "Junk-Store",
+    "Junk Store"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Install", "zh": "安装游戏"},
-    {"ctx": "prop", "key": "label", "en": "Uninstall", "zh": "卸载游戏"},
-    {"ctx": "prop", "key": "label", "en": "Update", "zh": "更新游戏"},
-    {"ctx": "prop", "key": "label", "en": "Verify", "zh": "校验游戏文件"},
-    {"ctx": "prop", "key": "label", "en": "Login", "zh": "登录商店账号"},
-    {"ctx": "prop", "key": "label", "en": "Logout", "zh": "退出账号登录"},
-    {"ctx": "prop", "key": "label", "en": "Refresh Games", "zh": "刷新游戏库"},
-    {"ctx": "prop", "key": "label", "en": "Install Dependencies", "zh": "安装运行依赖"},
-    {"ctx": "prop", "key": "label", "en": "Install Location", "zh": "游戏安装位置"},
-    {"ctx": "prop", "key": "label", "en": "Proton Version", "zh": "Proton 兼容层版本"},
-    {"ctx": "prop", "key": "label", "en": "Launch Options", "zh": "启动参数"},
-    {"ctx": "prop", "key": "label", "en": "Cloud Saves", "zh": "云存档同步"},
-    {"ctx": "prop", "key": "label", "en": "Run Exe in Prefix", "zh": "在当前前缀运行 EXE"},
-    {"ctx": "prop", "key": "label", "en": "Winetricks", "zh": "Winetricks 组件管理"},
-    {"ctx": "prop", "key": "title", "en": "About", "zh": "关于"},
-    {"ctx": "prop", "key": "title", "en": "Storefronts", "zh": "第三方游戏商店"},
-    {"ctx": "text", "en": "Not Installed", "zh": "未安装"}
+    {
+      "ctx": "text",
+      "en": "Message: ",
+      "zh": "消息："
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You just got your first error!",
+      "zh": "你刚刚遇到了第一个错误！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You enabled developer mode!",
+      "zh": "已启用开发者模式！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You inspected your first achievement!",
+      "zh": "你查看了你的第一个成就！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Installed a custom backend!",
+      "zh": "已安装自定义后端！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Started a new gaming session, just after midnight!",
+      "zh": "午夜刚过就开启了新的游玩时段！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You played on Friday the 13th!",
+      "zh": "你在 13 号星期五玩过游戏！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "You clicked the button!",
+      "zh": "你点击了这个按钮！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Not so brave now, are we?",
+      "zh": "现在没那么勇敢了吧？"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Consequenced be damned.",
+      "zh": "管它什么后果。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Clicked on a social link!",
+      "zh": "已点击社交链接！"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Unlocked 10 achievements",
+      "zh": "已解锁 10 个成就"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Unknown",
+      "zh": "未知"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Achievement unlocked: ",
+      "zh": "已解锁成就："
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Junk-Store Error",
+      "zh": "Junk-Store 错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Menu",
+      "zh": "菜单"
+    },
+    {
+      "ctx": "text",
+      "en": "Range",
+      "zh": "范围"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Configuration: ",
+      "zh": "配置："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Basic",
+      "zh": "基础"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Advanced",
+      "zh": "高级"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Expert",
+      "zh": "专家"
+    },
+    {
+      "ctx": "text",
+      "en": "Select executable to run",
+      "zh": "选择要运行的可执行文件"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Configuration",
+      "zh": "配置"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Actions",
+      "zh": "操作"
+    },
+    {
+      "ctx": "text",
+      "en": "Run exe in Game folder",
+      "zh": "运行游戏文件夹中的 exe"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Launch Options",
+      "zh": "重置启动选项"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Confirm",
+      "zh": "确认"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Uninstall ",
+      "zh": "卸载 "
+    },
+    {
+      "ctx": "text",
+      "en": "Uninstall Game",
+      "zh": "卸载游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Install Game",
+      "zh": "安装游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Play Game",
+      "zh": "开始游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam Client ID: ",
+      "zh": "Steam 客户端 ID："
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Launch options set",
+      "zh": "已设置启动选项"
+    },
+    {
+      "ctx": "text",
+      "en": "Logged in as ",
+      "zh": "已登录为 "
+    },
+    {
+      "ctx": "text",
+      "en": "Logout",
+      "zh": "退出登录"
+    },
+    {
+      "ctx": "text",
+      "en": "Login",
+      "zh": "登录"
+    },
+    {
+      "ctx": "text",
+      "en": "Checking status...",
+      "zh": "正在检查状态..."
+    },
+    {
+      "ctx": "text",
+      "en": "Toggle Installed",
+      "zh": "切换已安装状态"
+    },
+    {
+      "ctx": "text",
+      "en": "Show All",
+      "zh": "显示全部"
+    },
+    {
+      "ctx": "text",
+      "en": "Limit Results",
+      "zh": "限制结果数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed",
+      "zh": "已安装"
+    },
+    {
+      "ctx": "text",
+      "en": "No games match the filter: ",
+      "zh": "没有符合筛选条件的游戏："
+    },
+    {
+      "ctx": "text",
+      "en": "No installed games. Push X to toggle installed games off.",
+      "zh": "暂无已安装游戏。按 X 键关闭已安装筛选。"
+    },
+    {
+      "ctx": "text",
+      "en": "News",
+      "zh": "新闻"
+    },
+    {
+      "ctx": "text",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable UI Logging",
+      "zh": "启用界面日志"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Set first Launch",
+      "zh": "设为首次启动"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable double stick quick access",
+      "zh": "启用双摇杆快捷访问"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Reset all achievements?",
+      "zh": "确定要重置所有成就吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Achievements",
+      "zh": "重置成就"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Achievement",
+      "zh": "成就"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Need help or want to upgrade? Visit our website",
+      "zh": "需要帮助或想要升级？请访问我们的网站"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Visit",
+      "zh": "访问"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Join Us",
+      "zh": "加入我们"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Become a Patreon",
+      "zh": "成为 Patreon 赞助者"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Buy me a coffee",
+      "zh": "请我喝杯咖啡"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sponsor on GitHub",
+      "zh": "在 GitHub 上赞助"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Sponsor",
+      "zh": "赞助"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Report issues",
+      "zh": "反馈问题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Reddit Community",
+      "zh": "Reddit 社区"
+    },
+    {
+      "ctx": "prop",
+      "key": "buttonText",
+      "en": "Follow",
+      "zh": "关注"
+    },
+    {
+      "ctx": "text",
+      "en": "Junk Store emerged from a simple need: I wanted a way to play DOS games through Steam utilising Steam input for controller mapping.",
+      "zh": "Junk Store 诞生于一个简单的需求：我想通过 Steam 游玩 DOS 游戏，并利用 Steam 输入来进行手柄映射。"
+    },
+    {
+      "ctx": "text",
+      "en": "Please note: Before diving in, make sure to install the listed dependencies from the 'Dependencies' tab.",
+      "zh": "请注意：开始使用前，请务必先在“依赖项”标签页中安装列出的依赖项。"
+    },
+    {
+      "ctx": "text",
+      "en": "Join us on Discord to contribute, seek assistance, or connect with fellow enthusiasts.",
+      "zh": "加入我们的 Discord 服务器，参与贡献、寻求帮助或与同好交流。"
+    },
+    {
+      "ctx": "text",
+      "en": "Contributors",
+      "zh": "贡献者"
+    },
+    {
+      "ctx": "text",
+      "en": "Special Thanks - inactive contributors",
+      "zh": "特别鸣谢 - 往期贡献者"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Developer Mode",
+      "zh": "启用开发者模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Dependencies",
+      "zh": "依赖项"
+    },
+    {
+      "ctx": "text",
+      "en": "Working... Do not close this screen.",
+      "zh": "处理中...请勿关闭此界面。"
+    },
+    {
+      "ctx": "text",
+      "en": "Install Dependencies",
+      "zh": "安装依赖项"
+    },
+    {
+      "ctx": "text",
+      "en": "Reloading Scripts...",
+      "zh": "正在重新加载脚本..."
+    },
+    {
+      "ctx": "text",
+      "en": "Reload scripts",
+      "zh": "重新加载脚本"
+    },
+    {
+      "ctx": "text",
+      "en": "Install Proton Easy Anti Cheat",
+      "zh": "安装 Proton Easy Anti Cheat"
+    },
+    {
+      "ctx": "text",
+      "en": "Install Proton BattlEye Runtime",
+      "zh": "安装 Proton BattlEye 运行时"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "Uninstall dependencies?",
+      "zh": "确定要卸载依赖项吗？"
+    },
+    {
+      "ctx": "text",
+      "en": "Uninstall Dependencies",
+      "zh": "卸载依赖项"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Do you feel luck?",
+      "zh": "想试试手气吗？"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "I told you not to click this button!",
+      "zh": "我都说了别点这个按钮！"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Yes",
+      "zh": "是"
+    },
+    {
+      "ctx": "text",
+      "en": "Do NOT click this Button!",
+      "zh": "千万不要点这个按钮！"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Custom Backend",
+      "zh": "自定义后端"
+    },
+    {
+      "ctx": "text",
+      "en": "Learn More",
+      "zh": "了解更多"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Enter URL",
+      "zh": "输入 URL"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Backup",
+      "zh": "备份"
+    },
+    {
+      "ctx": "text",
+      "en": "Downloading...",
+      "zh": "正在下载..."
+    },
+    {
+      "ctx": "text",
+      "en": "Download",
+      "zh": "下载"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Support",
+      "zh": "支持"
+    },
+    {
+      "ctx": "text",
+      "en": "See the links Tab for more information on how you can support me.",
+      "zh": "查看“链接”标签页，了解如何支持我。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Links",
+      "zh": "链接"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Logs",
+      "zh": "日志"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Achievements",
+      "zh": "成就"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Developer",
+      "zh": "开发者"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading news...",
+      "zh": "正在加载新闻..."
+    },
+    {
+      "ctx": "text",
+      "en": "No news items available",
+      "zh": "暂无可用资讯"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Junk Store News",
+      "zh": "Junk-Store 资讯"
+    },
+    {
+      "ctx": "text",
+      "en": "Custom Games Store",
+      "zh": "自定义游戏商店"
+    }
   ]
 }

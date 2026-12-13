@@ -1,26 +1,149 @@
 {
   "schema_version": 1,
   "id": "free-loader",
-  "match_dirs": ["Free Loader", "free-loader", "FreeLoader"],
-  "match_names": ["Free Loader"],
+  "version": "2",
+  "match_dirs": [
+    "free-loader",
+    "Free Loader",
+    "FreeLoader"
+  ],
+  "match_names": [
+    "Free Loader"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Free Games", "zh": "当前喜加一免费游戏"},
-    {"ctx": "prop", "key": "label", "en": "Check Now", "zh": "立即刷新喜加一"},
-    {"ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "发现新免费游戏时提醒"},
-    {"ctx": "prop", "key": "label", "en": "Enable Notifications", "zh": "开启免费游戏通知"},
-    {"ctx": "prop", "key": "label", "en": "Check Interval", "zh": "自动检查间隔"},
-    {"ctx": "prop", "key": "label", "en": "Stores", "zh": "订阅游戏平台"},
-    {"ctx": "prop", "key": "label", "en": "Claim Game", "zh": "前往领取游戏"},
-    {"ctx": "prop", "key": "label", "en": "Open Store Page", "zh": "打开商店领取页"},
-    {"ctx": "prop", "key": "label", "en": "Hide Claimed", "zh": "隐藏已领取游戏"},
-    {"ctx": "prop", "key": "label", "en": "Mark as Claimed", "zh": "标记为已领取"},
-    {"ctx": "prop", "key": "title", "en": "Free Games", "zh": "喜加一免费游戏"},
-    {"ctx": "prop", "key": "title", "en": "Upcoming", "zh": "即将免费"},
-    {"ctx": "text", "en": "Free Games", "zh": "当前限免游戏"},
-    {"ctx": "text", "en": "Free Now", "zh": "现在免费领取"},
-    {"ctx": "text", "en": "Coming Soon", "zh": "即将限免"},
-    {"ctx": "text", "en": "No free games available", "zh": "当前暂无可领取的限免游戏"}
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Days",
+      "zh": "天"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hours",
+      "zh": "小时"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Minutes",
+      "zh": "分钟"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Stores",
+      "zh": "商店"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Epic Games Store",
+      "zh": "Epic Games 商店"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Enable Notifications",
+      "zh": "启用通知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show Game Titles",
+      "zh": "显示游戏标题"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Show Hidden Games",
+      "zh": "显示已隐藏的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Accessibility",
+      "zh": "辅助功能"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Larger Text",
+      "zh": "大号字体"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Disable Animations",
+      "zh": "禁用动画"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Update Frequency",
+      "zh": "更新频率"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear Games Database",
+      "zh": "清空游戏数据库"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "This removes all cached games, including which games are hidden. The list fills back up on the next update.",
+      "zh": "这将清除所有已缓存的游戏，包括已隐藏游戏的记录。列表将在下次更新时重新加载。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Clear",
+      "zh": "清除"
+    },
+    {
+      "ctx": "text",
+      "en": "Restore Settings",
+      "zh": "恢复设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "strDescription",
+      "en": "This resets every setting back to its default value.",
+      "zh": "此操作会将所有设置重置为默认值。"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Restore",
+      "zh": "恢复"
+    },
+    {
+      "ctx": "text",
+      "en": "Updated ",
+      "zh": "更新于 "
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Free Games",
+      "zh": "免费游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Failed to load games!",
+      "zh": "加载游戏失败！"
+    },
+    {
+      "ctx": "text",
+      "en": "No free games right now.",
+      "zh": "当前没有免费游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Check back later!",
+      "zh": "请稍后再来查看！"
+    }
   ]
 }

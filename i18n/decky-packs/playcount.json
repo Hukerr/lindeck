@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "id": "playcount",
+  "version": "2",
+  "match_dirs": [
+    "playcount-decky"
+  ],
+  "match_names": [
+    "PlayCount"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Right",
+      "zh": "右上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Left",
+      "zh": "左上角"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Status Dot",
+      "zh": "状态圆点"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Signal Bars",
+      "zh": "信号格数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "WiFi Signal",
+      "zh": "Wi-Fi 信号"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Globe",
+      "zh": "地球"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Users",
+      "zh": "用户"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Gamepad",
+      "zh": "手柄"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Power",
+      "zh": "电源"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Small",
+      "zh": "小"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Large",
+      "zh": "大"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Library Badge Settings",
+      "zh": "游戏库徽章设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Badge Colors",
+      "zh": "徽章颜色"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Store Footer Settings",
+      "zh": "商店页脚设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Reset & Cache",
+      "zh": "重置与缓存"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear Cache",
+      "zh": "清除缓存"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Settings to Default",
+      "zh": "恢复默认设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    },
+    {
+      "ctx": "text",
+      "en": "PlayCount Analysis",
+      "zh": "在线人数分析"
+    },
+    {
+      "ctx": "text",
+      "en": "30-Day Player Count Trend",
+      "zh": "30 天玩家数趋势"
+    },
+    {
+      "ctx": "text",
+      "en": "Deep Insights",
+      "zh": "深度洞察"
+    },
+    {
+      "ctx": "text",
+      "en": "Most Active Times:",
+      "zh": "最活跃时段："
+    },
+    {
+      "ctx": "text",
+      "en": "Trend Analysis",
+      "zh": "趋势分析"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Volatility Score",
+      "zh": "波动评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Measures player count fluctuations over time. Lower score (<30%) indicates stable numbers, higher scores show significant variations.",
+      "zh": "衡量在线人数随时间的波动幅度。数值越低（<30%）表示人数越稳定，数值越高表示波动越大。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Stability Score",
+      "zh": "稳定性评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Overall consistency of player base. >70%: highly stable, 40-70%: moderate, <40%: unstable.",
+      "zh": "玩家群体的整体稳定性。>70%：高度稳定，40-70%：中等，<40%：不稳定。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Week-over-Week Growth",
+      "zh": "周环比增长"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Compares consecutive weeks using weighted averages. Accounts for weekend peaks and uses 4-week data for reliability.",
+      "zh": "使用加权平均值对比连续几周的数据，兼顾周末游玩高峰，并采用 4 周数据以提高可靠性。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Hourly Growth Trend",
+      "zh": "按小时增长趋势"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Short-term player changes using moving averages. Shows immediate trends and daily patterns.",
+      "zh": "使用移动平均值分析短期游玩变化，展示即时趋势与每日习惯。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Trend Prediction",
+      "zh": "趋势预测"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Statistical prediction combining multiple metrics. Confidence score shows prediction reliability.",
+      "zh": "综合多项指标的统计预测。置信度评分反映预测的可靠程度。"
+    },
+    {
+      "ctx": "text",
+      "en": "Advanced Insights",
+      "zh": "高级洞察"
+    },
+    {
+      "ctx": "text",
+      "en": "PlayCount Stats",
+      "zh": "在线人数统计"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Stats",
+      "zh": "统计"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Trends",
+      "zh": "趋势"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Analysis",
+      "zh": "分析"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Insights",
+      "zh": "数据洞察"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Online",
+      "zh": "在线"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About",
+      "zh": "关于"
+    },
+    {
+      "ctx": "text",
+      "en": "Shows current player count for your Steam games.",
+      "zh": "显示 Steam 游戏的当前在线人数。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Connect with Me",
+      "zh": "联系我"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Join our Discord",
+      "zh": "加入我们的 Discord"
+    },
+    {
+      "ctx": "prop",
+      "key": "text",
+      "en": "Email Me",
+      "zh": "给我发邮件"
+    }
+  ]
+}

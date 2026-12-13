@@ -1,0 +1,2706 @@
+{
+  "schema_version": 1,
+  "id": "suggestme",
+  "version": "2",
+  "match_dirs": [
+    "SuggestMe-decky-plugin"
+  ],
+  "match_names": [
+    "SuggestMe"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Library Synced",
+      "zh": "SuggestMe • 游戏库已同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Sync Failed",
+      "zh": "SuggestMe • 同步失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Unknown error",
+      "zh": "未知错误"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to refresh library",
+      "zh": "刷新游戏库失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Last: ",
+      "zh": "上次: "
+    },
+    {
+      "ctx": "text",
+      "en": "Released: ",
+      "zh": "发行日期："
+    },
+    {
+      "ctx": "text",
+      "en": "View Game",
+      "zh": "查看游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Store Page",
+      "zh": "商店页面"
+    },
+    {
+      "ctx": "text",
+      "en": "Pick Another",
+      "zh": "换一个"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear Suggestion",
+      "zh": "清除推荐"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Add All to Play Next",
+      "zh": "全部添加到“接下来玩”"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Add All",
+      "zh": "全部添加"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Exclude All Games",
+      "zh": "排除所有游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Exclude All",
+      "zh": "全部排除"
+    },
+    {
+      "ctx": "text",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "text",
+      "en": "Include Non-Steam",
+      "zh": "包含非 Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Include Unmatched",
+      "zh": "包含未匹配项"
+    },
+    {
+      "ctx": "text",
+      "en": " Applied Filters",
+      "zh": " 已应用的筛选"
+    },
+    {
+      "ctx": "text",
+      "en": " Quick Filters",
+      "zh": " 快捷筛选"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unplayed",
+      "zh": "未游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Played",
+      "zh": "已玩过"
+    },
+    {
+      "ctx": "text",
+      "en": "Non-Steam",
+      "zh": "非 Steam"
+    },
+    {
+      "ctx": "text",
+      "en": "Recent",
+      "zh": "最近"
+    },
+    {
+      "ctx": "text",
+      "en": "Expanded",
+      "zh": "已展开"
+    },
+    {
+      "ctx": "text",
+      "en": "Compact",
+      "zh": "紧凑"
+    },
+    {
+      "ctx": "text",
+      "en": "Add All (",
+      "zh": "全部添加 ("
+    },
+    {
+      "ctx": "text",
+      "en": "No games found",
+      "zh": "未找到游戏"
+    },
+    {
+      "ctx": "text",
+      "en": " Matched",
+      "zh": " 已匹配"
+    },
+    {
+      "ctx": "text",
+      "en": "Excluded",
+      "zh": "已排除"
+    },
+    {
+      "ctx": "text",
+      "en": "No compatibility/review data",
+      "zh": "暂无兼容性/评测数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Added!",
+      "zh": "已添加！"
+    },
+    {
+      "ctx": "text",
+      "en": "Remove",
+      "zh": "移除"
+    },
+    {
+      "ctx": "text",
+      "en": "Play Next",
+      "zh": "接下来玩"
+    },
+    {
+      "ctx": "text",
+      "en": "Exclude",
+      "zh": "排除"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Last Played",
+      "zh": "上次游玩"
+    },
+    {
+      "ctx": "text",
+      "en": "Release Date",
+      "zh": "发行日期"
+    },
+    {
+      "ctx": "text",
+      "en": "Genres",
+      "zh": "类型"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam Features",
+      "zh": "Steam 功能"
+    },
+    {
+      "ctx": "text",
+      "en": "Community Tags",
+      "zh": "社区标签"
+    },
+    {
+      "ctx": "text",
+      "en": "Deck Compatibility",
+      "zh": "Deck 兼容性"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "ProtonDB Tier",
+      "zh": "ProtonDB 评级"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Steam Review Score",
+      "zh": "Steam 评测分数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Metacritic Score",
+      "zh": "Metacritic 评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Icon Image",
+      "zh": "图标图片"
+    },
+    {
+      "ctx": "text",
+      "en": "Retry",
+      "zh": "重试"
+    },
+    {
+      "ctx": "text",
+      "en": "No games in library cache.",
+      "zh": "游戏库缓存中没有游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Sync your library in the Library tab first.",
+      "zh": "请先在“游戏库”标签页中同步你的游戏库。"
+    },
+    {
+      "ctx": "text",
+      "en": "Library Overview",
+      "zh": "游戏库概览"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh",
+      "zh": "刷新"
+    },
+    {
+      "ctx": "text",
+      "en": "Total Games",
+      "zh": "游戏总数"
+    },
+    {
+      "ctx": "text",
+      "en": "Fully Enriched",
+      "zh": "已完整补充"
+    },
+    {
+      "ctx": "text",
+      "en": "Unmatched",
+      "zh": "未匹配"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Metadata Coverage",
+      "zh": "元数据覆盖率"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Enrichment Summary",
+      "zh": "信息补全摘要"
+    },
+    {
+      "ctx": "text",
+      "en": "Partially Enriched",
+      "zh": "部分已补全"
+    },
+    {
+      "ctx": "text",
+      "en": "Bare Minimum",
+      "zh": "最低标准"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Genre Distribution",
+      "zh": "类型分布"
+    },
+    {
+      "ctx": "text",
+      "en": "Tags",
+      "zh": "标签"
+    },
+    {
+      "ctx": "text",
+      "en": "Features",
+      "zh": "特性"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "ProtonDB Ratings",
+      "zh": "ProtonDB 评级"
+    },
+    {
+      "ctx": "text",
+      "en": "Show Deck Verified",
+      "zh": "显示 Deck 已验证"
+    },
+    {
+      "ctx": "text",
+      "en": "Show ProtonDB",
+      "zh": "显示 ProtonDB"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Platinum",
+      "zh": "白金"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Gold",
+      "zh": "黄金"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Silver",
+      "zh": "白银"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Bronze",
+      "zh": "铜牌"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Borked",
+      "zh": "无法运行"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unknown",
+      "zh": "未知"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Verified",
+      "zh": "通过验证"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Playable",
+      "zh": "可玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unsupported",
+      "zh": "不支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Metacritic Scores",
+      "zh": "Metacritic 评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Steam Reviews",
+      "zh": "Steam 评测"
+    },
+    {
+      "ctx": "text",
+      "en": "Show Steam Reviews",
+      "zh": "显示 Steam 评测"
+    },
+    {
+      "ctx": "text",
+      "en": "Show Metacritic",
+      "zh": "显示 Metacritic 评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Below 50",
+      "zh": "低于 50"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "No Score",
+      "zh": "暂无评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Overwhelmingly Positive",
+      "zh": "好评如潮"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Very Positive",
+      "zh": "特别好评"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Positive",
+      "zh": "好评"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mostly Positive",
+      "zh": "多半好评"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mixed",
+      "zh": "褒贬不一"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Mostly Negative",
+      "zh": "多半差评"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Negative",
+      "zh": "差评"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Very Negative",
+      "zh": "特别差评"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Overwhelmingly Negative",
+      "zh": "差评如潮"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "No Reviews",
+      "zh": "暂无评测"
+    },
+    {
+      "ctx": "text",
+      "en": "Search term for: ",
+      "zh": "搜索关键词："
+    },
+    {
+      "ctx": "text",
+      "en": "Matched to Steam Store",
+      "zh": "已匹配至 Steam 商店"
+    },
+    {
+      "ctx": "text",
+      "en": "No Steam match found",
+      "zh": "未找到匹配的 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Non-Steam Games",
+      "zh": "SuggestMe • 非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "No new games found. Your library is up to date.",
+      "zh": "未发现新游戏，你的游戏库已是最新状态。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Game Updated",
+      "zh": "SuggestMe • 游戏已更新"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Match Failed",
+      "zh": "SuggestMe • 匹配失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Could not find a match",
+      "zh": "未找到匹配项"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Non-Steam Games",
+      "zh": "非 Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Total",
+      "zh": "总计"
+    },
+    {
+      "ctx": "text",
+      "en": "Non-Steam games are matched to their Steam Store counterparts to fetch metadata (genres, tags). Matched games can be filtered and suggested just like regular Steam games.",
+      "zh": "非 Steam 游戏会匹配到对应的 Steam 商店条目以获取元数据（类型、标签）。匹配后的游戏可以像普通 Steam 游戏一样进行筛选和推荐。"
+    },
+    {
+      "ctx": "text",
+      "en": "Scanning for new games...",
+      "zh": "正在扫描新游戏..."
+    },
+    {
+      "ctx": "text",
+      "en": "Scan for Non-Steam Games",
+      "zh": "扫描非 Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Processing: ",
+      "zh": "正在处理："
+    },
+    {
+      "ctx": "text",
+      "en": "These games couldn't be matched to Steam. They won't have genre/tag data for filtering.",
+      "zh": "这些游戏未能匹配到 Steam，因此无法提供用于筛选的类型或标签数据。"
+    },
+    {
+      "ctx": "text",
+      "en": "No non-Steam games detected",
+      "zh": "未检测到非 Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Add games via Steam's \"Add a Non-Steam Game\" feature",
+      "zh": "通过 Steam 的“添加非 Steam 游戏”功能添加游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "↑ Back to Top",
+      "zh": "↑ 返回顶部"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "API key should only contain hexadecimal characters",
+      "zh": "API 密钥只能包含十六进制字符"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Valid API key format",
+      "zh": "API 密钥格式有效"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "This is Steam ID format. Please use Steam ID 64 (17 digits)",
+      "zh": "这是旧版 Steam ID 格式，请使用 17 位的 Steam ID 64"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "This is Steam ID 3 format. Please use Steam ID 64 (17 digits)",
+      "zh": "这是 Steam ID 3 格式，请使用 17 位数字的 Steam ID 64"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "This looks like an Account ID. Please use Steam ID 64 (17 digits starting with 7656)",
+      "zh": "这看起来像是一个账户 ID。请使用 64 位 Steam ID（以 7656 开头的 17 位数字）"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Valid Steam ID 64 format",
+      "zh": "有效的 Steam ID 64 格式"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Steam ID 64 should start with 7656119...",
+      "zh": "Steam ID 64 应以 7656119 开头..."
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Please enter your Steam ID 64, not the profile URL. Use steamid.io to find it.",
+      "zh": "请输入你的 Steam ID 64，而非个人资料网址。可使用 steamid.io 查询。"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Please enter a valid 17-digit Steam ID 64",
+      "zh": "请输入有效的 17 位 Steam ID 64"
+    },
+    {
+      "ctx": "text",
+      "en": "✓ Copied!",
+      "zh": "✓ 已复制！"
+    },
+    {
+      "ctx": "text",
+      "en": "Copy URL",
+      "zh": "复制链接"
+    },
+    {
+      "ctx": "text",
+      "en": "Internet connection required to fetch library data from Steam",
+      "zh": "需要连接互联网才能从 Steam 获取游戏库数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Credentials are stored locally on your device only",
+      "zh": "凭据仅存储在你的本地设备上"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Steam Web API Key",
+      "zh": "Steam Web API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "Required to fetch your game library. Get your key from:",
+      "zh": "获取你的游戏库需要此密钥。获取地址："
+    },
+    {
+      "ctx": "text",
+      "en": "API Key (32 characters)",
+      "zh": "API 密钥（32 位字符）"
+    },
+    {
+      "ctx": "text",
+      "en": "Hide",
+      "zh": "隐藏"
+    },
+    {
+      "ctx": "text",
+      "en": "Show",
+      "zh": "显示"
+    },
+    {
+      "ctx": "text",
+      "en": "API Key is hidden. Click here or \"Show\" to view/edit.",
+      "zh": "API 密钥已隐藏。点击此处或点击“显示”以查看/编辑。"
+    },
+    {
+      "ctx": "text",
+      "en": "Auto-detected from local Steam files",
+      "zh": "已从本地 Steam 文件自动检测"
+    },
+    {
+      "ctx": "text",
+      "en": "Your 17-digit Steam ID (starts with 7656119...). Find it at:",
+      "zh": "你的 17 位 Steam ID（以 7656119... 开头）。可在此查询："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "steamid.io — Find your Steam ID 64",
+      "zh": "steamid.io — 查找你的 64 位 Steam ID"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam ID 64 (17 digits)",
+      "zh": "Steam ID 64（17 位数字）"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam ID is hidden. Click here or \"Show\" to view/edit.",
+      "zh": "Steam ID 已隐藏。点击此处或“显示”以查看/编辑。"
+    },
+    {
+      "ctx": "text",
+      "en": "Detected: ",
+      "zh": "已检测到："
+    },
+    {
+      "ctx": "text",
+      "en": "Save Credentials",
+      "zh": "保存凭据"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "RAWG API Key (Optional)",
+      "zh": "RAWG API 密钥（可选）"
+    },
+    {
+      "ctx": "text",
+      "en": "Improves Metacritic score coverage.",
+      "zh": "提升 Metacritic 评分覆盖率。"
+    },
+    {
+      "ctx": "text",
+      "en": "Get a free API key from RAWG.io:",
+      "zh": "从 RAWG.io 获取免费 API 密钥："
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "rawg.io/apidocs — Get Free API Key",
+      "zh": "rawg.io/apidocs — 获取免费 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "RAWG API Key",
+      "zh": "RAWG API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "RAWG API key configured ✓",
+      "zh": "RAWG API 密钥已配置 ✓"
+    },
+    {
+      "ctx": "text",
+      "en": "No RAWG API key set. Click to add.",
+      "zh": "未设置 RAWG API 密钥，点击添加。"
+    },
+    {
+      "ctx": "text",
+      "en": "Save RAWG API Key",
+      "zh": "保存 RAWG API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Display",
+      "zh": "显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Date Format",
+      "zh": "日期格式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "US (MM/DD/YYYY)",
+      "zh": "美式 (MM/DD/YYYY)"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "EU (DD/MM/YYYY)",
+      "zh": "欧洲格式 (DD/MM/YYYY)"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Spin Wheel",
+      "zh": "转动转盘"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Use banner colors",
+      "zh": "使用横幅配色"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Extract dominant colors from game banners for wheel slices (slower but more colorful)",
+      "zh": "从游戏横幅提取主色调用于转盘扇区（速度较慢但色彩更丰富）"
+    },
+    {
+      "ctx": "text",
+      "en": "History",
+      "zh": "历史记录"
+    },
+    {
+      "ctx": "text",
+      "en": "Limit the number of previously suggested games stored.",
+      "zh": "限制已保存的历史推荐游戏数量。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "History Size",
+      "zh": "历史记录数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Tab Ordering",
+      "zh": "标签页排序"
+    },
+    {
+      "ctx": "text",
+      "en": "Reorder the suggestion mode tabs on the main screen.",
+      "zh": "调整主屏幕上推荐模式标签页的顺序。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Auto-Sync",
+      "zh": "自动同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Sync new games on load",
+      "zh": "加载时同步新游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Check for newly purchased Steam games every time the plugin starts",
+      "zh": "每次启动插件时检查新购买的 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto-sync Play Next collection",
+      "zh": "自动同步“接下来玩”收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Sync Play Next list to a Steam collection on every change",
+      "zh": "每次更改时将“接下来游玩”列表同步到 Steam 收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto-sync Excluded collection",
+      "zh": "自动同步“已排除”收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Sync Excluded Games list to a Steam collection on every change",
+      "zh": "每次更改时将已排除游戏列表同步到 Steam 收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • No New Games",
+      "zh": "SuggestMe • 无新游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Your library is already up to date",
+      "zh": "你的游戏库已是最新状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Sync Complete",
+      "zh": "SuggestMe • 同步完成"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to sync new games",
+      "zh": "同步新游戏失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Syncing New Games...",
+      "zh": "正在同步新游戏..."
+    },
+    {
+      "ctx": "text",
+      "en": "Sync New Games Only",
+      "zh": "仅同步新游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Failed to sync library",
+      "zh": "同步游戏库失败"
+    },
+    {
+      "ctx": "text",
+      "en": "Manage Non-Steam Games",
+      "zh": "管理非 Steam 游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Last refresh",
+      "zh": "上次刷新"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Sync Library",
+      "zh": "同步游戏库"
+    },
+    {
+      "ctx": "text",
+      "en": "Syncing...",
+      "zh": "正在同步..."
+    },
+    {
+      "ctx": "text",
+      "en": "Sync All Games",
+      "zh": "同步全部游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Re-syncs entire library and refreshes all metadata",
+      "zh": "重新同步整个游戏库并刷新所有元数据"
+    },
+    {
+      "ctx": "text",
+      "en": "Large libraries (300+ games) may take several minutes to sync",
+      "zh": "大型游戏库（300 款以上游戏）可能需要几分钟完成同步"
+    },
+    {
+      "ctx": "text",
+      "en": "Set up your Steam credentials first.",
+      "zh": "请先配置你的 Steam 凭据。"
+    },
+    {
+      "ctx": "text",
+      "en": "A smart game recommender for your Steam library.",
+      "zh": "适用于 Steam 游戏库的智能游戏推荐工具。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Suggestion Modes",
+      "zh": "推荐模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Luck",
+      "zh": "手气"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Random pick from your filtered library with a slight bias toward unplayed games. Enable Spin Wheel mode for a visual roulette experience.",
+      "zh": "从筛选后的游戏库中随机抽取，并略微倾向于未游玩的游戏。开启转盘模式可体验可视化轮盘抽奖。"
+    },
+    {
+      "ctx": "text",
+      "en": "Guided",
+      "zh": "引导"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Backlog clearing — suggests games with the least playtime first. Helps you finally play those untouched purchases.",
+      "zh": "清库存模式——优先推荐游玩时长最少的游戏，帮你终于玩上那些买了没动过的库存。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Smart (Intelligent)",
+      "zh": "智能推荐"
+    },
+    {
+      "ctx": "text",
+      "en": "Builds a preference profile from your recent play sessions and most-played games. Suggests titles that match your taste in genres, tags, and play patterns.",
+      "zh": "根据你最近的游玩记录和最常玩的游戏构建偏好画像，推荐符合你在类型、标签和游玩习惯上喜好的作品。"
+    },
+    {
+      "ctx": "text",
+      "en": "Tuning:",
+      "zh": "调优："
+    },
+    {
+      "ctx": "text",
+      "en": " Adjust via Settings > Mode Tuning. Increase Recency Decay to weight long-term history. Increase Unplayed Bonus to prioritize backlog gems.",
+      "zh": " 可在“设置 > 模式微调”中调整。调高“近期衰减”可增加长期历史权重；调高“未玩加分”可优先推荐积灰佳作。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Fresh (Fresh Air)",
+      "zh": "换换口味（Fresh Air）"
+    },
+    {
+      "ctx": "text",
+      "en": "The opposite of Intelligent — identifies your comfort zone and suggests games outside it. Finds genres and tags you rarely play.",
+      "zh": "与智能推荐相反——识别你的舒适区并推荐区外游戏，发掘你很少游玩的类型和标签。"
+    },
+    {
+      "ctx": "text",
+      "en": " Increase Genre/Tag Penalty to avoid your usual types. Increase Novel Genre Bonus for completely new experiences.",
+      "zh": " 提高类型/标签惩罚可避开常玩的类型；提高新颖类型加成可探索全新体验。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "VS (Versus)",
+      "zh": "对战模式 (VS)"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Like (Similar To)",
+      "zh": "相似推荐"
+    },
+    {
+      "ctx": "text",
+      "en": "Filters",
+      "zh": "筛选条件"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "What are filters?",
+      "zh": "什么是筛选器？"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Filters narrow down which games are eligible for suggestions. They apply to all modes. Set them from the filter button on the main screen.",
+      "zh": "筛选器用于缩小推荐候选游戏的范围，适用于所有模式。可通过主屏幕的筛选按钮进行设置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Genre / Tag / Community Tag",
+      "zh": "类型 / 标签 / 社区标签"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Include or exclude games by their Steam genres (Action, RPG…), feature tags (Single-player, Controller Support…), or community-applied store tags (Souls-like, Cozy…).",
+      "zh": "按 Steam 游戏类型（动作、角色扮演…）、功能特性（单人、手柄支持…）或社区商店标签（类魂、休闲治愈…）包含或排除游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Set min/max playtime thresholds. Toggle whether to include unplayed (0 hours) games.",
+      "zh": "设置最短/最长游玩时长阈值，并切换是否包含未游玩（0 小时）的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Install status",
+      "zh": "安装状态"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Filter to only installed games, only not-installed games, or both.",
+      "zh": "筛选仅已安装、仅未安装或全部游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Compatibility",
+      "zh": "兼容性"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Filter by Steam Deck verification status (Verified, Playable, Unsupported) or ProtonDB tier (Platinum, Gold, Silver…).",
+      "zh": "按 Steam Deck 兼容性状态（通过验证、可玩、不支持）或 ProtonDB 评级（白金、黄金、白银…）进行筛选。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Review scores",
+      "zh": "评测分数"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Set minimum Steam review score or Metacritic score. Optionally include games without reviews.",
+      "zh": "设置最低 Steam 好评率或 Metacritic 评分，并可选择是否包含暂无评价的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Collections",
+      "zh": "收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Include or exclude games from your Steam collections.",
+      "zh": "按你的 Steam 收藏夹包含或排除游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Non-Steam games",
+      "zh": "非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Filter to only Non-Steam games or exclude them entirely.",
+      "zh": "仅筛选非 Steam 游戏，或将其完全排除。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Filter Presets",
+      "zh": "筛选预设"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Overview",
+      "zh": "概览"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Save up to 5 filter combinations as presets for quick switching. Active preset is shown on the main screen. Presets persist across sessions.",
+      "zh": "最多可将 5 组筛选条件保存为预设以便快速切换。当前激活的预设会显示在主界面，并跨会话持久保留。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "How to use",
+      "zh": "使用方法"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Configure your filters, then save them to a preset slot. Tap a preset pill on the main screen to activate it instantly.",
+      "zh": "配置筛选条件并将其保存到预设槽位。点击主屏幕上的预设胶囊即可立即启用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A visual roulette wheel for Luck mode. Toggle it on from the Luck tab. Swipe or press Spin to start. Sound effects can be muted.",
+      "zh": "适用于“手气模式”的可视化轮盘。在“手气”标签页中开启，滑动或按下“旋转”即可开始，音效可静音。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Play Next List",
+      "zh": "接下来玩列表"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A personal queue of games you intend to play. Add any suggested game to the list from the suggestion card or from full-page modes. Access the full list from the header bar.",
+      "zh": "你计划游玩的个人游戏队列。可从推荐卡片或全屏模式中将任意推荐游戏加入列表，并从顶部栏查看完整列表。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Exclude from suggestions",
+      "zh": "从推荐中排除"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable \"Exclude Play Next from suggestions\" in General settings to prevent queued games from being suggested again.",
+      "zh": "在“常规”设置中启用“从推荐中排除‘接下来玩’”，可避免重复推荐已加入待玩列表的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Excluded Games",
+      "zh": "已排除的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Permanently hide games from all suggestions. Excluded games appear in the Excluded list accessible from the header bar, where they can be restored.",
+      "zh": "在所有推荐中永久隐藏指定游戏。被排除的游戏会显示在顶部栏的“已排除”列表中，你可随时在此恢复。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Every suggestion is recorded with its mode, filters used, and timestamp. Browse by mode or view all. Restore previous filter configurations from any history entry.",
+      "zh": "每次推荐都会记录模式、所用筛选条件及时间戳。可按模式浏览或查看全部，并可从任意历史记录恢复先前的筛选配置。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Limit",
+      "zh": "上限"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Configurable in General settings (default: 50 entries). Older entries are automatically removed.",
+      "zh": "可在常规设置中配置（默认：50 条记录）。较旧的记录会自动移除。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Detection",
+      "zh": "检测"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Non-Steam shortcuts are detected from your Steam userdata. The plugin attempts to match each one to a Steam store entry for metadata (genres, tags, reviews, artwork).",
+      "zh": "系统会从你的 Steam userdata 中检测非 Steam 快捷方式，并尝试逐一匹配 Steam 商店条目以获取元数据（类型、标签、评测、封面图）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Management",
+      "zh": "管理"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "View matched/unmatched games, retry matching, edit search terms, or remove entries from the Non-Steam Games page in Settings.",
+      "zh": "可在“设置”的“非 Steam 游戏”页面中查看已匹配/未匹配的游戏、重试匹配、编辑搜索词或移除条目。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Library & Sync",
+      "zh": "游戏库与同步"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Initial setup",
+      "zh": "初始设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enter your Steam API Key and Steam ID 64 in Settings > Credentials. Then refresh your library to fetch your owned games and metadata.",
+      "zh": "请在“设置 > 凭据”中输入你的 Steam API 密钥和 Steam ID 64，然后刷新游戏库以获取已拥有游戏及元数据。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Full Sync vs Quick Refresh",
+      "zh": "完整同步与快速刷新"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Sync New Games",
+      "zh": "同步新游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Incrementally adds newly purchased or added games without re-syncing your entire library.",
+      "zh": "增量添加新购买或新添加的游戏，无需重新同步整个游戏库。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Settings Overview",
+      "zh": "设置概览"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Credentials",
+      "zh": "凭据"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Steam API Key and Steam ID 64 for fetching your library. Optional RAWG API Key for additional metadata.",
+      "zh": "用于获取游戏库的 Steam API 密钥与 Steam ID 64。可选填写 RAWG API 密钥以获取更多元数据。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "General",
+      "zh": "常规"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "History limit, tab ordering, date format, Spin Wheel toggle, and Play Next exclusion toggle.",
+      "zh": "历史记录上限、标签页排序、日期格式、幸运转盘开关及“接下来玩”排除开关。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Mode Tuning",
+      "zh": "模式微调"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fine-tune the Intelligent, Fresh Air, and Similar To algorithms. Adjust genre/tag weights, bonuses, and candidate pool sizes. Reset to defaults anytime.",
+      "zh": "微调“智能推荐”、“换换口味”和“相似游戏”算法。可调整类型/标签权重、加分项及候选池大小，并随时重置为默认值。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Statistics",
+      "zh": "统计信息"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "View your library breakdown by genre, deck compatibility, review scores, and more.",
+      "zh": "按游戏类型、Deck 兼容性、评测评分等维度查看游戏库分布统计。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Maintenance",
+      "zh": "维护"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Clear cache (keeps credentials) or factory reset (removes everything).",
+      "zh": "清除缓存（保留凭据）或恢复出厂设置（清除所有数据）。"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear Cache",
+      "zh": "清除缓存"
+    },
+    {
+      "ctx": "text",
+      "en": "Clears library cache, suggestion history, and filters while keeping your credentials.",
+      "zh": "清除游戏库缓存、推荐历史和筛选条件，但保留你的凭据。"
+    },
+    {
+      "ctx": "text",
+      "en": "Factory Reset",
+      "zh": "恢复出厂设置"
+    },
+    {
+      "ctx": "text",
+      "en": "Removes all data including credentials, library cache, and history. You will need to reconfigure the plugin.",
+      "zh": "清除包括凭据、游戏库缓存和历史记录在内的所有数据。你需要重新配置插件。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Cache Cleared",
+      "zh": "SuggestMe • 缓存已清除"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Library, history, and filters have been reset. Credentials preserved.",
+      "zh": "游戏库、历史记录和筛选条件已重置，凭据已保留。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Clear Cache Failed",
+      "zh": "SuggestMe • 清除缓存失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "An error occurred.",
+      "zh": "发生错误。"
+    },
+    {
+      "ctx": "text",
+      "en": "Clearing...",
+      "zh": "正在清除..."
+    },
+    {
+      "ctx": "text",
+      "en": "Tap again to confirm",
+      "zh": "再次点击以确认"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Factory Reset",
+      "zh": "SuggestMe • 恢复出厂设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "All data has been cleared. Please reconfigure your credentials.",
+      "zh": "所有数据已清除。请重新配置你的凭据。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Factory Reset Failed",
+      "zh": "SuggestMe • 恢复出厂设置失败"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "An error occurred during reset.",
+      "zh": "重置时发生错误。"
+    },
+    {
+      "ctx": "text",
+      "en": "Resetting...",
+      "zh": "正在重置..."
+    },
+    {
+      "ctx": "text",
+      "en": "Tap again to confirm reset",
+      "zh": "再次点击以确认重置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Reset",
+      "zh": "SuggestMe • 重置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Intelligent mode reset to defaults",
+      "zh": "智能模式已重置为默认设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Fresh Air mode reset to defaults",
+      "zh": "“换换口味”模式已恢复默认设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Similar To mode reset to defaults",
+      "zh": "“相似推荐”模式已恢复默认设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Intelligent Mode",
+      "zh": "智能模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Recommends games similar to your recent gaming habits.",
+      "zh": "根据你近期的游玩习惯推荐相似游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Recent Games Count",
+      "zh": "近期游戏数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Number of recently played games to analyze",
+      "zh": "要分析的最近游玩游戏数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Most Played Count",
+      "zh": "最常游玩数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Number of most-played games to analyze",
+      "zh": "用于分析的最常玩游戏数量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Recency Decay (days)",
+      "zh": "近期衰减（天）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Days until recency weight reaches minimum",
+      "zh": "近期权重降至最低所需天数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Genre Weight",
+      "zh": "类型权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much genres influence the score",
+      "zh": "游戏类型对评分的影响权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Tag Weight",
+      "zh": "标签权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much Steam features influence the score",
+      "zh": "Steam 功能特性对评分的影响程度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Community Tag Weight",
+      "zh": "社区标签权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much community tags influence the score",
+      "zh": "社区标签对评分的影响程度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Unplayed Bonus",
+      "zh": "未游玩加分"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Extra score for games you haven't played",
+      "zh": "未游玩游戏的额外加分"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Top Candidates %",
+      "zh": "前列候选比例 (%)"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Percentage of top-scored games to pick from",
+      "zh": "参与抽选的高分游戏占比"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Review Score Weight",
+      "zh": "评分权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much Steam/Metacritic scores influence the result",
+      "zh": "Steam/Metacritic 评分对结果的影响程度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Rarity Boost",
+      "zh": "稀有度加成"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Rare tags (e.g. 'Programming') score higher than common ones (e.g. 'Action')",
+      "zh": "稀有标签（如“编程”）的得分高于常见标签（如“动作”）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Rarity Boost Strength",
+      "zh": "稀有度加成强度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much rarity affects tag importance",
+      "zh": "稀有度对标签重要性的影响程度"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Intelligent to Defaults",
+      "zh": "重置智能模式为默认值"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Fresh Air Mode",
+      "zh": "换换口味模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Recommends something different from what you usually play.",
+      "zh": "推荐与你平时常玩风格不同的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Genre Penalty",
+      "zh": "类型惩罚"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much familiar genres reduce the score",
+      "zh": "熟悉的游戏类型对评分的扣减幅度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Tag Penalty",
+      "zh": "标签惩罚"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much familiar tags reduce the score",
+      "zh": "熟悉标签对评分的扣减幅度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Community Tag Penalty",
+      "zh": "社区标签降权"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much familiar community tags reduce the score",
+      "zh": "熟悉社区标签对评分的扣减权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Novel Genre Bonus",
+      "zh": "新颖类型加分"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Extra score per genre you've never played",
+      "zh": "每个从未游玩过的游戏类型所获得的额外加分"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Rare tags reduce penalty less than common tags",
+      "zh": "稀有标签减轻惩罚的幅度小于常见标签"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much rarity reduces penalty for familiar tags",
+      "zh": "稀有度对熟悉标签扣分的减免幅度"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Fresh Air to Defaults",
+      "zh": "将“尝鲜”模式重置为默认"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Similar To Mode",
+      "zh": "相似推荐模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Finds games similar to a reference game you pick.",
+      "zh": "查找与你所选参考游戏相似的游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much genre overlap influences similarity",
+      "zh": "游戏类型重合度对相似度的影响程度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much Steam feature overlap influences similarity",
+      "zh": "Steam 特性重合度对相似度的影响权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much community tag overlap influences similarity",
+      "zh": "社区标签重合度对相似度的影响程度"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Review Proximity Weight",
+      "zh": "评分相近度权重"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Bonus for games with similar review scores",
+      "zh": "评测评分相近游戏的加分幅度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Matching rare tags scores higher than matching common tags",
+      "zh": "匹配稀有标签比匹配常见标签得分更高"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "How much rarity increases match importance",
+      "zh": "稀有度对匹配权重的提升幅度"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset Similar To to Defaults",
+      "zh": "将“相似推荐”恢复默认"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Library",
+      "zh": "库"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "About & Instructions",
+      "zh": "关于与说明"
+    },
+    {
+      "ctx": "text",
+      "en": "Today",
+      "zh": "今天"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear",
+      "zh": "清除"
+    },
+    {
+      "ctx": "text",
+      "en": "Close",
+      "zh": "关闭"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading library...",
+      "zh": "正在加载游戏库..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Library Browser",
+      "zh": "游戏库浏览"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading filtered games...",
+      "zh": "正在加载筛选后的游戏..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Filter Pool",
+      "zh": "筛选池"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Rename Preset",
+      "zh": "重命名预设"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Preset Name",
+      "zh": "预设名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Max 20 characters (",
+      "zh": "最多 20 个字符 ("
+    },
+    {
+      "ctx": "text",
+      "en": "Search",
+      "zh": "搜索"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Game Source",
+      "zh": "游戏来源"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Non-Steam games only",
+      "zh": "仅限非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Only suggest non-Steam games",
+      "zh": "仅推荐非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Exclude non-Steam games",
+      "zh": "排除非 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Only suggest Steam games",
+      "zh": "仅推荐 Steam 游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Installed only",
+      "zh": "仅已安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Only suggest games currently installed",
+      "zh": "仅推荐当前已安装的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Not installed only",
+      "zh": "仅未安装"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Only suggest games not currently installed",
+      "zh": "仅推荐当前未安装的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Note:",
+      "zh": "注意："
+    },
+    {
+      "ctx": "text",
+      "en": " Non-Steam games do not track playtime in SteamOS and will always be treated as unplayed (0 hours).",
+      "zh": " 非 Steam 游戏在 SteamOS 中不会统计游玩时长，将始终视为未游玩（0 小时）。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Playtime Filters",
+      "zh": "游玩时长筛选"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Not played yet only",
+      "zh": "仅显示尚未游玩的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Only suggest games with 0 playtime",
+      "zh": "仅推荐游玩时长为 0 的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Include unplayed games",
+      "zh": "包含未玩过的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Include games with 0 minutes playtime",
+      "zh": "包含游玩时长为 0 分钟的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Minimum playtime",
+      "zh": "最短游玩时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Maximum playtime",
+      "zh": "最长游玩时间"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Official Steam Genres",
+      "zh": "Steam 官方游戏类型"
+    },
+    {
+      "ctx": "text",
+      "en": "Steam's official genre categories (Action, RPG, Strategy, etc.)",
+      "zh": "Steam 官方游戏类型分类（动作、角色扮演、策略等）"
+    },
+    {
+      "ctx": "text",
+      "en": "No genres available. Refresh your library first.",
+      "zh": "暂无可用类型，请先刷新游戏库。"
+    },
+    {
+      "ctx": "text",
+      "en": "Search genres...",
+      "zh": "搜索类型..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Include genres (match any)",
+      "zh": "包含类型（匹配任意一项）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Exclude genres",
+      "zh": "排除类型"
+    },
+    {
+      "ctx": "text",
+      "en": "Official Steam features (Single-player, Multi-player, Co-op, Steam Achievements, etc.)",
+      "zh": "Steam 官方特性（单人、多人、合作、Steam 成就等）"
+    },
+    {
+      "ctx": "text",
+      "en": "No features available. Refresh your library first.",
+      "zh": "暂无可用功能标签。请先刷新你的游戏库。"
+    },
+    {
+      "ctx": "text",
+      "en": "Search features...",
+      "zh": "搜索特性..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Include features (match any)",
+      "zh": "包含特性（匹配任意一项）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Exclude features",
+      "zh": "排除功能特性"
+    },
+    {
+      "ctx": "text",
+      "en": "User-generated tags from the Steam community (Souls-like, Metroidvania, Roguelike, Open World, etc.)",
+      "zh": "来自 Steam 社区的用户自定义标签（类魂、类银河战士恶魔城、Roguelike、开放世界等）"
+    },
+    {
+      "ctx": "text",
+      "en": "No community tags available. Refresh your library first.",
+      "zh": "暂无可用社区标签，请先刷新游戏库。"
+    },
+    {
+      "ctx": "text",
+      "en": "Search community tags...",
+      "zh": "搜索社区标签..."
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Include tags (match any)",
+      "zh": "包含标签（匹配任意一项）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Exclude tags",
+      "zh": "排除标签"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Steam Collections",
+      "zh": "Steam 收藏"
+    },
+    {
+      "ctx": "text",
+      "en": "No collections found. Create collections in your Steam library to filter by them.",
+      "zh": "未找到收藏夹。请先在 Steam 游戏库中创建收藏夹后再按此筛选。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Include collections (match any)",
+      "zh": "包含收藏夹（满足任一即可）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Exclude collections",
+      "zh": "排除收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Valve Deck Status",
+      "zh": "Valve Deck 状态"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter by Valve's official Steam Deck compatibility rating.",
+      "zh": "按 Valve 官方的 Steam Deck 兼容性评级筛选。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "ProtonDB Rating",
+      "zh": "ProtonDB 评级"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter by community-driven ProtonDB compatibility ratings.",
+      "zh": "按社区驱动的 ProtonDB 兼容性评级进行筛选。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Minimum Steam Review",
+      "zh": "最低 Steam 评价"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "No minimum",
+      "zh": "不设下限"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Minimum Metacritic Score",
+      "zh": "最低 Metacritic 评分"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Missing Data",
+      "zh": "缺少数据"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Include games without reviews",
+      "zh": "包含无评测的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keep games with missing review data when score filters are active",
+      "zh": "启用评分筛选时保留缺少评测数据的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Save up to 5 filter combinations. Load a preset to apply its filters.",
+      "zh": "最多可保存 5 组筛选条件。加载预设即可应用其筛选。"
+    },
+    {
+      "ctx": "text",
+      "en": "Saved!",
+      "zh": "已保存！"
+    },
+    {
+      "ctx": "text",
+      "en": "↓ Filter Categories Below ↓",
+      "zh": "↓ 下方为筛选分类 ↓"
+    },
+    {
+      "ctx": "text",
+      "en": "Copy",
+      "zh": "复制"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter games by their official Steam release date.",
+      "zh": "按 Steam 官方发行日期筛选游戏。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Released after",
+      "zh": "发行时间晚于"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Any date",
+      "zh": "任意日期"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Released before",
+      "zh": "发行日期早于"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Include games without release date",
+      "zh": "包含无发行日期的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Purchase Date",
+      "zh": "购买日期"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter games by when you added them to your library.",
+      "zh": "按游戏入库时间进行筛选。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Purchased after",
+      "zh": "购买日期晚于"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Purchased before",
+      "zh": "购买日期早于"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Include games without purchase date",
+      "zh": "包含无购买日期的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Title Regex",
+      "zh": "标题正则"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter games by matching their title against a regular expression pattern.",
+      "zh": "使用正则表达式匹配游戏标题进行筛选。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "regex101.com — Test & learn regex patterns",
+      "zh": "regex101.com — 测试和学习正则表达式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Regex Pattern",
+      "zh": "正则表达式"
+    },
+    {
+      "ctx": "text",
+      "en": "Invalid regex: ",
+      "zh": "无效的正则表达式："
+    },
+    {
+      "ctx": "text",
+      "en": "Valid regex pattern",
+      "zh": "有效的正则表达式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Case sensitive",
+      "zh": "区分大小写"
+    },
+    {
+      "ctx": "text",
+      "en": "Examples: ",
+      "zh": "示例："
+    },
+    {
+      "ctx": "text",
+      "en": " (starts with \"The\"),",
+      "zh": "（以“The”开头），"
+    },
+    {
+      "ctx": "text",
+      "en": " (ends with \"2\"),",
+      "zh": " (以 \"2\" 结尾)，"
+    },
+    {
+      "ctx": "text",
+      "en": " (contains either)",
+      "zh": " (包含任意一项)"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Size on Disk",
+      "zh": "磁盘占用"
+    },
+    {
+      "ctx": "text",
+      "en": "Filter installed games by their disk space usage.",
+      "zh": "按磁盘空间占用筛选已安装游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Only applies to installed games. Uninstalled games will be excluded.",
+      "zh": "仅适用于已安装的游戏，未安装的游戏将被排除。"
+    },
+    {
+      "ctx": "text",
+      "en": "Filters not initialized. Please go back and try again.",
+      "zh": "筛选器尚未初始化，请返回并重试。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Presets",
+      "zh": "预设"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset!",
+      "zh": "已重置！"
+    },
+    {
+      "ctx": "text",
+      "en": "Reset",
+      "zh": "重置"
+    },
+    {
+      "ctx": "text",
+      "en": "Preview",
+      "zh": "预览"
+    },
+    {
+      "ctx": "text",
+      "en": "Apply",
+      "zh": "应用"
+    },
+    {
+      "ctx": "text",
+      "en": "Never played",
+      "zh": "从未游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Play Next",
+      "zh": "SuggestMe • 接下来游玩"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "List cleared",
+      "zh": "列表已清空"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "No games to sync",
+      "zh": "没有需要同步的游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Steam stores not available",
+      "zh": "Steam 数据存储不可用"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "No valid apps found",
+      "zh": "未找到有效应用"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Could not create collection",
+      "zh": "无法创建收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "An error occurred",
+      "zh": "发生错误"
+    },
+    {
+      "ctx": "text",
+      "en": "Games you've queued to play next. Add games from suggestions using the \"Play Next\" button.",
+      "zh": "你已加入待玩列表的游戏。可在推荐结果中点击“接下来玩”按钮添加。"
+    },
+    {
+      "ctx": "text",
+      "en": "Auto-sync enabled — changes sync automatically to Steam collection",
+      "zh": "已启用自动同步 — 更改将自动同步到 Steam 收藏夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Sync to Steam Collection",
+      "zh": "同步至 Steam 收藏夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Creates a \"Play Next\" collection in your Steam Library. Find it at: ",
+      "zh": "在你的 Steam 游戏库中创建一个“接下来玩”收藏。查看位置："
+    },
+    {
+      "ctx": "text",
+      "en": "Library → Collections",
+      "zh": "游戏库 → 收藏夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear Entire List",
+      "zh": "清空整个列表"
+    },
+    {
+      "ctx": "text",
+      "en": "No games in queue",
+      "zh": "队列中暂无游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Add games from suggestions using \"Play Next\"",
+      "zh": "通过“接下来玩”从推荐中添加游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Like ",
+      "zh": "类似 "
+    },
+    {
+      "ctx": "text",
+      "en": "Queue",
+      "zh": "队列"
+    },
+    {
+      "ctx": "text",
+      "en": "Store",
+      "zh": "商店"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Suggestion History",
+      "zh": "推荐历史"
+    },
+    {
+      "ctx": "text",
+      "en": "Games that have been suggested to you in the past.",
+      "zh": "过去曾向你推荐过的游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "All Modes",
+      "zh": "所有模式"
+    },
+    {
+      "ctx": "text",
+      "en": "No history yet for ",
+      "zh": "暂无历史记录："
+    },
+    {
+      "ctx": "text",
+      "en": "any mode",
+      "zh": "任意模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Games you get suggested ",
+      "zh": "向你推荐的游戏 "
+    },
+    {
+      "ctx": "text",
+      "en": "in this mode ",
+      "zh": "在此模式下 "
+    },
+    {
+      "ctx": "text",
+      "en": "will appear here.",
+      "zh": "将显示在此处。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "SuggestMe • Excluded Games",
+      "zh": "SuggestMe • 已排除游戏"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "Game restored to suggestions",
+      "zh": "游戏已恢复至推荐列表"
+    },
+    {
+      "ctx": "prop",
+      "key": "body",
+      "en": "All games restored to suggestions",
+      "zh": "已将所有游戏恢复至推荐列表"
+    },
+    {
+      "ctx": "text",
+      "en": "Games you've excluded from suggestions. They won't appear in any suggestion mode.",
+      "zh": "你已从推荐中排除的游戏，它们不会出现在任何推荐模式中。"
+    },
+    {
+      "ctx": "text",
+      "en": "Creates a \"SuggestMe Excluded\" collection in your Steam Library. Find it at: ",
+      "zh": "将在你的 Steam 库中创建“SuggestMe Excluded”收藏夹，查看位置："
+    },
+    {
+      "ctx": "text",
+      "en": "Restore All Games",
+      "zh": "恢复所有游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "No excluded games",
+      "zh": "暂无已排除的游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Exclude games from suggestions using \"Never Show\"",
+      "zh": "使用“永不显示”将游戏排除在推荐之外"
+    },
+    {
+      "ctx": "text",
+      "en": "No candidates",
+      "zh": "无候选游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Spin the Wheel",
+      "zh": "转动轮盘"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading candidates...",
+      "zh": "正在加载候选游戏..."
+    },
+    {
+      "ctx": "text",
+      "en": "Spin the wheel to get a suggestion!",
+      "zh": "转动转盘获取游戏推荐！"
+    },
+    {
+      "ctx": "text",
+      "en": "Swipe the wheel or press Spin",
+      "zh": "滑动转盘或点击“旋转”"
+    },
+    {
+      "ctx": "text",
+      "en": "Spinning...",
+      "zh": "正在抽取..."
+    },
+    {
+      "ctx": "text",
+      "en": "Spin!",
+      "zh": "开始抽取！"
+    },
+    {
+      "ctx": "text",
+      "en": " games in the pool",
+      "zh": " 款候选游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Sound ",
+      "zh": "音效 "
+    },
+    {
+      "ctx": "text",
+      "en": "Spin Again",
+      "zh": "再转一次"
+    },
+    {
+      "ctx": "text",
+      "en": "Confirm",
+      "zh": "确认"
+    },
+    {
+      "ctx": "text",
+      "en": "Never Show",
+      "zh": "永不显示"
+    },
+    {
+      "ctx": "text",
+      "en": "Winner!",
+      "zh": "胜出！"
+    },
+    {
+      "ctx": "text",
+      "en": "Resuming battle...",
+      "zh": "正在恢复对决..."
+    },
+    {
+      "ctx": "text",
+      "en": "Drawing next challenger...",
+      "zh": "正在抽取下一位挑战者..."
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Champion",
+      "zh": "冠军"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Challenger",
+      "zh": "挑战者"
+    },
+    {
+      "ctx": "text",
+      "en": "Queued",
+      "zh": "排队中"
+    },
+    {
+      "ctx": "text",
+      "en": "Stop",
+      "zh": "停止"
+    },
+    {
+      "ctx": "text",
+      "en": "In Play Next",
+      "zh": "已在“接下来玩”"
+    },
+    {
+      "ctx": "text",
+      "en": "New Battle",
+      "zh": "新一轮对决"
+    },
+    {
+      "ctx": "text",
+      "en": "Similar To",
+      "zh": "类似于"
+    },
+    {
+      "ctx": "text",
+      "en": "Pick reference games",
+      "zh": "选择参考游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Results will match elements common to all selected games.",
+      "zh": "结果将匹配所有所选游戏的共同元素。"
+    },
+    {
+      "ctx": "text",
+      "en": "Clear all",
+      "zh": "全部清除"
+    },
+    {
+      "ctx": "text",
+      "en": "Finding...",
+      "zh": "正在查找..."
+    },
+    {
+      "ctx": "text",
+      "en": "Find Similar Games",
+      "zh": "查找相似游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "View",
+      "zh": "查看"
+    },
+    {
+      "ctx": "text",
+      "en": "In List",
+      "zh": "已在列表中"
+    },
+    {
+      "ctx": "text",
+      "en": "Find Another",
+      "zh": "换一个"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Smart",
+      "zh": "智能"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Fresh",
+      "zh": "尝鲜"
+    },
+    {
+      "ctx": "text",
+      "en": "Set up your Steam credentials to get started.",
+      "zh": "请先配置你的 Steam 凭据以开始使用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Tap to open Settings →",
+      "zh": "点击打开设置 →"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh your library to start getting suggestions.",
+      "zh": "刷新你的游戏库即可开始获取推荐。"
+    },
+    {
+      "ctx": "text",
+      "en": "Update Preset",
+      "zh": "更新预设"
+    },
+    {
+      "ctx": "text",
+      "en": "Suggestion Mode",
+      "zh": "推荐模式"
+    },
+    {
+      "ctx": "text",
+      "en": "Tune this algorithm in Settings > Mode Tuning",
+      "zh": "可在“设置 > 模式微调”中调整此算法"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Versus Battle",
+      "zh": "开始两两对决"
+    },
+    {
+      "ctx": "text",
+      "en": "Spin the Wheel!",
+      "zh": "转动转盘！"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Similar To",
+      "zh": "打开相似推荐"
+    },
+    {
+      "ctx": "text",
+      "en": "Suggest a Game",
+      "zh": "推荐一款游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Tap to confirm",
+      "zh": "轻触确认"
+    },
+    {
+      "ctx": "text",
+      "en": "View All History",
+      "zh": "查看全部历史"
+    }
+  ]
+}

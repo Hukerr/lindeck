@@ -1,27 +1,103 @@
 {
   "schema_version": 1,
   "id": "pause-games",
-  "match_dirs": ["Pause Games", "SDH-PauseGames", "pause-games"],
-  "match_names": ["Pause Games"],
+  "version": "2",
+  "match_dirs": [
+    "SDH-PauseGames",
+    "Pause Games",
+    "pause-games"
+  ],
+  "match_names": [
+    "Pause Games"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Pause", "zh": "暂停游戏"},
-    {"ctx": "prop", "key": "label", "en": "Resume", "zh": "恢复运行"},
-    {"ctx": "prop", "key": "label", "en": "Pause Before Suspend", "zh": "休眠前自动暂停游戏"},
-    {"ctx": "prop", "key": "label", "en": "Pause On Focus Loss", "zh": "切出后台时自动暂停"},
-    {"ctx": "prop", "key": "label", "en": "Sticky Pause", "zh": "切换窗口后保持暂停"},
-    {"ctx": "prop", "key": "label", "en": "Overlay Pause", "zh": "呼出菜单时自动暂停"},
-    {"ctx": "prop", "key": "label", "en": "Show Notifications", "zh": "显示暂停/恢复提示"},
-    {"ctx": "prop", "key": "label", "en": "Running Apps", "zh": "正在运行的游戏"},
-    {"ctx": "prop", "key": "label", "en": "Pause All", "zh": "暂停全部进程"},
-    {"ctx": "prop", "key": "label", "en": "Resume All", "zh": "恢复全部进程"},
-    {"ctx": "prop", "key": "title", "en": "Running Applications", "zh": "运行中的游戏"},
-    {"ctx": "prop", "key": "description", "en": "Automatically pause games before the Deck goes to sleep", "zh": "在掌机进入休眠前自动冻结游戏进程，防止音频爆音或崩溃"},
-    {"ctx": "prop", "key": "description", "en": "Automatically pause games when switching away from them", "zh": "切换离开当前游戏窗口时自动暂停进程以省电"},
-    {"ctx": "text", "en": "No running apps", "zh": "当前没有运行中的游戏"},
-    {"ctx": "text", "en": "No running games", "zh": "当前没有运行中的游戏"},
-    {"ctx": "text", "en": "Pause Before Suspend", "zh": "休眠前自动暂停"},
-    {"ctx": "text", "en": "Pause On Focus Loss", "zh": "切后台自动暂停"}
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pause before Suspend",
+      "zh": "休眠前暂停"
+    },
+    {
+      "ctx": "prop",
+      "key": "tooltip",
+      "en": "Pause all apps before suspend and resume those not explicitely paused.",
+      "zh": "休眠前暂停所有应用，唤醒后恢复未手动暂停的应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pause on focus loss",
+      "zh": "失去焦点时暂停"
+    },
+    {
+      "ctx": "prop",
+      "key": "tooltip",
+      "en": "Pauses apps not in focus when switching between them.",
+      "zh": "在应用间切换时暂停失去焦点的应用。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": " ↳ Also on overlay",
+      "zh": " ↳ 同时显示在悬浮窗"
+    },
+    {
+      "ctx": "prop",
+      "key": "tooltip",
+      "en": "Pause apps when interacting with Steam Overlay.",
+      "zh": "与 Steam 叠加层交互时暂停应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "- Pause before Suspend",
+      "zh": "- 休眠前暂停"
+    },
+    {
+      "ctx": "text",
+      "en": "Pauses all apps before system suspend.",
+      "zh": "系统休眠前暂停所有应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "May fix audio issues.",
+      "zh": "可能修复音频问题。"
+    },
+    {
+      "ctx": "text",
+      "en": "- Pause on focus loss",
+      "zh": "- 失去焦点时暂停"
+    },
+    {
+      "ctx": "text",
+      "en": "Automatically pauses apps not in focus while switching between them. Manually setting the state of an app in this mode will sticky them",
+      "zh": "在应用间切换时自动暂停未聚焦的应用。在此模式下手动设置应用状态后，该状态将保持锁定"
+    },
+    {
+      "ctx": "text",
+      "en": " until they are manually changed back.",
+      "zh": "，直到手动改回。"
+    },
+    {
+      "ctx": "text",
+      "en": "- Also on overlay",
+      "zh": "- 同时显示在悬浮窗"
+    },
+    {
+      "ctx": "text",
+      "en": "Additionally pauses apps while interacting with the Steam Overlay.",
+      "zh": "在与 Steam 叠加层交互时也会额外暂停应用。"
+    },
+    {
+      "ctx": "text",
+      "en": "Applications will appear here.",
+      "zh": "应用程序将显示在此处。"
+    },
+    {
+      "ctx": "text",
+      "en": "To manually pause/resume the apps, press the apps icon.",
+      "zh": "要手动暂停或恢复应用，请点击应用图标。"
+    }
   ]
 }

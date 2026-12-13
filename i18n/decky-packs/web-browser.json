@@ -1,27 +1,278 @@
 {
   "schema_version": 1,
   "id": "web-browser",
-  "match_dirs": ["Web Browser", "DeckWebBrowser", "web-browser"],
-  "match_names": ["Web Browser"],
+  "version": "2",
+  "match_dirs": [
+    "DeckWebBrowser",
+    "Web Browser",
+    "web-browser"
+  ],
+  "match_names": [
+    "Web Browser"
+  ],
   "mode": "js_ui_literals",
   "min_matches": 3,
   "entries": [
-    {"ctx": "prop", "key": "label", "en": "Open Browser", "zh": "打开游戏内浏览器"},
-    {"ctx": "prop", "key": "label", "en": "New Tab", "zh": "新建标签页"},
-    {"ctx": "prop", "key": "label", "en": "Close Tab", "zh": "关闭标签页"},
-    {"ctx": "prop", "key": "label", "en": "Close All Tabs", "zh": "关闭全部标签页"},
-    {"ctx": "prop", "key": "label", "en": "Bookmarks", "zh": "书签收藏"},
-    {"ctx": "prop", "key": "label", "en": "Add Bookmark", "zh": "添加到书签"},
-    {"ctx": "prop", "key": "label", "en": "Home Page", "zh": "浏览器主页"},
-    {"ctx": "prop", "key": "label", "en": "Search Engine", "zh": "默认搜索引擎"},
-    {"ctx": "prop", "key": "label", "en": "Keep Running in Background", "zh": "切出时保持后台运行"},
-    {"ctx": "prop", "key": "label", "en": "Clear Cookies", "zh": "清除 Cookies 缓存"},
-    {"ctx": "prop", "key": "label", "en": "Clear History", "zh": "清除浏览历史"},
-    {"ctx": "prop", "key": "title", "en": "Web Browser", "zh": "游戏内浏览器"},
-    {"ctx": "prop", "key": "title", "en": "Open Tabs", "zh": "已打开标签页"},
-    {"ctx": "prop", "key": "title", "en": "Bookmarks", "zh": "书签收藏"},
-    {"ctx": "prop", "key": "placeholder", "en": "Search or enter URL", "zh": "搜索内容或输入网址"},
-    {"ctx": "text", "en": "Open Browser", "zh": "打开浏览器"},
-    {"ctx": "text", "en": "New Tab", "zh": "新建标签页"}
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to overwrite ",
+      "zh": "确定要覆盖 "
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Back",
+      "zh": "返回"
+    },
+    {
+      "ctx": "text",
+      "en": "Old Url",
+      "zh": "旧 URL"
+    },
+    {
+      "ctx": "text",
+      "en": "New Url",
+      "zh": "新建 URL"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to delete ",
+      "zh": "确定要删除 "
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Delete",
+      "zh": "删除"
+    },
+    {
+      "ctx": "prop",
+      "key": "strCancelButtonText",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to delete this default tabs",
+      "zh": "确定要删除此默认标签页吗"
+    },
+    {
+      "ctx": "text",
+      "en": "I Understand",
+      "zh": "我已了解"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Update ",
+      "zh": "更新 "
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Edit url",
+      "zh": "编辑网址"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "WARNING: ",
+      "zh": "警告: "
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enter a name for favorite",
+      "zh": "输入收藏名称"
+    },
+    {
+      "ctx": "prop",
+      "key": "strOKButtonText",
+      "en": "Make favorite",
+      "zh": "设为收藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "A folder with this name already exists in this location",
+      "zh": "此位置已存在同名文件夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enter a folder name",
+      "zh": "输入文件夹名称"
+    },
+    {
+      "ctx": "text",
+      "en": "Make folder within",
+      "zh": "在此目录内创建文件夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Empty",
+      "zh": "空"
+    },
+    {
+      "ctx": "text",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "text",
+      "en": "New Folder",
+      "zh": "新建文件夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Add to Favorites",
+      "zh": "添加到收藏夹"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Favorites",
+      "zh": "收藏夹"
+    },
+    {
+      "ctx": "text",
+      "en": "Home",
+      "zh": "主页"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh Page",
+      "zh": "刷新页面"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Are you sure you want to set your Home Page as",
+      "zh": "确定要将主页设为"
+    },
+    {
+      "ctx": "text",
+      "en": "Set as Home Page",
+      "zh": "设为首页"
+    },
+    {
+      "ctx": "text",
+      "en": "Add to Default Tabs",
+      "zh": "添加到默认标签页"
+    },
+    {
+      "ctx": "text",
+      "en": "Toggle Tab Bar",
+      "zh": "切换标签栏"
+    },
+    {
+      "ctx": "text",
+      "en": "Inspect",
+      "zh": "检查"
+    },
+    {
+      "ctx": "text",
+      "en": "Kill Browser",
+      "zh": "强制关闭浏览器"
+    },
+    {
+      "ctx": "prop",
+      "key": "placeholder",
+      "en": "Enter URL or Search Term",
+      "zh": "输入 URL 或搜索词"
+    },
+    {
+      "ctx": "prop",
+      "key": "strTitle",
+      "en": "Custom URL",
+      "zh": "自定义 URL"
+    },
+    {
+      "ctx": "text",
+      "en": "This should include the query string with the query parameter at the end. The query will be appended to this.",
+      "zh": "应包含末尾带查询参数的查询字符串，搜索词将直接附加在其后。"
+    },
+    {
+      "ctx": "text",
+      "en": "Ex: https://www.google.com/search?q=",
+      "zh": "示例：https://www.google.com/search?q="
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Loading Settings",
+      "zh": "正在加载设置"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Home Page",
+      "zh": "主页"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Default Tabs",
+      "zh": "默认标签页"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Search Engine",
+      "zh": "搜索引擎"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Custom",
+      "zh": "自定义"
+    },
+    {
+      "ctx": "text",
+      "en": "Edit Custom Url",
+      "zh": "编辑自定义网址"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Tab Bar",
+      "zh": "标签栏"
+    },
+    {
+      "ctx": "text",
+      "en": "Start Hidden",
+      "zh": "启动时隐藏"
+    },
+    {
+      "ctx": "text",
+      "en": "requires reload",
+      "zh": "需要重新加载"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Menu Position",
+      "zh": "菜单位置"
+    },
+    {
+      "ctx": "text",
+      "en": "Open Inspector",
+      "zh": "打开检查器"
+    },
+    {
+      "ctx": "text",
+      "en": "Plugin GitHub",
+      "zh": "插件 GitHub"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Browser",
+      "zh": "浏览器"
+    }
   ]
 }

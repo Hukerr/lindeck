@@ -1,0 +1,1100 @@
+{
+  "schema_version": 1,
+  "id": "decky-translator",
+  "version": "2",
+  "match_dirs": [
+    "decky-translator"
+  ],
+  "match_names": [
+    "Decky Translator"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Auto (System Default)",
+      "zh": "自动（系统默认）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Local Fonts",
+      "zh": "本地字体"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Dyslexia-Friendly",
+      "zh": "阅读障碍友好"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Web Fonts",
+      "zh": "网页字体"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "Gemini API key required for Gemini Vision",
+      "zh": "使用 Gemini Vision 需要 Gemini API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "API key required for OCR & Translation",
+      "zh": "OCR 识别与翻译需要填写 API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "API key required for OCR",
+      "zh": "OCR 功能需要 API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "message",
+      "en": "API key required for Translation",
+      "zh": "翻译需要 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "Checking...",
+      "zh": "正在检查..."
+    },
+    {
+      "ctx": "text",
+      "en": "Ready",
+      "zh": "就绪"
+    },
+    {
+      "ctx": "text",
+      "en": " Close Overlay",
+      "zh": " 关闭悬浮层"
+    },
+    {
+      "ctx": "text",
+      "en": " Download required",
+      "zh": " 需要下载"
+    },
+    {
+      "ctx": "text",
+      "en": " Translate",
+      "zh": " 翻译"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Plugin is enabled",
+      "zh": "插件已启用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Plugin is disabled",
+      "zh": "插件已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Toggle the functionality on or off",
+      "zh": "开启或关闭此功能"
+    },
+    {
+      "ctx": "text",
+      "en": "Recognize + Translate:",
+      "zh": "识别并翻译："
+    },
+    {
+      "ctx": "text",
+      "en": "Text Recognition:",
+      "zh": "文字识别："
+    },
+    {
+      "ctx": "text",
+      "en": "On-Device",
+      "zh": "设备端"
+    },
+    {
+      "ctx": "text",
+      "en": "Installed model: RapidOCR",
+      "zh": "已安装模型：RapidOCR"
+    },
+    {
+      "ctx": "text",
+      "en": "Installing...",
+      "zh": "正在安装..."
+    },
+    {
+      "ctx": "text",
+      "en": "Not ready (Model not installed)",
+      "zh": "未就绪（尚未安装模型）"
+    },
+    {
+      "ctx": "text",
+      "en": "Engine: Chrome Screen AI",
+      "zh": "引擎：Chrome Screen AI"
+    },
+    {
+      "ctx": "text",
+      "en": "Not ready (Engine not installed)",
+      "zh": "未就绪（未安装引擎）"
+    },
+    {
+      "ctx": "text",
+      "en": "Free, no API key needed",
+      "zh": "免费，无需 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "10 min limit:",
+      "zh": "10 分钟限制："
+    },
+    {
+      "ctx": "text",
+      "en": "Rate limit exceeded - resets in ",
+      "zh": "超出频率限制 - 重置倒计时 "
+    },
+    {
+      "ctx": "text",
+      "en": "Daily limit:",
+      "zh": "每日限额："
+    },
+    {
+      "ctx": "text",
+      "en": "Low daily requests remaining",
+      "zh": "今日剩余请求次数不足"
+    },
+    {
+      "ctx": "text",
+      "en": "Translation:",
+      "zh": "翻译："
+    },
+    {
+      "ctx": "text",
+      "en": "Google Translate",
+      "zh": "Google 翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "Model: ",
+      "zh": "模型："
+    },
+    {
+      "ctx": "text",
+      "en": "No API key needed",
+      "zh": "无需 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "Model: NLLB-200 1.3B",
+      "zh": "模型：NLLB-200 1.3B"
+    },
+    {
+      "ctx": "text",
+      "en": "Support on Ko-fi",
+      "zh": "在 Ko-fi 上支持"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🌐 Auto-detect",
+      "zh": "🌐 自动检测"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇸🇦 Arabic",
+      "zh": "🇸🇦 阿拉伯语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇧🇬 Bulgarian",
+      "zh": "🇧🇬 保加利亚语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇨🇳 Chinese (Simplified)",
+      "zh": "🇨🇳 简体中文"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇹🇼 Chinese (Traditional)",
+      "zh": "🇹🇼 繁体中文"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇭🇷 Croatian",
+      "zh": "🇭🇷 克罗地亚语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇨🇿 Czech",
+      "zh": "🇨🇿 捷克语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇩🇰 Danish",
+      "zh": "🇩🇰 丹麦语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇳🇱 Dutch",
+      "zh": "🇳🇱 荷兰语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇬🇧 English",
+      "zh": "🇬🇧 英语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇫🇮 Finnish",
+      "zh": "🇫🇮 芬兰语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇫🇷 French",
+      "zh": "🇫🇷 法语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇩🇪 German",
+      "zh": "🇩🇪 德语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇬🇷 Greek",
+      "zh": "🇬🇷 希腊语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇮🇳 Hindi",
+      "zh": "🇮🇳 印地语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇭🇺 Hungarian",
+      "zh": "🇭🇺 匈牙利语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇮🇹 Italian",
+      "zh": "🇮🇹 意大利语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇯🇵 Japanese",
+      "zh": "🇯🇵 日语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇰🇷 Korean",
+      "zh": "🇰🇷 韩语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇵🇱 Polish",
+      "zh": "🇵🇱 波兰语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇵🇹 Portuguese",
+      "zh": "🇵🇹 葡萄牙语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇷🇴 Romanian",
+      "zh": "🇷🇴 罗马尼亚语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇷🇺 Russian",
+      "zh": "🇷🇺 俄语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇪🇸 Spanish",
+      "zh": "🇪🇸 西班牙语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇸🇪 Swedish",
+      "zh": "🇸🇪 瑞典语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇹🇭 Thai",
+      "zh": "🇹🇭 泰语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇹🇷 Turkish",
+      "zh": "🇹🇷 土耳其语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇺🇦 Ukrainian",
+      "zh": "🇺🇦 乌克兰语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "🇻🇳 Vietnamese",
+      "zh": "🇻🇳 越南语"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Select language...",
+      "zh": "选择语言..."
+    },
+    {
+      "ctx": "text",
+      "en": "API Key",
+      "zh": "API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "Enter your API key.",
+      "zh": "请输入你的 API 密钥。"
+    },
+    {
+      "ctx": "text",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    {
+      "ctx": "text",
+      "en": "Save",
+      "zh": "保存"
+    },
+    {
+      "ctx": "text",
+      "en": "3 Flash (Preview)",
+      "zh": "3 Flash（预览版）"
+    },
+    {
+      "ctx": "text",
+      "en": "3.1 Flash Lite (Preview)",
+      "zh": "3.1 Flash Lite（预览版）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Gemini Model",
+      "zh": "Gemini 模型"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Quality",
+      "zh": "质量"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Speed",
+      "zh": "速度"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Languages",
+      "zh": "语言"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Input Language",
+      "zh": "输入语言"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Source language (auto-detect not available for offline translation)",
+      "zh": "源语言（离线翻译不支持自动检测）"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Source language for text recognition",
+      "zh": "文字识别的源语言"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Source language (Select auto-detect if unsure)",
+      "zh": "源语言（不确定请选择自动检测）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Output Language",
+      "zh": "输出语言"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Target language for translation",
+      "zh": "翻译目标语言"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Recognition",
+      "zh": "识别"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Text Recognition Method",
+      "zh": "文字识别方式"
+    },
+    {
+      "ctx": "text",
+      "en": "★ recommended",
+      "zh": "★ 推荐"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Google Cloud API Key",
+      "zh": "Google Cloud API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enter your Google Cloud API key for Vision and Translation services.",
+      "zh": "输入用于 Vision 和 Translation 服务的 Google Cloud API 密钥。"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Gemini API Key",
+      "zh": "Gemini API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enter your free Gemini API key from aistudio.google.com.",
+      "zh": "请输入从 aistudio.google.com 获取的免费 Gemini API 密钥。"
+    },
+    {
+      "ctx": "text",
+      "en": "On-Device (RapidOCR)",
+      "zh": "设备端 (RapidOCR)"
+    },
+    {
+      "ctx": "text",
+      "en": "- Offline and privacy-friendly text recognition",
+      "zh": "- 离线且注重隐私的文字识别"
+    },
+    {
+      "ctx": "text",
+      "en": "- Requires 75MB one-time model download",
+      "zh": "- 需一次性下载 75MB 模型文件"
+    },
+    {
+      "ctx": "text",
+      "en": "- Customizable parameters",
+      "zh": "- 支持自定义参数"
+    },
+    {
+      "ctx": "text",
+      "en": "On-Device (Chrome Screen AI)",
+      "zh": "设备端（Chrome Screen AI）"
+    },
+    {
+      "ctx": "text",
+      "en": "- Requires 120MB one-time engine download",
+      "zh": "- 需要一次性下载 120MB 引擎文件"
+    },
+    {
+      "ctx": "text",
+      "en": "- Auto-detects 70+ languages",
+      "zh": "- 自动检测 70 多种语言"
+    },
+    {
+      "ctx": "text",
+      "en": "Downloaded on demand from Google's public server",
+      "zh": "按需从 Google 公共服务器下载"
+    },
+    {
+      "ctx": "text",
+      "en": "This plugin is not affiliated with or endorsed by Google",
+      "zh": "本插件与 Google 无关，亦未获得其背书"
+    },
+    {
+      "ctx": "text",
+      "en": "- Free EU-based cloud OCR API",
+      "zh": "- 免费的欧盟云端 OCR API"
+    },
+    {
+      "ctx": "text",
+      "en": "- Max usage limits: 500/day and 10/10min",
+      "zh": "- 使用上限：每日 500 次，每 10 分钟 10 次"
+    },
+    {
+      "ctx": "text",
+      "en": "- Best accuracy and speed available",
+      "zh": "- 兼顾最高识别精度与速度"
+    },
+    {
+      "ctx": "text",
+      "en": "- Ideal for complex/stylized text",
+      "zh": "- 适合复杂或艺术化字体文本"
+    },
+    {
+      "ctx": "text",
+      "en": "- Requires API key",
+      "zh": "- 需要 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "You need to add your API Key",
+      "zh": "你需要添加 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "- AI-based Recognition and Translation",
+      "zh": "- 基于 AI 的识别与翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "- Great accuracy, context-aware translations",
+      "zh": "- 高准确率，支持上下文感知翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "- Free API key available at aistudio.google.com",
+      "zh": "- 可在 aistudio.google.com 获取免费 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "You need to add your Gemini API Key",
+      "zh": "请先添加你的 Gemini API 密钥"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Faster Recognition",
+      "zh": "更快识别"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keeps the recognition engine loaded in memory between translations",
+      "zh": "在多次翻译之间将识别引擎常驻内存"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Customize Recognition",
+      "zh": "自定义识别"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Fine-tune text recognition parameters. Can make things better or worse",
+      "zh": "微调文字识别参数，可能会改善效果，也可能导致变差"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Recognition Confidence",
+      "zh": "识别置信度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Higher = less noise but may miss text. Lower = more text but more errors",
+      "zh": "数值越高 = 噪点越少，但可能漏识别文字；数值越低 = 识别文字越多，但错误率越高"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Detection Sensitivity",
+      "zh": "检测灵敏度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Lower = finds more text regions, better for small text. Higher = fewer regions, but more confident detections",
+      "zh": "值越低：可识别更多文本区域，适合小号文字；值越高：区域更少，但识别置信度更高"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Box Expansion",
+      "zh": "识别框扩展"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Higher = larger text boxes, helps capture full words. Lower = tighter boxes around text",
+      "zh": "数值越高 = 文本框越大，有助于捕获完整词句；数值越低 = 文本框更贴合文字"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Text Recognition Confidence",
+      "zh": "文字识别置信度"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Minimum confidence level for detected text (higher = fewer false positives)",
+      "zh": "检测文字的最低置信度（越高误识别越少）"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Translation",
+      "zh": "翻译"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Text Translation Method",
+      "zh": "文本翻译方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enter your Google Cloud API key for Translation services.",
+      "zh": "输入用于翻译服务的 Google Cloud API 密钥。"
+    },
+    {
+      "ctx": "text",
+      "en": "- Translation is handled by Gemini Vision",
+      "zh": "- 由 Gemini Vision 负责翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "- OCR and translation happen in a single step",
+      "zh": "- 一步完成 OCR 识别与翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "- Free, no API key needed",
+      "zh": "- 免费，无需 API 密钥"
+    },
+    {
+      "ctx": "text",
+      "en": "- Good quality for most languages",
+      "zh": "- 对大多数语言效果良好"
+    },
+    {
+      "ctx": "text",
+      "en": "Google Cloud Translation",
+      "zh": "Google Cloud 翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "- High quality translations",
+      "zh": "- 高质量翻译"
+    },
+    {
+      "ctx": "text",
+      "en": "On-Device (NLLB-200 1.3B)",
+      "zh": "本地设备 (NLLB-200 1.3B)"
+    },
+    {
+      "ctx": "text",
+      "en": "- Offline and privacy-friendly translation",
+      "zh": "- 离线翻译，更注重隐私保护"
+    },
+    {
+      "ctx": "text",
+      "en": "- Requires 1.4GB one-time model download",
+      "zh": "- 需要一次性下载 1.4GB 模型文件"
+    },
+    {
+      "ctx": "text",
+      "en": "- Single model covers most languages",
+      "zh": "- 单一模型即可覆盖大多数语言"
+    },
+    {
+      "ctx": "text",
+      "en": "- Language auto-detect not supported",
+      "zh": "- 不支持语言自动检测"
+    },
+    {
+      "ctx": "text",
+      "en": "- Experimental support",
+      "zh": "- 实验性支持"
+    },
+    {
+      "ctx": "text",
+      "en": "Offline translation needs a specific source language. Select one in the Languages section above.",
+      "zh": "离线翻译需要指定源语言，请在上方“语言”部分选择一种语言。"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Faster Translation",
+      "zh": "更快翻译"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Keeps the translation model loaded in memory between translations",
+      "zh": "在多次翻译之间保持翻译模型常驻内存"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "L3 (Left Stick Click)",
+      "zh": "L3（按下左摇杆）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "R3 (Right Stick Click)",
+      "zh": "R3（按下右摇杆）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "L3 + R3 (Both Sticks Click)",
+      "zh": "L3 + R3（同时按下双摇杆）"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Both Touchpads Touch",
+      "zh": "双触控板同时触摸"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Stretch",
+      "zh": "拉伸"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Control",
+      "zh": "控制"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Quick Translation Shortcut",
+      "zh": "快捷翻译快捷键"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Select which buttons to hold to start translaton",
+      "zh": "选择要长按哪些按键以开始翻译"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hold Time to Start",
+      "zh": "长按启动时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Seconds to hold button(s) to translate",
+      "zh": "长按按键触发翻译的秒数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hold Time to Dismiss",
+      "zh": "长按关闭时长"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Seconds to hold button(s) to dismiss overlay",
+      "zh": "长按按键关闭浮层的秒数"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Quick toggle with Right Button",
+      "zh": "使用右侧按键快速切换"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "If double buttons combination is selected, press right button to toggle overlay visibility",
+      "zh": "如果选择了双按键组合，按右侧按键可切换叠层显示/隐藏"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Display",
+      "zh": "显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Font Scaling",
+      "zh": "字体缩放"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Increase if translated text is too small. Can be useful for large external monitors",
+      "zh": "如果译文字体过小可调大此项，外接大屏显示器时很有用"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Text Blocks Grouping",
+      "zh": "文本块分组"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Normal - Keeps text blocks separated",
+      "zh": "普通 - 保持文本块分离"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Increased - Merges text blocks",
+      "zh": "增强 - 合并文本块"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Large - Merges distant text blocks",
+      "zh": "大 - 合并距离较远的文本块"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Huge - Merges very distant text blocks",
+      "zh": "极大 - 合并相距很远的文本块"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Translated Text Alignment",
+      "zh": "译文对齐方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Choose alignment for translated text labels",
+      "zh": "选择译文标签的对齐方式"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Translated Text Font",
+      "zh": "译文字体"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Translated Text Style",
+      "zh": "译文样式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Font weight and style for translated text",
+      "zh": "译文字重与样式"
+    },
+    {
+      "ctx": "text",
+      "en": "Normal",
+      "zh": "常规"
+    },
+    {
+      "ctx": "text",
+      "en": "Bold",
+      "zh": "粗体"
+    },
+    {
+      "ctx": "text",
+      "en": "Italic",
+      "zh": "斜体"
+    },
+    {
+      "ctx": "text",
+      "en": "Bold Italic",
+      "zh": "粗斜体"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Hide Identical Translations",
+      "zh": "隐藏相同译文"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Don't display if translation is the same as original word/sentence",
+      "zh": "若译文与原文相同则不显示"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Allow Labels to Expand",
+      "zh": "允许标签自动扩展"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Let translated labels grow wider if the text doesn't fit the original box",
+      "zh": "若译文超出原文本框范围，允许标签自动加宽"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Behavior",
+      "zh": "行为"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Pause Game While Translating",
+      "zh": "翻译时暂停游戏"
+    },
+    {
+      "ctx": "text",
+      "en": "Pauses the active game and allows you to read the text more thoughtfully. The game is resumed when overlay is dismissed.",
+      "zh": "暂停当前运行的游戏以便仔细阅读文本，关闭叠层后自动恢复游戏。"
+    },
+    {
+      "ctx": "text",
+      "en": "Doesn't work well with game streaming (moonlight, geforce now, remote play, etc)",
+      "zh": "与游戏串流（Moonlight、GeForce NOW、远程畅玩等）兼容性不佳"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Miscellaneous",
+      "zh": "其他"
+    },
+    {
+      "ctx": "prop",
+      "key": "label",
+      "en": "Debug Mode",
+      "zh": "调试模式"
+    },
+    {
+      "ctx": "prop",
+      "key": "description",
+      "en": "Enable verbose console logging and diagnostics panel",
+      "zh": "启用详细控制台日志与诊断面板"
+    },
+    {
+      "ctx": "text",
+      "en": "Status:",
+      "zh": "状态："
+    },
+    {
+      "ctx": "text",
+      "en": "Healthy",
+      "zh": "健康"
+    },
+    {
+      "ctx": "text",
+      "en": "Unhealthy",
+      "zh": "异常"
+    },
+    {
+      "ctx": "text",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "text",
+      "en": "Input mode:",
+      "zh": "输入模式："
+    },
+    {
+      "ctx": "text",
+      "en": "Input active:",
+      "zh": "输入活跃："
+    },
+    {
+      "ctx": "text",
+      "en": "Yes",
+      "zh": "是"
+    },
+    {
+      "ctx": "text",
+      "en": "Buttons pressed:",
+      "zh": "已按下按键："
+    },
+    {
+      "ctx": "text",
+      "en": "Plugin State:",
+      "zh": "插件状态："
+    },
+    {
+      "ctx": "text",
+      "en": "Cooldown ",
+      "zh": "冷却时间 "
+    },
+    {
+      "ctx": "text",
+      "en": "Overlay ",
+      "zh": "叠加层 "
+    },
+    {
+      "ctx": "text",
+      "en": "Timings:",
+      "zh": "耗时："
+    },
+    {
+      "ctx": "text",
+      "en": "Hold:",
+      "zh": "按住："
+    },
+    {
+      "ctx": "text",
+      "en": "Dismiss:",
+      "zh": "关闭："
+    },
+    {
+      "ctx": "text",
+      "en": "Input system is unhealthy - try toggling the plugin off/on",
+      "zh": "输入系统状态异常——请尝试关闭并重新开启插件"
+    },
+    {
+      "ctx": "text",
+      "en": "Loading...",
+      "zh": "正在加载..."
+    }
+  ]
+}

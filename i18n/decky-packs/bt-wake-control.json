@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "id": "bt-wake-control",
+  "version": "2",
+  "match_dirs": [
+    "decky-bluetooth-wake-control"
+  ],
+  "match_names": [
+    "BT Wake Control"
+  ],
+  "mode": "js_ui_literals",
+  "min_matches": 3,
+  "entries": [
+    {
+      "ctx": "text",
+      "en": "Detected Device: \"",
+      "zh": "检测到设备: \""
+    },
+    {
+      "ctx": "text",
+      "en": "Turn ",
+      "zh": "切换为 "
+    },
+    {
+      "ctx": "text",
+      "en": " the ability of a Bluetooth device to wake up your Steam Deck.",
+      "zh": " 蓝牙设备唤醒 Steam Deck 的功能。"
+    },
+    {
+      "ctx": "text",
+      "en": "Disabled",
+      "zh": "已禁用"
+    },
+    {
+      "ctx": "prop",
+      "key": "title",
+      "en": "Devices",
+      "zh": "设备"
+    },
+    {
+      "ctx": "text",
+      "en": "Querying devices...",
+      "zh": "正在查询设备..."
+    },
+    {
+      "ctx": "text",
+      "en": "You currently have no Bluetooth devices paired to this device. Navigate to",
+      "zh": "当前没有与本机配对的蓝牙设备。请前往"
+    },
+    {
+      "ctx": "text",
+      "en": "to pair your first device.",
+      "zh": "以配对你的第一台设备。"
+    },
+    {
+      "ctx": "text",
+      "en": "Connected",
+      "zh": "已连接"
+    },
+    {
+      "ctx": "text",
+      "en": "Not connected",
+      "zh": "未连接"
+    },
+    {
+      "ctx": "text",
+      "en": "Failed to change ",
+      "zh": "无法更改 "
+    },
+    {
+      "ctx": "text",
+      "en": " for device",
+      "zh": " 用于设备"
+    },
+    {
+      "ctx": "text",
+      "en": "Refresh devices",
+      "zh": "刷新设备"
+    }
+  ]
+}
