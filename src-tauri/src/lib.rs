@@ -4,6 +4,7 @@ pub mod core;
 use crate::commands::AppState;
 use crate::core::db::Database;
 use crate::core::env::{is_gamescope_session, resolve_data_dir};
+use crate::core::lan_drop::LanDropManager;
 use crate::core::proc_sys::TelemetryCollector;
 use crate::core::system_ops::InhibitManager;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +43,7 @@ fn setup_tray(app: &tauri::App, is_gamescope: bool) -> bool {
             "quit" => {
                 if let Some(st) = app.try_state::<AppState>() {
                     st.inhibit.release();
+                    let _ = st.lan_drop.stop();
                 }
                 app.exit(0);
             }
@@ -175,6 +177,7 @@ pub fn run() {
     let db = Arc::new(Database::open(&db_path).expect("failed to initialize LinDeck SQLite database"));
     let telemetry = Arc::new(TelemetryCollector::new());
     let inhibit = Arc::new(InhibitManager::new());
+    let lan_drop = Arc::new(LanDropManager::new());
     let tray_available = Arc::new(AtomicBool::new(false));
     let is_gamescope = is_gamescope_session();
 
@@ -182,11 +185,13 @@ pub fn run() {
         db: Arc::clone(&db),
         telemetry,
         inhibit: Arc::clone(&inhibit),
+        lan_drop: Arc::clone(&lan_drop),
         tray_available: Arc::clone(&tray_available),
         is_gamescope,
     };
 
     let inhibit_on_exit = Arc::clone(&inhibit);
+    let lan_drop_on_exit = Arc::clone(&lan_drop);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -218,6 +223,7 @@ pub fn run() {
                         return;
                     }
                     st.inhibit.release();
+                    let _ = st.lan_drop.stop();
                 }
             }
         })
@@ -327,6 +333,21 @@ pub fn run() {
             commands::get_legitimate_mod_sources,
             commands::pick_mod_source_path,
             commands::open_mod_external_url,
+            commands::inspect_psp_hub,
+            commands::get_emulator_install_progress,
+            commands::install_psp_runtime,
+            commands::apply_psp_golden_preset,
+            commands::pick_psp_game_files,
+            commands::import_psp_game_files,
+            commands::open_psp_folder,
+            commands::launch_psp_desktop,
+            commands::sync_psp_steam_shortcut,
+            commands::remove_psp_steam_shortcut,
+            commands::delete_psp_game_file,
+            commands::start_psp_lan_drop,
+            commands::get_psp_lan_drop_status,
+            commands::switch_psp_lan_drop_ip,
+            commands::stop_psp_lan_drop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");
@@ -334,6 +355,7 @@ pub fn run() {
     app.run(move |_app_handle, event| {
         if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
             inhibit_on_exit.release();
+            let _ = lan_drop_on_exit.stop();
         }
     });
 }

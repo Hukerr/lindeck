@@ -1,0 +1,80 @@
+name: Sync Open-Source Emulator Runtime Mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      ppsspp_tag:
+        description: 'Optional PPSSPP release tag override (leave empty for latest stable)'
+        required: false
+        default: ''
+        type: string
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-emulator-runtimes
+  cancel-in-progress: false
+
+jobs:
+  sync-emulator-runtimes:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Python mirror syntax check & unit tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/sync_emulator_runtimes.py
+          python3 -m unittest scripts/test_sync_emulator_runtimes.py -v
+
+      - name: Download, verify SHA-256 & ELF64, and stage PPSSPP runtime
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+          PPSSPP_TAG: ${{ inputs.ppsspp_tag || '' }}
+        run: |
+          set -euo pipefail
+          args=(
+            --output-dir dist-emulators
+            --github-repo "${GITHUB_REPOSITORY}"
+            --gitcode-repo "${GITCODE_REPO}"
+            --chunk-mb 70
+          )
+          if [ -n "${PPSSPP_TAG}" ]; then
+            args+=(--ppsspp-tag "${PPSSPP_TAG}")
+          fi
+          python3 scripts/sync_emulator_runtimes.py "${args[@]}"
+          ls -lh dist-emulators/
+          cat dist-emulators/EMULATOR_SHA256SUMS.txt
+          cat dist-emulators/emulator-runtimes.json
+
+      - name: Publish emulator-runtimes prerelease to GitCode (CN mirror)
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$GITCODE_TOKEN" ]; then
+            python3 scripts/sync_emulator_runtimes.py \
+              --output-dir dist-emulators \
+              --upload-only \
+              --sync-gitcode "$GITCODE_REPO"
+          else
+            echo "GITCODE_TOKEN secret is not set; skipping GitCode sync."
+          fi
+
+      - name: Publish emulator-runtimes prerelease to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_emulator_runtimes.py \
+            --output-dir dist-emulators \
+            --upload-only \
+            --sync-github "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}"

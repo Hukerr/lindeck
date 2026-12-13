@@ -1,0 +1,432 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-label="PlayStation Portable PPSSPP Hardware Illustration">
+  <defs>
+    <!-- Studio backdrop & machined surface gradients -->
+    <linearGradient id="bgCanvas" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0E1014" />
+      <stop offset="52%" stop-color="#151820" />
+      <stop offset="100%" stop-color="#0C0E12" />
+    </linearGradient>
+
+    <radialGradient id="studioKeyLight" cx="50%" cy="32%" r="62%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.11" />
+      <stop offset="40%" stop-color="#30D158" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#0E1014" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="floorShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.72" />
+      <stop offset="65%" stop-color="#000000" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Brushed titanium & matte carbon chassis -->
+    <linearGradient id="titaniumRim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F6F5F0" stop-opacity="0.62" />
+      <stop offset="18%" stop-color="#A6AEBC" stop-opacity="0.45" />
+      <stop offset="55%" stop-color="#4A505C" stop-opacity="0.48" />
+      <stop offset="88%" stop-color="#7B8494" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#1A1D24" stop-opacity="0.85" />
+    </linearGradient>
+
+    <linearGradient id="carbonShell" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#22252D" />
+      <stop offset="18%" stop-color="#1B1E24" />
+      <stop offset="72%" stop-color="#141518" />
+      <stop offset="100%" stop-color="#191B20" />
+    </linearGradient>
+
+    <linearGradient id="innerFaceplate" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E2026" />
+      <stop offset="50%" stop-color="#15171C" />
+      <stop offset="100%" stop-color="#111317" />
+    </linearGradient>
+
+    <linearGradient id="shoulderTrigger" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D7DCE4" stop-opacity="0.42" />
+      <stop offset="45%" stop-color="#5E6674" stop-opacity="0.36" />
+      <stop offset="100%" stop-color="#1E2128" stop-opacity="0.7" />
+    </linearGradient>
+
+    <linearGradient id="buttonCap" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2A2E38" />
+      <stop offset="100%" stop-color="#14161B" />
+    </linearGradient>
+
+    <linearGradient id="pillBtn" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#353A46" />
+      <stop offset="100%" stop-color="#1C1F26" />
+    </linearGradient>
+
+    <!-- Display OLED panel & Vulkan 4x horizon glow -->
+    <linearGradient id="screenBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090D12" />
+      <stop offset="55%" stop-color="#0D141C" />
+      <stop offset="100%" stop-color="#080C10" />
+    </linearGradient>
+
+    <radialGradient id="screenGlow" cx="56%" cy="58%" r="58%">
+      <stop offset="0%" stop-color="#30D158" stop-opacity="0.22" />
+      <stop offset="48%" stop-color="#38BDF8" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#090D12" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="horizonPrimary" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0" />
+      <stop offset="18%" stop-color="#38BDF8" stop-opacity="0.88" />
+      <stop offset="52%" stop-color="#30D158" stop-opacity="0.96" />
+      <stop offset="82%" stop-color="#38BDF8" stop-opacity="0.78" />
+      <stop offset="100%" stop-color="#30D158" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="horizonSecondary" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F6F5F0" stop-opacity="0" />
+      <stop offset="28%" stop-color="#F6F5F0" stop-opacity="0.46" />
+      <stop offset="68%" stop-color="#38BDF8" stop-opacity="0.52" />
+      <stop offset="100%" stop-color="#F6F5F0" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="horizonFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#30D158" stop-opacity="0.20" />
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#090D12" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="glassSheen" x1="0%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#F6F5F0" stop-opacity="0.11" />
+      <stop offset="32%" stop-color="#F6F5F0" stop-opacity="0.03" />
+      <stop offset="52%" stop-color="#F6F5F0" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Subtle architectural grid pattern -->
+    <pattern id="swissGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#F6F5F0" stroke-opacity="0.032" stroke-width="1" />
+    </pattern>
+
+    <clipPath id="lcdClip">
+      <rect x="396" y="170" width="488" height="274" rx="5" />
+    </clipPath>
+
+    <filter id="softGlow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="4.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- 1. Swiss Industrial Carbon Studio Backdrop -->
+  <rect width="1280" height="720" fill="url(#bgCanvas)" />
+  <rect width="1280" height="720" fill="url(#swissGrid)" />
+  <rect width="1280" height="720" fill="url(#studioKeyLight)" />
+
+  <!-- Precision architectural corner ticks (subtle, unobtrusive) -->
+  <g stroke="#F6F5F0" stroke-opacity="0.14" stroke-width="1">
+    <line x1="64" y1="312" x2="88" y2="312" />
+    <line x1="1192" y1="312" x2="1216" y2="312" />
+    <line x1="640" y1="74" x2="640" y2="92" />
+    <line x1="640" y1="538" x2="640" y2="554" />
+  </g>
+
+  <!-- Contact Shadow under Hardware -->
+  <ellipse cx="640" cy="516" rx="456" ry="34" fill="url(#floorShadow)" />
+
+  <!-- 2. PlayStation Portable Hardware Silhouette -->
+  <g id="psp-chassis">
+    <!-- Left & Right Translucent Brushed Shoulder Triggers (L / R) -->
+    <path
+      d="M 244 148 C 266 128, 304 120, 356 120 L 382 120 C 390 120, 394 126, 394 134 L 394 146 L 236 154 Z"
+      fill="url(#shoulderTrigger)"
+      stroke="#F6F5F0"
+      stroke-opacity="0.28"
+      stroke-width="1.2"
+    />
+    <path
+      d="M 1036 148 C 1014 128, 976 120, 924 120 L 898 120 C 890 120, 886 126, 886 134 L 886 146 L 1044 154 Z"
+      fill="url(#shoulderTrigger)"
+      stroke="#F6F5F0"
+      stroke-opacity="0.28"
+      stroke-width="1.2"
+    />
+
+    <!-- Outer Brushed-Titanium Frame -->
+    <rect
+      x="184"
+      y="132"
+      width="912"
+      height="360"
+      rx="180"
+      fill="url(#carbonShell)"
+      stroke="url(#titaniumRim)"
+      stroke-width="2.6"
+    />
+
+    <!-- Fine Machined Chamfer Inset -->
+    <rect
+      x="196"
+      y="144"
+      width="888"
+      height="336"
+      rx="168"
+      fill="url(#innerFaceplate)"
+      stroke="#F6F5F0"
+      stroke-opacity="0.09"
+      stroke-width="1"
+    />
+
+    <!-- Subtle Grip Contours (Left & Right Circular Ergonomic Trim) -->
+    <path
+      d="M 378 148 L 368 148 C 276 148, 202 221, 202 312 C 202 403, 276 476, 368 476 L 378 476"
+      fill="none"
+      stroke="#F6F5F0"
+      stroke-opacity="0.06"
+      stroke-width="1.2"
+    />
+    <path
+      d="M 902 148 L 912 148 C 1004 148, 1078 221, 1078 312 C 1078 403, 1004 476, 912 476 L 902 476"
+      fill="none"
+      stroke="#F6F5F0"
+      stroke-opacity="0.06"
+      stroke-width="1.2"
+    />
+
+    <!-- 3. Center 16:9 Display Module -->
+    <!-- Brushed Bezel Frame -->
+    <rect
+      x="384"
+      y="158"
+      width="512"
+      height="298"
+      rx="10"
+      fill="#0A0C0F"
+      stroke="#F6F5F0"
+      stroke-opacity="0.22"
+      stroke-width="1.4"
+    />
+
+    <!-- Active 16:9 Screen Surface (488 x 274) -->
+    <g clip-path="url(#lcdClip)">
+      <rect x="396" y="170" width="488" height="274" fill="url(#screenBg)" />
+      <rect x="396" y="170" width="488" height="274" fill="url(#screenGlow)" />
+
+      <!-- Ultra-fine Display Telemetry Grid -->
+      <line x1="396" y1="307" x2="884" y2="307" stroke="#F6F5F0" stroke-opacity="0.05" stroke-width="1" />
+      <line x1="640" y1="170" x2="640" y2="444" stroke="#F6F5F0" stroke-opacity="0.04" stroke-width="1" />
+
+      <!-- Vulkan 4x Glowing Emerald/Cyan XMB Horizon Waves -->
+      <path
+        d="M 380 356 C 486 300, 568 386, 672 332 C 748 292, 818 326, 900 282 L 900 452 L 380 452 Z"
+        fill="url(#horizonFill)"
+      />
+      <path
+        d="M 380 356 C 486 300, 568 386, 672 332 C 748 292, 818 326, 900 282"
+        fill="none"
+        stroke="url(#horizonPrimary)"
+        stroke-width="2.4"
+        filter="url(#softGlow)"
+      />
+      <path
+        d="M 380 374 C 498 334, 588 360, 696 312 C 772 278, 834 316, 900 296"
+        fill="none"
+        stroke="url(#horizonSecondary)"
+        stroke-width="1.2"
+        opacity="0.82"
+      />
+      <path
+        d="M 380 342 C 472 322, 554 398, 662 348 C 742 311, 822 338, 900 306"
+        fill="none"
+        stroke="#38BDF8"
+        stroke-opacity="0.26"
+        stroke-width="1"
+      />
+
+      <!-- Top Screen Minimal Spec Strip -->
+      <circle cx="418" cy="193" r="3.2" fill="#30D158" />
+      <text
+        x="429"
+        y="197"
+        fill="#D8DEE9"
+        fill-opacity="0.78"
+        font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', monospace"
+        font-size="11"
+        font-weight="600"
+        letter-spacing="1.2"
+      >VULKAN 4× · 1088P</text>
+      <text
+        x="864"
+        y="197"
+        text-anchor="end"
+        fill="#94A3B8"
+        fill-opacity="0.75"
+        font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', monospace"
+        font-size="11"
+        letter-spacing="1"
+      >HLE · ZERO BIOS</text>
+
+      <!-- Crisp Architectural Typographic Mark -->
+      <text
+        x="640"
+        y="286"
+        text-anchor="middle"
+        fill="#F6F5F0"
+        font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="44"
+        font-weight="700"
+        letter-spacing="8"
+      >PSP <tspan fill="#30D158" font-weight="500">·</tspan> <tspan fill="#CBD5E1" font-weight="300" letter-spacing="6">PPSSPP</tspan></text>
+
+      <line x1="564" y1="306" x2="716" y2="306" stroke="#F6F5F0" stroke-opacity="0.22" stroke-width="1" />
+
+      <text
+        x="640"
+        y="328"
+        text-anchor="middle"
+        fill="#A8B3C2"
+        font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', monospace"
+        font-size="11.5"
+        letter-spacing="3.2"
+      >STEAM DECK NATIVE LINUX EDITION</text>
+
+      <!-- Subtle Anti-Reflective Glass Sheen -->
+      <polygon points="396,170 676,170 512,444 396,444" fill="url(#glassSheen)" />
+    </g>
+
+    <!-- Crisp Inner LCD Border -->
+    <rect
+      x="396"
+      y="170"
+      width="488"
+      height="274"
+      rx="5"
+      fill="none"
+      stroke="#F6F5F0"
+      stroke-opacity="0.12"
+      stroke-width="1"
+    />
+
+    <!-- 4. Left Grip Controls: Speaker Dots, Geometric D-Pad, Textured Analog Nub -->
+    <!-- Left Speaker Acoustic Perforations -->
+    <g fill="#0A0B0E" stroke="#F6F5F0" stroke-opacity="0.12" stroke-width="0.6">
+      <circle cx="344" cy="196" r="2.1" />
+      <circle cx="355" cy="196" r="2.1" />
+      <circle cx="344" cy="207" r="2.1" />
+      <circle cx="355" cy="207" r="2.1" />
+    </g>
+
+    <!-- Classic Segmented PSP 4-Way D-Pad (centered at 286, 274) -->
+    <g id="dpad" transform="translate(286, 274)">
+      <!-- Subtle Recessed Well -->
+      <circle cx="0" cy="0" r="56" fill="#101216" stroke="#F6F5F0" stroke-opacity="0.07" stroke-width="1" />
+      <!-- Up Key -->
+      <path
+        d="M -14 -45 C -14 -49, -11 -52, -7 -52 L 7 -52 C 11 -52, 14 -49, 14 -45 L 14 -20 L 0 -10 L -14 -20 Z"
+        fill="url(#buttonCap)"
+        stroke="#F6F5F0"
+        stroke-opacity="0.22"
+        stroke-width="1.1"
+      />
+      <path d="M -5 -35 L 0 -41 L 5 -35" fill="none" stroke="#F6F5F0" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+
+      <!-- Down Key -->
+      <path
+        d="M -14 45 C -14 49, -11 52, -7 52 L 7 52 C 11 52, 14 49, 14 45 L 14 20 L 0 10 L -14 20 Z"
+        fill="url(#buttonCap)"
+        stroke="#F6F5F0"
+        stroke-opacity="0.18"
+        stroke-width="1.1"
+      />
+      <path d="M -5 35 L 0 41 L 5 35" fill="none" stroke="#F6F5F0" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+
+      <!-- Left Key -->
+      <path
+        d="M -45 -14 C -49 -14, -52 -11, -52 -7 L -52 7 C -52 11, -49 14, -45 14 L -20 14 L -10 0 L -20 -14 Z"
+        fill="url(#buttonCap)"
+        stroke="#F6F5F0"
+        stroke-opacity="0.20"
+        stroke-width="1.1"
+      />
+      <path d="M -35 -5 L -41 0 L -35 5" fill="none" stroke="#F6F5F0" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+
+      <!-- Right Key -->
+      <path
+        d="M 45 -14 C 49 -14, 52 -11, 52 -7 L 52 7 C 52 11, 49 14, 45 14 L 20 14 L 10 0 L 20 -14 Z"
+        fill="url(#buttonCap)"
+        stroke="#F6F5F0"
+        stroke-opacity="0.20"
+        stroke-width="1.1"
+      />
+      <path d="M 35 -5 L 41 0 L 35 5" fill="none" stroke="#F6F5F0" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+
+    <!-- Textured PSP Analog Nub (centered at 286, 384) -->
+    <g id="analog-nub" transform="translate(286, 384)">
+      <circle cx="0" cy="0" r="28" fill="#0D0F13" stroke="#F6F5F0" stroke-opacity="0.12" stroke-width="1" />
+      <circle cx="0" cy="0" r="21" fill="url(#buttonCap)" stroke="#F6F5F0" stroke-opacity="0.24" stroke-width="1.1" />
+      <circle cx="0" cy="0" r="14" fill="none" stroke="#F6F5F0" stroke-opacity="0.15" stroke-width="1" stroke-dasharray="2.5 3" />
+      <circle cx="0" cy="0" r="7" fill="none" stroke="#F6F5F0" stroke-opacity="0.14" stroke-width="1" stroke-dasharray="2 2.5" />
+    </g>
+
+    <!-- Left Edge Subtle Activity Indicator -->
+    <circle cx="222" cy="368" r="2.8" fill="#38BDF8" fill-opacity="0.45" />
+
+    <!-- 5. Right Grip Controls: Speaker Dots, Geometric Face Buttons, Power LED -->
+    <!-- Right Speaker Acoustic Perforations -->
+    <g fill="#0A0B0E" stroke="#F6F5F0" stroke-opacity="0.12" stroke-width="0.6">
+      <circle cx="925" cy="196" r="2.1" />
+      <circle cx="936" cy="196" r="2.1" />
+      <circle cx="925" cy="207" r="2.1" />
+      <circle cx="936" cy="207" r="2.1" />
+    </g>
+
+    <!-- Geometric Face Buttons Cluster (centered at 994, 294) -->
+    <g id="face-buttons" transform="translate(994, 294)">
+      <circle cx="0" cy="0" r="68" fill="#101216" fill-opacity="0.55" stroke="#F6F5F0" stroke-opacity="0.06" stroke-width="1" />
+
+      <!-- Triangle (Top) -->
+      <g transform="translate(0, -44)">
+        <circle cx="0" cy="0" r="18" fill="url(#buttonCap)" stroke="#F6F5F0" stroke-opacity="0.24" stroke-width="1.15" />
+        <polygon points="0,-7.5 7.2,5.5 -7.2,5.5" fill="none" stroke="#30D158" stroke-width="1.8" stroke-linejoin="round" />
+      </g>
+
+      <!-- Circle (Right) -->
+      <g transform="translate(44, 0)">
+        <circle cx="0" cy="0" r="18" fill="url(#buttonCap)" stroke="#F6F5F0" stroke-opacity="0.24" stroke-width="1.15" />
+        <circle cx="0" cy="0" r="6.8" fill="none" stroke="#F6F5F0" stroke-opacity="0.88" stroke-width="1.8" />
+      </g>
+
+      <!-- Cross (Bottom) -->
+      <g transform="translate(0, 44)">
+        <circle cx="0" cy="0" r="18" fill="url(#buttonCap)" stroke="#F6F5F0" stroke-opacity="0.24" stroke-width="1.15" />
+        <path d="M -6 -6 L 6 6 M 6 -6 L -6 6" fill="none" stroke="#38BDF8" stroke-width="1.9" stroke-linecap="round" />
+      </g>
+
+      <!-- Square (Left) -->
+      <g transform="translate(-44, 0)">
+        <circle cx="0" cy="0" r="18" fill="url(#buttonCap)" stroke="#F6F5F0" stroke-opacity="0.24" stroke-width="1.15" />
+        <rect x="-6.2" y="-6.2" width="12.4" height="12.4" rx="1.2" fill="none" stroke="#CBD5E1" stroke-width="1.8" />
+      </g>
+    </g>
+
+    <!-- Right Edge Power LED Indicator -->
+    <g transform="translate(1056, 376)">
+      <circle cx="0" cy="0" r="7" fill="#30D158" fill-opacity="0.16" />
+      <circle cx="0" cy="0" r="3.2" fill="#30D158" />
+    </g>
+
+    <!-- 6. Bottom Bezel Micro-Pill Function Bar -->
+    <g transform="translate(0, 464)">
+      <!-- Home Pill -->
+      <rect x="410" y="0" width="38" height="11" rx="5.5" fill="url(#pillBtn)" stroke="#F6F5F0" stroke-opacity="0.22" stroke-width="0.9" />
+      <!-- Vol - / Vol + -->
+      <rect x="464" y="1" width="26" height="9" rx="4.5" fill="url(#pillBtn)" stroke="#F6F5F0" stroke-opacity="0.18" stroke-width="0.9" />
+      <rect x="498" y="1" width="26" height="9" rx="4.5" fill="url(#pillBtn)" stroke="#F6F5F0" stroke-opacity="0.18" stroke-width="0.9" />
+      <!-- Center Brushed Titanium Accent Bar -->
+      <rect x="598" y="3.5" width="84" height="4" rx="2" fill="#F6F5F0" fill-opacity="0.18" />
+      <!-- Brightness / Sound -->
+      <rect x="748" y="1" width="26" height="9" rx="4.5" fill="url(#pillBtn)" stroke="#F6F5F0" stroke-opacity="0.18" stroke-width="0.9" />
+      <!-- Select / Start Pills -->
+      <rect x="790" y="0" width="36" height="11" rx="5.5" fill="url(#pillBtn)" stroke="#F6F5F0" stroke-opacity="0.22" stroke-width="0.9" />
+      <rect x="834" y="0" width="36" height="11" rx="5.5" fill="url(#pillBtn)" stroke="#F6F5F0" stroke-opacity="0.22" stroke-width="0.9" />
+    </g>
+  </g>
+</svg>

@@ -6,6 +6,7 @@
     Check,
     CheckCircle2,
     Cpu,
+    Disc3,
     Download,
     FolderOpen,
     Gamepad2,
@@ -24,9 +25,12 @@
     X,
   } from "lucide-svelte";
   import genshinCover from "../../assets/games/genshin-cover.webp";
+  import pspCover from "../../assets/games/psp-cover.svg";
   import wuwaCover from "../../assets/games/wuwa-cover.webp";
   import zzzCover from "../../assets/games/zzz-cover.webp";
   import GenshinSection from "../components/GenshinSection.svelte";
+  import PspSection from "../components/PspSection.svelte";
+  import { inspectPspHub, type PspHubOverview } from "../emulators_api";
   import { formatBytes } from "../format";
   import {
     applyGameDisplayFix,
@@ -51,8 +55,9 @@
   import { portal } from "../portal";
   import { toast } from "../toast.svelte";
 
-  type GameHubSectionId = "non-steam" | "shortcuts" | "generic";
+  type GameHubSectionId = "non-steam" | "emulators" | "shortcuts" | "generic";
   type InteractiveGameId = "genshin-impact";
+  type InteractiveEmulatorId = "psp";
 
   // ==================== Static Cover Art Registry (Bundled Local WebP · Zero External CSP) ====================
 
@@ -87,14 +92,51 @@
     },
   ];
 
+  interface RoadmapEmulatorMeta {
+    id: string;
+    consoleName: string;
+    runtimeName: string;
+    shortTag: string;
+    biosNote: string;
+    summary: string;
+    formats: string;
+  }
+
+  const UPCOMING_EMULATOR_CARDS: RoadmapEmulatorMeta[] = [
+    {
+      id: "ps2-pcsx2",
+      consoleName: "PlayStation 2",
+      runtimeName: "PCSX2",
+      shortTag: "PS2",
+      biosNote: "需用户自备合法主机 BIOS",
+      summary:
+        "原生 Linux AppImage · Vulkan 3× 超清与 Steam Deck 黄金预设接入规划中，延续 ~/Games/PS2 便携目录与局域网直传体验。",
+      formats: "支持 .chd / .iso / .gz",
+    },
+    {
+      id: "ps1-duckstation",
+      consoleName: "PlayStation",
+      runtimeName: "DuckStation",
+      shortTag: "PS1",
+      biosNote: "需用户自备合法主机 BIOS",
+      summary:
+        "原生 Linux 轻量化复古主机模拟 · PGXP 几何防抖、高帧宽屏与 Steam 游戏模式直启方案接入规划中。",
+      formats: "支持 .chd / .pbp / .cue",
+    },
+  ];
+
   // ==================== Core State ====================
 
   let activeSection = $state<GameHubSectionId>("non-steam");
   let selectedGameId = $state<InteractiveGameId | null>(null);
+  let selectedEmulatorId = $state<InteractiveEmulatorId | null>(null);
   let overview = $state<GameHubOverview | null>(null);
+  let pspOverview = $state<PspHubOverview | null>(null);
   let loading = $state<boolean>(true);
+  let loadingPspOverview = $state<boolean>(false);
   let selectedAccountId = $state<string>("");
   let hubReqSeq = 0;
+  let pspReqSeq = 0;
 
   // Generic Windows Game importer state
   let customAppName = $state<string>("");
@@ -185,7 +227,9 @@
 
       const drafts: Record<number, string> = {};
       for (const sc of data.managed_shortcuts) {
-        drafts[sc.appid_u32] = sc.proton_tool ?? data.recommended_proton_tool;
+        if (!sc.is_cloud_shortcut && !sc.is_native_linux) {
+          drafts[sc.appid_u32] = sc.proton_tool ?? data.recommended_proton_tool;
+        }
       }
       shortcutProtonDrafts = drafts;
 
@@ -204,8 +248,26 @@
     }
   }
 
+  async function refreshPspOverview() {
+    const seq = ++pspReqSeq;
+    loadingPspOverview = true;
+    try {
+      const requestedAccountId = selectedAccountId.trim() || null;
+      const data = await inspectPspHub(requestedAccountId);
+      if (seq !== pspReqSeq) return;
+      pspOverview = data;
+    } catch {
+      if (seq !== pspReqSeq) return;
+    } finally {
+      if (seq === pspReqSeq) {
+        loadingPspOverview = false;
+      }
+    }
+  }
+
   onMount(() => {
     refreshHub(false);
+    refreshPspOverview();
   });
 
   function openNonSteamGallery() {
@@ -216,6 +278,71 @@
   function openGameCardDetail(id: InteractiveGameId) {
     activeSection = "non-steam";
     selectedGameId = id;
+  }
+
+  function openEmulatorsGallery() {
+    activeSection = "emulators";
+    selectedEmulatorId = null;
+    refreshPspOverview();
+  }
+
+  function openEmulatorDetail(id: InteractiveEmulatorId) {
+    activeSection = "emulators";
+    selectedEmulatorId = id;
+  }
+
+  function getPspCardLiveStatus(): {
+    pillText: string;
+    pillClass: string;
+    footerText: string;
+    footerOk: boolean;
+  } {
+    if (!pspOverview) {
+      return {
+        pillText: "零 BIOS · 一键安装",
+        pillClass: "bg-black/60 text-white/90 border-white/20",
+        footerText: loadingPspOverview ? "正在读取 PSP 环境…" : "零 BIOS · 一键安装",
+        footerOk: false,
+      };
+    }
+
+    if (pspOverview.runtime_installed) {
+      const ver = pspOverview.runtime_version ?? "已安装";
+      const gameCount = pspOverview.games.length;
+      const sc = pspOverview.console_shortcut;
+      if (sc?.has_stale_proton_mapping) {
+        return {
+          pillText: `${ver} · 待清除残留 Proton`,
+          pillClass: "bg-amber-500/85 text-black border-amber-300/60",
+          footerText: `${ver} · ${gameCount} 款游戏 · 建议清除残留 Proton`,
+          footerOk: false,
+        };
+      }
+      if (sc) {
+        return {
+          pillText: `${ver} · Steam 掌机模式就绪`,
+          pillClass: "bg-emerald-500/85 text-black border-emerald-300/60",
+          footerText: `${ver} · ${gameCount} 款游戏 · Steam 已接入`,
+          footerOk: true,
+        };
+      }
+      return {
+        pillText: `已装 ${ver} · ${gameCount} 款游戏`,
+        pillClass: "bg-sky-500/80 text-white border-sky-300/50",
+        footerText: `${ver} · ${gameCount} 款游戏 · 待接入 Steam`,
+        footerOk: true,
+      };
+    }
+
+    return {
+      pillText: "零 BIOS · 一键安装",
+      pillClass: "bg-black/60 text-white/90 border-white/20",
+      footerText:
+        pspOverview.games.length > 0
+          ? `检测到 ${pspOverview.games.length} 款镜像 · 点击一键安装 PPSSPP`
+          : "零 BIOS · 一键安装 · 支持手机扫码直传",
+      footerOk: false,
+    };
   }
 
   function getCardLiveStatus(id: InteractiveGameId): {
@@ -401,14 +528,18 @@
     try {
       const res = await repairManagedGameShortcut({
         appidU32: sc.appid_u32,
-        preferredProton:
-          shortcutProtonDrafts[sc.appid_u32] || overview?.recommended_proton_tool || null,
+        preferredProton: sc.is_native_linux
+          ? null
+          : shortcutProtonDrafts[sc.appid_u32] || overview?.recommended_proton_tool || null,
         resetPrefix,
         accountId: selectedAccountId || null,
         restartSteam: true,
       });
       toast.ok(res.message);
       await refreshHub(false);
+      if (sc.is_native_linux) {
+        refreshPspOverview();
+      }
     } catch (e) {
       toast.error(`自动修复失败：${String(e)}`);
     } finally {
@@ -609,7 +740,7 @@
         {/if}
       </div>
       <p class="text-xs text-ink-muted mt-0.5">
-        SteamOS 分类游戏控制中心 · 非 Steam 游戏封面卡片库、分阶段部署与快捷方式托管
+        SteamOS 分类游戏控制中心 · 非 Steam 游戏、经典模拟器专区与快捷方式托管
       </p>
     </div>
 
@@ -619,7 +750,10 @@
           <span class="hidden sm:inline">Steam 账号</span>
           <select
             bind:value={selectedAccountId}
-            onchange={() => refreshHub(false)}
+            onchange={() => {
+              refreshHub(false);
+              refreshPspOverview();
+            }}
             aria-label="选择 Steam 账号"
             class="rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
           >
@@ -634,7 +768,10 @@
 
       <button
         type="button"
-        onclick={() => refreshHub(true)}
+        onclick={() => {
+          refreshHub(true);
+          refreshPspOverview();
+        }}
         disabled={loading}
         class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
       >
@@ -670,6 +807,22 @@
       <button
         type="button"
         role="tab"
+        aria-selected={activeSection === "emulators"}
+        onclick={openEmulatorsGallery}
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'emulators'
+          ? 'ld-seg-active text-ink'
+          : 'text-ink-muted hover:text-ink'}"
+      >
+        <Disc3 class="h-3.5 w-3.5 {activeSection === 'emulators' ? 'text-accent' : ''}" />
+        <span>经典模拟器</span>
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+          1
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
         aria-selected={activeSection === "shortcuts"}
         onclick={() => (activeSection = "shortcuts")}
         class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'shortcuts'
@@ -698,7 +851,7 @@
     </div>
 
     <span class="text-[11px] text-ink-subtle hidden md:inline">
-      按大类分板块扩展 · 后续可平级新增云游戏 / 模拟器等板块
+      按大类分板块扩展 · 覆盖非 Steam、经典模拟器与通用导入
     </span>
   </div>
 
@@ -992,6 +1145,263 @@
       />
     {/if}
 
+  {:else if activeSection === "emulators"}
+    <!-- ==================== Section 2: Classic Emulators (Card Gallery -> Detail View) ==================== -->
+    {#if selectedEmulatorId === null}
+      {@const pspLive = getPspCardLiveStatus()}
+      <!-- Compact Emulators Telemetry Strip -->
+      <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px]">
+        <div class="flex flex-wrap items-center gap-3 min-w-0">
+          <span class="inline-flex items-center gap-1.5">
+            <Cpu class="h-3.5 w-3.5 {pspOverview?.runtime_installed ? 'text-ok' : 'text-warn'}" />
+            <span class="text-ink-muted">PPSSPP 本体：</span>
+            <span class="font-medium {pspOverview?.runtime_installed ? 'text-ok' : 'text-warn'}">
+              {pspOverview?.runtime_installed
+                ? `${pspOverview.runtime_version ?? "已安装"}（原生 Linux）`
+                : "未安装（进入卡片可一键国内镜像安装）"}
+            </span>
+          </span>
+
+          <span class="text-border hidden sm:inline">|</span>
+
+          <span class="inline-flex items-center gap-1.5">
+            <CheckCircle2 class="h-3.5 w-3.5 text-ok" />
+            <span class="text-ink-muted">固件依赖：</span>
+            <span class="font-medium text-ink">PSP 零 BIOS（开箱即用）</span>
+          </span>
+
+          {#if pspOverview}
+            <span class="text-border hidden sm:inline">|</span>
+            <span class="inline-flex items-center gap-1.5">
+              <Disc3 class="h-3.5 w-3.5 text-accent" />
+              <span class="text-ink-muted">已扫自备游戏：</span>
+              <span class="font-mono font-medium text-ink tabular-nums">
+                {pspOverview.games.length} 款
+              </span>
+            </span>
+          {/if}
+        </div>
+
+        {#if pspOverview && pspOverview.free_bytes > 0}
+          <span class="inline-flex items-center gap-1.5 text-ink-muted shrink-0">
+            <HardDrive class="h-3.5 w-3.5 text-accent" />
+            <span>~/Games/PSP 可用：</span>
+            <span class="font-mono font-medium text-ink tabular-nums">
+              {formatBytes(pspOverview.free_bytes)}
+            </span>
+          </span>
+        {/if}
+      </div>
+
+      <!-- Featured Interactive Emulator Gallery -->
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <Disc3 class="h-4 w-4 text-accent" />
+            <h2 class="text-sm font-semibold text-ink">经典模拟器专区</h2>
+            <span class="text-[11px] text-ink-subtle">原生 Linux 开源模拟器 · 零 Proton 开销 · 便携存档永不丢失</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
+          <!-- Featured Interactive Card: PlayStation Portable · PPSSPP -->
+          <button
+            type="button"
+            onclick={() => openEmulatorDetail("psp")}
+            class="group text-left ld-glass-card overflow-hidden flex flex-col min-w-0 transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            <!-- 16:9 Bundled Local SVG Hardware Cover Art -->
+            <div class="relative aspect-[16/9] w-full overflow-hidden bg-black/50 shrink-0">
+              <img
+                src={pspCover}
+                alt="PlayStation Portable PPSSPP 硬件插画封面"
+                class="h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+              />
+              <div
+                class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-black/25 to-black/20"
+              ></div>
+
+              <!-- Top Badges Row -->
+              <div class="absolute top-2.5 inset-x-2.5 flex flex-wrap items-center justify-between gap-1.5">
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
+                >
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+                  <span>开源原版 · 原生 Linux</span>
+                </span>
+
+                <span
+                  class="inline-flex items-center rounded-full border backdrop-blur-md px-2.5 py-0.5 text-[10px] font-semibold {pspLive.pillClass}"
+                >
+                  {pspLive.pillText}
+                </span>
+              </div>
+
+              <!-- Bottom Title Overlay -->
+              <div class="absolute bottom-2.5 inset-x-3 space-y-0.5">
+                <h3 class="text-base sm:text-lg font-semibold tracking-tight text-white drop-shadow-sm">
+                  PlayStation Portable · PPSSPP
+                </h3>
+                <p class="text-[11px] text-white/80 truncate">
+                  GPLv2 官方 AppImage · 零 BIOS · Steam Deck 4× 超清 Vulkan
+                </p>
+              </div>
+            </div>
+
+            <!-- Clean Titanium Glass Footer -->
+            <div class="p-3.5 space-y-3 flex-1 flex flex-col justify-between min-w-0">
+              <div class="space-y-2.5">
+                <p class="text-[11px] text-ink-muted leading-relaxed">
+                  内置「① 前提体检 → ② 3 步零踩坑上手 → ③ 运行、纯局域网扫码传游戏与游戏库」全流程，自动修复 Steam Deck L1/R1 键位并原生直入游戏模式。
+                </p>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                    零 BIOS 免固件
+                  </span>
+                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                    4× Vulkan 黄金预设
+                  </span>
+                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                    纯局域网扫码直传
+                  </span>
+                </div>
+              </div>
+
+              <div class="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="font-mono text-[10px] text-ink-subtle shrink-0">约 60 MB 本体</span>
+                  <span class="text-border">·</span>
+                  <span class="truncate {pspLive.footerOk ? 'text-ok font-medium' : 'text-ink-muted'}">
+                    {pspLive.footerText}
+                  </span>
+                </div>
+                <span
+                  class="inline-flex items-center gap-1 font-medium text-accent shrink-0 group-hover:translate-x-0.5 transition-transform"
+                >
+                  <span>进入专区</span>
+                  <ArrowRight class="h-3.5 w-3.5" />
+                </span>
+              </div>
+            </div>
+          </button>
+
+          <!-- Balanced Companion Architecture & Compliance Card -->
+          <div class="ld-glass-card overflow-hidden flex flex-col justify-between min-w-0 border-dashed">
+            <div class="p-5 space-y-4 flex-1 flex flex-col justify-center">
+              <div class="flex items-center justify-between gap-2">
+                <div
+                  class="h-12 w-12 rounded-2xl bg-emerald-500/12 border border-emerald-500/25 text-ok flex items-center justify-center"
+                >
+                  <ShieldCheck class="h-6 w-6" />
+                </div>
+                <span class="rounded-full border border-border bg-panel-alt px-2.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                  原生便携架构 · 合规设计
+                </span>
+              </div>
+
+              <div class="space-y-1.5">
+                <h3 class="text-base font-semibold tracking-tight text-ink">开源模拟器便携存储与局域网直传</h3>
+                <p class="text-xs text-ink-muted leading-relaxed">
+                  LinDeck 仅分发经 SHA-256 校验的开源模拟器官方运行时，不内置、不提供任何主机 BIOS 或游戏镜像。请导入您合法持有的个人备份文件。
+                </p>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2 pt-1 text-[11px] text-ink-muted">
+                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                  <Check class="h-3.5 w-3.5 text-ok shrink-0" />
+                  <span class="truncate">原生 Linux 零 Proton</span>
+                </div>
+                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                  <Check class="h-3.5 w-3.5 text-ok shrink-0" />
+                  <span class="truncate">~/Games 便携不丢存档</span>
+                </div>
+                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                  <Check class="h-3.5 w-3.5 text-ok shrink-0" />
+                  <span class="truncate">纯局域网扫码免线直传</span>
+                </div>
+                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                  <Check class="h-3.5 w-3.5 text-ok shrink-0" />
+                  <span class="truncate">自动写入游戏模式入口</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="px-5 py-3.5 border-t border-border flex items-center justify-between text-[11px]">
+              <span class="text-ink-subtle">默认关闭局域网服务 · 退出即清理端口</span>
+              <button
+                type="button"
+                onclick={() => openEmulatorDetail("psp")}
+                class="inline-flex items-center gap-1 font-medium text-accent hover:underline cursor-pointer shrink-0"
+              >
+                <span>打开 PSP 专区</span>
+                <ArrowRight class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Upcoming Classic Console Roadmap Preview Cards (Read-Only) -->
+      <div class="space-y-2.5 pt-1">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <Sparkles class="h-4 w-4 text-accent" />
+            <h2 class="text-sm font-semibold text-ink">更多经典主机规划（只读）</h2>
+          </div>
+          <span class="text-[11px] text-ink-subtle">复用同一套便携目录、原生快捷方式与局域网扫码直传引擎</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
+          {#each UPCOMING_EMULATOR_CARDS as emu (emu.id)}
+            <div class="ld-glass-card overflow-hidden flex flex-col justify-between min-w-0 opacity-90">
+              <div class="relative aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-zinc-900 via-zinc-900/95 to-zinc-800/90 border-b border-border shrink-0 p-4 flex flex-col justify-between">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white/80">
+                    {emu.shortTag} · {emu.runtimeName}
+                  </span>
+                  <span class="inline-flex items-center rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 text-[10px] font-medium text-white/75">
+                    规划中
+                  </span>
+                </div>
+
+                <div class="flex items-end justify-between gap-3">
+                  <div class="space-y-0.5 min-w-0">
+                    <h3 class="text-sm sm:text-base font-semibold tracking-tight text-white">
+                      {emu.consoleName} · {emu.runtimeName}
+                    </h3>
+                    <p class="text-[10px] text-white/65 truncate">{emu.biosNote}</p>
+                  </div>
+                  <div class="h-9 w-9 rounded-xl border border-white/10 bg-white/5 text-white/45 flex items-center justify-center shrink-0">
+                    <Disc3 class="h-4 w-4" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                <p class="text-[11px] text-ink-muted leading-relaxed">{emu.summary}</p>
+                <div class="flex items-center justify-between pt-2 border-t border-border text-[10px] text-ink-subtle">
+                  <span class="font-mono">{emu.formats}</span>
+                  <span>规划中 · 暂未上架</span>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {:else if selectedEmulatorId === "psp"}
+      <PspSection
+        selectedAccountId={selectedAccountId}
+        onBack={() => {
+          selectedEmulatorId = null;
+          refreshPspOverview();
+        }}
+        onHubChanged={() => {
+          refreshHub(false);
+          refreshPspOverview();
+        }}
+      />
+    {/if}
+
   {:else if activeSection === "shortcuts"}
     <!-- ==================== Section 2: Managed Non-Steam Shortcuts ==================== -->
     <section class="ld-glass-card p-4 space-y-3 min-w-0">
@@ -1016,6 +1426,11 @@
                 <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="text-xs font-semibold text-ink">{sc.app_name}</span>
+                    {#if sc.is_native_linux}
+                      <span class="rounded bg-emerald-500/12 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                        原生 Linux
+                      </span>
+                    {/if}
                     {#if sc.recipe_id === "genshin-impact"}
                       <button
                         type="button"
@@ -1025,12 +1440,12 @@
                         {sc.is_cloud_shortcut ? "云·原神" : sc.edition_id === "global" ? "原神 · 国际服" : "原神 · 国服官服"}
                       </button>
                     {/if}
-                    {#if sc.is_installer_target}
+                    {#if !sc.is_native_linux && sc.is_installer_target}
                       <span class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn">
                         安装器阶段 · 装完请切换目标
                       </span>
                     {/if}
-                    {#if sc.has_microsd_mount}
+                    {#if !sc.is_native_linux && sc.has_microsd_mount}
                       <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-ok">
                         TF 卡已挂载
                       </span>
@@ -1040,12 +1455,12 @@
                         手柄优先
                       </span>
                     {/if}
-                    {#if sc.recipe_id === "genshin-impact" && sc.needs_dwproton_for_cn_genshin}
+                    {#if !sc.is_native_linux && sc.recipe_id === "genshin-impact" && sc.needs_dwproton_for_cn_genshin}
                       <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
                         建议绑定 DW-Proton 防 1 分钟闪退
                       </span>
                     {/if}
-                    {#if sc.wine_borderless_applied}
+                    {#if !sc.is_native_linux && sc.wine_borderless_applied}
                       <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-ok">
                         启动器无边框
                       </span>
@@ -1071,7 +1486,18 @@
                     </button>
                   {/if}
 
-                  {#if !sc.is_cloud_shortcut}
+                  {#if sc.is_native_linux && sc.recipe_id === "psp-ppsspp"}
+                    <button
+                      type="button"
+                      onclick={() => openEmulatorDetail("psp")}
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-accent cursor-pointer"
+                    >
+                      <Disc3 class="h-3 w-3" />
+                      <span>打开 PSP 专区</span>
+                    </button>
+                  {/if}
+
+                  {#if !sc.is_cloud_shortcut && !sc.is_native_linux}
                     <button
                       type="button"
                       onclick={() => handleSmartProtonLaunch(sc)}
@@ -1087,7 +1513,7 @@
                     type="button"
                     onclick={() => handleLaunchGame(sc)}
                     disabled={busyLaunchAppId === sc.appid_u32}
-                    class="{sc.is_cloud_shortcut ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="{sc.is_cloud_shortcut || sc.is_native_linux ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Play class="h-3 w-3" />
                     <span>{busyLaunchAppId === sc.appid_u32 ? "启动中…" : "Steam 启动"}</span>
@@ -1103,7 +1529,7 @@
                     <span>{sc.desktop_shortcut_exists ? "刷新桌面图标" : "桌面图标"}</span>
                   </button>
 
-                  {#if !sc.is_cloud_shortcut}
+                  {#if !sc.is_cloud_shortcut && !sc.is_native_linux}
                     <button
                       type="button"
                       onclick={() => openRetargetModal(sc)}
@@ -1124,7 +1550,16 @@
                 </div>
               {/if}
 
-              {#if !sc.is_cloud_shortcut}
+              {#if sc.is_native_linux && sc.launch_options}
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-ink-subtle">
+                  <span>原生 Linux 直接执行（无需 Proton 兼容层）</span>
+                  <span class="font-mono truncate max-w-full sm:max-w-[380px]" title={sc.launch_options}>
+                    启动项：{sc.launch_options}
+                  </span>
+                </div>
+              {/if}
+
+              {#if !sc.is_cloud_shortcut && !sc.is_native_linux}
                 {@const detectedGameExe = findDetectedGameExe(sc, "game_exe")}
                 {@const detectedLauncherExe = findDetectedGameExe(sc, "launcher")}
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
@@ -1219,7 +1654,7 @@
         </div>
       {:else}
         <div class="rounded-xl border border-dashed border-border p-4 text-center text-xs text-ink-subtle">
-          当前 Steam 账号暂无已托管的非 Steam 游戏快捷方式，可在「非 Steam 游戏」封面卡片库或「通用 Windows 导入」中一键添加。
+          当前 Steam 账号暂无已托管的非 Steam 游戏快捷方式，可在「非 Steam 游戏」、「经典模拟器」或「通用 Windows 导入」中一键添加。
         </div>
       {/if}
 

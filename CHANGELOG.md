@@ -4,6 +4,37 @@
 
 ---
 
+## [v0.9.5] - 2026-12-13
+
+### 新增「经典模拟器」专区（首推原生 Linux PSP / PPSSPP v2.0）与纯局域网扫码直传
+
+正式上线「游戏专区 → 经典模拟器」独立板块，围绕 Steam Deck 掌机实机体验推出首款零 BIOS、开箱即玩的原生 Linux **PlayStation Portable（PPSSPP v2.0）** 一站式工作台，并配套全新 **纯局域网扫码直传（Pure-LAN QR Drop）** 与安全压缩包自动提取引擎：
+
+- **全新「游戏专区 → 经典模拟器」板块与 PPSSPP v2.0 原生 Linux 一键部署**：
+  - 在「游戏专区」顶栏新增 **「经典模拟器」** 分类板块，首推 **PlayStation Portable · PPSSPP v2.0**（原生 x86_64 Linux AppImage，无需 Proton 转译、零 BIOS 依赖），并规划展示 PS2（PCSX2）与 PS1（DuckStation）后续路线图；内置三阶段引导页（**① 环境体检 → ② 三步上手 → ③ 运行与游戏库**），新手可按步零踩坑完成配置。
+  - **国内优先双源镜像一键下载与强校验**：内置 GitCode 国内直连优先 / GitHub 自动兜底的 `emulator-runtimes` 运行时拉取，全链路执行 HTTPS-443 逐跳域名白名单、常量时间 `SHA-256` 完整性核验与 `ELF64 x86_64` 可执行头校验，实时汇报分片下载进度。
+  - **便携式 `~/Games/PSP/` 目录与版本升级无损包装脚本**：运行时、配置与存档统一隔离存放于 `~/Games/PSP/`（`bin/`、`roms/`、`memstick/`），并自动生成 `launch-ppsspp.sh` 启动包装脚本（固化 `DISABLE_AUTO_UPDATES=1` 禁用 PPSSPP 内置更新弹窗、自动绑定 `--memstick` 便携存档目录，后续升级模拟器本体无损保留所有存档、金手指与按键设置）。
+
+- **Steam Deck 黄金一键预设（画质 · 中文 · 掌机键位全修复）**：
+  - **一键写入幂等 `ppsspp.ini` 黄金配置**：自动设置简体中文界面（`Language = zh_CN`）与 PSP 系统语言（`GameLanguage = 11`），启用 **Vulkan 后端 + 4× 超清渲染分辨率**（同时提供 **1× / 2× / 4×** 一键速切，兼顾续航与高画质，并保留用户已有确认键习惯）及垂直同步，且严格保留 **Buffered Rendering（`SkipBufferEffects = False`）**，确保《寂静岭：起源》手电筒光影等特效完整不丢帧。
+  - **完整 24 键位 `[ControlMapping]` 掌机修复**：彻底修复 Steam Deck 在 SDL3 下默认 `L1 / R1` 肩键失灵问题，并贴心映射 **`L2` 或 `L3 + R3`** 一键唤出掌机暂停菜单、**`R2`** 键即时倍速加速，打开游戏即享全手柄零触屏操控。
+
+- **全新纯局域网扫码直传（Pure-LAN QR Drop）与压缩包安全自动提取**：
+  - **默认关闭、零后台监听、关闭即释放端口**：平时完全不占用任何网络端口；开启后于本地动态端口启动纯 Rust 局域网传输服务，界面直接渲染离线矢量二维码与复制地址，支持多网卡（如 `wlan0` / `eth0`）一键切换，退出应用、托盘关闭或更新重启均确定性立即停服。
+  - **手机 / 电脑同 Wi-Fi 扫码即传 GB 级大文件**：采用 128 位随机口令常量时间鉴权（`subtle`）、并发连接限流、严格的 Nonce CSP 安全上传页与 **O(1) 恒定内存 256 KiB 流式写盘**（配合 `O_NOFOLLOW` + `.part` 原子落盘与失败自动清理），轻松直传数 GB 的 `.iso` / `.cso` / `.chd` / `.pbp` 镜像，不爆掌机内存。
+  - **压缩包安全自动提取**：局域网上传或本地导入 `.zip` / `.7z` / `.rar` 时，自动执行防目录穿越、防符号链接/设备节点、防压缩炸弹与剩余空间（`statvfs`）安全预检，自动安全解压提取内部 PSP 游戏镜像至 `~/Games/PSP/roms/` 并保留安全并发文件锁。
+
+- **PSP 游戏库自动扫描、纯 Rust `PARAM.SFO` 解析与 Steam 游戏模式直启**：
+  - **自动识别游戏标题与编号**：内置纯 Rust 的 ISO9660 / PBP / `PARAM.SFO` 元数据解析器（64 KiB 严格边界防护），自动扫描 `~/Games/PSP/roms/` 并展示游戏原名、光盘编号（如 `ULJM-05800`）、格式、体积与多盘区分。
+  - **一键加入 Steam 游戏模式（主机入口或单游戏首页直启）**：支持将 **PPSSPP 主机入口**（`--fullscreen`）或任意单个 PSP 游戏（`--fullscreen --pause-menu-exit`）一键写入 `shortcuts.vdf` 加入 Steam 游戏模式大屏，支持快捷删除游戏镜像与安全移除快捷方式。
+  - **原生 Linux 快捷方式识别与旧 Proton 绑定清理**：「已托管快捷方式」视图新增 **`原生 Linux`** 专属标识与 **「打开 PSP 专区」** 快捷跳转，不再对原生 Linux 模拟器误弹 Windows/Proton 兼容层提示，并保留一键修复清理历史误绑 Proton 配置的能力；同步在「审计日志」新增「经典模拟器」分类筛选。
+
+- **新增开源模拟器双端镜像 CI 流水线（`.github/workflows/sync-emulator-runtimes.yml`）**：
+  - 独立维护 `emulator-runtimes` 预发布镜像同步工作流（`scripts/sync_emulator_runtimes.py` 及全套单测），自动拉取上游官方开源 PPSSPP Linux AppImage，经 SHA-256 与 ELF64 校验后同步发布至 **GitCode 国内镜像与 GitHub**，且自动守护 `/releases/latest` 始终指向 LinDeck 正式版本。
+  - **严格开源合规**：流水线仅分发上游开源模拟器程序本体与校验清单，绝不含任何受版权保护的 BIOS 固件或游戏 ROM 镜像。
+
+---
+
 ## [v0.9.4] - 2026-12-13
 
 ### Decky 插件汉化引擎重构与全商店 114 款插件 100% 实包覆盖

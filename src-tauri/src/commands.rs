@@ -10,6 +10,23 @@ use crate::core::desktop_shortcut::{
     remove_lindeck_desktop_shortcut as core_remove_lindeck_desktop_shortcut,
     DesktopShortcutResult, DesktopShortcutStatus,
 };
+use crate::core::emulators::{
+    apply_psp_golden_preset as core_apply_psp_golden_preset,
+    delete_psp_game_file as core_delete_psp_game_file,
+    get_emulator_install_progress as core_get_emulator_install_progress,
+    import_psp_game_files as core_import_psp_game_files,
+    inspect_psp_hub as core_inspect_psp_hub,
+    install_psp_runtime as core_install_psp_runtime,
+    launch_psp_desktop as core_launch_psp_desktop,
+    open_psp_folder as core_open_psp_folder,
+    pick_psp_game_files as core_pick_psp_game_files,
+    psp_lan_drop_config as core_psp_lan_drop_config,
+    remove_psp_steam_shortcut as core_remove_psp_steam_shortcut,
+    sync_psp_steam_shortcut as core_sync_psp_steam_shortcut, ApplyPspPresetRequest,
+    ApplyPspPresetResult, DeletePspGameResult, EmulatorInstallProgress,
+    InstallEmulatorRuntimeResult, PspHubOverview, PspImportResult, SyncPspShortcutRequest,
+    SyncPspShortcutResult,
+};
 use crate::core::env::{collect_environment_info, EnvironmentInfo};
 use crate::core::files::{
     copy_or_move_entries, create_directory_in, get_entry_properties, list_directory_contents,
@@ -77,6 +94,7 @@ use crate::core::games::{
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
 };
+use crate::core::lan_drop::{LanDropManager, LanDropStatus};
 use crate::core::mods::{
     get_legitimate_mod_sources as core_get_legitimate_mod_sources,
     get_recommended_launch_options as core_get_recommended_launch_options,
@@ -119,6 +137,7 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub telemetry: Arc<TelemetryCollector>,
     pub inhibit: Arc<InhibitManager>,
+    pub lan_drop: Arc<LanDropManager>,
     pub tray_available: Arc<AtomicBool>,
     pub is_gamescope: bool,
 }
@@ -1191,6 +1210,7 @@ pub async fn apply_update(
 ) -> Result<ApplyUpdateResult, String> {
     let db = Arc::clone(&state.db);
     let inhibit = Arc::clone(&state.inhibit);
+    let lan_drop = Arc::clone(&state.lan_drop);
 
     let result = tauri::async_runtime::spawn_blocking(move || {
         let settings = db.get_settings().map_err(map_err)?;
@@ -1239,6 +1259,7 @@ pub async fn apply_update(
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(400));
             inhibit.release();
+            let _ = lan_drop.stop();
             let _ = spawn_detached_relaunch_waiter(&target_path, old_pid);
             app.exit(0);
         });
@@ -3142,6 +3163,434 @@ pub async fn open_mod_external_url(
             }
         }
         res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Classic Emulators Hub (PSP / PPSSPP) & Pure-LAN QR Drop ====================
+
+#[tauri::command]
+pub async fn inspect_psp_hub(account_id: Option<String>) -> Result<PspHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || core_inspect_psp_hub(account_id.as_deref()))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn get_emulator_install_progress() -> EmulatorInstallProgress {
+    core_get_emulator_install_progress()
+}
+
+#[tauri::command]
+pub async fn install_psp_runtime(
+    state: State<'_, AppState>,
+) -> Result<InstallEmulatorRuntimeResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_install_psp_runtime();
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_install_runtime",
+                    "PPSSPP",
+                    &format!(
+                        "ver={} src={} sha256={} bytes={} path={}",
+                        done.version, done.source, done.sha256, done.size_bytes, done.appimage_path
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_install_runtime",
+                    "PPSSPP",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn apply_psp_golden_preset(
+    state: State<'_, AppState>,
+    req: ApplyPspPresetRequest,
+) -> Result<ApplyPspPresetResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_apply_psp_golden_preset(req);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_apply_preset",
+                    "ppsspp.ini",
+                    &format!(
+                        "res={}x backend={} config={} controls={}",
+                        done.internal_resolution,
+                        done.graphics_backend,
+                        done.config_path,
+                        done.controls_path
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_apply_preset",
+                    "ppsspp.ini",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn pick_psp_game_files() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| core_pick_psp_game_files().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn import_psp_game_files(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<PspImportResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let input_count = paths.len();
+        let res = core_import_psp_game_files(paths);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_import_games",
+                    &format!("{} 个 PSP 镜像", done.imported_games.len()),
+                    &format!(
+                        "imported={} skipped={} extracted={} ({})",
+                        done.imported_games.len(),
+                        done.skipped_files.len(),
+                        done.extracted_archives,
+                        done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_import_games",
+                    &format!("{} 个候选文件", input_count),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_psp_folder(kind: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || core_open_psp_folder(&kind).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_psp_desktop(
+    state: State<'_, AppState>,
+    game_path: Option<String>,
+) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_label = game_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("PPSSPP 掌机界面")
+            .to_string();
+        let res = core_launch_psp_desktop(game_path.as_deref());
+        match &res {
+            Ok(msg) => {
+                let _ = db.record_audit("emulators", "psp_launch_desktop", &target_label, msg, 0, "ok");
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_launch_desktop",
+                    &target_label,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_psp_steam_shortcut(
+    state: State<'_, AppState>,
+    req: SyncPspShortcutRequest,
+) -> Result<SyncPspShortcutResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let fallback_target = req
+            .custom_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                req.game_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("PPSSPP · PSP 掌机模式")
+            .to_string();
+        let res = core_sync_psp_steam_shortcut(req);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_sync_steam_shortcut",
+                    &done.app_name,
+                    &format!(
+                        "appid={} per_game={} restarted={} cleared_stale_proton={} ({})",
+                        done.appid_u32,
+                        done.is_per_game,
+                        done.steam_restarted,
+                        done.cleared_stale_proton,
+                        done.message
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_sync_steam_shortcut",
+                    &fallback_target,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn remove_psp_steam_shortcut(
+    state: State<'_, AppState>,
+    appid_u32: u32,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_remove_psp_steam_shortcut(appid_u32, account_id.as_deref(), restart_steam);
+        match &res {
+            Ok(removed) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_remove_steam_shortcut",
+                    &format!("appid:{}", appid_u32),
+                    &format!("removed={} restart_steam={}", removed, restart_steam),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_remove_steam_shortcut",
+                    &format!("appid:{}", appid_u32),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn delete_psp_game_file(
+    state: State<'_, AppState>,
+    game_path: String,
+    remove_shortcut: bool,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<DeletePspGameResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_delete_psp_game_file(
+            &game_path,
+            remove_shortcut,
+            account_id.as_deref(),
+            restart_steam,
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_trash_game_file",
+                    &done.trashed_path,
+                    &format!("shortcut_removed={} ({})", done.shortcut_removed, done.message),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_trash_game_file",
+                    &game_path,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_psp_lan_drop(
+    state: State<'_, AppState>,
+    preferred_ip: Option<String>,
+) -> Result<LanDropStatus, String> {
+    let db = Arc::clone(&state.db);
+    let lan_drop = Arc::clone(&state.lan_drop);
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = core_psp_lan_drop_config(preferred_ip);
+        let res = lan_drop.start(cfg);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_lan_drop_start",
+                    done.selected_ip.as_deref().unwrap_or("lan"),
+                    &format!("port={} target={}", done.port, done.target_dir),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_lan_drop_start",
+                    "psp_lan_drop",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_psp_lan_drop_status(state: State<'_, AppState>) -> Result<LanDropStatus, String> {
+    let lan_drop = Arc::clone(&state.lan_drop);
+    tauri::async_runtime::spawn_blocking(move || Ok(lan_drop.status()))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn switch_psp_lan_drop_ip(
+    state: State<'_, AppState>,
+    ip: String,
+) -> Result<LanDropStatus, String> {
+    let db = Arc::clone(&state.db);
+    let lan_drop = Arc::clone(&state.lan_drop);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = lan_drop.switch_ip(&ip);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_lan_drop_switch_ip",
+                    done.selected_ip.as_deref().unwrap_or(&ip),
+                    &format!("port={} target={}", done.port, done.target_dir),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "emulators",
+                    "psp_lan_drop_switch_ip",
+                    &ip,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn stop_psp_lan_drop(state: State<'_, AppState>) -> Result<LanDropStatus, String> {
+    let db = Arc::clone(&state.db);
+    let lan_drop = Arc::clone(&state.lan_drop);
+    tauri::async_runtime::spawn_blocking(move || {
+        let prev = lan_drop.status();
+        let st = lan_drop.stop();
+        let _ = db.record_audit(
+            "emulators",
+            "psp_lan_drop_stop",
+            "psp_lan_drop",
+            &format!("uploaded_count={} target={}", prev.uploaded_count, prev.target_dir),
+            0,
+            "ok",
+        );
+        Ok(st)
     })
     .await
     .map_err(map_err)?

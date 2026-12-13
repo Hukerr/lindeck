@@ -107,6 +107,7 @@ export interface ManagedGameShortcut {
   edition_id: string | null;
   is_installer_target: boolean;
   is_cloud_shortcut: boolean;
+  is_native_linux: boolean;
   desktop_shortcut_exists: boolean;
   compatdata_exists: boolean;
   compatdata_path: string | null;
@@ -563,6 +564,7 @@ let mockManagedShortcuts: ManagedGameShortcut[] = [
     edition_id: "cn-official",
     is_installer_target: false,
     is_cloud_shortcut: false,
+    is_native_linux: false,
     desktop_shortcut_exists: true,
     compatdata_exists: true,
     compatdata_path: "/home/deck/.local/share/Steam/steamapps/compatdata/2847912345",
@@ -848,6 +850,7 @@ export async function registerNonSteamGame(
     edition_id: req.edition_id,
     is_installer_target: isInstaller,
     is_cloud_shortcut: false,
+    is_native_linux: false,
     desktop_shortcut_exists: req.create_desktop_shortcut,
     compatdata_exists: false,
     compatdata_path: null,
@@ -1009,6 +1012,31 @@ export async function repairManagedGameShortcut(params: {
   }
   await delay(260);
   const existing = mockManagedShortcuts.find((s) => s.appid_u32 === params.appidU32);
+  if (existing?.is_native_linux) {
+    mockManagedShortcuts = mockManagedShortcuts.map((s) =>
+      s.appid_u32 === params.appidU32
+        ? {
+            ...s,
+            proton_tool: null,
+            proton_is_installed: true,
+            has_dead_microsd_mount: false,
+            needs_auto_repair: false,
+            launch_issues: [],
+          }
+        : s,
+    );
+    return {
+      appid_u32: params.appidU32,
+      app_name: existing.app_name,
+      proton_tool: "",
+      launch_options: existing.launch_options,
+      fixed_items: ["已移除原生 Linux 快捷方式残留的 Proton 兼容层映射"],
+      prefix_reset: false,
+      steam_restarted: params.restartSteam,
+      needs_steam_restart: !params.restartSteam,
+      message: `已完成原生 Linux 快捷方式「${existing.app_name}」修复（预览模式）`,
+    };
+  }
   const targetProton = params.preferredProton || "proton_experimental";
   mockManagedShortcuts = mockManagedShortcuts.map((s) =>
     s.appid_u32 === params.appidU32
@@ -1132,6 +1160,7 @@ export async function registerCloudWebShortcut(params: {
     edition_id: "cn-cloud",
     is_installer_target: false,
     is_cloud_shortcut: true,
+    is_native_linux: false,
     desktop_shortcut_exists: params.createDesktopShortcut,
     compatdata_exists: false,
     compatdata_path: null,

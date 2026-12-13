@@ -26,9 +26,10 @@ use crate::core::steam_vdf::{
     discover_steam_accounts, find_primary_steam_root, is_dwproton_tool_id,
     is_live_steam_env_tainted, is_steam_running, launch_steam_rungameid,
     read_compat_tool_mapping_file, read_shortcuts_file, relaunch_steam_silent,
-    retarget_shortcut_file, shutdown_steam_gracefully, trigger_steam_install_tool,
-    upsert_compat_tool_mapping_file, upsert_shortcut_file, ProtonToolOption, SteamAccountInfo,
-    SteamShortcutEntry, UpsertShortcutParams, STEAM_LINUX_RUNTIME_SNIPER_APPID,
+    remove_compat_tool_mapping_file, retarget_shortcut_file, shutdown_steam_gracefully,
+    trigger_steam_install_tool, upsert_compat_tool_mapping_file, upsert_shortcut_file,
+    ProtonToolOption, SteamAccountInfo, SteamShortcutEntry, UpsertShortcutParams,
+    STEAM_LINUX_RUNTIME_SNIPER_APPID,
 };
 use chrono::Utc;
 use parking_lot::Mutex;
@@ -218,6 +219,8 @@ pub struct ManagedGameShortcut {
     pub edition_id: Option<String>,
     pub is_installer_target: bool,
     pub is_cloud_shortcut: bool,
+    #[serde(default)]
+    pub is_native_linux: bool,
     pub desktop_shortcut_exists: bool,
     pub compatdata_exists: bool,
     pub compatdata_path: Option<String>,
@@ -1135,6 +1138,7 @@ pub fn classify_proton_log_failure(
 fn evaluate_shortcut_launch_health(
     s: &SteamShortcutEntry,
     is_cloud_shortcut: bool,
+    is_native_linux: bool,
     proton_tool: Option<&str>,
     proton_tools: &[ProtonToolOption],
     removable_dirs: &[PathBuf],
@@ -1145,6 +1149,20 @@ fn evaluate_shortcut_launch_health(
         let mut issues = Vec::new();
         if !exe_exists {
             issues.push("浏览器运行入口不存在，请重新注册云游戏快捷方式".into());
+        }
+        return (exe_exists, true, false, issues);
+    }
+
+    if is_native_linux {
+        let mut issues = Vec::new();
+        if !exe_exists {
+            issues.push(format!("原生 Linux 启动入口不存在：{}", s.exe_unquoted));
+        }
+        if let Some(tid) = proton_tool.map(str::trim).filter(|t| !t.is_empty()) {
+            issues.push(format!(
+                "原生 Linux 快捷方式不应绑定 Proton 兼容层（当前残留 {}），请清除 Proton 映射以原生模式启动",
+                tid
+            ));
         }
         return (exe_exists, true, false, issues);
     }
@@ -1502,7 +1520,9 @@ fn check_flatpak_cli_installed(_app_id: &str) -> bool {
     false
 }
 
-fn classify_shortcut_recipe(entry: &SteamShortcutEntry) -> (Option<String>, Option<String>, bool) {
+fn classify_shortcut_recipe(
+    entry: &SteamShortcutEntry,
+) -> (Option<String>, Option<String>, bool, bool) {
     let combined = format!(
         "{} {} {}",
         entry.app_name, entry.exe_unquoted, entry.launch_options
@@ -1513,7 +1533,59 @@ fn classify_shortcut_recipe(entry: &SteamShortcutEntry) -> (Option<String>, Opti
         || entry.app_name.contains("云·原神")
         || entry.app_name.contains("云原神");
     if is_cloud {
-        return (Some("genshin-impact".into()), Some("cn-cloud".into()), true);
+        return (
+            Some("genshin-impact".into()),
+            Some("cn-cloud".into()),
+            true,
+            false,
+        );
+    }
+
+    let has_tag = |needle: &str| entry.tags.iter().any(|t| t.eq_ignore_ascii_case(needle));
+    let has_emulator_tag = has_tag("Emulator");
+    let has_psp_tag = has_tag("PSP");
+    let has_native_linux_tag = has_tag("NativeLinux");
+
+    let exe_lower = entry.exe_unquoted.trim().to_ascii_lowercase();
+    let exe_is_windows = exe_lower.ends_with(".exe")
+        || exe_lower.ends_with(".msi")
+        || exe_lower.ends_with(".bat")
+        || exe_lower.ends_with(".cmd");
+    let exe_file_name = Path::new(&entry.exe_unquoted)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let launch_lower = entry.launch_options.to_ascii_lowercase();
+    let flatpak_targets_ppsspp = !exe_is_windows
+        && (exe_file_name == "flatpak" || exe_lower == "/usr/bin/flatpak")
+        && launch_lower.contains("org.ppsspp.ppsspp");
+    let exe_targets_ppsspp = !exe_is_windows
+        && (exe_file_name == "launch-ppsspp.sh"
+            || exe_lower.contains("launch-ppsspp.sh")
+            || exe_lower.contains("ppsspp")
+            || flatpak_targets_ppsspp);
+
+    let is_native_linux = !exe_is_windows
+        && (has_emulator_tag || has_psp_tag || has_native_linux_tag || exe_targets_ppsspp);
+    if is_native_linux {
+        let is_psp_target = has_psp_tag
+            || exe_targets_ppsspp
+            || combined.contains("ppsspp")
+            || entry.app_name.to_ascii_lowercase().contains("(psp)");
+        let recipe_id = if is_psp_target {
+            Some("psp-ppsspp".to_string())
+        } else if has_emulator_tag {
+            Some("emulator".to_string())
+        } else {
+            None
+        };
+        let edition_id = if is_psp_target {
+            Some("native-linux".to_string())
+        } else {
+            None
+        };
+        return (recipe_id, edition_id, false, true);
     }
 
     let is_genshin = entry.app_name.contains("原神")
@@ -1530,14 +1602,19 @@ fn classify_shortcut_recipe(entry: &SteamShortcutEntry) -> (Option<String>, Opti
         } else {
             "cn-official"
         };
-        return (Some("genshin-impact".into()), Some(edition.into()), false);
+        return (
+            Some("genshin-impact".into()),
+            Some(edition.into()),
+            false,
+            false,
+        );
     }
 
     if entry.tags.iter().any(|t| t.eq_ignore_ascii_case("LinDeck")) {
-        return (Some("custom-windows-game".into()), None, false);
+        return (Some("custom-windows-game".into()), None, false, false);
     }
 
-    (None, None, false)
+    (None, None, false, false)
 }
 
 fn sanitize_desktop_stem(display_name: &str) -> CoreResult<String> {
@@ -1717,14 +1794,16 @@ pub fn inspect_game_hub_with_roots_for_account(
     let mut managed_shortcuts: Vec<ManagedGameShortcut> = raw_shortcuts
         .into_iter()
         .map(|s| {
-            let (recipe_id, edition_id, is_cloud_shortcut) = classify_shortcut_recipe(&s);
+            let (recipe_id, edition_id, is_cloud_shortcut, is_native_linux) =
+                classify_shortcut_recipe(&s);
             let proton_tool = compat_map
                 .get(&s.appid_u32)
                 .map(|c| c.name.clone())
                 .filter(|n| !n.trim().is_empty());
             let has_microsd_mount = s.launch_options.contains("STEAM_COMPAT_MOUNTS=");
-            let is_installer_target =
-                !is_cloud_shortcut && is_generic_installer_exe_name(&s.exe_unquoted);
+            let is_installer_target = !is_cloud_shortcut
+                && !is_native_linux
+                && is_generic_installer_exe_name(&s.exe_unquoted);
             let compatdata_path = find_compatdata_dir(steam_libraries, s.appid_u32);
             let desktop_shortcut_exists =
                 check_desktop_shortcut_exists(home_dir, xdg_data_home, s.appid_u32, &s.app_name);
@@ -1732,37 +1811,49 @@ pub fn inspect_game_hub_with_roots_for_account(
                 evaluate_shortcut_launch_health(
                     &s,
                     is_cloud_shortcut,
+                    is_native_linux,
                     proton_tool.as_deref(),
                     &proton_tools,
                     removable_dirs,
                     sniper_runtime_installed,
                 );
-            if !is_cloud_shortcut && live_steam_env_tainted {
+            if !is_cloud_shortcut && !is_native_linux && live_steam_env_tainted {
                 launch_issues.push(
                     "当前运行中的 Steam 进程残留了旧版 AppImage 的 PYTHONHOME 环境变量，会导致在 Steam 内点开始游戏打不开；点「一键自动修复配置」干净重启 Steam 即可恢复！".into(),
                 );
             }
-            let needs_auto_repair = !is_cloud_shortcut
-                && (has_dead_microsd_mount
+            let needs_auto_repair = if is_cloud_shortcut {
+                false
+            } else if is_native_linux {
+                proton_tool.is_some()
+            } else {
+                has_dead_microsd_mount
                     || live_steam_env_tainted
                     || !proton_is_installed
                     || proton_tool.is_none()
-                    || (!s.start_dir_unquoted.is_empty() && !s.start_dir_unquoted.ends_with('/')));
-            let wine_borderless_applied = compatdata_path
-                .as_deref()
-                .map(|cp| {
-                    let user_reg = Path::new(cp).join("pfx/user.reg");
-                    std::fs::read(&user_reg)
-                        .map(|bytes| {
-                            let txt = String::from_utf8_lossy(&bytes);
-                            is_wine_x11_decorated_disabled(&txt)
-                        })
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false);
-            let has_borderless_window_args = s.launch_options.contains("-popupwindow")
+                    || (!s.start_dir_unquoted.is_empty() && !s.start_dir_unquoted.ends_with('/'))
+            };
+            let wine_borderless_applied = if is_cloud_shortcut || is_native_linux {
+                false
+            } else {
+                compatdata_path
+                    .as_deref()
+                    .map(|cp| {
+                        let user_reg = Path::new(cp).join("pfx/user.reg");
+                        std::fs::read(&user_reg)
+                            .map(|bytes| {
+                                let txt = String::from_utf8_lossy(&bytes);
+                                is_wine_x11_decorated_disabled(&txt)
+                            })
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false)
+            };
+            let has_borderless_window_args = !is_native_linux
+                && s.launch_options.contains("-popupwindow")
                 && s.launch_options.contains("-screen-fullscreen 0");
             let needs_dwproton_for_cn_genshin = !is_cloud_shortcut
+                && !is_native_linux
                 && recipe_id.as_deref() == Some("genshin-impact")
                 && edition_id.as_deref() == Some("cn-official")
                 && !proton_tool
@@ -1786,6 +1877,7 @@ pub fn inspect_game_hub_with_roots_for_account(
                 edition_id,
                 is_installer_target,
                 is_cloud_shortcut,
+                is_native_linux,
                 desktop_shortcut_exists,
                 compatdata_exists: compatdata_path.is_some(),
                 compatdata_path,
@@ -2112,11 +2204,98 @@ pub fn repair_managed_game_shortcut_with_roots(
             CoreError::NotFound(format!("未在 Steam 快捷方式中找到 AppID {}", appid_u32))
         })?;
 
+    let (_, _, is_cloud_shortcut, is_native_linux) = classify_shortcut_recipe(&existing);
+
     if !Path::new(&existing.exe_unquoted).is_file() {
+        let target_label = if is_native_linux || is_cloud_shortcut {
+            "目标启动文件"
+        } else {
+            "目标 .exe 文件"
+        };
         return Err(CoreError::NotFound(format!(
-            "目标 .exe 文件不存在，请先重新下载或切换目标：{}",
-            existing.exe_unquoted
+            "{}不存在，请先重新下载或切换目标：{}",
+            target_label, existing.exe_unquoted
         )));
+    }
+
+    if is_native_linux {
+        let compat_map = read_compat_tool_mapping_file(&config_vdf);
+        let current_proton = compat_map
+            .get(&appid_u32)
+            .map(|c| c.name.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let mut fixed_items: Vec<String> = Vec::new();
+        let parent_dir = Path::new(&existing.exe_unquoted)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| existing.start_dir_unquoted.clone());
+
+        let needs_start_dir_fix = !existing.start_dir_unquoted.ends_with('/');
+        let needs_desktop_cfg_fix = existing.allow_desktop_config;
+        let needs_overlay_fix = !existing.allow_overlay;
+
+        let steam_was_running =
+            ensure_steam_safe_for_vdf_write(home_dir, restart_steam, manage_live_steam)?;
+
+        let removed_compat = remove_compat_tool_mapping_file(&config_vdf, appid_u32)?;
+        if removed_compat {
+            fixed_items.push(format!(
+                "已移除原生 Linux 快捷方式残留的 Proton 兼容层映射（{}）",
+                current_proton.as_deref().unwrap_or("CompatToolMapping")
+            ));
+        } else {
+            fixed_items.push("已确认原生 Linux 快捷方式未绑定 Proton 兼容层".into());
+        }
+
+        let updated = if needs_start_dir_fix || needs_desktop_cfg_fix || needs_overlay_fix {
+            if needs_start_dir_fix {
+                fixed_items.push("已补齐起始目录（StartDir）末尾斜杠与标准引号格式".into());
+            }
+            if needs_desktop_cfg_fix {
+                fixed_items.push("已关闭桌面键鼠覆盖（AllowDesktopConfig=0）确保手柄生效".into());
+            }
+            if needs_overlay_fix {
+                fixed_items.push("已开启 Steam 覆盖层（AllowOverlay=1）".into());
+            }
+            upsert_shortcut_file(
+                &shortcuts_vdf,
+                &UpsertShortcutParams {
+                    existing_appid_u32: Some(appid_u32),
+                    app_name: existing.app_name.clone(),
+                    exe: existing.exe_unquoted.clone(),
+                    start_dir: parent_dir,
+                    icon: None,
+                    launch_options: Some(existing.launch_options.clone()),
+                    allow_desktop_config: false,
+                    allow_overlay: true,
+                    tags: vec!["LinDeck".into()],
+                },
+            )?
+        } else {
+            existing.clone()
+        };
+
+        let (steam_restarted, needs_steam_restart) =
+            finalize_steam_restart(steam_was_running, restart_steam, manage_live_steam);
+
+        let message = format!(
+            "已完成原生 Linux 快捷方式「{}」修复（{}）",
+            updated.app_name,
+            fixed_items.join("；")
+        );
+
+        return Ok(RepairGameShortcutResult {
+            appid_u32: updated.appid_u32,
+            app_name: updated.app_name,
+            proton_tool: String::new(),
+            launch_options: updated.launch_options,
+            fixed_items,
+            prefix_reset: false,
+            steam_restarted,
+            needs_steam_restart,
+            message,
+        });
     }
 
     let proton_tools = discover_proton_tools(home_dir, Some(&steam_root), steam_libraries);
@@ -6912,6 +7091,298 @@ hrwxr-xr-x 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/bin/wine64-link link to
         assert_eq!(ov_222.active_account_id.as_deref(), Some("222222"));
         assert_eq!(ov_222.managed_shortcuts.len(), 1);
         assert_eq!(ov_222.managed_shortcuts[0].app_name, "Game Two");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_linux_ppsspp_shortcut_health_classification_and_repair() {
+        let root = std::env::temp_dir().join(format!("lindeck_native_psp_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let steam = home.join(".local/share/Steam");
+        let flatpak_sys = root.join("flatpak/app");
+        let emu_dir = home.join(".local/share/lindeck/emulators/ppsspp");
+        let wrapper_path = emu_dir.join("launch-ppsspp.sh");
+
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        std::fs::create_dir_all(steam.join("userdata/777777/config")).unwrap();
+        std::fs::create_dir_all(&emu_dir).unwrap();
+        std::fs::write(&wrapper_path, "#!/bin/sh\nexec echo ppsspp \"$@\"\n").unwrap();
+
+        let shortcuts_vdf = steam.join("userdata/777777/config/shortcuts.vdf");
+        let config_vdf = steam.join("config/config.vdf");
+
+        // 1. Healthy native Linux PPSSPP console shortcut (no Proton, no Sniper, no microSD)
+        let healthy_psp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "PPSSPP · PSP 掌机模式".into(),
+                exe: wrapper_path.to_string_lossy().into_owned(),
+                start_dir: emu_dir.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: Some("--fullscreen".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec![
+                    "LinDeck".into(),
+                    "Emulator".into(),
+                    "PSP".into(),
+                    "NativeLinux".into(),
+                ],
+            },
+        )
+        .unwrap();
+
+        // 2. Native Linux PPSSPP per-game shortcut polluted with a stale Proton CompatToolMapping
+        let stale_launch_opts =
+            "--fullscreen --pause-menu-exit \"/home/deck/Games/PSP/roms/SilentHill.iso\"";
+        let stale_psp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Silent Hill Origins (PSP)".into(),
+                exe: wrapper_path.to_string_lossy().into_owned(),
+                start_dir: emu_dir.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: Some(stale_launch_opts.into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec![
+                    "LinDeck".into(),
+                    "Emulator".into(),
+                    "PSP".into(),
+                    "NativeLinux".into(),
+                ],
+            },
+        )
+        .unwrap();
+        upsert_compat_tool_mapping_file(&config_vdf, stale_psp.appid_u32, "proton_experimental")
+            .unwrap();
+
+        // 3. Untagged PPSSPP shortcut (classified via exe_path targeting launch-ppsspp.sh)
+        let untagged_psp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "My Portable Emulator".into(),
+                exe: wrapper_path.to_string_lossy().into_owned(),
+                start_dir: emu_dir.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: Some("--fullscreen".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        // 4. Native Linux shortcut whose executable is missing on disk
+        let missing_native = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Missing Native App".into(),
+                exe: emu_dir.join("missing-bin.sh").to_string_lossy().into_owned(),
+                start_dir: emu_dir.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["NativeLinux".into()],
+            },
+        )
+        .unwrap();
+
+        // 5. Flatpak PPSSPP shortcut (/usr/bin/flatpak-like stub + org.ppsspp.PPSSPP in launch_options)
+        let flatpak_stub = root.join("bin/flatpak");
+        std::fs::create_dir_all(flatpak_stub.parent().unwrap()).unwrap();
+        std::fs::write(&flatpak_stub, "#!/bin/sh\n").unwrap();
+        let flatpak_psp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "PPSSPP Flatpak".into(),
+                exe: flatpak_stub.to_string_lossy().into_owned(),
+                start_dir: flatpak_stub.parent().unwrap().to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: Some("run org.ppsspp.PPSSPP --fullscreen".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        // 6. Windows .exe emulators tagged "Emulator"/"PSP" MUST remain non-native (Proton-managed!)
+        let win_dir = home.join("Games/WinEmus");
+        std::fs::create_dir_all(&win_dir).unwrap();
+        let win_ppsspp_exe = win_dir.join("PPSSPPWindows64.exe");
+        let win_cemu_exe = win_dir.join("Cemu.exe");
+        std::fs::write(&win_ppsspp_exe, b"MZ").unwrap();
+        std::fs::write(&win_cemu_exe, b"MZ").unwrap();
+        let win_ppsspp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "PPSSPP Windows".into(),
+                exe: win_ppsspp_exe.to_string_lossy().into_owned(),
+                start_dir: win_dir.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["Emulator".into(), "PSP".into()],
+            },
+        )
+        .unwrap();
+        upsert_compat_tool_mapping_file(&config_vdf, win_ppsspp.appid_u32, "proton_experimental")
+            .unwrap();
+        let win_cemu = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Cemu".into(),
+                exe: win_cemu_exe.to_string_lossy().into_owned(),
+                start_dir: win_dir.to_string_lossy().into_owned(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["Emulator".into()],
+            },
+        )
+        .unwrap();
+
+        // Inspect with ZERO Proton installed, ZERO Sniper runtime, ZERO removable mounts
+        let ov = inspect_game_hub_with_roots_for_account(
+            &home,
+            &[],
+            &[steam.clone()],
+            false,
+            None,
+            &flatpak_sys,
+            Some("777777"),
+        );
+        assert!(!ov.sniper_runtime_installed);
+
+        let sc_healthy = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == healthy_psp.appid_u32)
+            .expect("healthy psp shortcut");
+        assert!(sc_healthy.is_native_linux);
+        assert!(!sc_healthy.is_cloud_shortcut);
+        assert_eq!(sc_healthy.recipe_id.as_deref(), Some("psp-ppsspp"));
+        assert!(sc_healthy.exe_exists);
+        assert!(sc_healthy.proton_tool.is_none());
+        assert!(!sc_healthy.needs_auto_repair);
+        assert!(sc_healthy.launch_issues.is_empty());
+
+        let sc_stale = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == stale_psp.appid_u32)
+            .expect("stale psp shortcut");
+        assert!(sc_stale.is_native_linux);
+        assert_eq!(sc_stale.recipe_id.as_deref(), Some("psp-ppsspp"));
+        assert!(sc_stale.exe_exists);
+        assert_eq!(sc_stale.proton_tool.as_deref(), Some("proton_experimental"));
+        assert!(sc_stale.needs_auto_repair);
+        assert_eq!(sc_stale.launch_issues.len(), 1);
+        assert!(sc_stale.launch_issues[0].contains("Proton"));
+
+        let sc_untagged = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == untagged_psp.appid_u32)
+            .expect("untagged psp shortcut");
+        assert!(sc_untagged.is_native_linux);
+        assert_eq!(sc_untagged.recipe_id.as_deref(), Some("psp-ppsspp"));
+        assert!(!sc_untagged.needs_auto_repair);
+        assert!(sc_untagged.launch_issues.is_empty());
+
+        let sc_missing = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == missing_native.appid_u32)
+            .expect("missing native shortcut");
+        assert!(sc_missing.is_native_linux);
+        assert!(!sc_missing.exe_exists);
+        assert!(!sc_missing.needs_auto_repair);
+        assert_eq!(sc_missing.launch_issues.len(), 1);
+        assert!(sc_missing.launch_issues[0].contains("原生 Linux"));
+
+        let sc_flatpak_psp = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == flatpak_psp.appid_u32)
+            .expect("flatpak psp shortcut");
+        assert!(sc_flatpak_psp.is_native_linux);
+        assert_eq!(sc_flatpak_psp.recipe_id.as_deref(), Some("psp-ppsspp"));
+        assert!(sc_flatpak_psp.exe_exists);
+        assert!(sc_flatpak_psp.proton_tool.is_none());
+        assert!(!sc_flatpak_psp.needs_auto_repair);
+        assert!(sc_flatpak_psp.launch_issues.is_empty());
+
+        let sc_win_ppsspp = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == win_ppsspp.appid_u32)
+            .expect("windows ppsspp shortcut");
+        assert!(!sc_win_ppsspp.is_native_linux);
+        assert_ne!(sc_win_ppsspp.recipe_id.as_deref(), Some("psp-ppsspp"));
+        assert!(!sc_win_ppsspp
+            .launch_issues
+            .iter()
+            .any(|msg| msg.contains("原生 Linux")));
+
+        let sc_win_cemu = ov
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == win_cemu.appid_u32)
+            .expect("windows cemu shortcut");
+        assert!(!sc_win_cemu.is_native_linux);
+        assert_ne!(sc_win_cemu.recipe_id.as_deref(), Some("psp-ppsspp"));
+
+        // Auto-repair on stale-Proton native Linux shortcut removes CompatToolMapping instead of binding Proton!
+        let repaired = repair_managed_game_shortcut_with_roots(
+            &home,
+            &[],
+            &[steam.clone()],
+            stale_psp.appid_u32,
+            Some("proton_experimental"),
+            false,
+            Some("777777"),
+            false,
+            false,
+        )
+        .expect("repair native linux shortcut");
+        assert_eq!(repaired.proton_tool, "");
+        assert_eq!(repaired.launch_options, stale_launch_opts);
+        assert!(!repaired.prefix_reset);
+        assert!(repaired.fixed_items.iter().any(|m| m.contains("Proton")));
+        assert!(!read_compat_tool_mapping_file(&config_vdf).contains_key(&stale_psp.appid_u32));
+
+        // Re-inspect confirms repaired shortcut is now 100% healthy
+        let ov_after = inspect_game_hub_with_roots_for_account(
+            &home,
+            &[],
+            &[steam.clone()],
+            false,
+            None,
+            &flatpak_sys,
+            Some("777777"),
+        );
+        let sc_after = ov_after
+            .managed_shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == stale_psp.appid_u32)
+            .expect("repaired psp shortcut");
+        assert!(sc_after.is_native_linux);
+        assert!(sc_after.proton_tool.is_none());
+        assert!(!sc_after.needs_auto_repair);
+        assert!(sc_after.launch_issues.is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

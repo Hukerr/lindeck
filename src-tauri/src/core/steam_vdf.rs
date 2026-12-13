@@ -254,6 +254,9 @@ pub enum BinaryVdfValue {
     UInt64(u64),
 }
 
+/// Ordered binary VDF AST returned by `parse_binary_vdf` and consumed by shortcut mutators.
+pub type ShortcutsDoc = Vec<(String, BinaryVdfValue)>;
+
 fn read_cstr(data: &[u8], cursor: &mut usize) -> CoreResult<String> {
     let start = *cursor;
     while *cursor < data.len() {
@@ -852,6 +855,57 @@ pub fn retarget_shortcut_file(
     Ok(updated)
 }
 
+/// Remove all shortcut entries matching `appid_u32` from an in-memory binary VDF AST,
+/// preserving every untouched sibling shortcut (including unknown fields) and keeping
+/// numeric slot keys contiguous (`"0"`, `"1"`, ...). Returns `true` if any entry was removed.
+pub fn remove_shortcut_in_doc(doc: &mut ShortcutsDoc, appid_u32: u32) -> bool {
+    let Some((_, BinaryVdfValue::Map(shortcuts))) = doc
+        .iter_mut()
+        .find(|(k, v)| k.eq_ignore_ascii_case("shortcuts") && matches!(v, BinaryVdfValue::Map(_)))
+    else {
+        return false;
+    };
+
+    let before_len = shortcuts.len();
+    shortcuts.retain(|(_, val)| {
+        if let BinaryVdfValue::Map(fields) = val {
+            extract_shortcut_entry(0, fields).appid_u32 != appid_u32
+        } else {
+            true
+        }
+    });
+
+    if shortcuts.len() == before_len {
+        return false;
+    }
+
+    let mut next_idx = 0usize;
+    for (key, val) in shortcuts.iter_mut() {
+        if matches!(val, BinaryVdfValue::Map(_)) && key.parse::<usize>().is_ok() {
+            *key = next_idx.to_string();
+            next_idx += 1;
+        }
+    }
+
+    true
+}
+
+/// Safely read, remove a shortcut matching `appid_u32`, backup (`.lindeck.bak`), and atomically write `shortcuts.vdf`.
+/// Returns `Ok(false)` cleanly without modifying disk if the file or entry does not exist.
+pub fn remove_shortcut_in_file(shortcuts_vdf_path: &Path, appid_u32: u32) -> CoreResult<bool> {
+    if !shortcuts_vdf_path.exists() {
+        return Ok(false);
+    }
+    let bytes = std::fs::read(shortcuts_vdf_path)?;
+    let mut doc = parse_binary_vdf(&bytes)?;
+    if !remove_shortcut_in_doc(&mut doc, appid_u32) {
+        return Ok(false);
+    }
+    let encoded = serialize_binary_vdf(&doc);
+    atomic_write_with_backup(shortcuts_vdf_path, &encoded)?;
+    Ok(true)
+}
+
 // ==================== Span-Accurate Text VDF Lexer & CompatToolMapping Patcher ====================
 
 #[derive(Debug, Clone)]
@@ -1388,6 +1442,88 @@ pub fn upsert_compat_tool_mapping_file(
     };
     let updated = upsert_compat_tool_mapping_in_text(&existing, appid_u32, proton_tool_name)?;
     atomic_write_with_backup(config_vdf_path, updated.as_bytes())
+}
+
+/// Surgically remove `"<appid_u32>" { ... }` from `InstallConfigStore -> Software -> Valve -> Steam -> CompatToolMapping`
+/// inside `config.vdf` text, preserving every other byte of the file verbatim.
+/// Returns `(updated_text, removed_any)`.
+pub fn remove_compat_tool_mapping_in_text(content: &str, appid_u32: u32) -> (String, bool) {
+    let appid_str = appid_u32.to_string();
+    let mut current = content.to_string();
+    let mut removed_any = false;
+
+    loop {
+        let tokens = tokenize_text_vdf_spanned(&current);
+        let Some((_, ctm_open, ctm_close)) = find_nested_block(
+            &tokens,
+            &[
+                "InstallConfigStore",
+                "Software",
+                "Valve",
+                "Steam",
+                "CompatToolMapping",
+            ],
+        ) else {
+            break;
+        };
+
+        let Some((key_idx, _entry_open, entry_close)) =
+            find_child_block(&tokens, ctm_open + 1, ctm_close, &appid_str)
+        else {
+            break;
+        };
+
+        let span_start = tokens[key_idx].start;
+        let span_end = tokens[entry_close].end;
+        let line_start = current[..span_start]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        let leading_only_ws = current[line_start..span_start]
+            .bytes()
+            .all(|b| b == b' ' || b == b'\t');
+
+        let rest = &current[span_end..];
+        let ws_after = rest
+            .bytes()
+            .take_while(|&b| b == b' ' || b == b'\t')
+            .count();
+        let after_ws = &rest[ws_after..];
+
+        let (cut_start, cut_end) = if leading_only_ws && after_ws.starts_with("\r\n") {
+            (line_start, span_end + ws_after + 2)
+        } else if leading_only_ws && after_ws.starts_with('\n') {
+            (line_start, span_end + ws_after + 1)
+        } else {
+            (span_start, span_end + ws_after)
+        };
+
+        let mut next = String::with_capacity(current.len().saturating_sub(cut_end - cut_start));
+        next.push_str(&current[..cut_start]);
+        next.push_str(&current[cut_end..]);
+        current = next;
+        removed_any = true;
+    }
+
+    (current, removed_any)
+}
+
+/// Safely read, remove a `CompatToolMapping` entry, backup (`.lindeck.bak`), and atomically write `config.vdf`.
+/// Returns `Ok(false)` cleanly without modifying disk if the file or entry does not exist.
+pub fn remove_compat_tool_mapping_file(
+    config_vdf_path: &Path,
+    appid_u32: u32,
+) -> CoreResult<bool> {
+    if !config_vdf_path.exists() {
+        return Ok(false);
+    }
+    let existing = std::fs::read_to_string(config_vdf_path)?;
+    let (updated, removed) = remove_compat_tool_mapping_in_text(&existing, appid_u32);
+    if !removed {
+        return Ok(false);
+    }
+    atomic_write_with_backup(config_vdf_path, updated.as_bytes())?;
+    Ok(true)
 }
 
 // ==================== Atomic Symlink-Safe Backup & Write ====================
@@ -2648,5 +2784,275 @@ mod tests {
         let child = cmd.spawn().expect("spawn trivial process");
         reap_child_process(child);
         std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    #[test]
+    fn remove_compat_tool_mapping_removes_entry_preserves_siblings_and_is_idempotent() {
+        let sample_config = r#""InstallConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"AutoUpdateWindowEnabled"		"0"
+				"SomeUrlWithSlashes"		"https://store.steampowered.com/app/123"
+				"CompatToolMapping"
+				{
+					"0"
+					{
+						"name"		"proton_experimental"
+						"config"		""
+						"priority"		"75"
+					}
+					"2841234567"
+					{
+						"name"		"proton_experimental"
+						"config"		""
+						"priority"		"250"
+					}
+					"1245620"
+					{
+						"name"		"proton_9"
+						"config"		"custom_flag"
+						"priority"		"250"
+					}
+				}
+				"KeepThisSetting"		"true"
+			}
+		}
+	}
+}
+"#;
+
+        // 1. Removing absent entry returns (unchanged, false)
+        let (unchanged, removed_absent) =
+            remove_compat_tool_mapping_in_text(sample_config, 999999999);
+        assert!(!removed_absent);
+        assert_eq!(unchanged, sample_config);
+
+        // 2. Removing present entry removes ONLY that block and preserves siblings + unrelated keys
+        let (after_remove, removed_present) =
+            remove_compat_tool_mapping_in_text(sample_config, 2841234567);
+        assert!(removed_present);
+        assert!(after_remove.contains("\"AutoUpdateWindowEnabled\"\t\t\"0\""));
+        assert!(after_remove.contains("\"https://store.steampowered.com/app/123\""));
+        assert!(after_remove.contains("\"KeepThisSetting\"\t\t\"true\""));
+        assert!(!after_remove.contains("\"2841234567\""));
+
+        let parsed = parse_compat_tool_mapping(&after_remove);
+        assert_eq!(parsed.len(), 2);
+        assert!(!parsed.contains_key(&2841234567));
+        assert_eq!(parsed.get(&0).unwrap().name, "proton_experimental");
+        assert_eq!(parsed.get(&1245620).unwrap().name, "proton_9");
+        assert_eq!(parsed.get(&1245620).unwrap().config, "custom_flag");
+
+        // 3. Idempotent re-run returns (identical, false)
+        let (after_rerun, removed_again) =
+            remove_compat_tool_mapping_in_text(&after_remove, 2841234567);
+        assert!(!removed_again);
+        assert_eq!(after_rerun, after_remove);
+
+        // 4. Single-line VDF & removing the only entry leave valid VDF
+        let single_line = r#""InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { "2841234567" { "name" "proton_9" "config" "" "priority" "250" } } } } } }"#;
+        let (emptied, removed_single) =
+            remove_compat_tool_mapping_in_text(single_line, 2841234567);
+        assert!(removed_single);
+        assert!(parse_compat_tool_mapping(&emptied).is_empty());
+        // Upserting after emptying still works cleanly
+        let reinserted =
+            upsert_compat_tool_mapping_in_text(&emptied, 3111111111, "proton_10").unwrap();
+        assert_eq!(
+            parse_compat_tool_mapping(&reinserted)
+                .get(&3111111111)
+                .unwrap()
+                .name,
+            "proton_10"
+        );
+
+        // 5. File helper: absent file -> Ok(false), present entry -> Ok(true) + .lindeck.bak, re-run -> Ok(false)
+        let root = std::env::temp_dir().join(format!("lindeck_rm_ctm_{}", Uuid::new_v4()));
+        let cfg_dir = root.join("config");
+        let cfg_path = cfg_dir.join("config.vdf");
+
+        assert!(!remove_compat_tool_mapping_file(&cfg_path, 2841234567).unwrap());
+        assert!(!cfg_path.exists());
+
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::write(&cfg_path, sample_config).unwrap();
+
+        assert!(!remove_compat_tool_mapping_file(&cfg_path, 999999999).unwrap());
+        assert!(!cfg_dir.join("config.vdf.lindeck.bak").exists());
+
+        assert!(remove_compat_tool_mapping_file(&cfg_path, 2841234567).unwrap());
+        assert!(cfg_dir.join("config.vdf.lindeck.bak").is_file());
+
+        let disk_map = read_compat_tool_mapping_file(&cfg_path);
+        assert_eq!(disk_map.len(), 2);
+        assert!(!disk_map.contains_key(&2841234567));
+        assert_eq!(disk_map.get(&1245620).unwrap().config, "custom_flag");
+
+        let backup_map = read_compat_tool_mapping_file(&cfg_dir.join("config.vdf.lindeck.bak"));
+        assert!(backup_map.contains_key(&2841234567));
+
+        // Idempotent re-run on disk
+        assert!(!remove_compat_tool_mapping_file(&cfg_path, 2841234567).unwrap());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_shortcut_in_doc_and_file_preserves_siblings_and_is_idempotent() {
+        let retro_appid = (-1234567890i32) as u32;
+        let mut doc: ShortcutsDoc = vec![(
+            "shortcuts".to_string(),
+            BinaryVdfValue::Map(vec![(
+                "0".to_string(),
+                BinaryVdfValue::Map(vec![
+                    ("appid".into(), BinaryVdfValue::Int32(retro_appid as i32)),
+                    ("AppName".into(), BinaryVdfValue::String("RetroArch".into())),
+                    (
+                        "Exe".into(),
+                        BinaryVdfValue::String("\"/usr/bin/flatpak\"".into()),
+                    ),
+                    ("StartDir".into(), BinaryVdfValue::String("\"/usr/bin/\"".into())),
+                    (
+                        "CustomEmuDeckTag".into(),
+                        BinaryVdfValue::String("preserve-me-verbatim".into()),
+                    ),
+                    (
+                        "CustomU64Meta".into(),
+                        BinaryVdfValue::UInt64(0x1122_3344_5566_7788),
+                    ),
+                ]),
+            )]),
+        )];
+
+        let psp = upsert_shortcut_in_doc(
+            &mut doc,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "PPSSPP · PSP 掌机模式".into(),
+                exe: "/home/deck/.local/share/lindeck/emulators/ppsspp/launch-ppsspp.sh".into(),
+                start_dir: "/home/deck/.local/share/lindeck/emulators/ppsspp".into(),
+                icon: None,
+                launch_options: Some("--fullscreen".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec![
+                    "LinDeck".into(),
+                    "Emulator".into(),
+                    "PSP".into(),
+                    "NativeLinux".into(),
+                ],
+            },
+        )
+        .unwrap();
+
+        let genshin = upsert_shortcut_in_doc(
+            &mut doc,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "原神 (国服官服)".into(),
+                exe: "/home/deck/Games/GenshinImpact/YuanShen.exe".into(),
+                start_dir: "/home/deck/Games/GenshinImpact".into(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["LinDeck".into(), "原神".into()],
+            },
+        )
+        .unwrap();
+
+        // 1. Absent AppID returns false without altering doc
+        let snapshot_before = doc.clone();
+        assert!(!remove_shortcut_in_doc(&mut doc, 0x8000_0042));
+        assert_eq!(doc, snapshot_before);
+
+        // 2. Remove middle entry (PPSSPP) -> preserves siblings & unknown fields, renumbers contiguously
+        assert!(remove_shortcut_in_doc(&mut doc, psp.appid_u32));
+        let encoded = serialize_binary_vdf(&doc);
+        let roundtripped = parse_binary_vdf(&encoded).unwrap();
+        let extracted = extract_shortcuts_from_doc(&roundtripped);
+        assert_eq!(extracted.len(), 2);
+        assert_eq!(extracted[0].appid_u32, retro_appid);
+        assert_eq!(extracted[0].index, 0);
+        assert_eq!(extracted[1].appid_u32, genshin.appid_u32);
+        assert_eq!(extracted[1].index, 1);
+
+        // Verify custom unknown fields on untouched RetroArch sibling survived binary round-trip
+        let BinaryVdfValue::Map(shortcuts_map) = &roundtripped[0].1 else {
+            panic!("expected shortcuts map");
+        };
+        let BinaryVdfValue::Map(retro_fields) = &shortcuts_map[0].1 else {
+            panic!("expected retroarch fields");
+        };
+        assert_eq!(
+            find_field_str(retro_fields, "CustomEmuDeckTag"),
+            Some("preserve-me-verbatim")
+        );
+        assert!(retro_fields.iter().any(|(k, v)| {
+            k == "CustomU64Meta" && *v == BinaryVdfValue::UInt64(0x1122_3344_5566_7788)
+        }));
+
+        // 3. Idempotent re-run returns false
+        assert!(!remove_shortcut_in_doc(&mut doc, psp.appid_u32));
+
+        // 4. File helper: absent file -> Ok(false), present -> Ok(true) + .lindeck.bak, re-run -> Ok(false)
+        let root = std::env::temp_dir().join(format!("lindeck_rm_sc_{}", Uuid::new_v4()));
+        let cfg_dir = root.join("config");
+        let sc_path = cfg_dir.join("shortcuts.vdf");
+
+        assert!(!remove_shortcut_in_file(&sc_path, psp.appid_u32).unwrap());
+        assert!(!sc_path.exists());
+
+        let first = upsert_shortcut_file(
+            &sc_path,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "PPSSPP · PSP 掌机模式".into(),
+                exe: "/home/deck/.local/share/lindeck/emulators/ppsspp/launch-ppsspp.sh".into(),
+                start_dir: "/home/deck/.local/share/lindeck/emulators/ppsspp".into(),
+                icon: None,
+                launch_options: Some("--fullscreen".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["LinDeck".into(), "PSP".into(), "NativeLinux".into()],
+            },
+        )
+        .unwrap();
+        let second = upsert_shortcut_file(
+            &sc_path,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "原神 (国服官服)".into(),
+                exe: "/home/deck/Games/GenshinImpact/YuanShen.exe".into(),
+                start_dir: "/home/deck/Games/GenshinImpact".into(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["LinDeck".into()],
+            },
+        )
+        .unwrap();
+
+        assert!(!remove_shortcut_in_file(&sc_path, 0x8000_0099).unwrap());
+        assert!(remove_shortcut_in_file(&sc_path, first.appid_u32).unwrap());
+        assert!(cfg_dir.join("shortcuts.vdf.lindeck.bak").is_file());
+
+        let after_disk = read_shortcuts_file(&sc_path).unwrap();
+        assert_eq!(after_disk.len(), 1);
+        assert_eq!(after_disk[0].appid_u32, second.appid_u32);
+
+        let backup_disk = read_shortcuts_file(&cfg_dir.join("shortcuts.vdf.lindeck.bak")).unwrap();
+        assert_eq!(backup_disk.len(), 2);
+
+        // Idempotent re-run on disk
+        assert!(!remove_shortcut_in_file(&sc_path, first.appid_u32).unwrap());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
