@@ -1823,10 +1823,7 @@ fn query_fc_match_family_and_file(pattern: &str) -> Option<(String, Option<Strin
 
 #[cfg(target_os = "linux")]
 fn discover_host_cjk_font_files(home_dir: &Path, seed_files: &[Option<String>]) -> Vec<String> {
-    let mut files: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-
-    let mut push_if_valid = |raw: &str| {
+    fn push_if_valid(files: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
         let p = Path::new(raw.trim());
         if !p.is_file() {
             return;
@@ -1843,10 +1840,13 @@ fn discover_host_cjk_font_files(home_dir: &Path, seed_files: &[Option<String>]) 
         if seen.insert(s.clone()) {
             files.push(s);
         }
-    };
+    }
+
+    let mut files: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
 
     for seed in seed_files.iter().flatten() {
-        push_if_valid(seed);
+        push_if_valid(&mut files, &mut seen, seed);
     }
 
     let mut cmd = host_command("fc-list");
@@ -1873,7 +1873,7 @@ fn discover_host_cjk_font_files(home_dir: &Path, seed_files: &[Option<String>]) 
                 }
             });
             for c in candidates {
-                push_if_valid(&c);
+                push_if_valid(&mut files, &mut seen, &c);
                 if files.len() >= 16 {
                     break;
                 }
@@ -1892,7 +1892,7 @@ fn discover_host_cjk_font_files(home_dir: &Path, seed_files: &[Option<String>]) 
                 for entry in rd.flatten() {
                     let p = entry.path();
                     if p.is_file() {
-                        push_if_valid(&p.to_string_lossy());
+                        push_if_valid(&mut files, &mut seen, &p.to_string_lossy());
                         if files.len() >= 16 {
                             break;
                         }
