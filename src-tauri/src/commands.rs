@@ -94,6 +94,28 @@ use crate::core::games::{
 use crate::core::hardware::{
     collect_hardware_spec, export_hardware_spec_to_file, HardwareExportResult, HardwareSpecReport,
 };
+use crate::core::software::{
+    apply_software_cjk_fonts as core_apply_software_cjk_fonts,
+    backup_software_prefix as core_backup_software_prefix,
+    clear_software_cache as core_clear_software_cache,
+    download_software_installer as core_download_software_installer,
+    get_software_download_progress as core_get_software_download_progress,
+    inspect_software_hub as core_inspect_software_hub,
+    launch_software_installer as core_launch_software_installer,
+    launch_software_webapp as core_launch_software_webapp,
+    launch_software_webapp_diagnostics as core_launch_software_webapp_diagnostics,
+    launch_software_windows as core_launch_software_windows,
+    open_software_folder as core_open_software_folder,
+    pick_software_exe_path as core_pick_software_exe_path,
+    remove_software_shortcut as core_remove_software_shortcut,
+    rescan_software_windows_exe as core_rescan_software_windows_exe,
+    reset_software_windows_prefix as core_reset_software_windows_prefix,
+    sync_software_shortcut as core_sync_software_shortcut,
+    uninstall_software_mode as core_uninstall_software_mode,
+    update_software_profile as core_update_software_profile, SoftwareActionResult,
+    SoftwareDownloadProgress, SoftwareDownloadResult, SoftwareHubOverview, SoftwareLaunchResult,
+    SoftwareProfile, SoftwareProfileUpdateReq, SoftwareShortcutInfo, SoftwareWindowsCandidate,
+};
 use crate::core::lan_drop::{LanDropManager, LanDropStatus};
 use crate::core::mods::{
     get_legitimate_mod_sources as core_get_legitimate_mod_sources,
@@ -3591,6 +3613,553 @@ pub async fn stop_psp_lan_drop(state: State<'_, AppState>) -> Result<LanDropStat
             "ok",
         );
         Ok(st)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Software Hub (软件专区 · Bilibili Dual-Mode) ====================
+
+#[tauri::command]
+pub async fn inspect_software_hub(state: State<'_, AppState>) -> Result<SoftwareHubOverview, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || core_inspect_software_hub(&db).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_software_download_progress() -> Result<SoftwareDownloadProgress, String> {
+    Ok(core_get_software_download_progress())
+}
+
+#[tauri::command]
+pub async fn download_software_installer(
+    state: State<'_, AppState>,
+    app_id: String,
+    force_redownload: bool,
+) -> Result<SoftwareDownloadResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_download_software_installer(&db, &app_id, force_redownload);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "download_installer",
+                    &done.app_id,
+                    &format!(
+                        "version={} size={} reused={}",
+                        done.version.as_deref().unwrap_or("unknown"),
+                        done.size_bytes,
+                        done.reused_cached
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "download_installer",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn update_software_profile(
+    state: State<'_, AppState>,
+    req: SoftwareProfileUpdateReq,
+) -> Result<SoftwareProfile, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_id = req.app_id.clone();
+        let res = core_update_software_profile(&db, req);
+        match &res {
+            Ok(prof) => {
+                let _ = db.record_audit(
+                    "software",
+                    "update_profile",
+                    &prof.app_id,
+                    &format!(
+                        "default_mode={} render={:?} proton={} browser={} verified={}",
+                        prof.default_mode,
+                        prof.render_mode,
+                        prof.proton_tool_id.as_deref().unwrap_or("auto"),
+                        prof.preferred_browser_id.as_deref().unwrap_or("auto"),
+                        prof.playback_verified
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "update_profile",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn apply_software_cjk_fonts(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<SoftwareActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_apply_software_cjk_fonts(&db, &app_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "apply_cjk_fonts",
+                    &done.app_id,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "apply_cjk_fonts",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_software_installer(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<SoftwareLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_software_installer(&db, &app_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_installer",
+                    &done.app_id,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_installer",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn rescan_software_windows_exe(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<Vec<SoftwareWindowsCandidate>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_rescan_software_windows_exe(&db, &app_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn pick_software_exe_path(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<Option<String>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_pick_software_exe_path(&db, &app_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_software_windows(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<SoftwareLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_software_windows(&db, &app_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_windows",
+                    &done.app_id,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_windows",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_software_webapp(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<SoftwareLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_software_webapp(&db, &app_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_webapp",
+                    &done.app_id,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_webapp",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_software_webapp_diagnostics(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<SoftwareLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_software_webapp_diagnostics(&db, &app_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_webapp_diagnostics",
+                    &done.app_id,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "launch_webapp_diagnostics",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_software_shortcut(
+    state: State<'_, AppState>,
+    app_id: String,
+    mode: String,
+    create_desktop: bool,
+) -> Result<SoftwareShortcutInfo, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_sync_software_shortcut(&db, &app_id, &mode, create_desktop);
+        match &res {
+            Ok(info) => {
+                let _ = db.record_audit(
+                    "software",
+                    "sync_shortcut",
+                    &format!("{}:{}", app_id, mode),
+                    &format!(
+                        "desktop={} menu={} wm_class={}",
+                        info.desktop_exists, info.menu_exists, info.wm_class
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "sync_shortcut",
+                    &format!("{}:{}", app_id, mode),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn remove_software_shortcut(
+    state: State<'_, AppState>,
+    app_id: String,
+    mode: String,
+) -> Result<SoftwareActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_remove_software_shortcut(&db, &app_id, &mode);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "remove_shortcut",
+                    &format!("{}:{}", app_id, mode),
+                    &done.message,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "remove_shortcut",
+                    &format!("{}:{}", app_id, mode),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn clear_software_cache(
+    state: State<'_, AppState>,
+    app_id: String,
+    target: String,
+) -> Result<SoftwareActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_clear_software_cache(&db, &app_id, &target);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "clear_cache",
+                    &format!("{}:{}", app_id, target),
+                    &done.message,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "clear_cache",
+                    &format!("{}:{}", app_id, target),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn backup_software_prefix(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<SoftwareActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_backup_software_prefix(&db, &app_id);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "backup_prefix",
+                    &done.app_id,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "backup_prefix",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn reset_software_windows_prefix(
+    state: State<'_, AppState>,
+    app_id: String,
+    confirmed: bool,
+) -> Result<SoftwareActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_reset_software_windows_prefix(&db, &app_id, confirmed);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "reset_windows_prefix",
+                    &done.app_id,
+                    &done.message,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "reset_windows_prefix",
+                    &app_id,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn uninstall_software_mode(
+    state: State<'_, AppState>,
+    app_id: String,
+    mode: String,
+    confirmed: bool,
+) -> Result<SoftwareActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_uninstall_software_mode(&db, &app_id, &mode, confirmed);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "software",
+                    "uninstall_mode",
+                    &format!("{}:{}", app_id, mode),
+                    &done.message,
+                    done.freed_bytes,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "software",
+                    "uninstall_mode",
+                    &format!("{}:{}", app_id, mode),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_software_folder(
+    state: State<'_, AppState>,
+    app_id: String,
+    kind: String,
+) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_open_software_folder(&db, &app_id, &kind).map_err(map_err)
     })
     .await
     .map_err(map_err)?

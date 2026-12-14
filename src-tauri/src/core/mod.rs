@@ -19,6 +19,7 @@ pub mod lan_drop;
 pub mod mods;
 pub mod network;
 pub mod proc_sys;
+pub mod software;
 pub mod steam;
 pub mod steam_vdf;
 pub mod system_ops;

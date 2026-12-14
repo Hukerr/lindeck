@@ -8,6 +8,7 @@ export type NavTab =
   | "storage"
   | "gamemode"
   | "games"
+  | "software"
   | "mods"
   | "network"
   | "audit"

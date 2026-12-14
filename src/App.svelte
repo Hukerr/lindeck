@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    AppWindow,
     ArrowUpCircle,
     Download,
     FileClock,
@@ -43,10 +44,11 @@
   import NetworkView from "./lib/views/NetworkView.svelte";
   import OverviewView from "./lib/views/OverviewView.svelte";
   import SettingsView from "./lib/views/SettingsView.svelte";
+  import SoftwareView from "./lib/views/SoftwareView.svelte";
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.9.5");
+  let appVersion = $state("0.9.6");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -90,6 +92,7 @@
     { id: "storage", label: "存储与 Steam", desc: "存储感知与一键清理" },
     { id: "gamemode", label: "游戏模式与插件", desc: "Decky 商店、汉化与恢复" },
     { id: "games", label: "游戏专区", desc: "非 Steam 游戏与快捷方式" },
+    { id: "software", label: "软件专区", desc: "桌面软件与双模式托管" },
     { id: "mods", label: "模组管理", desc: "自动识游戏 · 一键开关" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },
@@ -284,6 +287,8 @@
                 <Gamepad2 class="h-4 w-4" />
               {:else if item.id === "games"}
                 <Sparkles class="h-4 w-4" />
+              {:else if item.id === "software"}
+                <AppWindow class="h-4 w-4" />
               {:else if item.id === "mods"}
                 <Puzzle class="h-4 w-4" />
               {:else if item.id === "network"}
@@ -430,6 +435,8 @@
       <GameModeView />
     {:else if activeTab === "games"}
       <GamesView />
+    {:else if activeTab === "software"}
+      <SoftwareView />
     {:else if activeTab === "mods"}
       <ModsView onNavigateGameMode={() => (activeTab = "gamemode")} />
     {:else if activeTab === "network"}

@@ -4,6 +4,34 @@
 
 ---
 
+## [v0.9.6] - 2026-12-15
+
+### 新增「软件专区」顶层板块与「哔哩哔哩（Windows 官方客户端 + 网页独立窗口）」双模式托管
+
+新增与「游戏专区」并列的顶层侧边栏板块 **「软件专区」**，面向 SteamOS 3.5+ / Steam Deck 桌面模式打造配置驱动、严格合规、绝不触碰只读根分区的桌面软件独立托管中心，首发接入 **哔哩哔哩（Bilibili）双模式工作台**：
+
+- **全新「软件专区」可扩展双模式架构（`core/software.rs` + `SoftwareView.svelte`）**：
+  - 左侧主导航新增 **「软件专区」**（位于「游戏专区」正下方），同步在「操作审计」新增 **「软件专区」** 分类筛选，所有软件配置与验证状态通过本地 SQLite WAL（`kv_store`）持久化，绝不向日志或数据库写入账号 Cookie/Token。
+  - 采用「软件目录 × 多运行模式」解耦设计，同一款软件可并行托管独立数据与桌面图标；首发上线 **哔哩哔哩（Windows 官方端 + 网页独立窗口双模式）**，并展示后续生态规划（QQ、微信、网易云音乐、WPS Office）。
+
+- **模式一：哔哩哔哩 Windows 官方客户端（官网直连 · 独立 Proton 容器 · 零污染 Steam 库）**：
+  - **官方直连下载与强校验**：优先请求 B 站官网版本查询接口（`api.bilibili.com/x/web-frontend/getappversion`）获取带版本号的官方直链，失败自动回退固定下载地址（`dl.hdslb.com/mobile/fixed/bili_win/bili_win-install.exe`）；全链路强制 HTTPS-443 逐跳域名白名单、Windows PE 头（`MZ`/`PE\0\0`）与 `SHA-256` 校验，绝不经第三方二次打包或镜像分发。
+  - **独立容器与运行时自动匹配**：所有容器与安装包统一落盘于 `~/.local/share/lindeck/software/bilibili/`（与 Steam 游戏前缀彻底隔离，免重启 Steam，也不会被存储清理误删）；自动解析所选 Proton 目录下的 `toolmanifest.vdf`（`require_tool_appid`）精准匹配对应的 Steam Linux Runtime（Soldier / Sniper / SLR4），并锁定用户选定版本绝不自动乱切导致容器迁移损坏。
+  - **安全前缀初始化、Noto CJK 中文字体与 Wine 注册表转义兼容**：首次启动自动通过 Proton `wineboot` 完成真实前缀初始化（绝不预建空壳 `user.reg` 阻断 `copy_pfx()`），再将宿主机 `Noto Sans / Serif CJK SC` 字体非破坏性链接入容器并幂等写入 `user.reg` 字体替换表（完整支持 Wine Registry v2 `\xXXXX` UTF-16 转义，避免中文方块字与重复键值）。
+  - **交互式 NSIS 安装 + 5 级主程序自动定位**：引导运行官方交互安装器后，按 `system.reg`/`user.reg` 卸载项（兼容 `\xXXXX` 中文键名）→ 桌面/开始菜单 `.lnk` → 标准安装目录（同时识别 `哔哩哔哩.exe` 与 `Bilibili.exe`）自动定位主程序，并严格过滤 `uninstall.exe`/`updater.exe`/`crashpad_handler.exe` 与容器外符号链接逃逸，支持 `kdialog`/`zenity` 手动兜底选择。
+  - **4 档渲染兼容模式与高级排障区**：默认以 **「自动模式」**（不默认关闭沙盒、不强制禁 GPU）运行，并按需提供 **「视频兼容（`--disable-accelerated-video-decode`）」**、**「图形兼容（`--disable-gpu`）」**、**「WineD3D（`PROTON_USE_WINED3D=1`）」** 四档切换；折叠高级排障区按需开放 **Fcitx5 中文输入法 XIM 桥接**（仅作用于 Windows 子进程，不污染原生 Wayland/Flatpak）、`PROTON_LOG=1` 独立日志目录、`--in-process-gpu` 与带安全警示的临时诊断项 `--no-sandbox`。
+  - **稳定桌面图标与失败回退**：自动生成 `0755` 托管启动脚本 `launch-windows.sh` 与独立桌面/应用菜单 `.desktop` 快捷方式（动态解析 XDG 桌面目录，兼容中文「桌面」目录，不受 LinDeck 单实例与 AppImage 临时挂载路径影响）；Windows 客户端启动失败时直接给出 **「改用网页独立窗口打开」** 快捷按钮。
+
+- **模式二：原生 Linux 网页独立窗口（Edge / Chrome / Chromium Flatpak 即开即用）**：
+  - **优先适配 SteamOS 已装 Microsoft Edge**：自动探测 `com.microsoft.Edge`、`com.google.Chrome`、`org.chromium.Chromium` 及系统原生浏览器，默认将 B 站独立配置目录严格隔离在浏览器自身 Flatpak 私有路径（如 `~/.var/app/com.microsoft.Edge/config/lindeck-bilibili`），无需 `flatpak override --filesystem=home`，与主浏览器 Cookie/书签完全互不干扰。
+  - **KDE 任务栏规范分组与内置解码诊断**：对齐 `.desktop` 主名、`--class` 与 `StartupWMClass`（`io.github.hukerr.lindeck.BilibiliWeb`），配套内嵌独立几何矢量图标与 **「打开解码诊断（`edge://media-internals`）」** 入口（共享同一独立配置目录方便核验 `kVideoDecoderName` 硬件解码状态），并提供默认关闭的实验性 VA-API 开关。
+
+- **双模式独立存储明细、安全备份与无误删清理**：
+  - 分项统计 Windows 客户端（安装包 / 独立容器 / 日志 / 备份）与网页独立窗口（私有配置 / 磁盘缓存）真实占用体积，附宿主机桌面会话（X11/Wayland）、Fcitx5、UTF-8 Locale 与 Noto CJK 字体体检条。
+  - 支持一键备份容器注册表、独立清理安装包缓存或网页磁盘缓存（保留登录状态）、以及带内联二次确认的容器重置与双模式独立卸载——全程执行运行态进程防删检查与非跟随符号链接删除（绝不触及 Wine `dosdevices/z:`、绝不卸载主浏览器或触碰主浏览器配置目录）。
+
+---
+
 ## [v0.9.5] - 2026-12-13
 
 ### 新增「经典模拟器」专区（首推原生 Linux PSP / PPSSPP v2.0）与纯局域网扫码直传

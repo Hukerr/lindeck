@@ -20,6 +20,7 @@
     { id: "steam", label: "Steam 清理" },
     { id: "gamemode", label: "游戏模式" },
     { id: "emulators", label: "经典模拟器" },
+    { id: "software", label: "软件专区" },
     { id: "cache", label: "系统缓存" },
     { id: "system", label: "系统开关" },
     { id: "network", label: "网络测速" },
