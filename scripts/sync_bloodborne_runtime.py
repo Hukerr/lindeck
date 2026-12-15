@@ -2,20 +2,28 @@
 """Build-prep, audit, Ed25519 sign, and dual-host publish pipeline for LinDeck's
 Bloodborne (ayozetr/bloodborne_linux) Handheld No-DLSS runtime mirror.
 
-Four privilege-isolated subcommands:
-  1. patch-source : Compliance strip (no DLSS / no Dommo non-commercial assets),
+Six privilege-isolated subcommands:
+  1. check-plan   : Ed25519-verifies the live manifest and decides whether to build,
+                    renew the live manifest signature only, skip, or fail closed on
+                    accidental downgrade.
+  2. patch-source : Compliance strip (no DLSS / no Dommo non-commercial assets),
                     inject RECOMPLAUNCHER=1, harden appimage-sharun.sh, emit GPLv3
                     notices/docs/patch and optional corresponding source archive.
-  2. audit        : Fail-closed verification of built ELF64 x86_64 AppImage and
+  3. audit        : Fail-closed verification of built ELF64 x86_64 AppImage and
                     unpacked AppDir (forbids DLSS/Dommo/FSR4-DLL, requires
                     RECOMPLAUNCHER=1 and license/notice files).
-  3. sign         : Isolated Ed25519 signing job holding LINDECK_RUNTIME_SIGNING_KEY;
-                    chunks AppImage <= 70 MiB, emits deterministic UTF-8 (no BOM)
+  4. sign         : Isolated Ed25519 signing job holding LINDECK_RUNTIME_SIGNING_KEY;
+                    chunks AppImage <= 70 MiB, enforces verified anti-downgrade &
+                    monotonic release_sequence, emits deterministic UTF-8 (no BOM)
                     bloodborne-runtime.json + raw 64-byte bloodborne-runtime.json.sig
                     + BLOODBORNE_SHA256SUMS.txt, and self-verifies immediately.
-  4. publish      : Re-verifies Ed25519 signature & chunk digests before uploading
-                    to GitCode & GitHub prerelease `bloodborne-runtime`, retains
-                    >= 2 historical build versions of chunks, and guards GitCode
+  5. renew-manifest: Isolated Ed25519 renewal subcommand that re-signs the verified
+                    live manifest with refreshed expiry & monotonic release_sequence
+                    without changing or downgrading the live binary/chunks.
+  6. publish      : Re-verifies Ed25519 signature & manifest/chunk digests before
+                    uploading to GitCode & GitHub prerelease `bloodborne-runtime`,
+                    supports manifest-only renewals, retains >= 2 historical build
+                    versions of chunks on full builds, and guards GitCode
                     `/releases/latest`.
 """
 
@@ -58,6 +66,7 @@ DEFAULT_KEY_ID = "lindeck-runtime-2026-01"
 EMBEDDED_PUBLIC_KEY_HEX = "1dce92e64d3ae22f35e30ea2213a7fbddd4de31c7bf0be63829a269005fbd3ef"
 DEFAULT_CHUNK_BYTES = 70 * 1024 * 1024  # 70 MiB per chunk (safely under GitCode 100 MiB cap)
 DEFAULT_EXPIRY_DAYS = 180
+DEFAULT_RENEW_WINDOW_DAYS = 30
 RETAIN_HISTORICAL_BUILDS = 2
 
 MANIFEST_FILENAME = "bloodborne-runtime.json"
@@ -74,6 +83,7 @@ ATTRIBUTION_FILENAME = "ATTRIBUTION.md"
 BUILD_DOC_FILENAME = "BUILD.md"
 PATCH_FILENAME = "lindeck-nodlss.patch"
 RETAINED_ASSETS_META_FILENAME = ".retained-assets.json"
+RENEW_ONLY_MARKER_FILENAME = ".renew-only.json"
 
 REQUIRED_META_DOCS = (
     LICENSE_FILENAME,
@@ -384,6 +394,17 @@ def _natural_version_sort_key(version: str) -> list[tuple[int, int | str]]:
         else:
             key.append((0, tok.lower()))
     return key
+
+
+def compare_build_versions(a: str, b: str) -> int:
+    """Compare two build_version strings naturally (-1 if a < b, 0 if a == b, 1 if a > b)."""
+    ka = _natural_version_sort_key(a.strip())
+    kb = _natural_version_sort_key(b.strip())
+    if ka < kb:
+        return -1
+    if ka > kb:
+        return 1
+    return 0
 
 
 # ==================== Ed25519 Cryptography Helpers ====================
@@ -1223,20 +1244,129 @@ def audit_appimage(
     return report
 
 
-# ==================== Subcommand 3: sign ====================
+# ==================== Manifest Verification, Planning & Signing ====================
+
+
+def _derive_sig_url(manifest_url: str) -> str:
+    """Derive the sibling `.sig` URL for a manifest URL."""
+    parsed = urllib.parse.urlsplit(manifest_url)
+    if parsed.query or parsed.fragment:
+        return urllib.parse.urlunsplit(
+            (parsed.scheme, parsed.netloc, f"{parsed.path}.sig", parsed.query, parsed.fragment)
+        )
+    return f"{manifest_url}.sig"
+
+
+def verify_manifest_bytes_and_sig(
+    manifest_bytes: bytes,
+    sig_bytes: bytes,
+    *,
+    expected_pubkey_hex: str = EMBEDDED_PUBLIC_KEY_HEX,
+) -> dict:
+    """Reject UTF-8 BOM, verify 64-byte Ed25519 signature over raw bytes, and validate core schema."""
+    if manifest_bytes.startswith(b"\xef\xbb\xbf"):
+        raise ValueError(f"{MANIFEST_FILENAME} must not contain a UTF-8 BOM")
+
+    verify_ed25519_signature(manifest_bytes, sig_bytes, expected_pubkey_hex)
+
+    try:
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid UTF-8 JSON in {MANIFEST_FILENAME}: {exc}") from exc
+
+    if not isinstance(manifest, dict):
+        raise ValueError("Manifest root must be a JSON object")
+    if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported schema_version: {manifest.get('schema_version')!r}")
+    if manifest.get("runtime_id") != RUNTIME_ID:
+        raise ValueError(f"Unexpected runtime_id: {manifest.get('runtime_id')!r}")
+    if manifest.get("provider") != PROVIDER:
+        raise ValueError(f"Unexpected provider: {manifest.get('provider')!r}")
+
+    raw_build_ver = manifest.get("build_version")
+    if not isinstance(raw_build_ver, str):
+        raise ValueError(f"Invalid build_version: {raw_build_ver!r}")
+    validate_safe_token(raw_build_ver, "build_version")
+
+    seq = manifest.get("release_sequence")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise ValueError(f"Invalid release_sequence: {seq!r}")
+
+    raw_pub = manifest.get("published_at")
+    raw_exp = manifest.get("expires_at")
+    if not isinstance(raw_pub, str) or not isinstance(raw_exp, str):
+        raise ValueError("Manifest published_at and expires_at must be RFC3339 UTC strings")
+    pub_dt = parse_rfc3339_utc(raw_pub)
+    exp_dt = parse_rfc3339_utc(raw_exp)
+    if exp_dt <= pub_dt:
+        raise ValueError("Manifest expires_at must be strictly after published_at")
+
+    return manifest
+
+
+def _validate_manifest_payload_structure(manifest: dict) -> tuple[int, str, list[dict]]:
+    """Validate manifest asset/chunk metadata structure without touching disk files."""
+    validate_safe_filename(str(manifest.get("asset_name") or ""), label="asset_name")
+    expected_total_size = manifest.get("size")
+    if not isinstance(expected_total_size, int) or isinstance(expected_total_size, bool) or expected_total_size <= 0:
+        raise ValueError(f"Invalid manifest size: {expected_total_size!r}")
+    expected_full_sha = validate_hex64(str(manifest.get("sha256") or ""), label="manifest sha256")
+
+    chunks = manifest.get("chunks")
+    if not isinstance(chunks, list) or not chunks:
+        raise ValueError("Manifest must declare at least one chunk")
+
+    declared_chunk_sum = 0
+    for ch in chunks:
+        if not isinstance(ch, dict):
+            raise ValueError("Manifest chunk entry must be an object")
+        cname = validate_safe_filename(str(ch.get("name") or ""), label="chunk name")
+        csize = ch.get("size")
+        if not isinstance(csize, int) or isinstance(csize, bool) or csize <= 0:
+            raise ValueError(f"Invalid chunk {cname} size: {csize!r}")
+        validate_hex64(str(ch.get("sha256") or ""), label=f"chunk {cname} sha256")
+        declared_chunk_sum += csize
+
+    if declared_chunk_sum != expected_total_size:
+        raise ValueError(
+            f"Manifest declared chunk size sum ({declared_chunk_sum}) != size ({expected_total_size})"
+        )
+
+    return expected_total_size, expected_full_sha, chunks
 
 
 def fetch_previous_manifest(
     *,
     previous_manifest_urls: list[str] | None = None,
     previous_manifest_file: Path | None = None,
+    previous_sig_file: Path | None = None,
+    expected_pubkey_hex: str = EMBEDDED_PUBLIC_KEY_HEX,
+    require_signature: bool = True,
 ) -> dict | None:
-    """Fetch existing live manifest JSON (returns None cleanly if 404 / first release)."""
+    """Fetch and Ed25519-verify existing live manifest (returns None cleanly on 404 / initial release)."""
     if previous_manifest_file is not None:
         if not previous_manifest_file.is_file():
             return None
-        raw = previous_manifest_file.read_text(encoding="utf-8")
-        obj = json.loads(raw)
+        manifest_bytes = previous_manifest_file.read_bytes()
+        if require_signature:
+            sig_path = (
+                previous_sig_file
+                if previous_sig_file is not None
+                else Path(f"{previous_manifest_file}.sig")
+            )
+            if not sig_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing Ed25519 signature for previous manifest {previous_manifest_file}: {sig_path}"
+                )
+            sig_bytes = sig_path.read_bytes()
+            return verify_manifest_bytes_and_sig(
+                manifest_bytes,
+                sig_bytes,
+                expected_pubkey_hex=expected_pubkey_hex,
+            )
+        if manifest_bytes.startswith(b"\xef\xbb\xbf"):
+            raise ValueError(f"{MANIFEST_FILENAME} must not contain a UTF-8 BOM")
+        obj = json.loads(manifest_bytes.decode("utf-8"))
         if not isinstance(obj, dict):
             raise ValueError(f"Previous manifest file is not a JSON object: {previous_manifest_file}")
         return obj
@@ -1252,16 +1382,48 @@ def fetch_previous_manifest(
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=25) as resp:
-                obj = json.loads(resp.read().decode("utf-8"))
-                if not isinstance(obj, dict):
-                    raise ValueError(f"Previous manifest at {url} is not a JSON object")
-                return obj
+                manifest_bytes = resp.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 continue
             non_404_errors.append(f"{url}: HTTP {exc.code}")
+            continue
         except Exception as exc:
             non_404_errors.append(f"{url}: {exc}")
+            continue
+
+        if require_signature:
+            sig_url = _derive_sig_url(url)
+            sig_req = urllib.request.Request(
+                sig_url,
+                headers={"User-Agent": USER_AGENT, "Accept": "application/octet-stream"},
+            )
+            try:
+                with urllib.request.urlopen(sig_req, timeout=25) as sig_resp:
+                    sig_bytes = sig_resp.read()
+            except urllib.error.HTTPError as sig_exc:
+                if sig_exc.code == 404:
+                    raise ValueError(
+                        f"Missing Ed25519 signature at {sig_url} (HTTP 404) for live manifest {url}"
+                    ) from sig_exc
+                non_404_errors.append(f"{sig_url}: HTTP {sig_exc.code}")
+                continue
+            except Exception as sig_exc:
+                non_404_errors.append(f"{sig_url}: {sig_exc}")
+                continue
+
+            return verify_manifest_bytes_and_sig(
+                manifest_bytes,
+                sig_bytes,
+                expected_pubkey_hex=expected_pubkey_hex,
+            )
+
+        if manifest_bytes.startswith(b"\xef\xbb\xbf"):
+            raise ValueError(f"Previous manifest at {url} must not contain a UTF-8 BOM")
+        obj = json.loads(manifest_bytes.decode("utf-8"))
+        if not isinstance(obj, dict):
+            raise ValueError(f"Previous manifest at {url} is not a JSON object")
+        return obj
 
     if non_404_errors:
         raise RuntimeError(
@@ -1269,6 +1431,198 @@ def fetch_previous_manifest(
             + "; ".join(non_404_errors)
         )
     return None
+
+
+def _write_github_outputs(path: Path, pairs: dict[str, str]) -> None:
+    lines: list[str] = []
+    for key, val in pairs.items():
+        if "\n" in key or "\r" in key or "=" in key:
+            raise ValueError(f"Unsafe GitHub output key: {key!r}")
+        if "\n" in val or "\r" in val:
+            raise ValueError(f"Unsafe multiline GitHub output value for {key!r}")
+        lines.append(f"{key}={val}\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.writelines(lines)
+
+
+def compute_sync_plan(
+    *,
+    event_name: str,
+    mode: str = "auto",
+    target_build_version: str = "",
+    live_manifest_urls: list[str] | None = None,
+    live_manifest_file: Path | None = None,
+    live_sig_file: Path | None = None,
+    expected_pubkey_hex: str = EMBEDDED_PUBLIC_KEY_HEX,
+    allow_downgrade: bool = False,
+    renew_window_days: int = DEFAULT_RENEW_WINDOW_DAYS,
+    now_utc: datetime | None = None,
+) -> dict:
+    """Decide build vs renew_manifest vs skip after Ed25519-verifying the live manifest."""
+    if event_name not in ("schedule", "workflow_dispatch"):
+        raise ValueError(f"Unsupported event_name: {event_name!r} (expected 'schedule' or 'workflow_dispatch')")
+    if mode not in ("auto", "build", "renew_manifest"):
+        raise ValueError(f"Unsupported mode: {mode!r} (expected 'auto', 'build', or 'renew_manifest')")
+    if allow_downgrade and event_name != "workflow_dispatch":
+        raise ValueError(
+            "allow_downgrade is only permitted for manual workflow_dispatch runs, never on schedule"
+        )
+    if renew_window_days < 0:
+        raise ValueError("renew_window_days must be >= 0")
+
+    safe_target_ver = (
+        validate_safe_token(target_build_version, "target_build_version")
+        if target_build_version.strip() or mode != "renew_manifest"
+        else ""
+    )
+    now = now_utc or datetime.now(timezone.utc)
+
+    live_manifest = fetch_previous_manifest(
+        previous_manifest_urls=live_manifest_urls,
+        previous_manifest_file=live_manifest_file,
+        previous_sig_file=live_sig_file,
+        expected_pubkey_hex=expected_pubkey_hex,
+        require_signature=True,
+    )
+
+    if mode == "renew_manifest":
+        if live_manifest is None:
+            raise ValueError(
+                "Cannot execute mode='renew_manifest' because no live signed manifest exists (404)"
+            )
+        live_ver = str(live_manifest["build_version"]).strip()
+        live_seq = int(live_manifest["release_sequence"])
+        exp_dt = parse_rfc3339_utc(str(live_manifest["expires_at"]))
+        remaining_days = (exp_dt - now).days
+        return {
+            "action": "renew",
+            "built": False,
+            "renew_only": True,
+            "live_build_version": live_ver,
+            "live_release_sequence": live_seq,
+            "target_build_version": safe_target_ver,
+            "remaining_days": remaining_days,
+            "reason": f"Explicit renew_manifest requested for live verified build {live_ver}.",
+        }
+
+    if live_manifest is None:
+        return {
+            "action": "build",
+            "built": True,
+            "renew_only": False,
+            "live_build_version": "",
+            "live_release_sequence": 0,
+            "target_build_version": safe_target_ver,
+            "remaining_days": None,
+            "reason": f"No live manifest exists (404); initial build of {safe_target_ver} required.",
+        }
+
+    live_ver = str(live_manifest["build_version"]).strip()
+    live_seq = int(live_manifest["release_sequence"])
+    exp_dt = parse_rfc3339_utc(str(live_manifest["expires_at"]))
+    remaining_days = (exp_dt - now).days
+    cmp = compare_build_versions(safe_target_ver, live_ver)
+
+    if event_name == "schedule":
+        if cmp < 0:
+            if remaining_days > renew_window_days:
+                return {
+                    "action": "skip_live_newer",
+                    "built": False,
+                    "renew_only": False,
+                    "live_build_version": live_ver,
+                    "live_release_sequence": live_seq,
+                    "target_build_version": safe_target_ver,
+                    "remaining_days": remaining_days,
+                    "reason": (
+                        f"Live verified build {live_ver} is newer than pinned {safe_target_ver} "
+                        f"with {remaining_days} days left; skipping scheduled run without downgrade."
+                    ),
+                }
+            return {
+                "action": "renew",
+                "built": False,
+                "renew_only": True,
+                "live_build_version": live_ver,
+                "live_release_sequence": live_seq,
+                "target_build_version": safe_target_ver,
+                "remaining_days": remaining_days,
+                "reason": (
+                    f"Live verified build {live_ver} is newer than pinned {safe_target_ver} and "
+                    f"expires in {remaining_days} days (<= {renew_window_days}); renewing live "
+                    "manifest signature only without downgrading binary."
+                ),
+            }
+
+        if cmp == 0:
+            if remaining_days > renew_window_days:
+                return {
+                    "action": "skip_fresh",
+                    "built": False,
+                    "renew_only": False,
+                    "live_build_version": live_ver,
+                    "live_release_sequence": live_seq,
+                    "target_build_version": safe_target_ver,
+                    "remaining_days": remaining_days,
+                    "reason": (
+                        f"Pinned build {safe_target_ver} already live with {remaining_days} days left; "
+                        "skipping scheduled run."
+                    ),
+                }
+            return {
+                "action": "renew",
+                "built": False,
+                "renew_only": True,
+                "live_build_version": live_ver,
+                "live_release_sequence": live_seq,
+                "target_build_version": safe_target_ver,
+                "remaining_days": remaining_days,
+                "reason": (
+                    f"Pinned build {safe_target_ver} matches live and expires in {remaining_days} days "
+                    f"(<= {renew_window_days}); renewing manifest signature only."
+                ),
+            }
+
+        return {
+            "action": "build",
+            "built": True,
+            "renew_only": False,
+            "live_build_version": live_ver,
+            "live_release_sequence": live_seq,
+            "target_build_version": safe_target_ver,
+            "remaining_days": remaining_days,
+            "reason": (
+                f"Pinned target {safe_target_ver} is newer than live verified build {live_ver}; "
+                "building upgrade."
+            ),
+        }
+
+    # Manual workflow_dispatch (mode in ('auto', 'build'))
+    if cmp < 0 and not allow_downgrade:
+        raise ValueError(
+            f"Refusing workflow_dispatch downgrade from live verified build_version '{live_ver}' "
+            f"to older target '{safe_target_ver}'. Explicitly enable allow_downgrade=true for a "
+            "controlled manual downgrade, bump the target version inputs, or select "
+            "mode=renew_manifest to renew the live signature only."
+        )
+
+    action = "build_downgrade" if cmp < 0 else "build"
+    reason = (
+        f"Controlled manual downgrade from live {live_ver} to {safe_target_ver} approved via allow_downgrade=true."
+        if cmp < 0
+        else f"Manual workflow_dispatch build of {safe_target_ver} (live={live_ver})."
+    )
+    return {
+        "action": action,
+        "built": True,
+        "renew_only": False,
+        "live_build_version": live_ver,
+        "live_release_sequence": live_seq,
+        "target_build_version": safe_target_ver,
+        "remaining_days": remaining_days,
+        "reason": reason,
+    }
 
 
 def _build_notes_zh(upstream_repo: str, upstream_tag: str) -> str:
@@ -1296,7 +1650,9 @@ def sign_release(
     max_bytes: int = MAX_APPIMAGE_BYTES,
     previous_manifest_urls: list[str] | None = None,
     previous_manifest_file: Path | None = None,
+    previous_sig_file: Path | None = None,
     expected_pubkey_hex: str = "",
+    allow_downgrade: bool = False,
     now_utc: datetime | None = None,
 ) -> dict:
     """Chunk verified AppImage, emit deterministic manifest, and sign with Ed25519."""
@@ -1345,19 +1701,27 @@ def sign_release(
             f"Metadata directory {meta_dir} missing required GPLv3 files: {missing_docs}"
         )
 
-    # 4. Resolve monotonic release_sequence & optional previous retention metadata
+    # 4. Ed25519-verify previous manifest, enforce anti-downgrade gate & monotonic release_sequence
     prev_manifest = fetch_previous_manifest(
         previous_manifest_urls=previous_manifest_urls,
         previous_manifest_file=previous_manifest_file,
+        previous_sig_file=previous_sig_file,
+        expected_pubkey_hex=derived_pub_hex,
+        require_signature=True,
     )
     prev_seq = 0
     retained_prev_versions: list[str] = []
     retained_prev_assets: list[str] = []
     if prev_manifest is not None:
         raw_prev_seq = prev_manifest.get("release_sequence")
-        if isinstance(raw_prev_seq, int) and raw_prev_seq >= 0:
+        if isinstance(raw_prev_seq, int) and not isinstance(raw_prev_seq, bool) and raw_prev_seq >= 0:
             prev_seq = raw_prev_seq
         prev_ver = str(prev_manifest.get("build_version") or "").strip()
+        if prev_ver and compare_build_versions(safe_ver, prev_ver) < 0 and not allow_downgrade:
+            raise ValueError(
+                f"Refusing to sign downgrade from verified live build_version '{prev_ver}' "
+                f"to older '{safe_ver}' unless explicit controlled manual allow_downgrade=True is set"
+            )
         if prev_ver and prev_ver != safe_ver:
             retained_prev_versions.append(prev_ver)
             prev_chunks = prev_manifest.get("chunks")
@@ -1375,8 +1739,9 @@ def sign_release(
             )
         final_seq = release_sequence
 
-    # 5. Stage chunks & docs into output_dir (cleaning stale managed binaries first)
+    # 5. Stage chunks & docs into output_dir (cleaning stale managed binaries & renew marker first)
     output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / RENEW_ONLY_MARKER_FILENAME).unlink(missing_ok=True)
     resolved_appimage = appimage_path.resolve()
     for existing in output_dir.iterdir():
         if not existing.is_file():
@@ -1503,15 +1868,137 @@ def sign_release(
     return manifest
 
 
+def renew_manifest(
+    *,
+    output_dir: Path,
+    live_manifest_urls: list[str] | None = None,
+    live_manifest_file: Path | None = None,
+    live_sig_file: Path | None = None,
+    key_id: str = DEFAULT_KEY_ID,
+    release_sequence: int = 0,
+    expiry_days: int = DEFAULT_EXPIRY_DAYS,
+    expected_pubkey_hex: str = "",
+    now_utc: datetime | None = None,
+) -> dict:
+    """Re-sign the verified live manifest with refreshed expiry & monotonic release_sequence."""
+    if expiry_days < 1:
+        raise ValueError("expiry_days must be >= 1")
+    if release_sequence < 0:
+        raise ValueError("release_sequence must be >= 0 (0 = auto)")
+
+    raw_priv = os.environ.get("LINDECK_RUNTIME_SIGNING_KEY", "")
+    private_key = load_ed25519_private_key(raw_priv)
+    derived_pub_hex = public_key_hex_from_private(private_key)
+    if expected_pubkey_hex.strip():
+        expected_norm = validate_hex64(expected_pubkey_hex, label="expected_pubkey_hex")
+        if not hmac.compare_digest(derived_pub_hex, expected_norm):
+            raise SigningKeyError(
+                f"Signing key public key mismatch: derived {derived_pub_hex}, expected {expected_norm}"
+            )
+
+    live_manifest = fetch_previous_manifest(
+        previous_manifest_urls=live_manifest_urls,
+        previous_manifest_file=live_manifest_file,
+        previous_sig_file=live_sig_file,
+        expected_pubkey_hex=derived_pub_hex,
+        require_signature=True,
+    )
+    if live_manifest is None:
+        raise FileNotFoundError(
+            "No live signed manifest found (404); cannot run renew-manifest"
+        )
+
+    _validate_manifest_payload_structure(live_manifest)
+
+    prev_seq = int(live_manifest["release_sequence"])
+    if release_sequence == 0:
+        final_seq = prev_seq + 1
+    else:
+        if release_sequence <= prev_seq:
+            raise ValueError(
+                f"Non-monotonic release_sequence={release_sequence} <= live previous sequence {prev_seq}"
+            )
+        final_seq = release_sequence
+
+    effective_key_id = validate_safe_token(
+        key_id.strip() or str(live_manifest.get("key_id") or DEFAULT_KEY_ID),
+        "key_id",
+    )
+    now = now_utc or datetime.now(timezone.utc)
+    published_at = format_rfc3339_utc(now)
+    expires_at = format_rfc3339_utc(now + timedelta(days=expiry_days))
+
+    # Deep-copy verified live manifest so build_version, upstream, asset_name, size,
+    # sha256, chunks, source_archive, notes_zh stay bit-for-bit untouched.
+    renewed = json.loads(json.dumps(live_manifest))
+    renewed["key_id"] = effective_key_id
+    renewed["release_sequence"] = final_seq
+    renewed["published_at"] = published_at
+    renewed["expires_at"] = expires_at
+
+    manifest_text = json.dumps(renewed, ensure_ascii=False, indent=2) + "\n"
+    manifest_bytes = manifest_text.encode("utf-8")
+    assert not manifest_bytes.startswith(b"\xef\xbb\xbf")
+
+    sig_bytes = private_key.sign(manifest_bytes)
+    if len(sig_bytes) != 64:
+        raise RuntimeError(f"Unexpected Ed25519 signature length: {len(sig_bytes)}")
+
+    verify_manifest_bytes_and_sig(
+        manifest_bytes,
+        sig_bytes,
+        expected_pubkey_hex=derived_pub_hex,
+    )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / RETAINED_ASSETS_META_FILENAME).unlink(missing_ok=True)
+    write_file_atomic(output_dir / MANIFEST_FILENAME, manifest_bytes)
+    write_file_atomic(output_dir / MANIFEST_SIG_FILENAME, sig_bytes)
+    marker = {
+        "renew_only": True,
+        "build_version": str(renewed["build_version"]),
+        "previous_release_sequence": prev_seq,
+        "release_sequence": final_seq,
+        "published_at": published_at,
+        "expires_at": expires_at,
+    }
+    write_text_lf_atomic(
+        output_dir / RENEW_ONLY_MARKER_FILENAME,
+        json.dumps(marker, ensure_ascii=False, indent=2) + "\n",
+    )
+
+    verify_signed_bundle(
+        output_dir,
+        expected_pubkey_hex=derived_pub_hex,
+        manifest_only=True,
+    )
+    return renewed
+
+
 # ==================== Pre-Publish Verification & Retention Logic ====================
+
+
+def is_renew_only_bundle(output_dir: Path) -> bool:
+    """Return True if `output_dir` carries a valid `.renew-only.json` marker."""
+    marker_path = output_dir / RENEW_ONLY_MARKER_FILENAME
+    if not marker_path.is_file():
+        return False
+    try:
+        obj = json.loads(marker_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid {RENEW_ONLY_MARKER_FILENAME} marker: {exc}") from exc
+    if not isinstance(obj, dict) or obj.get("renew_only") is not True:
+        raise ValueError(f"Invalid {RENEW_ONLY_MARKER_FILENAME} marker: expected renew_only=true")
+    return True
 
 
 def verify_signed_bundle(
     output_dir: Path,
     *,
     expected_pubkey_hex: str = EMBEDDED_PUBLIC_KEY_HEX,
+    manifest_only: bool = False,
 ) -> dict:
-    """Re-verify Ed25519 signature, manifest schema, chunk digests, and GPLv3 docs (fail closed)."""
+    """Re-verify Ed25519 signature, manifest schema, and (unless manifest_only) chunks & GPLv3 docs."""
     manifest_path = output_dir / MANIFEST_FILENAME
     sig_path = output_dir / MANIFEST_SIG_FILENAME
     if not manifest_path.is_file():
@@ -1520,49 +2007,21 @@ def verify_signed_bundle(
         raise FileNotFoundError(f"Missing Ed25519 signature: {sig_path}")
 
     manifest_bytes = manifest_path.read_bytes()
-    if manifest_bytes.startswith(b"\xef\xbb\xbf"):
-        raise ValueError(f"{MANIFEST_FILENAME} must not contain a UTF-8 BOM")
     sig_bytes = sig_path.read_bytes()
 
-    verify_ed25519_signature(manifest_bytes, sig_bytes, expected_pubkey_hex)
+    manifest = verify_manifest_bytes_and_sig(
+        manifest_bytes,
+        sig_bytes,
+        expected_pubkey_hex=expected_pubkey_hex,
+    )
+    expected_total_size, expected_full_sha, chunks = _validate_manifest_payload_structure(manifest)
 
-    try:
-        manifest = json.loads(manifest_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Invalid UTF-8 JSON in {manifest_path}: {exc}") from exc
-
-    if not isinstance(manifest, dict):
-        raise ValueError("Manifest root must be a JSON object")
-    if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
-        raise ValueError(f"Unsupported schema_version: {manifest.get('schema_version')!r}")
-    if manifest.get("runtime_id") != RUNTIME_ID:
-        raise ValueError(f"Unexpected runtime_id: {manifest.get('runtime_id')!r}")
-    if manifest.get("provider") != PROVIDER:
-        raise ValueError(f"Unexpected provider: {manifest.get('provider')!r}")
-
-    seq = manifest.get("release_sequence")
-    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
-        raise ValueError(f"Invalid release_sequence: {seq!r}")
-
-    pub_dt = parse_rfc3339_utc(str(manifest.get("published_at") or ""))
-    exp_dt = parse_rfc3339_utc(str(manifest.get("expires_at") or ""))
-    if exp_dt <= pub_dt:
-        raise ValueError("Manifest expires_at must be strictly after published_at")
-
-    expected_total_size = manifest.get("size")
-    if not isinstance(expected_total_size, int) or expected_total_size <= 0:
-        raise ValueError(f"Invalid manifest size: {expected_total_size!r}")
-    expected_full_sha = validate_hex64(str(manifest.get("sha256") or ""), label="manifest sha256")
-
-    chunks = manifest.get("chunks")
-    if not isinstance(chunks, list) or not chunks:
-        raise ValueError("Manifest must declare at least one chunk")
+    if manifest_only:
+        return manifest
 
     reconstructed_h256 = hashlib.sha256()
     reconstructed_size = 0
     for ch in chunks:
-        if not isinstance(ch, dict):
-            raise ValueError("Manifest chunk entry must be an object")
         cname = validate_safe_filename(str(ch.get("name") or ""), label="chunk name")
         cpath = output_dir / cname
         if not cpath.is_file():
@@ -1601,11 +2060,21 @@ def verify_signed_bundle(
     return manifest
 
 
-def collect_publish_files(output_dir: Path, manifest: dict) -> tuple[list[Path], list[Path]]:
+def collect_publish_files(
+    output_dir: Path,
+    manifest: dict,
+    *,
+    manifest_only: bool = False,
+) -> tuple[list[Path], list[Path]]:
     """Return `(primary_assets, [sig_path, manifest_path])` ensuring sig+manifest upload LAST.
 
-    Strictly excludes hidden dotfiles such as `.retained-assets.json`.
+    Strictly excludes hidden dotfiles such as `.retained-assets.json` and `.renew-only.json`.
+    When `manifest_only=True`, returns ONLY `([], [sig_path, manifest_path])`.
     """
+    final_manifest_pair = [output_dir / MANIFEST_SIG_FILENAME, output_dir / MANIFEST_FILENAME]
+    if manifest_only:
+        return [], final_manifest_pair
+
     build_version = validate_safe_token(str(manifest.get("build_version") or ""), "build_version")
     chunk_names = [
         validate_safe_filename(str(ch["name"]), label="chunk name")
@@ -1632,7 +2101,6 @@ def collect_publish_files(output_dir: Path, manifest: dict) -> tuple[list[Path],
             source_files.append(p)
 
     primary_assets = [*chunk_files, *source_files, *aux_files]
-    final_manifest_pair = [output_dir / MANIFEST_SIG_FILENAME, output_dir / MANIFEST_FILENAME]
     return primary_assets, final_manifest_pair
 
 
@@ -1767,31 +2235,43 @@ def gitcode_api_request(
     return last_status, last_body
 
 
-def ensure_gitcode_prerelease(owner_repo: str, tag: str, token: str, body_md: str) -> dict:
+def ensure_gitcode_prerelease(
+    owner_repo: str,
+    tag: str,
+    token: str,
+    body_md: str | None = None,
+) -> dict:
     encoded_tag = urllib.parse.quote(tag, safe="")
     check_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/tags/{encoded_tag}"
     status, body = gitcode_api_request("GET", check_url, token)
-    safe_body = truncate_utf8_bytes(body_md, MAX_RELEASE_BODY_BYTES)
 
     if status == 200:
         try:
             existing = json.loads(body)
         except json.JSONDecodeError:
             existing = {}
-        patch_payload = {
-            "tag_name": tag,
-            "name": RELEASE_TITLE,
-            "body": safe_body,
-            "prerelease": True,
-        }
-        gitcode_api_request(
-            "PATCH",
-            f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}",
-            token,
-            patch_payload,
-        )
+        if body_md is not None:
+            safe_body = truncate_utf8_bytes(body_md, MAX_RELEASE_BODY_BYTES)
+            patch_payload = {
+                "tag_name": tag,
+                "name": RELEASE_TITLE,
+                "body": safe_body,
+                "prerelease": True,
+            }
+            gitcode_api_request(
+                "PATCH",
+                f"{GITCODE_API_BASE}/repos/{owner_repo}/releases/{encoded_tag}",
+                token,
+                patch_payload,
+            )
         return existing if isinstance(existing, dict) else {}
 
+    if body_md is None:
+        raise RuntimeError(
+            f"Cannot publish manifest-only renewal: GitCode prerelease '{tag}' does not exist (HTTP {status})"
+        )
+
+    safe_body = truncate_utf8_bytes(body_md, MAX_RELEASE_BODY_BYTES)
     create_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases"
     payload = {
         "tag_name": tag,
@@ -1975,22 +2455,34 @@ def sync_to_gitcode(
     *,
     manifest: dict,
     retain_builds: int = RETAIN_HISTORICAL_BUILDS,
+    manifest_only: bool = False,
 ) -> None:
     token = os.environ.get("GITCODE_TOKEN", "").strip()
     if not token:
         print("GITCODE_TOKEN not set; skipping GitCode bloodborne runtime sync.")
         return
 
-    primary_assets, final_manifest_pair = collect_publish_files(output_dir, manifest)
+    primary_assets, final_manifest_pair = collect_publish_files(
+        output_dir,
+        manifest,
+        manifest_only=manifest_only,
+    )
     upload_files = [*primary_assets, *final_manifest_pair]
     target_names = {p.name for p in upload_files}
-    retained_prev_versions, retained_prev_assets = load_retained_assets_hint(output_dir)
+    retained_prev_versions, retained_prev_assets = (
+        ([], set()) if manifest_only else load_retained_assets_hint(output_dir)
+    )
 
     sync_failed = False
     try:
-        attr_path = output_dir / ATTRIBUTION_FILENAME
-        body_md = attr_path.read_text(encoding="utf-8") if attr_path.is_file() else f"LinDeck {tag}"
-        rel_obj = ensure_gitcode_prerelease(owner_repo, tag, token, body_md)
+        if manifest_only:
+            rel_obj = ensure_gitcode_prerelease(owner_repo, tag, token, None)
+        else:
+            attr_path = output_dir / ATTRIBUTION_FILENAME
+            body_md = (
+                attr_path.read_text(encoding="utf-8") if attr_path.is_file() else f"LinDeck {tag}"
+            )
+            rel_obj = ensure_gitcode_prerelease(owner_repo, tag, token, body_md)
 
         existing_atts = list_gitcode_attachments(owner_repo, tag, rel_obj, token)
         existing_by_name: dict[str, list[tuple[str, str]]] = {}
@@ -2001,7 +2493,7 @@ def sync_to_gitcode(
                 continue
             existing_by_name.setdefault(att_name, []).append((str(att_id), att_name))
 
-        # Upload chunks + docs FIRST, then bloodborne-runtime.json.sig and bloodborne-runtime.json LAST
+        # Upload chunks + docs FIRST (empty when manifest_only), then .sig & .json LAST
         for f in upload_files:
             for att_id, att_name in existing_by_name.get(f.name, []):
                 delete_gitcode_attachment(owner_repo, tag, att_id, att_name, token)
@@ -2009,19 +2501,20 @@ def sync_to_gitcode(
             upload_gitcode_asset(owner_repo, tag, f, token)
             time.sleep(GITCODE_UPLOAD_PACING_SECS)
 
-        # Prune stale (>= 3rd oldest) builds ONLY AFTER manifest + .sig are live
-        stale_names = select_stale_assets_to_prune(
-            list(existing_by_name.keys()),
-            current_build_version=str(manifest["build_version"]),
-            target_names=target_names,
-            retained_previous_versions=retained_prev_versions,
-            retained_previous_assets=retained_prev_assets,
-            retain_builds=retain_builds,
-        )
-        for att_name in stale_names:
-            for att_id, name in existing_by_name.get(att_name, []):
-                delete_gitcode_attachment(owner_repo, tag, att_id, name, token)
-                time.sleep(0.25)
+        # Prune stale (>= 3rd oldest) builds ONLY on full publishes AFTER manifest + .sig are live
+        if not manifest_only:
+            stale_names = select_stale_assets_to_prune(
+                list(existing_by_name.keys()),
+                current_build_version=str(manifest["build_version"]),
+                target_names=target_names,
+                retained_previous_versions=retained_prev_versions,
+                retained_previous_assets=retained_prev_assets,
+                retain_builds=retain_builds,
+            )
+            for att_name in stale_names:
+                for att_id, name in existing_by_name.get(att_name, []):
+                    delete_gitcode_attachment(owner_repo, tag, att_id, name, token)
+                    time.sleep(0.25)
     except BaseException:
         sync_failed = True
         raise
@@ -2046,10 +2539,17 @@ def sync_to_github(
     *,
     manifest: dict,
     retain_builds: int = RETAIN_HISTORICAL_BUILDS,
+    manifest_only: bool = False,
 ) -> None:
-    primary_assets, final_manifest_pair = collect_publish_files(output_dir, manifest)
+    primary_assets, final_manifest_pair = collect_publish_files(
+        output_dir,
+        manifest,
+        manifest_only=manifest_only,
+    )
     target_names = {p.name for p in [*primary_assets, *final_manifest_pair]}
-    retained_prev_versions, retained_prev_assets = load_retained_assets_hint(output_dir)
+    retained_prev_versions, retained_prev_assets = (
+        ([], set()) if manifest_only else load_retained_assets_hint(output_dir)
+    )
     attr_path = output_dir / ATTRIBUTION_FILENAME
 
     view_proc = subprocess.run(
@@ -2061,6 +2561,10 @@ def sync_to_github(
 
     existing_assets: list[dict] = []
     if view_proc.returncode != 0:
+        if manifest_only:
+            raise RuntimeError(
+                f"Cannot publish manifest-only renewal: GitHub release '{tag}' does not exist in {owner_repo}"
+            )
         cmd = [
             "gh",
             "release",
@@ -2084,22 +2588,23 @@ def sync_to_github(
             existing_assets = (json.loads(view_proc.stdout) or {}).get("assets") or []
         except json.JSONDecodeError:
             existing_assets = []
-        edit_cmd = [
-            "gh",
-            "release",
-            "edit",
-            tag,
-            "--repo",
-            owner_repo,
-            "--title",
-            RELEASE_TITLE,
-            "--prerelease",
-        ]
-        if attr_path.is_file():
-            edit_cmd.extend(["--notes-file", str(attr_path)])
-        subprocess.run(edit_cmd, check=True)
+        if not manifest_only:
+            edit_cmd = [
+                "gh",
+                "release",
+                "edit",
+                tag,
+                "--repo",
+                owner_repo,
+                "--title",
+                RELEASE_TITLE,
+                "--prerelease",
+            ]
+            if attr_path.is_file():
+                edit_cmd.extend(["--notes-file", str(attr_path)])
+            subprocess.run(edit_cmd, check=True)
 
-    # Upload chunks + docs FIRST, then bloodborne-runtime.json.sig & bloodborne-runtime.json STRICTLY LAST
+    # Upload chunks + docs FIRST (skipped when manifest_only), then .sig & .json STRICTLY LAST
     if primary_assets:
         subprocess.run(
             [
@@ -2129,21 +2634,22 @@ def sync_to_github(
             check=True,
         )
 
-    # Prune stale (>= 3rd oldest) builds ONLY AFTER manifest + .sig are live
-    existing_names = [str(a.get("name") or "").strip() for a in existing_assets if a.get("name")]
-    stale_names = select_stale_assets_to_prune(
-        existing_names,
-        current_build_version=str(manifest["build_version"]),
-        target_names=target_names,
-        retained_previous_versions=retained_prev_versions,
-        retained_previous_assets=retained_prev_assets,
-        retain_builds=retain_builds,
-    )
-    for aname in stale_names:
-        subprocess.run(
-            ["gh", "release", "delete-asset", tag, aname, "--repo", owner_repo, "--yes"],
-            check=False,
+    # Prune stale (>= 3rd oldest) builds ONLY on full publishes AFTER manifest + .sig are live
+    if not manifest_only:
+        existing_names = [str(a.get("name") or "").strip() for a in existing_assets if a.get("name")]
+        stale_names = select_stale_assets_to_prune(
+            existing_names,
+            current_build_version=str(manifest["build_version"]),
+            target_names=target_names,
+            retained_previous_versions=retained_prev_versions,
+            retained_previous_assets=retained_prev_assets,
+            retain_builds=retain_builds,
         )
+        for aname in stale_names:
+            subprocess.run(
+                ["gh", "release", "delete-asset", tag, aname, "--repo", owner_repo, "--yes"],
+                check=False,
+            )
 
 
 def publish_release(
@@ -2157,10 +2663,16 @@ def publish_release(
     target_sha: str = "",
     expected_pubkey_hex: str = EMBEDDED_PUBLIC_KEY_HEX,
     retain_builds: int = RETAIN_HISTORICAL_BUILDS,
+    manifest_only: bool = False,
 ) -> dict:
     """Verify signed release bundle and publish to selected release hosts."""
     safe_tag = validate_safe_token(tag, "tag")
-    manifest = verify_signed_bundle(output_dir, expected_pubkey_hex=expected_pubkey_hex)
+    effective_manifest_only = manifest_only or is_renew_only_bundle(output_dir)
+    manifest = verify_signed_bundle(
+        output_dir,
+        expected_pubkey_hex=expected_pubkey_hex,
+        manifest_only=effective_manifest_only,
+    )
 
     if publish_gitcode:
         sync_to_gitcode(
@@ -2169,6 +2681,7 @@ def publish_release(
             safe_tag,
             manifest=manifest,
             retain_builds=retain_builds,
+            manifest_only=effective_manifest_only,
         )
     if publish_github:
         sync_to_github(
@@ -2178,6 +2691,7 @@ def publish_release(
             target_sha,
             manifest=manifest,
             retain_builds=retain_builds,
+            manifest_only=effective_manifest_only,
         )
     return manifest
 
@@ -2189,12 +2703,46 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Bloodborne LinDeck Handheld No-DLSS self-build prep, audit, Ed25519 sign, "
-            "and dual-host publish pipeline."
+            "manifest renewal, and dual-host publish pipeline."
         )
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # 1. patch-source
+    # 1. check-plan
+    p_plan = sub.add_parser(
+        "check-plan",
+        help="Verify live signed manifest and decide build vs renew vs skip without downgrade.",
+    )
+    p_plan.add_argument(
+        "--event-name",
+        choices=("schedule", "workflow_dispatch"),
+        required=True,
+    )
+    p_plan.add_argument(
+        "--mode",
+        choices=("auto", "build", "renew_manifest"),
+        default="auto",
+    )
+    p_plan.add_argument("--target-build-version", default="")
+    p_plan.add_argument(
+        "--live-manifest-url",
+        action="append",
+        default=[],
+        help="Live bloodborne-runtime.json HTTPS URL (may be specified multiple times).",
+    )
+    p_plan.add_argument("--live-manifest-file", type=Path, default=None)
+    p_plan.add_argument("--live-sig-file", type=Path, default=None)
+    p_plan.add_argument("--expected-pubkey-hex", default=EMBEDDED_PUBLIC_KEY_HEX)
+    p_plan.add_argument(
+        "--allow-downgrade",
+        action="store_true",
+        help="Allow controlled manual downgrade on workflow_dispatch (rejected on schedule).",
+    )
+    p_plan.add_argument("--renew-window-days", type=int, default=DEFAULT_RENEW_WINDOW_DAYS)
+    p_plan.add_argument("--now-utc", default="", help="Optional RFC3339 UTC timestamp override.")
+    p_plan.add_argument("--github-output", type=Path, default=None)
+
+    # 2. patch-source
     p_patch = sub.add_parser(
         "patch-source",
         help="Strip non-commercial/DLSS assets, patch appimage-sharun.sh, and emit GPLv3 docs.",
@@ -2213,7 +2761,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_patch.add_argument("--build-script", type=Path, default=None)
     p_patch.add_argument("--date", default="", help="Optional UTC YYYY-MM-DD override.")
 
-    # 2. audit
+    # 3. audit
     p_audit = sub.add_parser(
         "audit",
         help="Fail-closed compliance & ELF64 audit of built AppImage and extracted AppDir.",
@@ -2230,7 +2778,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_audit.add_argument("--out-licenses-summary", type=Path, default=None)
 
-    # 3. sign
+    # 4. sign
     p_sign = sub.add_parser(
         "sign",
         help="Chunk AppImage, emit bloodborne-runtime.json, and Ed25519 sign (isolated sign job).",
@@ -2261,13 +2809,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional existing live bloodborne-runtime.json URL (may be specified multiple times).",
     )
     p_sign.add_argument("--previous-manifest-file", type=Path, default=None)
+    p_sign.add_argument("--previous-sig-file", type=Path, default=None)
     p_sign.add_argument(
         "--expected-pubkey-hex",
         default="",
         help="Optional 64-hex Ed25519 public key to assert derived signing pubkey matches.",
     )
+    p_sign.add_argument(
+        "--allow-downgrade",
+        action="store_true",
+        help="Explicitly allow signing an older build_version than the verified live manifest.",
+    )
 
-    # 4. publish
+    # 5. renew-manifest
+    p_renew = sub.add_parser(
+        "renew-manifest",
+        help="Re-sign verified live manifest with refreshed expiry & sequence without changing binaries.",
+    )
+    p_renew.add_argument("--output-dir", type=Path, required=True)
+    p_renew.add_argument(
+        "--live-manifest-url",
+        action="append",
+        default=[],
+        help="Live bloodborne-runtime.json HTTPS URL (may be specified multiple times).",
+    )
+    p_renew.add_argument("--live-manifest-file", type=Path, default=None)
+    p_renew.add_argument("--live-sig-file", type=Path, default=None)
+    p_renew.add_argument("--key-id", default=DEFAULT_KEY_ID)
+    p_renew.add_argument(
+        "--release-sequence",
+        type=int,
+        default=0,
+        help="Monotonic release sequence (0 = auto increment from live manifest).",
+    )
+    p_renew.add_argument("--expiry-days", type=int, default=DEFAULT_EXPIRY_DAYS)
+    p_renew.add_argument("--expected-pubkey-hex", default="")
+    p_renew.add_argument("--now-utc", default="", help="Optional RFC3339 UTC timestamp override.")
+
+    # 6. publish
     p_pub = sub.add_parser(
         "publish",
         help="Re-verify Ed25519 signature & chunk digests, publish to GitHub/GitCode, retain >=2 builds.",
@@ -2281,6 +2860,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--target-sha", default="")
     p_pub.add_argument("--expected-pubkey-hex", default=EMBEDDED_PUBLIC_KEY_HEX)
     p_pub.add_argument("--retain-builds", type=int, default=RETAIN_HISTORICAL_BUILDS)
+    p_pub.add_argument(
+        "--manifest-only",
+        action="store_true",
+        help="Upload only bloodborne-runtime.json.sig and bloodborne-runtime.json without pruning chunks.",
+    )
 
     return parser
 
@@ -2288,6 +2872,34 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "check-plan":
+        now_dt = parse_rfc3339_utc(args.now_utc) if args.now_utc.strip() else None
+        plan = compute_sync_plan(
+            event_name=args.event_name,
+            mode=args.mode,
+            target_build_version=args.target_build_version,
+            live_manifest_urls=args.live_manifest_url,
+            live_manifest_file=args.live_manifest_file,
+            live_sig_file=args.live_sig_file,
+            expected_pubkey_hex=args.expected_pubkey_hex,
+            allow_downgrade=args.allow_downgrade,
+            renew_window_days=args.renew_window_days,
+            now_utc=now_dt,
+        )
+        if args.github_output is not None:
+            _write_github_outputs(
+                args.github_output,
+                {
+                    "action": str(plan["action"]),
+                    "built": "true" if plan["built"] else "false",
+                    "renew_only": "true" if plan["renew_only"] else "false",
+                    "live_build_version": str(plan["live_build_version"]),
+                    "live_release_sequence": str(plan["live_release_sequence"]),
+                },
+            )
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+        return 0
 
     if args.command == "patch-source":
         summary = patch_source(
@@ -2345,7 +2957,25 @@ def main(argv: list[str] | None = None) -> int:
             max_bytes=args.max_bytes,
             previous_manifest_urls=args.previous_manifest_url,
             previous_manifest_file=args.previous_manifest_file,
+            previous_sig_file=args.previous_sig_file,
             expected_pubkey_hex=args.expected_pubkey_hex,
+            allow_downgrade=args.allow_downgrade,
+        )
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "renew-manifest":
+        now_dt = parse_rfc3339_utc(args.now_utc) if args.now_utc.strip() else None
+        manifest = renew_manifest(
+            output_dir=args.output_dir,
+            live_manifest_urls=args.live_manifest_url,
+            live_manifest_file=args.live_manifest_file,
+            live_sig_file=args.live_sig_file,
+            key_id=args.key_id,
+            release_sequence=args.release_sequence,
+            expiry_days=args.expiry_days,
+            expected_pubkey_hex=args.expected_pubkey_hex,
+            now_utc=now_dt,
         )
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0
@@ -2361,6 +2991,7 @@ def main(argv: list[str] | None = None) -> int:
             target_sha=args.target_sha,
             expected_pubkey_hex=args.expected_pubkey_hex,
             retain_builds=args.retain_builds,
+            manifest_only=args.manifest_only,
         )
         print(
             f"Verified and published {manifest['runtime_id']} {manifest['build_version']} "

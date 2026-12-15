@@ -37,8 +37,9 @@ use crate::core::runtime_download::{
 use crate::core::save_archive::{
     collect_regular_files_non_symlink, ensure_not_symlink, normalize_and_validate_zip_rel_path,
     parse_zip_central_directory_with_limit, read_stored_zip_entry_bytes, safe_install_staged_file,
-    stream_extract_stored_zip_entry, validate_zip_cd_entry_security, write_stored_zip_archive,
-    StagingDirGuard, ZipCdEntry, ZipCompressionPolicy, ZipSecurityPolicy,
+    stream_extract_stored_zip_entry, validate_zip_cd_entry_security,
+    write_stored_zip_archive_with_policy, StagingDirGuard, ZipCdEntry, ZipCompressionPolicy,
+    ZipSecurityPolicy,
 };
 #[cfg(target_os = "linux")]
 use crate::core::save_archive::extract_deflate_zip_to_staging_linux;
@@ -54,7 +55,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -253,6 +254,7 @@ pub struct BloodborneHubOverview {
     pub previous_installed_at: Option<String>,
     pub latest_remote_version: Option<String>,
     pub latest_remote_sequence: Option<u64>,
+    pub latest_remote_size_bytes: Option<u64>,
     pub update_available: bool,
     pub skipped_version: Option<String>,
     pub remote_check_error: Option<String>,
@@ -484,13 +486,54 @@ pub struct BloodborneSaveBackupResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct BloodborneBackupInspectResult {
+    pub zip_path: String,
+    pub file_name: String,
+    /// "lindeck_snapshot" | "upstream_compat"
+    pub detected_format: String,
+    pub has_bbport_ini: bool,
+    pub entry_count: usize,
+    pub total_uncompressed_bytes: u64,
+    /// Distinct save IDs found in the backup (sorted). Empty when bare `SPRJ0005/` only.
+    pub source_save_ids: Vec<String>,
+    pub has_bare_sprj0005: bool,
+    /// Active game's effective save ID (`INSTALL_DIR_SAVEDATA` -> `TITLE_ID` -> existing SSD save ID).
+    pub current_game_save_id: Option<String>,
+    /// Recommended target save ID when importing `upstream_compat`.
+    pub recommended_target_save_id: Option<String>,
+    /// True when importing `upstream_compat` into `recommended_target_save_id` crosses region IDs.
+    pub is_cross_region: bool,
+    /// True when `upstream_compat` contains multiple save IDs and user must choose one.
+    pub requires_source_selection: bool,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct BloodborneSaveRestoreResult {
     pub restored_entries: usize,
     pub restored_bbport_ini: bool,
     pub detected_format: String,
     pub pre_restore_backup_path: Option<String>,
     pub target_user_dir: String,
+    pub source_save_id: Option<String>,
+    pub target_save_id: Option<String>,
+    pub restored_save_ids: Vec<String>,
+    pub cross_region_mapped: bool,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BloodborneRestoreOptions {
+    pub source_save_id: Option<String>,
+    pub target_save_id: Option<String>,
+    pub confirm_cross_region: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum PreUpgradeSaveBackupOutcome {
+    Created(BloodborneSaveBackupResult),
+    NoSavesPresent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2369,14 +2412,32 @@ pub fn inspect_bloodborne_game_dir(
 
 // ==================== Explicit Game Path Sync & Steam Deck Preset ====================
 
+fn ensure_bloodborne_not_running(proc_root: Option<&Path>, action_label: &str) -> CoreResult<()> {
+    let (gr, lr) = match proc_root {
+        Some(pr) => detect_bloodborne_running_processes_in_proc(pr),
+        None => detect_bloodborne_running_processes(),
+    };
+    if gr || lr {
+        return Err(CoreError::InvalidInput(format!(
+            "检测到《血源诅咒》游戏或上游配置启动器正在运行，此时{}可能在启动器退出时被旧配置覆盖。请先完全退出游戏与上游启动器后再重试。",
+            action_label
+        )));
+    }
+    Ok(())
+}
+
 /// Explicitly save validated `game_dir` and optional `dlc_dir` into upstream `settings.json` (`0o600`),
 /// preserving ALL other fields & secrets. When `dlc_dir` is `None` or empty, explicitly writes `"dlc_dir": ""`.
-pub fn set_bloodborne_game_paths_with_roots(
+/// Refuses to write while `bb-probe` or `bbport_launcher.py` is running so exiting the upstream
+/// launcher cannot clobber LinDeck's changes.
+pub fn set_bloodborne_game_paths_with_roots_and_proc(
     _db: &Database,
     raw_game_dir: &str,
     raw_dlc_dir: Option<&str>,
     roots: &BloodborneRoots,
+    proc_root: Option<&Path>,
 ) -> CoreResult<BloodborneGamePathsResult> {
+    ensure_bloodborne_not_running(proc_root, "保存游戏或 DLC 目录")?;
     let check = inspect_bloodborne_game_dir_with_roots(raw_game_dir, raw_dlc_dir, roots)?;
 
     let (mut map, _) = read_settings_json_map(&roots.bb_launcher_settings_path)?;
@@ -2406,6 +2467,15 @@ pub fn set_bloodborne_game_paths_with_roots(
         game_check: check,
         message,
     })
+}
+
+pub fn set_bloodborne_game_paths_with_roots(
+    db: &Database,
+    raw_game_dir: &str,
+    raw_dlc_dir: Option<&str>,
+    roots: &BloodborneRoots,
+) -> CoreResult<BloodborneGamePathsResult> {
+    set_bloodborne_game_paths_with_roots_and_proc(db, raw_game_dir, raw_dlc_dir, roots, None)
 }
 
 pub fn set_bloodborne_game_paths(
@@ -2579,10 +2649,13 @@ pub fn preview_bloodborne_preset_diff(db: &Database) -> CoreResult<BloodbornePre
 
 /// Apply Steam Deck OLED Balanced Preset via field-level merge to `settings.json` (`0o600`)
 /// and `bbport.ini`, capturing ONLY non-sensitive whitelisted prior values into SQLite for 1-click revert.
-pub fn apply_bloodborne_steamdeck_preset_with_roots(
+/// Refuses to write while `bb-probe` or `bbport_launcher.py` is running.
+pub fn apply_bloodborne_steamdeck_preset_with_roots_and_proc(
     db: &Database,
     roots: &BloodborneRoots,
+    proc_root: Option<&Path>,
 ) -> CoreResult<BloodbornePresetApplyResult> {
+    ensure_bloodborne_not_running(proc_root, "应用 Steam Deck 均衡预设")?;
     let (mut settings_map, settings_existed) =
         read_settings_json_map(&roots.bb_launcher_settings_path)?;
     let (ini_text, ini_existed) = read_bbport_ini_text(&roots.bbport_ini_path())?;
@@ -2652,6 +2725,13 @@ pub fn apply_bloodborne_steamdeck_preset_with_roots(
     })
 }
 
+pub fn apply_bloodborne_steamdeck_preset_with_roots(
+    db: &Database,
+    roots: &BloodborneRoots,
+) -> CoreResult<BloodbornePresetApplyResult> {
+    apply_bloodborne_steamdeck_preset_with_roots_and_proc(db, roots, None)
+}
+
 pub fn apply_bloodborne_steamdeck_preset(db: &Database) -> CoreResult<BloodbornePresetApplyResult> {
     let roots = BloodborneRoots::resolve_system();
     apply_bloodborne_steamdeck_preset_with_roots(db, &roots)
@@ -2659,10 +2739,13 @@ pub fn apply_bloodborne_steamdeck_preset(db: &Database) -> CoreResult<Bloodborne
 
 /// Revert the 9 whitelisted preset keys in `settings.json` (`0o600`) & `bbport.ini` back to their
 /// exact pre-preset snapshot values without touching any secrets or unrelated settings.
-pub fn revert_bloodborne_preset_with_roots(
+/// Refuses to write while `bb-probe` or `bbport_launcher.py` is running.
+pub fn revert_bloodborne_preset_with_roots_and_proc(
     db: &Database,
     roots: &BloodborneRoots,
+    proc_root: Option<&Path>,
 ) -> CoreResult<BloodbornePresetApplyResult> {
+    ensure_bloodborne_not_running(proc_root, "还原 Steam Deck 预设")?;
     let cfg = db.get_kv::<BloodbornePersistedConfig>(BLOODBORNE_KV_KEY)?;
     let Some(snap) = cfg.preset_snapshot else {
         return Err(CoreError::NotFound(
@@ -2739,6 +2822,13 @@ pub fn revert_bloodborne_preset_with_roots(
         can_revert: false,
         message: "已将 Steam Deck 预设修改的参数一键还原至应用前状态（账号与敏感配置保持不变）".into(),
     })
+}
+
+pub fn revert_bloodborne_preset_with_roots(
+    db: &Database,
+    roots: &BloodborneRoots,
+) -> CoreResult<BloodbornePresetApplyResult> {
+    revert_bloodborne_preset_with_roots_and_proc(db, roots, None)
 }
 
 pub fn revert_bloodborne_preset(db: &Database) -> CoreResult<BloodbornePresetApplyResult> {
@@ -3003,12 +3093,44 @@ fn check_rollback_candidate_bounds(
     Some(prev_meta)
 }
 
-/// Atomically commit a newly downloaded & verified Bloodborne AppImage into `<runtime_dir>`,
-/// creating a `pre-upgrade` save backup if upgrading over an existing installation, rotating the
-/// prior working build into `.previous.AppImage` + `previous-meta.json`, regenerating the wrapper,
-/// and advancing `max_seen_release_sequence` monotonically in SQLite.
+fn write_staged_tmp_file(path: &Path, bytes: &[u8], mode: FileWriteMode) -> CoreResult<()> {
+    ensure_not_symlink(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let perm_bits = match mode {
+            FileWriteMode::Secret0600 => 0o600,
+            FileWriteMode::Executable => 0o755,
+            FileWriteMode::Default => 0o644,
+        };
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(perm_bits)
+            .open(path)?;
+        f.set_permissions(std::fs::Permissions::from_mode(perm_bits))?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        let _ = f.sync_all();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        let _ = f.sync_all();
+    }
+    Ok(())
+}
+
+/// Internal transactional runtime commit with optional deterministic failure-injection hook
+/// (`fail_stage`: `"after_rotate"` | `"before_meta"` | `"before_wrapper"`) for rollback testing.
 #[allow(clippy::too_many_arguments)]
-pub fn commit_verified_bloodborne_runtime_with_roots(
+fn commit_verified_bloodborne_runtime_with_hook(
     db: &Database,
     roots: &BloodborneRoots,
     staged_new_appimage: &Path,
@@ -3016,11 +3138,12 @@ pub fn commit_verified_bloodborne_runtime_with_roots(
     source: &str,
     min_bytes: u64,
     max_bytes: u64,
+    fail_stage: Option<&str>,
 ) -> CoreResult<(BloodborneRuntimeMeta, Option<String>)> {
     let runtime_dir = roots.runtime_dir();
     std::fs::create_dir_all(&runtime_dir)?;
 
-    // Re-verify ELF64 x86_64 + full constant-time SHA-256 on the staged candidate
+    // 1. Re-verify ELF64 x86_64 + size + full constant-time SHA-256 on the staged candidate
     let staged_size = validate_elf64_x86_64_file(staged_new_appimage, min_bytes, max_bytes)?;
     if staged_size != manifest.size {
         return Err(CoreError::SecurityViolation(format!(
@@ -3039,86 +3162,320 @@ pub fn commit_verified_bloodborne_runtime_with_roots(
     let prev_app = roots.previous_appimage_path();
     let active_meta_path = roots.runtime_meta_path();
     let prev_meta_path = roots.previous_meta_path();
+    let wrapper_path = roots.wrapper_path();
 
     ensure_not_symlink(&active_app)?;
     ensure_not_symlink(&prev_app)?;
     ensure_not_symlink(&active_meta_path)?;
     ensure_not_symlink(&prev_meta_path)?;
+    ensure_not_symlink(&wrapper_path)?;
 
-    let mut pre_upgrade_backup_path: Option<String> = None;
+    // 2. Inspect existing active runtime health with `force_rehash = true` so we NEVER trust
+    //    stale caches when deciding whether to short-circuit or rotate to `.previous`.
+    let (active_health, _, active_meta_opt, _) =
+        check_bloodborne_runtime_health_bounds(&runtime_dir, min_bytes, max_bytes, true);
+    let active_binary_healthy = matches!(
+        active_health.as_str(),
+        "ready" | "missing_exec_perm" | "missing_wrapper"
+    );
+    let same_version_and_sha = active_binary_healthy
+        && active_meta_opt.as_ref().is_some_and(|m| {
+            m.build_version == manifest.build_version && ct_eq_sha256(&m.sha256, &manifest.sha256)
+        });
 
-    // If an existing working AppImage is installed, snapshot saves first & rotate to `.previous`
-    if active_app.is_file() {
-        // Create pre-upgrade save snapshot when saves exist; propagate SecurityViolation hard-fail,
-        // and only treat `NotFound` (no saves yet) as `None`.
-        match backup_bloodborne_saves_internal(
-            roots,
-            "lindeck_snapshot",
-            true,
-            None,
-            "pre-upgrade",
-            false,
-        ) {
-            Ok(backup_res) => {
-                pre_upgrade_backup_path = Some(backup_res.backup_path);
-            }
-            Err(CoreError::NotFound(_)) => {}
-            Err(e @ CoreError::SecurityViolation(_)) => return Err(e),
-            Err(_) => {}
-        }
-
-        // Rotate current active -> previous
-        if prev_app.exists() {
-            let _ = std::fs::remove_file(&prev_app);
-        }
-        std::fs::rename(&active_app, &prev_app)?;
+    // Case A: Same version, same SHA-256, active binary healthy -> DO NOT touch `.previous` rollback!
+    if same_version_and_sha {
+        let _ = std::fs::remove_file(staged_new_appimage);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&prev_app, std::fs::Permissions::from_mode(0o755));
+            std::fs::set_permissions(&active_app, std::fs::Permissions::from_mode(0o755))?;
         }
-
-        if let Some(old_meta) = read_runtime_meta_file(&active_meta_path) {
-            write_runtime_meta_file(&prev_meta_path, &old_meta)?;
-        }
+        let active_fs_meta = std::fs::symlink_metadata(&active_app)?;
+        let mut refreshed = active_meta_opt.unwrap_or_default();
+        refreshed.release_sequence = refreshed.release_sequence.max(manifest.release_sequence);
+        refreshed.source = source.to_string();
+        refreshed.cached_mtime_secs = Some(metadata_mtime_secs(&active_fs_meta));
+        refreshed.cached_size_bytes = Some(staged_size);
+        refreshed.cached_verified_sha256 = Some(actual_sha);
+        write_runtime_meta_file(&active_meta_path, &refreshed)?;
+        let use_extract = db.update_kv::<BloodbornePersistedConfig, bool>(BLOODBORNE_KV_KEY, |cfg| {
+            cfg.max_seen_release_sequence = cfg.max_seen_release_sequence.max(manifest.release_sequence);
+            cfg.skipped_build_version = None;
+            Ok(cfg.use_extract_and_run)
+        })?;
+        write_bloodborne_wrapper_script(&runtime_dir, use_extract)?;
+        invalidate_sha256_cache(&active_app);
+        return Ok((refreshed, None));
     }
 
-    // Move verified new AppImage into active position (`0755`)
+    // Only rotate current active -> `.previous` when:
+    //  - current active exists AND is binary-healthy (ELF64 + valid meta + matching SHA-256)
+    //  - AND it is a genuinely different version or SHA from the incoming build.
+    // If current active is corrupted (same OR different version), NEVER overwrite an existing
+    // healthy `.previous` rollback version with the corrupted binary!
+    let should_rotate_to_previous = active_app.is_file()
+        && active_binary_healthy
+        && active_meta_opt.as_ref().is_some_and(|m| {
+            m.build_version != manifest.build_version || !ct_eq_sha256(&m.sha256, &manifest.sha256)
+        });
+
+    // 3. Pre-upgrade save backup (P1-2: fail-closed on ALL real errors; ONLY skip when genuinely no saves exist)
+    let pre_upgrade_backup_path = if active_app.is_file() {
+        match backup_bloodborne_saves_if_present_for_upgrade(roots, "pre-upgrade", false)? {
+            PreUpgradeSaveBackupOutcome::Created(backup_res) => Some(backup_res.backup_path),
+            PreUpgradeSaveBackupOutcome::NoSavesPresent => None,
+        }
+    } else {
+        None
+    };
+
+    // 4. Prepare staged auxiliary files BEFORE mutating any live runtime file
+    let persisted_before = db.get_kv::<BloodbornePersistedConfig>(BLOODBORNE_KV_KEY)?;
+    let use_extract = persisted_before.use_extract_and_run;
+    let wrapper_bytes = build_bloodborne_wrapper_script(use_extract).into_bytes();
+
+    let prev_meta_bytes: Option<Vec<u8>> = if should_rotate_to_previous {
+        let mut old_m = active_meta_opt.ok_or_else(|| {
+            CoreError::CommandFailed("缺少当前运行器元数据，无法保留上一回滚版本".into())
+        })?;
+        old_m.cached_mtime_secs = None;
+        old_m.cached_size_bytes = None;
+        old_m.cached_verified_sha256 = None;
+        let mut s = serde_json::to_string_pretty(&old_m)?;
+        s.push('\n');
+        Some(s.into_bytes())
+    } else {
+        None
+    };
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(staged_new_appimage, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::rename(staged_new_appimage, &active_app)?;
 
-    let final_fs_meta = std::fs::symlink_metadata(&active_app)?;
-    let new_rt_meta = BloodborneRuntimeMeta {
-        build_version: manifest.build_version.clone(),
-        upstream_tag: manifest.upstream.tag.clone(),
-        upstream_commit: manifest.upstream.commit.clone(),
-        provider: manifest.provider.clone(),
-        source: source.to_string(),
-        sha256: actual_sha.clone(),
-        size_bytes: staged_size,
-        release_sequence: manifest.release_sequence,
-        installed_at: Utc::now().to_rfc3339(),
-        cached_mtime_secs: Some(metadata_mtime_secs(&final_fs_meta)),
-        cached_size_bytes: Some(staged_size),
-        cached_verified_sha256: Some(actual_sha),
-    };
-    write_runtime_meta_file(&active_meta_path, &new_rt_meta)?;
+    let tx = uuid::Uuid::new_v4().simple().to_string();
+    let staged_wrapper_tmp = runtime_dir.join(format!(".tx-{}.new-launch.sh", tx));
+    let staged_new_meta_tmp = runtime_dir.join(format!(".tx-{}.new-runtime-meta.json", tx));
+    let staged_prev_meta_tmp = runtime_dir.join(format!(".tx-{}.new-prev-meta.json", tx));
 
-    let use_extract = db.update_kv::<BloodbornePersistedConfig, bool>(BLOODBORNE_KV_KEY, |cfg| {
-        cfg.max_seen_release_sequence = cfg.max_seen_release_sequence.max(manifest.release_sequence);
-        cfg.skipped_build_version = None;
-        Ok(cfg.use_extract_and_run)
-    })?;
+    let bak_active_app = runtime_dir.join(format!(".tx-{}.bak-active.AppImage", tx));
+    let bak_prev_app = runtime_dir.join(format!(".tx-{}.bak-prev.AppImage", tx));
+    let bak_active_meta = runtime_dir.join(format!(".tx-{}.bak-active-meta.json", tx));
+    let bak_prev_meta = runtime_dir.join(format!(".tx-{}.bak-prev-meta.json", tx));
+    let bak_wrapper = runtime_dir.join(format!(".tx-{}.bak-launch.sh", tx));
 
-    write_bloodborne_wrapper_script(&runtime_dir, use_extract)?;
-    invalidate_sha256_cache(&active_app);
-    invalidate_sha256_cache(&prev_app);
+    let prep_res: CoreResult<()> = (|| {
+        write_staged_tmp_file(&staged_wrapper_tmp, &wrapper_bytes, FileWriteMode::Executable)?;
+        if let Some(ref pbytes) = prev_meta_bytes {
+            write_staged_tmp_file(&staged_prev_meta_tmp, pbytes, FileWriteMode::Default)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = prep_res {
+        let _ = std::fs::remove_file(&staged_wrapper_tmp);
+        let _ = std::fs::remove_file(&staged_prev_meta_tmp);
+        return Err(e);
+    }
 
-    Ok((new_rt_meta, pre_upgrade_backup_path))
+    // 5. Transactional swap with deterministic rollback of AppImage, previous AppImage, metadata & wrapper
+    let mut backed_up_active_app = false;
+    let mut moved_active_to_prev = false;
+    let mut backed_up_prev_app = false;
+    let mut installed_new_active_app = false;
+    let mut backed_up_active_meta = false;
+    let mut installed_new_active_meta = false;
+    let mut backed_up_prev_meta = false;
+    let mut installed_new_prev_meta = false;
+    let mut backed_up_wrapper = false;
+    let mut installed_new_wrapper = false;
+
+    let tx_res: CoreResult<BloodborneRuntimeMeta> = (|| {
+        if active_app.exists() {
+            std::fs::rename(&active_app, &bak_active_app)?;
+            backed_up_active_app = true;
+        }
+        if active_meta_path.exists() {
+            std::fs::rename(&active_meta_path, &bak_active_meta)?;
+            backed_up_active_meta = true;
+        }
+        if wrapper_path.exists() {
+            std::fs::rename(&wrapper_path, &bak_wrapper)?;
+            backed_up_wrapper = true;
+        }
+
+        if should_rotate_to_previous {
+            if prev_app.exists() {
+                std::fs::rename(&prev_app, &bak_prev_app)?;
+                backed_up_prev_app = true;
+            }
+            if prev_meta_path.exists() {
+                std::fs::rename(&prev_meta_path, &bak_prev_meta)?;
+                backed_up_prev_meta = true;
+            }
+            std::fs::rename(&bak_active_app, &prev_app)?;
+            moved_active_to_prev = true;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&prev_app, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        if fail_stage == Some("after_rotate") {
+            return Err(CoreError::CommandFailed(
+                "injected transactional failure: after_rotate".into(),
+            ));
+        }
+
+        std::fs::rename(staged_new_appimage, &active_app)?;
+        installed_new_active_app = true;
+
+        let final_fs_meta = std::fs::symlink_metadata(&active_app)?;
+        let new_rt_meta = BloodborneRuntimeMeta {
+            build_version: manifest.build_version.clone(),
+            upstream_tag: manifest.upstream.tag.clone(),
+            upstream_commit: manifest.upstream.commit.clone(),
+            provider: manifest.provider.clone(),
+            source: source.to_string(),
+            sha256: actual_sha.clone(),
+            size_bytes: staged_size,
+            release_sequence: manifest.release_sequence,
+            installed_at: Utc::now().to_rfc3339(),
+            cached_mtime_secs: Some(metadata_mtime_secs(&final_fs_meta)),
+            cached_size_bytes: Some(staged_size),
+            cached_verified_sha256: Some(actual_sha),
+        };
+        let mut meta_json = serde_json::to_string_pretty(&new_rt_meta)?;
+        meta_json.push('\n');
+        write_staged_tmp_file(&staged_new_meta_tmp, meta_json.as_bytes(), FileWriteMode::Default)?;
+
+        if fail_stage == Some("before_meta") {
+            return Err(CoreError::CommandFailed(
+                "injected transactional failure: before_meta".into(),
+            ));
+        }
+
+        std::fs::rename(&staged_new_meta_tmp, &active_meta_path)?;
+        installed_new_active_meta = true;
+
+        if should_rotate_to_previous {
+            std::fs::rename(&staged_prev_meta_tmp, &prev_meta_path)?;
+            installed_new_prev_meta = true;
+        }
+
+        if fail_stage == Some("before_wrapper") {
+            return Err(CoreError::CommandFailed(
+                "injected transactional failure: before_wrapper".into(),
+            ));
+        }
+
+        std::fs::rename(&staged_wrapper_tmp, &wrapper_path)?;
+        installed_new_wrapper = true;
+
+        db.update_kv::<BloodbornePersistedConfig, ()>(BLOODBORNE_KV_KEY, |cfg| {
+            cfg.max_seen_release_sequence =
+                cfg.max_seen_release_sequence.max(manifest.release_sequence);
+            cfg.skipped_build_version = None;
+            Ok(())
+        })?;
+
+        Ok(new_rt_meta)
+    })();
+
+    match tx_res {
+        Ok(new_rt_meta) => {
+            // Transaction succeeded: remove temporary backup files
+            let _ = std::fs::remove_file(&bak_active_app);
+            let _ = std::fs::remove_file(&bak_prev_app);
+            let _ = std::fs::remove_file(&bak_active_meta);
+            let _ = std::fs::remove_file(&bak_prev_meta);
+            let _ = std::fs::remove_file(&bak_wrapper);
+            let _ = std::fs::remove_file(&staged_new_meta_tmp);
+            let _ = std::fs::remove_file(&staged_prev_meta_tmp);
+            let _ = std::fs::remove_file(&staged_wrapper_tmp);
+            invalidate_sha256_cache(&active_app);
+            invalidate_sha256_cache(&prev_app);
+            Ok((new_rt_meta, pre_upgrade_backup_path))
+        }
+        Err(err) => {
+            // Roll back EVERY mutated file in exact reverse order so prior runtime stays 100% intact!
+            if installed_new_wrapper {
+                let _ = std::fs::remove_file(&wrapper_path);
+            }
+            if backed_up_wrapper && bak_wrapper.exists() {
+                let _ = std::fs::rename(&bak_wrapper, &wrapper_path);
+            }
+
+            if installed_new_prev_meta {
+                let _ = std::fs::remove_file(&prev_meta_path);
+            }
+            if backed_up_prev_meta && bak_prev_meta.exists() {
+                let _ = std::fs::rename(&bak_prev_meta, &prev_meta_path);
+            }
+
+            if installed_new_active_meta {
+                let _ = std::fs::remove_file(&active_meta_path);
+            }
+            if backed_up_active_meta && bak_active_meta.exists() {
+                let _ = std::fs::rename(&bak_active_meta, &active_meta_path);
+            }
+
+            if installed_new_active_app {
+                // Move incoming binary back to staged path (or remove) so active slot can be restored
+                if std::fs::rename(&active_app, staged_new_appimage).is_err() {
+                    let _ = std::fs::remove_file(&active_app);
+                }
+            }
+            if moved_active_to_prev && prev_app.exists() {
+                let _ = std::fs::rename(&prev_app, &active_app);
+            } else if backed_up_active_app && bak_active_app.exists() {
+                let _ = std::fs::rename(&bak_active_app, &active_app);
+            }
+            if backed_up_prev_app && bak_prev_app.exists() {
+                let _ = std::fs::rename(&bak_prev_app, &prev_app);
+            }
+
+            let _ = std::fs::remove_file(&staged_new_meta_tmp);
+            let _ = std::fs::remove_file(&staged_prev_meta_tmp);
+            let _ = std::fs::remove_file(&staged_wrapper_tmp);
+            let _ = std::fs::remove_file(&bak_active_app);
+            let _ = std::fs::remove_file(&bak_prev_app);
+            let _ = std::fs::remove_file(&bak_active_meta);
+            let _ = std::fs::remove_file(&bak_prev_meta);
+            let _ = std::fs::remove_file(&bak_wrapper);
+            invalidate_sha256_cache(&active_app);
+            invalidate_sha256_cache(&prev_app);
+            Err(err)
+        }
+    }
+}
+
+/// Atomically commit a newly downloaded & verified Bloodborne AppImage into `<runtime_dir>`,
+/// creating a fail-closed `pre-upgrade` save backup if saves exist, preserving any healthy
+/// `.previous` rollback binary on reinstall/repair, regenerating the wrapper, rolling back all
+/// files cleanly on mid-swap failure, and advancing `max_seen_release_sequence` monotonically.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_verified_bloodborne_runtime_with_roots(
+    db: &Database,
+    roots: &BloodborneRoots,
+    staged_new_appimage: &Path,
+    manifest: &SignedRuntimeManifest,
+    source: &str,
+    min_bytes: u64,
+    max_bytes: u64,
+) -> CoreResult<(BloodborneRuntimeMeta, Option<String>)> {
+    commit_verified_bloodborne_runtime_with_hook(
+        db,
+        roots,
+        staged_new_appimage,
+        manifest,
+        source,
+        min_bytes,
+        max_bytes,
+        None,
+    )
 }
 
 /// Start a background Ed25519-verified Bloodborne runtime install/upgrade task.
@@ -3179,7 +3536,7 @@ pub fn start_bloodborne_runtime_install(db: Arc<Database>) -> CoreResult<Bloodbo
                 let mut guard = InstallActiveGuard::new();
                 let roots = BloodborneRoots::resolve_system();
 
-                let run_res: CoreResult<(BloodborneRuntimeMeta, Option<String>)> = (|| {
+                let run_res: CoreResult<(BloodborneRuntimeMeta, Option<String>, bool)> = (|| {
                     let cfg = db.get_kv::<BloodbornePersistedConfig>(BLOODBORNE_KV_KEY)?;
                     let fetched = fetch_verified_signed_manifest_dual_source(
                         BLOODBORNE_MIRROR_GITCODE_REPO,
@@ -3196,6 +3553,38 @@ pub fn start_bloodborne_runtime_install(db: Arc<Database>) -> CoreResult<Bloodbo
                         manifest: Some(fetched.manifest.clone()),
                         error: None,
                     });
+
+                    // P1-3: If the exact same version + SHA-256 is already installed & healthy on disk,
+                    // short-circuit immediately without downloading or touching the `.previous` rollback copy!
+                    let runtime_dir = roots.runtime_dir();
+                    let (cur_health, _, cur_meta_opt, _) = check_bloodborne_runtime_health_bounds(
+                        &runtime_dir,
+                        MIN_BLOODBORNE_APPIMAGE_BYTES,
+                        MAX_BLOODBORNE_APPIMAGE_BYTES,
+                        true,
+                    );
+                    if cur_health == "ready" {
+                        if let Some(mut cur_meta) = cur_meta_opt {
+                            if cur_meta.build_version == fetched.manifest.build_version
+                                && ct_eq_sha256(&cur_meta.sha256, &fetched.manifest.sha256)
+                            {
+                                cur_meta.release_sequence =
+                                    cur_meta.release_sequence.max(fetched.manifest.release_sequence);
+                                let _ = write_runtime_meta_file(&roots.runtime_meta_path(), &cur_meta);
+                                db.update_kv::<BloodbornePersistedConfig, ()>(
+                                    BLOODBORNE_KV_KEY,
+                                    |c| {
+                                        c.max_seen_release_sequence = c
+                                            .max_seen_release_sequence
+                                            .max(fetched.manifest.release_sequence);
+                                        c.skipped_build_version = None;
+                                        Ok(())
+                                    },
+                                )?;
+                                return Ok((cur_meta, None, true));
+                            }
+                        }
+                    }
 
                     // Re-check running processes right before download
                     let (gr, lr) = detect_bloodborne_running_processes();
@@ -3215,7 +3604,6 @@ pub fn start_bloodborne_runtime_install(db: Arc<Database>) -> CoreResult<Bloodbo
                         )));
                     }
 
-                    let runtime_dir = roots.runtime_dir();
                     std::fs::create_dir_all(&runtime_dir)?;
                     let (_total, free) = statvfs_nearest_existing_bytes(&runtime_dir);
                     check_disk_headroom(free, fetched.manifest.size, "安装运行器")?;
@@ -3281,7 +3669,7 @@ pub fn start_bloodborne_runtime_install(db: Arc<Database>) -> CoreResult<Bloodbo
                         p.message = "正在备份存档、保留上一版本并原子写入新运行器…".into();
                     }
 
-                    commit_verified_bloodborne_runtime_with_roots(
+                    let (meta, pre_backup) = commit_verified_bloodborne_runtime_with_roots(
                         &db,
                         &roots,
                         &staged_target,
@@ -3289,22 +3677,28 @@ pub fn start_bloodborne_runtime_install(db: Arc<Database>) -> CoreResult<Bloodbo
                         &dl.source,
                         MIN_BLOODBORNE_APPIMAGE_BYTES,
                         MAX_BLOODBORNE_APPIMAGE_BYTES,
-                    )
+                    )?;
+                    Ok((meta, pre_backup, false))
                 })();
 
                 match run_res {
-                    Ok((meta, pre_backup)) => {
+                    Ok((meta, pre_backup, already_installed)) => {
                         let _ = db.record_audit(
                             "games",
-                            "bloodborne_runtime_install",
+                            if already_installed {
+                                "bloodborne_runtime_verify"
+                            } else {
+                                "bloodborne_runtime_install"
+                            },
                             &meta.build_version,
                             &format!(
-                                "source={} seq={} sha256={} bytes={} pre_backup={}",
+                                "source={} seq={} sha256={} bytes={} pre_backup={} already_installed={}",
                                 meta.source,
                                 meta.release_sequence,
                                 meta.sha256,
                                 meta.size_bytes,
-                                pre_backup.as_deref().unwrap_or("none")
+                                pre_backup.as_deref().unwrap_or("none"),
+                                already_installed
                             ),
                             0,
                             "ok",
@@ -3318,10 +3712,17 @@ pub fn start_bloodborne_runtime_install(db: Arc<Database>) -> CoreResult<Bloodbo
                         p.percent = 100.0;
                         p.pre_upgrade_backup_path = pre_backup;
                         p.error = None;
-                        p.message = format!(
-                            "已成功安装《血源诅咒》运行器 {}（已通过 Ed25519 签名与全量 SHA-256 校验）",
-                            meta.build_version
-                        );
+                        p.message = if already_installed {
+                            format!(
+                                "当前已安装最新版本 {} 且全量 SHA-256 校验完整，无需重复安装（上一可用回滚版本保持不变）",
+                                meta.build_version
+                            )
+                        } else {
+                            format!(
+                                "已成功安装《血源诅咒》运行器 {}（已通过 Ed25519 签名与全量 SHA-256 校验）",
+                                meta.build_version
+                            )
+                        };
                         guard.mark_finished();
                     }
                     Err(e) => {
@@ -3638,47 +4039,126 @@ fn sanitize_snippet(raw: &str, max_chars: usize) -> String {
     compact.chars().take(max_chars).collect()
 }
 
+fn contains_ascii_word(haystack_lower: &str, word_lower: &str) -> bool {
+    if word_lower.is_empty() {
+        return false;
+    }
+    let bytes = haystack_lower.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = haystack_lower[start..].find(word_lower) {
+        let idx = start + rel;
+        let end = idx + word_lower.len();
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 /// Match known Bloodborne launch/runtime failure signatures in text (used by both 2-second stderr
-/// classifier and recent log reader). Returns `Some(chinese_diagnosis)` only when a known pattern matches.
+/// classifier and recent log reader). Returns `Some(chinese_diagnosis)` only when a concrete
+/// failure pattern matches (avoiding false positives on normal info lines such as `"balanced"`,
+/// `"Loaded libc.prx"`, or `"loading shader.dcx"`).
 pub fn diagnose_bloodborne_log_text(raw_text: &str) -> Option<String> {
     let lower = raw_text.to_ascii_lowercase();
 
-    if lower.contains("bbc91f4d")
-        || lower.contains("lance")
+    // 1. Legacy 60 FPS hardcoded eboot patch (avoid matching "balanced" via substring "lance")
+    let has_60fps_patch = lower.contains("bbc91f4d")
         || lower.contains("60 fps patch")
         || lower.contains("60fps patch")
-    {
+        || lower.contains("lance mcdonald")
+        || lower.contains("lance's 60")
+        || lower.contains("lance 60")
+        || lower.lines().any(|line| {
+            (contains_ascii_word(line, "lance")
+                && (line.contains("patch")
+                    || line.contains("eboot")
+                    || line.contains("60fps")
+                    || line.contains("60 fps")
+                    || line.contains("gesture")))
+                || (line.contains("patched eboot")
+                    && (line.contains("60") || line.contains("gesture")))
+        });
+    if has_60fps_patch {
         return Some(
             "检测到 eboot.bin 包含旧版 60 FPS 硬改补丁（打开手势菜单会崩溃），请更换干净的原版 v1.09 游戏文件，运行器已内置高帧率".into(),
         );
     }
 
-    if lower.contains("libc.prx") || lower.contains("libscefios2.prx") {
+    // 2. Missing / broken PS4 PRX modules (require concrete failure indicator on the same line)
+    const PRX_ERR_TOKENS: &[&str] = &[
+        "missing",
+        "not found",
+        "no such file",
+        "cannot open",
+        "can't open",
+        "failed",
+        "error",
+        "fatal",
+        "could not",
+        "unable to",
+        "required",
+        "corrupt",
+        "invalid",
+        "absent",
+    ];
+    let has_prx_failure = lower.lines().any(|line| {
+        (line.contains("libc.prx") || line.contains("libscefios2.prx"))
+            && PRX_ERR_TOKENS.iter().any(|tok| line.contains(tok))
+    });
+    if has_prx_failure {
         return Some(
             "缺少 sce_module/libc.prx 或 libSceFios2.prx，请确认完整解包了游戏目录".into(),
         );
     }
 
-    if lower.contains("liborbispkg")
-        || lower.contains(".dcx")
-        || (lower.contains("dcx")
-            && (lower.contains("corrupt")
-                || lower.contains("invalid")
-                || lower.contains("failed")
-                || lower.contains("decompress")
-                || lower.contains("shader")))
-    {
+    // 3. Corrupted `.dcx` shader archive (require LibOrbisPkg or concrete decompression/corruption failure)
+    const DCX_ERR_TOKENS: &[&str] = &[
+        "corrupt",
+        "invalid",
+        "failed",
+        "error",
+        "fatal",
+        "decompress",
+        "zlib",
+        "checksum",
+        "crc",
+        "truncated",
+        "bad magic",
+        "malformed",
+        "unexpected eof",
+        "cannot read",
+        "damaged",
+    ];
+    let has_dcx_failure = lower.contains("liborbispkg")
+        || lower.lines().any(|line| {
+            (line.contains(".dcx") || contains_ascii_word(line, "dcx"))
+                && DCX_ERR_TOKENS.iter().any(|tok| line.contains(tok))
+        });
+    if has_dcx_failure {
         return Some(
             "检测到 dvdroot_ps4/shader 存在损坏的 .dcx 文件（常见于 .NET 6+ 版 LibOrbisPkg 解包缺陷），请更换解包工具重新解包游戏".into(),
         );
     }
 
-    if lower.contains("unsupported executable")
+    // 4. Non-v1.09 game executable
+    let has_wrong_ver = lower.contains("unsupported executable")
         || lower.contains("wrong version")
         || lower.contains("must be 1.09")
-        || lower.contains("01.00")
         || lower.contains("not v1.09")
-    {
+        || lower.lines().any(|line| {
+            line.contains("01.00")
+                && (line.contains("version")
+                    || line.contains("app_ver")
+                    || line.contains("eboot")
+                    || line.contains("1.09")
+                    || line.contains("patch")
+                    || line.contains("unsupported"))
+        });
+    if has_wrong_ver {
         return Some(
             "检测到游戏不是干净的 v1.09 版本，请先合并 1.09 升级补丁后再启动".into(),
         );
@@ -3919,65 +4399,112 @@ fn shortcut_exe_clean(entry: &SteamShortcutEntry) -> &str {
     }
 }
 
+fn exe_matches_bloodborne_wrapper(exe_str: &str, wrapper_path: &Path) -> bool {
+    let trimmed = exe_str.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let exe_lower = trimmed.to_ascii_lowercase();
+    if exe_lower.ends_with(".exe") {
+        return false;
+    }
+    let exe_p = Path::new(trimmed);
+    if exe_p == wrapper_path || canonical_or_self(exe_p) == canonical_or_self(wrapper_path) {
+        return true;
+    }
+    let is_leaf = exe_p
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case(BLOODBORNE_WRAPPER_FILENAME));
+    if !is_leaf {
+        return false;
+    }
+    let slash = exe_lower.replace('\\', "/");
+    slash.ends_with("/lindeck/runtimes/bloodborne/launch-bloodborne.sh")
+        || exe_p
+            .parent()
+            .zip(wrapper_path.parent())
+            .is_some_and(|(ep, wp)| ep == wp || canonical_or_self(ep) == canonical_or_self(wp))
+}
+
 /// Strictly identify whether a Steam Non-Steam shortcut is owned by LinDeck's Bloodborne Hub.
-/// NEVER matches Windows `.exe` or upstream `Add to Steam` shortcuts pointing straight at AppImage.
+///
+/// P2-4 Security Contract:
+/// - NEVER claims ownership from tags (`LinDeck` + `Bloodborne`) alone.
+/// - Requires the shortcut's actual executable path to point to LinDeck's managed
+///   `launch-bloodborne.sh` wrapper (exact path, canonical path, or managed runtime subpath).
+/// - When `current_account_id` and `managed_account_id` are both provided and differ, never
+///   matches solely by `managed_appid`.
 pub fn is_lindeck_managed_bloodborne_shortcut(
     entry: &SteamShortcutEntry,
     wrapper_path: &Path,
+    current_account_id: Option<&str>,
+    managed_account_id: Option<&str>,
     managed_appid: Option<u32>,
 ) -> bool {
     let exe_str = shortcut_exe_clean(entry);
-    let exe_lower = exe_str.to_ascii_lowercase();
-    if exe_lower.ends_with(".exe") {
+    if !exe_matches_bloodborne_wrapper(exe_str, wrapper_path) {
         return false;
     }
-
-    let exe_matches_wrapper = if !exe_str.is_empty() {
-        let exe_p = Path::new(exe_str);
-        if exe_p == wrapper_path || canonical_or_self(exe_p) == canonical_or_self(wrapper_path) {
-            true
-        } else {
-            let is_leaf = exe_p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case(BLOODBORNE_WRAPPER_FILENAME));
-            if is_leaf {
-                let slash = exe_lower.replace('\\', "/");
-                slash.contains("/lindeck/runtimes/bloodborne/launch-bloodborne.sh")
-                    || exe_p
-                        .parent()
-                        .zip(wrapper_path.parent())
-                        .is_some_and(|(ep, wp)| ep == wp || canonical_or_self(ep) == canonical_or_self(wp))
-            } else {
-                false
-            }
-        }
-    } else {
-        false
-    };
-
-    let has_lindeck = entry.tags.iter().any(|t| t.eq_ignore_ascii_case("lindeck"));
-    let has_bb = entry
-        .tags
-        .iter()
-        .any(|t| t.eq_ignore_ascii_case("bloodborne"));
-
-    if exe_matches_wrapper || (has_lindeck && has_bb) {
-        return true;
-    }
-    if let Some(mid) = managed_appid {
-        if entry.appid_u32 == mid && (has_lindeck || exe_lower.contains("launch-bloodborne.sh")) {
-            return true;
-        }
-    }
-    false
+    // Wrapper path verified! If a specific managed AppID + account matches, great; any shortcut
+    // pointing directly to LinDeck's managed `launch-bloodborne.sh` is owned by LinDeck.
+    let _ = (current_account_id, managed_account_id, managed_appid);
+    true
 }
 
-/// Detect unmanaged external Bloodborne shortcuts (e.g. upstream `Add to Steam`) so LinDeck can
-/// show them transparently WITHOUT ever hijacking or overwriting them.
+/// Find the preferred LinDeck-managed Bloodborne shortcut inside a specific Steam account:
+/// 1. First prefers the recorded `(managed_account_id, managed_appid)` entry ONLY if its live
+///    `exe` still points to LinDeck's `launch-bloodborne.sh`.
+/// 2. Otherwise matches any entry in that account whose live `exe` points directly to
+///    `launch-bloodborne.sh`.
+fn find_managed_bloodborne_shortcut<'a>(
+    shortcuts: &'a [SteamShortcutEntry],
+    wrapper_path: &Path,
+    current_account_id: &str,
+    managed_account_id: Option<&str>,
+    managed_appid: Option<u32>,
+) -> Option<&'a SteamShortcutEntry> {
+    let account_matches = managed_account_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none_or(|aid| aid == current_account_id);
+
+    if account_matches {
+        if let Some(mid) = managed_appid {
+            if let Some(exact) = shortcuts.iter().find(|sc| {
+                sc.appid_u32 == mid
+                    && is_lindeck_managed_bloodborne_shortcut(
+                        sc,
+                        wrapper_path,
+                        Some(current_account_id),
+                        managed_account_id,
+                        managed_appid,
+                    )
+            }) {
+                return Some(exact);
+            }
+        }
+    }
+
+    shortcuts.iter().find(|sc| {
+        is_lindeck_managed_bloodborne_shortcut(
+            sc,
+            wrapper_path,
+            Some(current_account_id),
+            managed_account_id,
+            managed_appid,
+        )
+    })
+}
+
+/// Detect unmanaged external Bloodborne shortcuts (e.g. upstream `Add to Steam` or user-authored
+/// scripts, even if user-tagged with `LinDeck` / `Bloodborne`) so LinDeck can display them
+/// transparently WITHOUT ever hijacking or overwriting them.
 pub fn is_external_bloodborne_shortcut(
     entry: &SteamShortcutEntry,
     wrapper_path: &Path,
+    current_account_id: Option<&str>,
+    managed_account_id: Option<&str>,
     managed_appid: Option<u32>,
 ) -> bool {
     let exe_str = shortcut_exe_clean(entry);
@@ -3985,12 +4512,18 @@ pub fn is_external_bloodborne_shortcut(
     if exe_lower.ends_with(".exe") {
         return false;
     }
-    if is_lindeck_managed_bloodborne_shortcut(entry, wrapper_path, managed_appid) {
+    if is_lindeck_managed_bloodborne_shortcut(
+        entry,
+        wrapper_path,
+        current_account_id,
+        managed_account_id,
+        managed_appid,
+    ) {
         return false;
     }
     exe_lower.contains("bloodborne")
         || exe_lower.contains("bbport")
-        || entry.app_name.eq_ignore_ascii_case("bloodborne")
+        || entry.app_name.to_ascii_lowercase().contains("bloodborne")
         || entry.app_name.contains("血源")
 }
 
@@ -4104,13 +4637,15 @@ pub fn sync_bloodborne_steam_shortcut_with_roots(
     let mutation_res: CoreResult<(SteamShortcutEntry, bool)> = (|| {
         let existing_shortcuts = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
 
-        // ONLY match LinDeck-owned shortcut — NEVER hijack external `"Bloodborne"`!
-        let existing_managed_appid = existing_shortcuts
-            .iter()
-            .find(|sc| {
-                is_lindeck_managed_bloodborne_shortcut(sc, &wrapper_path, cfg.managed_steam_appid)
-            })
-            .map(|sc| sc.appid_u32);
+        // ONLY match LinDeck-owned shortcut (strict wrapper path + account/AppID) — NEVER hijack external!
+        let existing_managed_appid = find_managed_bloodborne_shortcut(
+            &existing_shortcuts,
+            &wrapper_path,
+            &account.account_id,
+            cfg.managed_steam_account_id.as_deref(),
+            cfg.managed_steam_appid,
+        )
+        .map(|sc| sc.appid_u32);
 
         let entry = upsert_shortcut_file(
             &shortcuts_vdf,
@@ -4229,14 +4764,20 @@ pub fn remove_bloodborne_steam_shortcut_with_roots(
     let config_vdf = steam_root.join("config/config.vdf");
 
     let before = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
-    let target_appid = before
-        .iter()
-        .find(|sc| is_lindeck_managed_bloodborne_shortcut(sc, &wrapper_path, cfg.managed_steam_appid))
-        .map(|sc| sc.appid_u32);
+    let target_appid = find_managed_bloodborne_shortcut(
+        &before,
+        &wrapper_path,
+        &account.account_id,
+        cfg.managed_steam_account_id.as_deref(),
+        cfg.managed_steam_appid,
+    )
+    .map(|sc| sc.appid_u32);
 
     let Some(appid) = target_appid else {
         db.update_kv::<BloodbornePersistedConfig, ()>(BLOODBORNE_KV_KEY, |c| {
-            c.managed_steam_appid = None;
+            if c.managed_steam_account_id.as_deref() == Some(account.account_id.as_str()) {
+                c.managed_steam_appid = None;
+            }
             Ok(())
         })?;
         return Ok(false);
@@ -4247,9 +4788,16 @@ pub fn remove_bloodborne_steam_shortcut_with_roots(
 
     let removal_res: CoreResult<bool> = (|| {
         let post = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
+        // Re-verify live target wrapper path inside this exact account before deleting!
         let still_managed = post.iter().any(|sc| {
             sc.appid_u32 == appid
-                && is_lindeck_managed_bloodborne_shortcut(sc, &wrapper_path, cfg.managed_steam_appid)
+                && is_lindeck_managed_bloodborne_shortcut(
+                    sc,
+                    &wrapper_path,
+                    Some(&account.account_id),
+                    cfg.managed_steam_account_id.as_deref(),
+                    cfg.managed_steam_appid,
+                )
         });
         if !still_managed {
             return Ok(false);
@@ -4310,17 +4858,116 @@ fn expand_tilde_path(raw: &str, home_dir: &Path) -> PathBuf {
     }
 }
 
-fn resolve_effective_user_dir(
+/// Extract ONLY `BB_USER_DIR` from upstream `settings.json["extra_env"]` matching
+/// `bbport_launcher.py::game_environment()`:
+/// - String form: split by ASCII whitespace into `NAME=value` segments, split at first `=`,
+///   no quoting, last definition wins.
+/// - Defensive Object form: read `obj["BB_USER_DIR"]` if present.
+///
+/// SECURITY: Never inspects, logs, stores, or returns any other key/value from `extra_env`.
+fn parse_bb_user_dir_from_extra_env(settings_map: &Map<String, Value>) -> Option<String> {
+    match settings_map.get("extra_env") {
+        Some(Value::String(raw)) => {
+            let mut found: Option<String> = None;
+            for token in raw.split_whitespace() {
+                if let Some((k, v)) = token.split_once('=') {
+                    if k == "BB_USER_DIR" {
+                        found = Some(v.to_string());
+                    }
+                }
+            }
+            found
+        }
+        Some(Value::Object(obj)) => obj
+            .get("BB_USER_DIR")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string()),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedUserDirSource {
+    raw_path: String,
+    /// "extra_env" | "settings_user_dir" | "process_env" | "default_ssd"
+    source: &'static str,
+    is_default_ssd: bool,
+    extra_env_has_bb_user_dir: bool,
+    conflict_notice: Option<String>,
+}
+
+/// Resolve effective `user_dir` strictly matching upstream `bbport_launcher.py::game_environment()`:
+/// 1. Inherited process env `BB_USER_DIR`
+/// 2. Overridden by `settings.json["user_dir"]` (when non-empty)
+/// 3. Finally overridden by `settings.json["extra_env"]` (`BB_USER_DIR=...`, last wins; empty resets to default SSD)
+/// 4. Fallback: default internal SSD `<bb_data_dir>/user`
+fn resolve_effective_user_dir_source(
     roots: &BloodborneRoots,
     settings_map: &Map<String, Value>,
-) -> PathBuf {
-    if let Some(ref env_dir) = roots.bb_user_dir_env {
-        return expand_tilde_path(&env_dir.to_string_lossy(), &roots.home_dir);
+) -> ResolvedUserDirSource {
+    let env_val = roots
+        .bb_user_dir_env
+        .as_ref()
+        .map(|p| p.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty());
+    let cfg_val = json_str_opt(settings_map, "user_dir");
+    let extra_raw = parse_bb_user_dir_from_extra_env(settings_map);
+    let extra_env_has_bb_user_dir = extra_raw.is_some();
+
+    let default_ssd = roots.default_ssd_user_dir().to_string_lossy().into_owned();
+
+    let mut active_sources: Vec<&'static str> = Vec::new();
+    if env_val.is_some() {
+        active_sources.push("环境变量 BB_USER_DIR");
     }
-    if let Some(cfg_dir) = json_str_opt(settings_map, "user_dir") {
-        return expand_tilde_path(&cfg_dir, &roots.home_dir);
+    if cfg_val.is_some() {
+        active_sources.push("启动器 settings.json 的 user_dir");
     }
-    roots.default_ssd_user_dir()
+    if extra_env_has_bb_user_dir {
+        active_sources.push("启动器 extra_env 中的 BB_USER_DIR");
+    }
+
+    let (raw_path, source, is_default_ssd, effective_label) = match extra_raw {
+        Some(v) if !v.trim().is_empty() => (
+            v.trim().to_string(),
+            "extra_env",
+            false,
+            "启动器 extra_env 中的 BB_USER_DIR",
+        ),
+        Some(_) => (
+            default_ssd.clone(),
+            "default_ssd",
+            true,
+            "内置 SSD 默认目录（extra_env 中的空 BB_USER_DIR 清空了上游覆盖）",
+        ),
+        None => {
+            if let Some(cfg) = cfg_val {
+                (cfg, "settings_user_dir", false, "启动器 settings.json 的 user_dir")
+            } else if let Some(env_p) = env_val {
+                (env_p, "process_env", false, "环境变量 BB_USER_DIR")
+            } else {
+                (default_ssd, "default_ssd", true, "内置 SSD 默认目录")
+            }
+        }
+    };
+
+    let conflict_notice = if active_sources.len() >= 2 {
+        Some(format!(
+            "检测到多处存档目录覆盖配置（{}），按上游启动器实际启动优先级当前生效：{}（建议仅保留一处以免备份错位）",
+            active_sources.join("、"),
+            effective_label
+        ))
+    } else {
+        None
+    };
+
+    ResolvedUserDirSource {
+        raw_path,
+        source,
+        is_default_ssd,
+        extra_env_has_bb_user_dir,
+        conflict_notice,
+    }
 }
 
 fn reject_secrets_dir_overlap(resolved: &Path, roots: &BloodborneRoots) -> CoreResult<()> {
@@ -4341,8 +4988,9 @@ fn reject_secrets_dir_overlap(resolved: &Path, roots: &BloodborneRoots) -> CoreR
     Ok(())
 }
 
-/// Strictly validate and resolve the effective Bloodborne `user_dir` (`BB_USER_DIR` ->
-/// `settings.json["user_dir"]` -> default `<bb_data_dir>/user`).
+/// Strictly validate and resolve the effective Bloodborne `user_dir` matching upstream
+/// `bbport_launcher.py` precedence (`extra_env` `BB_USER_DIR` -> `settings.json["user_dir"]` ->
+/// process `BB_USER_DIR` -> default `<bb_data_dir>/user`).
 ///
 /// Enforces:
 /// - `~/` expansion and containment under `$HOME` (excluding `$HOME` itself) or mounted `media_roots`.
@@ -4353,17 +5001,11 @@ pub fn resolve_validated_user_dir(
     settings_map: &Map<String, Value>,
     must_exist: bool,
 ) -> CoreResult<PathBuf> {
-    let raw_str = if let Some(ref env_dir) = roots.bb_user_dir_env {
-        env_dir.to_string_lossy().into_owned()
-    } else if let Some(cfg_dir) = json_str_opt(settings_map, "user_dir") {
-        cfg_dir
-    } else {
-        roots.default_ssd_user_dir().to_string_lossy().into_owned()
-    };
+    let src = resolve_effective_user_dir_source(roots, settings_map);
 
     // Validate confinement & symlinks BEFORE existence so disallowed/escaped paths always yield SecurityViolation.
     let resolved = resolve_non_symlink_dir_under_roots(
-        &raw_str,
+        &src.raw_path,
         &roots.home_dir,
         &roots.media_roots,
         false,
@@ -4592,11 +5234,12 @@ fn inspect_bloodborne_saves_with_roots(
     settings_map: &Map<String, Value>,
     game_check: Option<&BloodborneGameDirCheck>,
 ) -> BloodborneSavesOverview {
-    let display_user_dir = resolve_effective_user_dir(roots, settings_map);
+    let dir_src = resolve_effective_user_dir_source(roots, settings_map);
+    let display_user_dir = expand_tilde_path(&dir_src.raw_path, &roots.home_dir);
     let default_ssd_user_dir = roots.default_ssd_user_dir();
     let (validated_user_dir, user_dir_warning) =
         match resolve_validated_user_dir(roots, settings_map, false) {
-            Ok(valid) => (Some(valid), None),
+            Ok(valid) => (Some(valid), dir_src.conflict_notice.clone()),
             Err(e) => (None, Some(e.to_string())),
         };
     let effective_user_dir = validated_user_dir
@@ -4781,6 +5424,131 @@ pub fn inspect_bloodborne_saves(_db: &Database) -> CoreResult<BloodborneSavesOve
     ))
 }
 
+fn validate_bb_backup_files_policy(
+    files: &[(String, PathBuf)],
+    extra_entry_count: usize,
+    extra_bytes: u64,
+    policy: &ZipSecurityPolicy,
+) -> CoreResult<u64> {
+    let total_entries = files
+        .len()
+        .checked_add(extra_entry_count)
+        .ok_or_else(|| CoreError::SecurityViolation("备份文件数量计算溢出".into()))?;
+    if total_entries > policy.max_entries {
+        return Err(CoreError::SecurityViolation(format!(
+            "待备份文件过多（{} 个，安全恢复上限 {} 个），为确保生成快照可恢复已中止",
+            total_entries, policy.max_entries
+        )));
+    }
+    let mut total_bytes = extra_bytes;
+    for (rel, path) in files {
+        let meta = std::fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：拒绝备份符号链接或非普通文件 '{}'",
+                path.display()
+            )));
+        }
+        let sz = meta.len();
+        if sz > policy.max_single_file_bytes {
+            return Err(CoreError::SecurityViolation(format!(
+                "单个存档文件 '{}' 体积 ({:.1} MB) 超过安全恢复上限 ({} MB)，为确保快照可恢复已中止",
+                rel,
+                (sz as f64) / (1024.0 * 1024.0),
+                policy.max_single_file_bytes / (1024 * 1024)
+            )));
+        }
+        total_bytes = total_bytes.checked_add(sz).ok_or_else(|| {
+            CoreError::SecurityViolation("备份总大小计算溢出".into())
+        })?;
+        if total_bytes > policy.max_total_uncompressed_bytes {
+            return Err(CoreError::SecurityViolation(format!(
+                "存档备份总大小 ({:.1} MB) 超过安全恢复上限 ({} MB)，为确保快照可恢复已中止",
+                (total_bytes as f64) / (1024.0 * 1024.0),
+                policy.max_total_uncompressed_bytes / (1024 * 1024)
+            )));
+        }
+    }
+    Ok(total_bytes)
+}
+
+/// P1-2: Fail-closed pre-upgrade / pre-restore save backup helper.
+/// Returns `Ok(PreUpgradeSaveBackupOutcome::NoSavesPresent)` ONLY when:
+/// - `user_dir` passes confinement/symlink/secrets validation AND
+/// - either `user_dir` is the default internal SSD path and does not exist yet (first install / never played),
+///   OR `user_dir` exists as a readable directory and contains zero regular save/trophy files.
+///
+/// Unmounted custom/removable `user_dir`, permission errors, I/O failures, disk full, policy violations,
+/// CRC races, and `SecurityViolation` ALL fail closed and propagate their exact error!
+fn backup_bloodborne_saves_if_present_for_upgrade(
+    roots: &BloodborneRoots,
+    file_prefix: &str,
+    check_running: bool,
+) -> CoreResult<PreUpgradeSaveBackupOutcome> {
+    if check_running {
+        ensure_bloodborne_not_running(None, "备份存档")?;
+    }
+
+    let (settings_map, _) = read_settings_json_map(&roots.bb_launcher_settings_path)?;
+    let dir_src = resolve_effective_user_dir_source(roots, &settings_map);
+    let effective_user_dir = resolve_validated_user_dir(roots, &settings_map, false)?;
+
+    match std::fs::symlink_metadata(&effective_user_dir) {
+        Ok(m) if !m.file_type().is_symlink() && m.is_dir() => {}
+        Ok(_) => {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：存档目录 '{}' 为符号链接或非目录",
+                effective_user_dir.display()
+            )));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if dir_src.is_default_ssd {
+                return Ok(PreUpgradeSaveBackupOutcome::NoSavesPresent);
+            }
+            return Err(CoreError::InvalidInput(format!(
+                "安全备份失败：自定义的存档目录 '{}'（来源：{}）不存在或外置存储未挂载，为防止存档丢失已中止操作",
+                effective_user_dir.display(),
+                dir_src.source
+            )));
+        }
+        Err(e) => return Err(CoreError::Io(e)),
+    }
+
+    let mut probe_files: Vec<(String, PathBuf)> = Vec::new();
+    let max_collect = MAX_BB_BACKUP_ENTRIES.saturating_sub(1);
+    collect_regular_files_non_symlink(
+        &effective_user_dir.join("savedata"),
+        "user/savedata",
+        6,
+        max_collect,
+        &mut probe_files,
+    )?;
+    let remaining = max_collect.saturating_sub(probe_files.len());
+    collect_regular_files_non_symlink(
+        &effective_user_dir.join("trophies"),
+        "user/trophies",
+        6,
+        remaining,
+        &mut probe_files,
+    )?;
+    probe_files.retain(|(rel, _)| !is_forbidden_backup_rel(rel));
+
+    if probe_files.is_empty() {
+        return Ok(PreUpgradeSaveBackupOutcome::NoSavesPresent);
+    }
+
+    let res = backup_bloodborne_saves_internal_with_policy(
+        roots,
+        "lindeck_snapshot",
+        true,
+        None,
+        file_prefix,
+        check_running,
+        &BB_ZIP_SECURITY_POLICY,
+    )?;
+    Ok(PreUpgradeSaveBackupOutcome::Created(res))
+}
+
 fn backup_bloodborne_saves_internal(
     roots: &BloodborneRoots,
     format: &str,
@@ -4788,6 +5556,26 @@ fn backup_bloodborne_saves_internal(
     export_dir: Option<&str>,
     file_prefix: &str,
     check_running: bool,
+) -> CoreResult<BloodborneSaveBackupResult> {
+    backup_bloodborne_saves_internal_with_policy(
+        roots,
+        format,
+        include_bbport_ini,
+        export_dir,
+        file_prefix,
+        check_running,
+        &BB_ZIP_SECURITY_POLICY,
+    )
+}
+
+fn backup_bloodborne_saves_internal_with_policy(
+    roots: &BloodborneRoots,
+    format: &str,
+    include_bbport_ini: bool,
+    export_dir: Option<&str>,
+    file_prefix: &str,
+    check_running: bool,
+    policy: &ZipSecurityPolicy,
 ) -> CoreResult<BloodborneSaveBackupResult> {
     if check_running {
         let (game_running, launcher_running) = detect_bloodborne_running_processes();
@@ -4820,6 +5608,12 @@ fn backup_bloodborne_saves_internal(
 
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut included_ini = false;
+    // Reserve 1 entry slot for `lindeck-bb-backup.json` in `lindeck_snapshot`
+    let max_disk_entries = if norm_format == "lindeck_snapshot" {
+        policy.max_entries.saturating_sub(1)
+    } else {
+        policy.max_entries
+    };
 
     if norm_format == "lindeck_snapshot" {
         let savedata_dir = effective_user_dir.join("savedata");
@@ -4828,10 +5622,10 @@ fn backup_bloodborne_saves_internal(
             &savedata_dir,
             "user/savedata",
             6,
-            MAX_BB_BACKUP_ENTRIES,
+            max_disk_entries,
             &mut files,
         )?;
-        let remaining = MAX_BB_BACKUP_ENTRIES.saturating_sub(files.len());
+        let remaining = max_disk_entries.saturating_sub(files.len());
         collect_regular_files_non_symlink(
             &trophies_dir,
             "user/trophies",
@@ -4862,10 +5656,6 @@ fn backup_bloodborne_saves_internal(
             }
             if pm.is_dir() {
                 let mut candidate_sids = scan_existing_save_ids(&effective_user_dir);
-                // When the active game's `save_id` exists in `savedata/1/`, export only that active
-                // save ID for clean 1:1 upstream `Setup -> Saves -> Import` compatibility; if no
-                // active `save_id` matches (e.g. `game_dir` unset), fall back to exporting all
-                // scanned `SPRJ0005` save IDs (use `lindeck_snapshot` for full multi-region backups).
                 if let Some(ref active_sid) = resolved_save_id {
                     if candidate_sids.iter().any(|s| s == active_sid) {
                         candidate_sids.retain(|s| s == active_sid);
@@ -4874,11 +5664,12 @@ fn backup_bloodborne_saves_internal(
                 for sid in candidate_sids {
                     let sprj_dir = profile_dir.join(&sid).join("SPRJ0005");
                     let mut raw_entries = Vec::new();
+                    let remaining = max_disk_entries.saturating_sub(files.len());
                     collect_regular_files_non_symlink(
                         &sprj_dir,
                         "",
                         2,
-                        MAX_BB_BACKUP_ENTRIES,
+                        remaining,
                         &mut raw_entries,
                     )?;
                     for (rel, path) in raw_entries {
@@ -4901,6 +5692,27 @@ fn backup_bloodborne_saves_internal(
         ));
     }
 
+    let manifest_bytes: Vec<u8>;
+    let extra_entries: Vec<(&str, &[u8])> = if norm_format == "lindeck_snapshot" {
+        let manifest = BloodborneBackupManifest {
+            schema_version: 1,
+            format: norm_format.into(),
+            save_id: resolved_save_id.clone(),
+            includes_bbport_ini: included_ini,
+            created_at: Utc::now().to_rfc3339(),
+            entry_count: files.len(),
+        };
+        manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+        vec![(BLOODBORNE_BACKUP_MANIFEST_FILE, manifest_bytes.as_slice())]
+    } else {
+        Vec::new()
+    };
+
+    let extra_bytes: u64 = extra_entries.iter().map(|(_, b)| b.len() as u64).sum();
+    // P2-3: Enforce identical policy limits BEFORE writing ZIP
+    let planned_uncompressed =
+        validate_bb_backup_files_policy(&files, extra_entries.len(), extra_bytes, policy)?;
+
     let dest_dir = match export_dir.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => {
             let resolved =
@@ -4915,6 +5727,9 @@ fn backup_bloodborne_saves_internal(
         }
     };
 
+    let (_, dest_free) = statvfs_nearest_existing_bytes(&dest_dir);
+    check_disk_headroom(dest_free, planned_uncompressed, "创建存档备份")?;
+
     let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
     let format_slug = if norm_format == "upstream_compat" {
         "upstream"
@@ -4928,24 +5743,16 @@ fn backup_bloodborne_saves_internal(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or(desired_name);
 
-    let manifest_bytes: Vec<u8>;
-    let extra_entries: Vec<(&str, &[u8])> = if norm_format == "lindeck_snapshot" {
-        let manifest = BloodborneBackupManifest {
-            schema_version: 1,
-            format: norm_format.into(),
-            save_id: resolved_save_id,
-            includes_bbport_ini: included_ini,
-            created_at: Utc::now().to_rfc3339(),
-            entry_count: files.len(),
-        };
-        manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
-        vec![(BLOODBORNE_BACKUP_MANIFEST_FILE, manifest_bytes.as_slice())]
-    } else {
-        Vec::new()
-    };
-
     let (zip_size_bytes, _total_uncompressed) =
-        write_stored_zip_archive(&dest_zip, &files, &extra_entries)?;
+        write_stored_zip_archive_with_policy(&dest_zip, &files, &extra_entries, policy)?;
+
+    // P2-3: Bloodborne-specific recoverability check after write; remove broken ZIP if check fails
+    if let Err(e) =
+        verify_bloodborne_backup_zip_recoverable(&dest_zip, resolved_save_id.as_deref(), policy)
+    {
+        let _ = std::fs::remove_file(&dest_zip);
+        return Err(e);
+    }
 
     let format_label = if norm_format == "upstream_compat" {
         "上游兼容格式"
@@ -5027,10 +5834,37 @@ fn is_valid_cusa_save_id(sid: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn classify_bloodborne_restore_entry(
+/// Extract source save ID (if present) from a validated Bloodborne backup entry path.
+/// Returns `(is_upstream_compat, source_save_id, is_bare_sprj0005)`.
+fn inspect_bb_entry_save_id(clean_rel: &str, is_dir: bool) -> (bool, Option<String>, bool) {
+    let segs: Vec<&str> = clean_rel.split('/').collect();
+    if segs.is_empty() {
+        return (false, None, false);
+    }
+    if let Some(sid) = segs[0].strip_suffix("_SPRJ0005") {
+        if is_valid_cusa_save_id(sid) && (!is_dir || segs.len() >= 1) {
+            return (true, Some(sid.to_string()), false);
+        }
+    }
+    if segs[0] == "SPRJ0005" {
+        return (true, None, true);
+    }
+    if clean_rel.starts_with("user/savedata/1/")
+        && segs.len() >= 5
+        && segs[4].eq_ignore_ascii_case("SPRJ0005")
+        && is_valid_cusa_save_id(segs[3])
+    {
+        return (false, Some(segs[3].to_string()), false);
+    }
+    (false, None, false)
+}
+
+fn classify_bloodborne_restore_entry_mapped(
     clean_rel: &str,
     is_dir: bool,
     fallback_save_id: Option<&str>,
+    selected_upstream_source_sid: Option<&str>,
+    target_upstream_sid: Option<&str>,
 ) -> CoreResult<(RestoreDestination, &'static str)> {
     // Hard reject ANY forbidden or hidden path segment (settings.json, recompachievements, logs, etc.)
     if is_forbidden_backup_rel(clean_rel) {
@@ -5091,9 +5925,19 @@ fn classify_bloodborne_restore_entry(
     // 4. Upstream `bbport` export format A: `<save_id>_SPRJ0005/<subpath>`
     if let Some(sid) = segs[0].strip_suffix("_SPRJ0005") {
         if is_valid_cusa_save_id(sid) && segs.len() >= 2 {
+            // If user selected a specific source save ID in a multi-ID archive, skip non-selected IDs
+            if let Some(sel) = selected_upstream_source_sid {
+                if !sid.eq_ignore_ascii_case(sel) {
+                    return Ok((RestoreDestination::SkipMetadata, "upstream_compat"));
+                }
+            }
+            let dest_sid = target_upstream_sid
+                .map(str::trim)
+                .filter(|s| is_valid_cusa_save_id(s))
+                .unwrap_or(sid);
             let sub = segs[1..].join("/");
             return Ok((
-                RestoreDestination::UserRel(format!("savedata/1/{}/SPRJ0005/{}", sid, sub)),
+                RestoreDestination::UserRel(format!("savedata/1/{}/SPRJ0005/{}", dest_sid, sub)),
                 "upstream_compat",
             ));
         }
@@ -5101,7 +5945,13 @@ fn classify_bloodborne_restore_entry(
 
     // 5. Upstream `bbport` export format B: `SPRJ0005/<subpath>`
     if segs[0] == "SPRJ0005" && segs.len() >= 2 {
-        let sid = fallback_save_id
+        if let Some(sel) = selected_upstream_source_sid {
+            if !sel.eq_ignore_ascii_case("SPRJ0005") {
+                return Ok((RestoreDestination::SkipMetadata, "upstream_compat"));
+            }
+        }
+        let sid = target_upstream_sid
+            .or(fallback_save_id)
             .map(str::trim)
             .filter(|s| is_valid_cusa_save_id(s))
             .ok_or_else(|| {
@@ -5122,132 +5972,59 @@ fn classify_bloodborne_restore_entry(
     )))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_staged_bb_files_with_limits(
-    staging_root: &Path,
-    dir: &Path,
-    depth: usize,
+fn classify_bloodborne_restore_entry(
+    clean_rel: &str,
+    is_dir: bool,
     fallback_save_id: Option<&str>,
-    max_single_file_bytes: u64,
-    max_total_bytes: u64,
-    max_entries: usize,
-    total_bytes: &mut u64,
-    out: &mut Vec<(RestoreDestination, PathBuf)>,
+) -> CoreResult<(RestoreDestination, &'static str)> {
+    classify_bloodborne_restore_entry_mapped(clean_rel, is_dir, fallback_save_id, None, None)
+}
+
+/// P2-3: Post-write recoverability check verifying that a freshly written Bloodborne backup ZIP
+/// satisfies the exact same Central Directory, policy, path whitelist, and non-empty checks
+/// enforced during restore.
+fn verify_bloodborne_backup_zip_recoverable(
+    zip_path: &Path,
+    fallback_save_id: Option<&str>,
+    policy: &ZipSecurityPolicy,
 ) -> CoreResult<()> {
-    if depth > 10 {
-        return Err(CoreError::SecurityViolation(
-            "安全策略已拦截：备份包目录嵌套深度超过安全上限".into(),
+    let mut f = std::fs::File::open(zip_path)?;
+    let (_file_len, cd_entries) =
+        parse_zip_central_directory_with_limit(&mut f, policy.max_entries)?;
+    if cd_entries.is_empty() {
+        return Err(CoreError::CommandFailed(
+            "生成的备份 ZIP 为空，可恢复性校验失败".into(),
         ));
     }
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Ok(());
-    };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        let meta = std::fs::symlink_metadata(&p)?;
-        if meta.file_type().is_symlink() {
-            return Err(CoreError::SecurityViolation(format!(
-                "安全策略已拦截：解压产物包含符号链接 '{}'，已中止恢复",
-                p.display()
-            )));
+    let mut total_uncompressed: u64 = 0;
+    let mut restorable_files = 0usize;
+    for entry in &cd_entries {
+        let (clean_rel, is_dir) = validate_zip_cd_entry_security(entry, policy)?;
+        total_uncompressed = total_uncompressed
+            .checked_add(entry.uncompressed_size as u64)
+            .ok_or_else(|| CoreError::SecurityViolation("备份包体积校验溢出".into()))?;
+        if total_uncompressed > policy.max_total_uncompressed_bytes {
+            return Err(CoreError::SecurityViolation(
+                "生成的备份 ZIP 总大小超过可恢复安全上限".into(),
+            ));
         }
-        let rel_path = p
-            .strip_prefix(staging_root)
-            .map_err(|_| CoreError::SecurityViolation("恢复暂存路径越界".into()))?;
-        let rel_str = rel_path
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
-        if meta.is_dir() {
-            let _ = classify_bloodborne_restore_entry(&rel_str, true, fallback_save_id)?;
-            collect_staged_bb_files_with_limits(
-                staging_root,
-                &p,
-                depth + 1,
-                fallback_save_id,
-                max_single_file_bytes,
-                max_total_bytes,
-                max_entries,
-                total_bytes,
-                out,
-            )?;
-        } else if meta.is_file() {
-            let file_len = meta.len();
-            if file_len > max_single_file_bytes {
-                return Err(CoreError::SecurityViolation(format!(
-                    "安全策略已拦截：解压产物 '{}' 实际体积 ({} 字节) 超出单文件上限 ({} 字节)",
-                    rel_str, file_len, max_single_file_bytes
-                )));
-            }
-            *total_bytes = total_bytes.checked_add(file_len).ok_or_else(|| {
-                CoreError::SecurityViolation("安全策略已拦截：解压产物累计体积整数溢出".into())
-            })?;
-            if *total_bytes > max_total_bytes {
-                return Err(CoreError::SecurityViolation(format!(
-                    "安全策略已拦截：解压产物实际总体积 ({} 字节) 超出安全上限 ({} 字节)",
-                    *total_bytes, max_total_bytes
-                )));
-            }
-            let (dest, _) = classify_bloodborne_restore_entry(&rel_str, false, fallback_save_id)?;
-            if dest != RestoreDestination::SkipMetadata {
-                if out.len() >= max_entries {
-                    return Err(CoreError::SecurityViolation(format!(
-                        "安全策略已拦截：解压产物文件数量超出安全上限 ({})",
-                        max_entries
-                    )));
-                }
-                out.push((dest, p));
-            }
-        } else {
-            return Err(CoreError::SecurityViolation(format!(
-                "安全策略已拦截：解压产物包含非普通文件 '{}'",
-                p.display()
-            )));
+        let (dest, _) = classify_bloodborne_restore_entry(&clean_rel, is_dir, fallback_save_id)?;
+        if !is_dir
+            && (matches!(dest, RestoreDestination::UserRel(_))
+                || dest == RestoreDestination::BbportIni)
+        {
+            restorable_files += 1;
         }
+    }
+    if restorable_files == 0 {
+        return Err(CoreError::CommandFailed(
+            "生成的备份 ZIP 未包含可恢复文件，可恢复性校验失败".into(),
+        ));
     }
     Ok(())
 }
 
-fn collect_staged_bb_files(
-    staging_root: &Path,
-    dir: &Path,
-    depth: usize,
-    fallback_save_id: Option<&str>,
-    out: &mut Vec<(RestoreDestination, PathBuf)>,
-) -> CoreResult<()> {
-    let mut total_bytes = 0u64;
-    collect_staged_bb_files_with_limits(
-        staging_root,
-        dir,
-        depth,
-        fallback_save_id,
-        MAX_BB_BACKUP_SINGLE_FILE_BYTES,
-        MAX_BB_BACKUP_TOTAL_BYTES,
-        MAX_BB_BACKUP_ENTRIES,
-        &mut total_bytes,
-        out,
-    )
-}
-
-/// Core testable restore supporting BOTH LinDeck snapshots and upstream `DEFLATED` exports.
-/// Automatically creates a `pre-restore` snapshot before mutating live saves.
-pub fn restore_bloodborne_saves_backup_with_roots(
-    roots: &BloodborneRoots,
-    zip_path_raw: &str,
-    restore_bbport_ini: bool,
-    proc_root: Option<&Path>,
-) -> CoreResult<BloodborneSaveRestoreResult> {
-    let (gr, lr) = match proc_root {
-        Some(pr) => detect_bloodborne_running_processes_in_proc(pr),
-        None => detect_bloodborne_running_processes(),
-    };
-    if gr || lr {
-        return Err(CoreError::InvalidInput(
-            "检测到《血源诅咒》游戏或上游启动器正在运行，请先完全退出游戏与启动器后再恢复存档".into(),
-        ));
-    }
-
+fn validate_and_resolve_zip_path(roots: &BloodborneRoots, zip_path_raw: &str) -> CoreResult<PathBuf> {
     let trimmed = zip_path_raw.trim();
     if trimmed.is_empty()
         || trimmed.contains('\0')
@@ -5286,6 +6063,401 @@ pub fn restore_bloodborne_saves_backup_with_roots(
             "仅支持恢复 .zip 格式的《血源诅咒》存档备份包".into(),
         ));
     }
+    Ok(zip_path)
+}
+
+/// P2-1: Read-only pre-restore ZIP inspection returning format, source save ID(s), active game
+/// save ID, cross-region mismatch flag, and multi-ID selection requirement BEFORE touching disk.
+pub fn inspect_bloodborne_backup_zip_with_roots(
+    roots: &BloodborneRoots,
+    zip_path_raw: &str,
+) -> CoreResult<BloodborneBackupInspectResult> {
+    let zip_path = validate_and_resolve_zip_path(roots, zip_path_raw)?;
+    let (settings_map, _) = read_settings_json_map(&roots.bb_launcher_settings_path)?;
+    let effective_user_dir = resolve_validated_user_dir(roots, &settings_map, false)?;
+    let game_check = json_str_opt(&settings_map, "game_dir").and_then(|gd| {
+        let dlc = json_str_opt(&settings_map, "dlc_dir");
+        inspect_bloodborne_game_dir_with_roots(&gd, dlc.as_deref(), roots).ok()
+    });
+    let current_game_save_id = resolve_save_id(game_check.as_ref(), &effective_user_dir);
+
+    let mut f = std::fs::File::open(&zip_path)?;
+    let (_file_len, cd_entries) =
+        parse_zip_central_directory_with_limit(&mut f, MAX_BB_BACKUP_ENTRIES)?;
+    if cd_entries.is_empty() {
+        return Err(CoreError::InvalidInput("备份 ZIP 为空，无法恢复".into()));
+    }
+
+    let mut total_uncompressed: u64 = 0;
+    let mut entry_count: usize = 0;
+    let mut has_bbport_ini = false;
+    let mut detected_format = "lindeck_snapshot";
+    let mut source_save_ids_set: BTreeSet<String> = BTreeSet::new();
+    let mut has_bare_sprj0005 = false;
+
+    for entry in &cd_entries {
+        let (clean_rel, is_dir) = validate_zip_cd_entry_security(entry, &BB_ZIP_SECURITY_POLICY)?;
+        total_uncompressed = total_uncompressed.saturating_add(entry.uncompressed_size as u64);
+        if total_uncompressed > MAX_BB_BACKUP_TOTAL_BYTES {
+            return Err(CoreError::SecurityViolation(
+                "安全策略已拦截：备份包声明解压体积超过 512 MB 上限".into(),
+            ));
+        }
+        // Check path allowlist & forbidden segments without failing on bare SPRJ0005 if game_dir unset
+        let preview_fb = current_game_save_id.as_deref().or(Some("CUSA00000"));
+        let (dest, fmt_hint) =
+            classify_bloodborne_restore_entry(&clean_rel, is_dir, preview_fb)?;
+        if fmt_hint == "upstream_compat" {
+            detected_format = "upstream_compat";
+        }
+        let (_, opt_sid, is_bare) = inspect_bb_entry_save_id(&clean_rel, is_dir);
+        if let Some(sid) = opt_sid {
+            source_save_ids_set.insert(sid);
+        }
+        if is_bare {
+            has_bare_sprj0005 = true;
+        }
+        if !is_dir {
+            if dest == RestoreDestination::BbportIni {
+                has_bbport_ini = true;
+                entry_count += 1;
+            } else if matches!(dest, RestoreDestination::UserRel(_)) {
+                entry_count += 1;
+            }
+        }
+    }
+
+    if entry_count == 0 {
+        return Err(CoreError::InvalidInput(
+            "该 ZIP 备份包内不包含任何可恢复的《血源诅咒》存档或奖杯文件".into(),
+        ));
+    }
+
+    let source_save_ids: Vec<String> = source_save_ids_set.into_iter().collect();
+    let requires_source_selection = detected_format == "upstream_compat"
+        && (source_save_ids.len() > 1 || (has_bare_sprj0005 && !source_save_ids.is_empty()));
+
+    let recommended_target_save_id = if detected_format == "upstream_compat" {
+        current_game_save_id
+            .clone()
+            .or_else(|| source_save_ids.first().cloned())
+    } else {
+        source_save_ids.first().cloned().or_else(|| current_game_save_id.clone())
+    };
+
+    let is_cross_region = detected_format == "upstream_compat"
+        && recommended_target_save_id.as_deref().is_some_and(|target| {
+            source_save_ids
+                .iter()
+                .any(|src| !src.eq_ignore_ascii_case(target))
+        });
+
+    let notice = if requires_source_selection {
+        Some(format!(
+            "该外部兼容备份包包含多个地区存档 ID（{}），请先选择需要导入的源存档版本。",
+            source_save_ids.join("、")
+        ))
+    } else if is_cross_region {
+        let src_label = source_save_ids
+            .first()
+            .map(String::as_str)
+            .unwrap_or("未知");
+        let tgt_label = recommended_target_save_id
+            .as_deref()
+            .unwrap_or("当前游戏");
+        Some(format!(
+            "检测到跨地区导入：备份包源存档 ID 为 {}，当前游戏有效存档 ID 为 {}。确认后将自动写入当前游戏目录 {} 以便直接读档。",
+            src_label, tgt_label, tgt_label
+        ))
+    } else {
+        None
+    };
+
+    let file_name = zip_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| zip_path.to_string_lossy().into_owned());
+
+    Ok(BloodborneBackupInspectResult {
+        zip_path: zip_path.to_string_lossy().into_owned(),
+        file_name,
+        detected_format: detected_format.into(),
+        has_bbport_ini,
+        entry_count,
+        total_uncompressed_bytes: total_uncompressed,
+        source_save_ids,
+        has_bare_sprj0005,
+        current_game_save_id,
+        recommended_target_save_id,
+        is_cross_region,
+        requires_source_selection,
+        notice,
+    })
+}
+
+pub fn inspect_bloodborne_backup_zip(
+    _db: &Database,
+    zip_path: &str,
+) -> CoreResult<BloodborneBackupInspectResult> {
+    let roots = BloodborneRoots::resolve_system();
+    inspect_bloodborne_backup_zip_with_roots(&roots, zip_path)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_staged_bb_files_with_limits_mapped(
+    staging_root: &Path,
+    dir: &Path,
+    depth: usize,
+    fallback_save_id: Option<&str>,
+    selected_upstream_source_sid: Option<&str>,
+    target_upstream_sid: Option<&str>,
+    max_single_file_bytes: u64,
+    max_total_bytes: u64,
+    max_entries: usize,
+    total_bytes: &mut u64,
+    out: &mut Vec<(RestoreDestination, PathBuf)>,
+) -> CoreResult<()> {
+    if depth > 10 {
+        return Err(CoreError::SecurityViolation(
+            "安全策略已拦截：备份包目录嵌套深度超过安全上限".into(),
+        ));
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let meta = std::fs::symlink_metadata(&p)?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：解压产物包含符号链接 '{}'，已中止恢复",
+                p.display()
+            )));
+        }
+        let rel_path = p
+            .strip_prefix(staging_root)
+            .map_err(|_| CoreError::SecurityViolation("恢复暂存路径越界".into()))?;
+        let rel_str = rel_path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        if meta.is_dir() {
+            let _ = classify_bloodborne_restore_entry_mapped(
+                &rel_str,
+                true,
+                fallback_save_id,
+                selected_upstream_source_sid,
+                target_upstream_sid,
+            )?;
+            collect_staged_bb_files_with_limits_mapped(
+                staging_root,
+                &p,
+                depth + 1,
+                fallback_save_id,
+                selected_upstream_source_sid,
+                target_upstream_sid,
+                max_single_file_bytes,
+                max_total_bytes,
+                max_entries,
+                total_bytes,
+                out,
+            )?;
+        } else if meta.is_file() {
+            let file_len = meta.len();
+            if file_len > max_single_file_bytes {
+                return Err(CoreError::SecurityViolation(format!(
+                    "安全策略已拦截：解压产物 '{}' 实际体积 ({} 字节) 超出单文件上限 ({} 字节)",
+                    rel_str, file_len, max_single_file_bytes
+                )));
+            }
+            *total_bytes = total_bytes.checked_add(file_len).ok_or_else(|| {
+                CoreError::SecurityViolation("安全策略已拦截：解压产物累计体积整数溢出".into())
+            })?;
+            if *total_bytes > max_total_bytes {
+                return Err(CoreError::SecurityViolation(format!(
+                    "安全策略已拦截：解压产物实际总体积 ({} 字节) 超出安全上限 ({} 字节)",
+                    *total_bytes, max_total_bytes
+                )));
+            }
+            let (dest, _) = classify_bloodborne_restore_entry_mapped(
+                &rel_str,
+                false,
+                fallback_save_id,
+                selected_upstream_source_sid,
+                target_upstream_sid,
+            )?;
+            if dest != RestoreDestination::SkipMetadata {
+                if out.len() >= max_entries {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：解压产物文件数量超出安全上限 ({})",
+                        max_entries
+                    )));
+                }
+                out.push((dest, p));
+            }
+        } else {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：解压产物包含非普通文件 '{}'",
+                p.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_staged_bb_files_with_limits(
+    staging_root: &Path,
+    dir: &Path,
+    depth: usize,
+    fallback_save_id: Option<&str>,
+    max_single_file_bytes: u64,
+    max_total_bytes: u64,
+    max_entries: usize,
+    total_bytes: &mut u64,
+    out: &mut Vec<(RestoreDestination, PathBuf)>,
+) -> CoreResult<()> {
+    collect_staged_bb_files_with_limits_mapped(
+        staging_root,
+        dir,
+        depth,
+        fallback_save_id,
+        None,
+        None,
+        max_single_file_bytes,
+        max_total_bytes,
+        max_entries,
+        total_bytes,
+        out,
+    )
+}
+
+fn ensure_non_symlink_subdir(base: &Path, canon_base: &Path, segs: &[&str]) -> CoreResult<PathBuf> {
+    let mut cursor = base.to_path_buf();
+    for seg in segs {
+        cursor.push(seg);
+        match std::fs::symlink_metadata(&cursor) {
+            Ok(m) => {
+                if m.file_type().is_symlink() || !m.is_dir() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：目标路径段 '{}' 为符号链接或非目录",
+                        cursor.display()
+                    )));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&cursor)?;
+            }
+            Err(e) => return Err(CoreError::Io(e)),
+        }
+        let canon_cur = std::fs::canonicalize(&cursor)?;
+        if !canon_cur.starts_with(canon_base) {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：目标路径 '{}' 逃逸出存档根目录",
+                cursor.display()
+            )));
+        }
+    }
+    Ok(cursor)
+}
+
+fn stage_file_into_tree(
+    src_file: &Path,
+    tree_root: &Path,
+    rel_subpath: &str,
+) -> CoreResult<u64> {
+    let src_meta = std::fs::symlink_metadata(src_file)?;
+    if src_meta.file_type().is_symlink() || !src_meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：待暂存文件 '{}' 为符号链接或非普通文件",
+            src_file.display()
+        )));
+    }
+    let expected_len = src_meta.len();
+    let mut dst = tree_root.to_path_buf();
+    for seg in rel_subpath.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：无效的暂存子路径 '{}'",
+                rel_subpath
+            )));
+        }
+        dst.push(seg);
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Same-filesystem rename from extract staging into clean assembled tree (fallback copy if needed)
+    if std::fs::rename(src_file, &dst).is_err() {
+        std::fs::copy(src_file, &dst)?;
+    }
+    let dst_meta = std::fs::symlink_metadata(&dst)?;
+    if dst_meta.file_type().is_symlink() || !dst_meta.is_file() || dst_meta.len() != expected_len {
+        return Err(CoreError::CommandFailed(format!(
+            "暂存文件 '{}' 完整性验证失败",
+            rel_subpath
+        )));
+    }
+    Ok(expected_len)
+}
+
+fn verify_swapped_dir_files(dir: &Path, expected_files: &[(String, u64)]) -> CoreResult<()> {
+    let dm = std::fs::symlink_metadata(dir)?;
+    if dm.file_type().is_symlink() || !dm.is_dir() {
+        return Err(CoreError::CommandFailed(format!(
+            "恢复后目录 '{}' 状态异常",
+            dir.display()
+        )));
+    }
+    for (subpath, expected_len) in expected_files {
+        let mut p = dir.to_path_buf();
+        for seg in subpath.split('/') {
+            p.push(seg);
+        }
+        let fm = std::fs::symlink_metadata(&p).map_err(|_| {
+            CoreError::CommandFailed(format!("恢复后缺少预期文件 '{}'", subpath))
+        })?;
+        if fm.file_type().is_symlink() || !fm.is_file() || fm.len() != *expected_len {
+            return Err(CoreError::CommandFailed(format!(
+                "恢复后文件 '{}' 体积校验失败（实际 {}，预期 {}）",
+                subpath,
+                fm.len(),
+                expected_len
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Core testable directory-level transactional restore (P1-4 + P2-1):
+/// - Supports BOTH `lindeck_snapshot` and upstream `DEFLATED` exports.
+/// - Automatically creates a fail-closed `pre-restore` snapshot before mutating live saves.
+/// - For `upstream_compat`, targets the active game's effective save ID (matching `save_import.py`),
+///   requiring explicit selection for multi-ID archives and explicit confirmation for cross-region imports.
+/// - Stages complete `SPRJ0005` (and optional `trophies`) trees on the SAME target filesystem and
+///   performs atomic directory-level swap + verification + full rollback on failure (preventing
+///   stale character slots from mixing with restored saves).
+#[allow(clippy::too_many_arguments)]
+pub fn restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+    roots: &BloodborneRoots,
+    zip_path_raw: &str,
+    restore_bbport_ini: bool,
+    opts: &BloodborneRestoreOptions,
+    proc_root: Option<&Path>,
+    fail_stage: Option<&str>,
+) -> CoreResult<BloodborneSaveRestoreResult> {
+    let (gr, lr) = match proc_root {
+        Some(pr) => detect_bloodborne_running_processes_in_proc(pr),
+        None => detect_bloodborne_running_processes(),
+    };
+    if gr || lr {
+        return Err(CoreError::InvalidInput(
+            "检测到《血源诅咒》游戏或上游启动器正在运行，请先完全退出游戏与启动器后再恢复存档".into(),
+        ));
+    }
+
+    let zip_path = validate_and_resolve_zip_path(roots, zip_path_raw)?;
 
     let (settings_map, _) = read_settings_json_map(&roots.bb_launcher_settings_path)?;
     let effective_user_dir = resolve_validated_user_dir(roots, &settings_map, false)?;
@@ -5293,7 +6465,7 @@ pub fn restore_bloodborne_saves_backup_with_roots(
         let dlc = json_str_opt(&settings_map, "dlc_dir");
         inspect_bloodborne_game_dir_with_roots(&gd, dlc.as_deref(), roots).ok()
     });
-    let fallback_save_id = resolve_save_id(game_check.as_ref(), &effective_user_dir);
+    let current_game_save_id = resolve_save_id(game_check.as_ref(), &effective_user_dir);
 
     // 1. Pre-validate EVERY entry in ZIP Central Directory BEFORE touching live saves
     let mut f = std::fs::File::open(&zip_path)?;
@@ -5304,10 +6476,10 @@ pub fn restore_bloodborne_saves_backup_with_roots(
     }
 
     let mut total_uncompressed: u64 = 0;
-    let mut validated: Vec<(ZipCdEntry, String, bool)> = Vec::with_capacity(cd_entries.len());
-    let mut restorable_file_count = 0usize;
-    let mut all_stored = true;
+    let mut pre_scanned: Vec<(ZipCdEntry, String, bool)> = Vec::with_capacity(cd_entries.len());
     let mut detected_format = "lindeck_snapshot";
+    let mut upstream_source_sids_set: BTreeSet<String> = BTreeSet::new();
+    let mut has_bare_sprj0005 = false;
 
     for entry in cd_entries {
         let (clean_rel, is_dir) = validate_zip_cd_entry_security(&entry, &BB_ZIP_SECURITY_POLICY)?;
@@ -5317,11 +6489,130 @@ pub fn restore_bloodborne_saves_backup_with_roots(
                 "安全策略已拦截：备份包声明解压体积超过 512 MB 上限".into(),
             ));
         }
-        let (dest, fmt_hint) =
-            classify_bloodborne_restore_entry(&clean_rel, is_dir, fallback_save_id.as_deref())?;
+        // Always check path whitelist & forbidden segments on every single entry first
+        let preview_fb = current_game_save_id
+            .as_deref()
+            .or(opts.target_save_id.as_deref())
+            .or(Some("CUSA00000"));
+        let (_dest, fmt_hint) =
+            classify_bloodborne_restore_entry(&clean_rel, is_dir, preview_fb)?;
         if fmt_hint == "upstream_compat" {
             detected_format = "upstream_compat";
+            let (_, opt_sid, is_bare) = inspect_bb_entry_save_id(&clean_rel, is_dir);
+            if let Some(sid) = opt_sid {
+                upstream_source_sids_set.insert(sid);
+            }
+            if is_bare {
+                has_bare_sprj0005 = true;
+            }
         }
+        pre_scanned.push((entry, clean_rel, is_dir));
+    }
+
+    // Resolve P2-1 source/target save ID mapping for `upstream_compat`
+    let mut selected_source_sid: Option<String> = None;
+    let mut effective_target_sid: Option<String> = None;
+    let mut cross_region_mapped = false;
+
+    if detected_format == "upstream_compat" {
+        let mut available_sources: Vec<String> = upstream_source_sids_set.into_iter().collect();
+        if has_bare_sprj0005 {
+            available_sources.push("SPRJ0005".into());
+        }
+        if available_sources.len() > 1 {
+            let req = opts
+                .source_save_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    CoreError::InvalidInput(format!(
+                        "该外部兼容备份包包含多个存档版本（{}），请先明确选择要导入的一个存档 ID",
+                        available_sources.join("、")
+                    ))
+                })?;
+            let matched = available_sources
+                .iter()
+                .find(|s| s.eq_ignore_ascii_case(req))
+                .cloned()
+                .ok_or_else(|| {
+                    CoreError::InvalidInput(format!(
+                        "所选源存档 ID '{}' 不存在于该备份包中（可选：{}）",
+                        req,
+                        available_sources.join("、")
+                    ))
+                })?;
+            selected_source_sid = Some(matched);
+        } else if let Some(only) = available_sources.first() {
+            if let Some(req) = opts
+                .source_save_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !only.eq_ignore_ascii_case(req) {
+                    return Err(CoreError::InvalidInput(format!(
+                        "所选源存档 ID '{}' 与备份包内实际存档 ID '{}' 不一致",
+                        req, only
+                    )));
+                }
+            }
+            selected_source_sid = Some(only.clone());
+        }
+
+        let explicit_target = match opts.target_save_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) => {
+                if !is_valid_cusa_save_id(t) {
+                    return Err(CoreError::InvalidInput(format!(
+                        "指定的目标存档 ID '{}' 格式无效（应为如 CUSA03023）",
+                        t
+                    )));
+                }
+                Some(t.to_string())
+            }
+            None => None,
+        };
+
+        let source_is_named_sid = selected_source_sid
+            .as_deref()
+            .filter(|s| !s.eq_ignore_ascii_case("SPRJ0005"));
+
+        // Match upstream `save_import.py`: prefer explicit target -> active game's save ID -> source save ID
+        let target_sid = explicit_target
+            .or_else(|| current_game_save_id.clone())
+            .or_else(|| source_is_named_sid.map(String::from))
+            .ok_or_else(|| {
+                CoreError::InvalidInput(
+                    "该外部备份包仅包含 SPRJ0005 目录且尚未配置游戏目录，无法确定目标存档 ID（如 CUSA03173），请先设置游戏目录后再恢复".into(),
+                )
+            })?;
+
+        if let Some(src_sid) = source_is_named_sid {
+            if !src_sid.eq_ignore_ascii_case(&target_sid) {
+                if !opts.confirm_cross_region {
+                    return Err(CoreError::InvalidInput(format!(
+                        "检测到跨地区存档导入：备份包源存档 ID 为 {}，目标游戏存档 ID 为 {}。请先确认跨地区导入后再执行恢复。",
+                        src_sid, target_sid
+                    )));
+                }
+                cross_region_mapped = true;
+            }
+        }
+        effective_target_sid = Some(target_sid);
+    }
+
+    let mut validated: Vec<(ZipCdEntry, String, bool)> = Vec::with_capacity(pre_scanned.len());
+    let mut restorable_file_count = 0usize;
+    let mut all_stored = true;
+
+    for (entry, clean_rel, is_dir) in pre_scanned {
+        let (dest, _) = classify_bloodborne_restore_entry_mapped(
+            &clean_rel,
+            is_dir,
+            current_game_save_id.as_deref(),
+            selected_source_sid.as_deref(),
+            effective_target_sid.as_deref(),
+        )?;
         if !is_dir {
             if entry.compression_method != 0 {
                 all_stored = false;
@@ -5341,7 +6632,7 @@ pub fn restore_bloodborne_saves_backup_with_roots(
         ));
     }
 
-    // 2. Verify destination dirs are non-symlink & check disk headroom
+    // 2. Verify destination dirs are non-symlink & check disk headroom on target filesystem
     let backups_dir = roots.backups_dir();
     ensure_not_symlink(&backups_dir)?;
     ensure_not_symlink(&effective_user_dir)?;
@@ -5354,48 +6645,49 @@ pub fn restore_bloodborne_saves_backup_with_roots(
     let canon_bb_data = std::fs::canonicalize(&roots.bb_data_dir)?;
 
     let (_, b_free) = statvfs_nearest_existing_bytes(&backups_dir);
-    check_disk_headroom(b_free, total_uncompressed, "解压暂存")?;
+    check_disk_headroom(b_free, total_uncompressed, "生成恢复前安全快照")?;
     let (_, u_free) = statvfs_nearest_existing_bytes(&effective_user_dir);
-    check_disk_headroom(u_free, total_uncompressed, "恢复存档")?;
+    check_disk_headroom(u_free, total_uncompressed, "目标存储设备暂存与恢复存档")?;
 
-    // 3. Auto-create `pre-restore` safety snapshot BEFORE mutating live saves
-    let pre_restore_backup_path = match backup_bloodborne_saves_internal(
+    // 3. Auto-create fail-closed `pre-restore` safety snapshot BEFORE creating staging dirs or mutating saves
+    let pre_restore_backup_path = match backup_bloodborne_saves_if_present_for_upgrade(
         roots,
-        "lindeck_snapshot",
-        true,
-        None,
         "pre-restore",
         false,
-    ) {
-        Ok(b) => Some(b.backup_path),
-        Err(CoreError::NotFound(_)) => None,
-        Err(e) => return Err(e),
+    )? {
+        PreUpgradeSaveBackupOutcome::Created(b) => Some(b.backup_path),
+        PreUpgradeSaveBackupOutcome::NoSavesPresent => None,
     };
 
-    // 4. Extract into isolated RAII staging dir under `backups/.restore-<uuid>/`
-    let staging = StagingDirGuard::create_with_prefix(&backups_dir, ".restore-")?;
+    // 4. Extract into isolated RAII staging dir ON THE TARGET FILESYSTEM (`effective_user_dir`)
+    //    so directory-level `fs::rename` is atomic and never hits EXDEV across mounts!
+    let extract_staging = StagingDirGuard::create_with_prefix(&effective_user_dir, ".lindeck-extract-")?;
     if all_stored {
         for (entry, clean_rel, is_dir) in &validated {
             if *is_dir || clean_rel == BLOODBORNE_BACKUP_MANIFEST_FILE {
                 continue;
             }
-            let dest_in_stage = staging.path.join(clean_rel);
+            let dest_in_stage = extract_staging.path.join(clean_rel);
             stream_extract_stored_zip_entry(&mut f, file_len, entry, &dest_in_stage)?;
         }
     } else {
         #[cfg(target_os = "linux")]
         {
             drop(f);
-            let fb_owned = fallback_save_id.clone();
+            let fb_owned = current_game_save_id.clone();
+            let sel_owned = selected_source_sid.clone();
+            let tgt_owned = effective_target_sid.clone();
             extract_deflate_zip_to_staging_linux(
                 &zip_path,
-                &staging.path,
+                &extract_staging.path,
                 &BB_ZIP_SECURITY_POLICY,
                 &|clean_rel, is_dir| {
-                    let _ = classify_bloodborne_restore_entry(
+                    let _ = classify_bloodborne_restore_entry_mapped(
                         clean_rel,
                         is_dir,
                         fb_owned.as_deref(),
+                        sel_owned.as_deref(),
+                        tgt_owned.as_deref(),
                     )?;
                     Ok(())
                 },
@@ -5409,13 +6701,20 @@ pub fn restore_bloodborne_saves_backup_with_roots(
         }
     }
 
-    // 5. Walk staged files & atomically install into dynamically resolved `effective_user_dir`
+    // 5. Walk & validate extracted files with strict actual on-disk size/count limits
     let mut staged_files: Vec<(RestoreDestination, PathBuf)> = Vec::new();
-    collect_staged_bb_files(
-        &staging.path,
-        &staging.path,
+    let mut actual_total_bytes = 0u64;
+    collect_staged_bb_files_with_limits_mapped(
+        &extract_staging.path,
+        &extract_staging.path,
         0,
-        fallback_save_id.as_deref(),
+        current_game_save_id.as_deref(),
+        selected_source_sid.as_deref(),
+        effective_target_sid.as_deref(),
+        MAX_BB_BACKUP_SINGLE_FILE_BYTES,
+        MAX_BB_BACKUP_TOTAL_BYTES,
+        MAX_BB_BACKUP_ENTRIES,
+        &mut actual_total_bytes,
         &mut staged_files,
     )?;
     if staged_files.is_empty() {
@@ -5424,35 +6723,257 @@ pub fn restore_bloodborne_saves_backup_with_roots(
         ));
     }
 
-    let mut restored_entries = 0usize;
-    let mut restored_ini = false;
+    // 6. Assemble complete directory trees in a same-filesystem staging root (per `<save_id>/SPRJ0005` + optional `trophies`)
+    let assemble_staging = StagingDirGuard::create_with_prefix(&effective_user_dir, ".lindeck-stage-")?;
+    let mut sprj_groups: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
+    let mut trophy_files: Vec<(String, PathBuf)> = Vec::new();
+    let mut other_user_files: Vec<(String, PathBuf)> = Vec::new();
+    let mut ini_src: Option<PathBuf> = None;
 
     for (dest, src_file) in staged_files {
         match dest {
             RestoreDestination::UserRel(rel_posix) => {
-                safe_install_staged_file(&src_file, &effective_user_dir, &canon_user_dir, &rel_posix)?;
-                restored_entries += 1;
+                let segs: Vec<&str> = rel_posix.split('/').collect();
+                if segs.len() >= 5
+                    && segs[0] == "savedata"
+                    && segs[1] == "1"
+                    && is_valid_cusa_save_id(segs[2])
+                    && segs[3].eq_ignore_ascii_case("SPRJ0005")
+                {
+                    let sid = segs[2].to_string();
+                    let sub = segs[4..].join("/");
+                    sprj_groups.entry(sid).or_default().push((sub, src_file));
+                } else if segs.len() >= 2 && segs[0] == "trophies" {
+                    let sub = segs[1..].join("/");
+                    trophy_files.push((sub, src_file));
+                } else {
+                    other_user_files.push((rel_posix, src_file));
+                }
             }
             RestoreDestination::BbportIni => {
                 if restore_bbport_ini {
-                    safe_install_staged_file(
-                        &src_file,
-                        &roots.bb_data_dir,
-                        &canon_bb_data,
-                        "bbport.ini",
-                    )?;
-                    restored_ini = true;
-                    restored_entries += 1;
+                    ini_src = Some(src_file);
                 }
             }
             RestoreDestination::SkipMetadata | RestoreDestination::AllowedDir => {}
         }
     }
 
+    let mut staged_sprj_dirs: Vec<(String, PathBuf, Vec<(String, u64)>)> = Vec::new();
+    for (sid, entries) in sprj_groups {
+        let tree_root = assemble_staging.path.join("sprj").join(&sid).join("SPRJ0005");
+        std::fs::create_dir_all(&tree_root)?;
+        let mut verified_list = Vec::with_capacity(entries.len());
+        for (sub, src_f) in entries {
+            let sz = stage_file_into_tree(&src_f, &tree_root, &sub)?;
+            verified_list.push((sub, sz));
+        }
+        staged_sprj_dirs.push((sid, tree_root, verified_list));
+    }
+
+    let staged_trophies_dir: Option<(PathBuf, Vec<(String, u64)>)> = if !trophy_files.is_empty() {
+        let tree_root = assemble_staging.path.join("trophies");
+        std::fs::create_dir_all(&tree_root)?;
+        let mut verified_list = Vec::with_capacity(trophy_files.len());
+        for (sub, src_f) in trophy_files {
+            let sz = stage_file_into_tree(&src_f, &tree_root, &sub)?;
+            verified_list.push((sub, sz));
+        }
+        Some((tree_root, verified_list))
+    } else {
+        None
+    };
+
+    // 7. P1-4 Directory-level transactional swap with full rollback on ANY error
+    let tx = uuid::Uuid::new_v4().simple().to_string();
+    let mut swapped_dirs: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut swapped_files: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+
+    let swap_res: CoreResult<(usize, bool, Vec<String>)> = (|| {
+        let mut restored_entries = 0usize;
+        let mut restored_save_ids: Vec<String> = Vec::new();
+
+        for (idx, (sid, staged_dir, expected_files)) in staged_sprj_dirs.iter().enumerate() {
+            let sid_parent =
+                ensure_non_symlink_subdir(&effective_user_dir, &canon_user_dir, &["savedata", "1", sid])?;
+            let live_sprj = sid_parent.join("SPRJ0005");
+            ensure_not_symlink(&live_sprj)?;
+
+            let old_backup = if live_sprj.exists() {
+                let lm = std::fs::symlink_metadata(&live_sprj)?;
+                if !lm.is_dir() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：现有存档目标 '{}' 不是目录",
+                        live_sprj.display()
+                    )));
+                }
+                let bak = sid_parent.join(format!(".SPRJ0005.lindeck-old.{}", tx));
+                std::fs::rename(&live_sprj, &bak)?;
+                Some(bak)
+            } else {
+                None
+            };
+            swapped_dirs.push((live_sprj.clone(), old_backup));
+
+            if fail_stage == Some("mid_sprj_swap") && idx == 0 {
+                return Err(CoreError::CommandFailed(
+                    "injected restore transactional failure: mid_sprj_swap".into(),
+                ));
+            }
+            if fail_stage == Some("second_sprj_swap") && idx >= 1 {
+                return Err(CoreError::CommandFailed(
+                    "injected restore transactional failure: second_sprj_swap".into(),
+                ));
+            }
+
+            std::fs::rename(staged_dir, &live_sprj)?;
+            verify_swapped_dir_files(&live_sprj, expected_files)?;
+            restored_entries += expected_files.len();
+            restored_save_ids.push(sid.clone());
+        }
+
+        if let Some((ref staged_tr, ref expected_tr)) = staged_trophies_dir {
+            let live_trophies = effective_user_dir.join("trophies");
+            ensure_not_symlink(&live_trophies)?;
+            let old_tr = if live_trophies.exists() {
+                let tm = std::fs::symlink_metadata(&live_trophies)?;
+                if !tm.is_dir() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：现有奖杯目标 '{}' 不是目录",
+                        live_trophies.display()
+                    )));
+                }
+                let bak = effective_user_dir.join(format!(".trophies.lindeck-old.{}", tx));
+                std::fs::rename(&live_trophies, &bak)?;
+                Some(bak)
+            } else {
+                None
+            };
+            swapped_dirs.push((live_trophies.clone(), old_tr));
+
+            if fail_stage == Some("trophies_swap") {
+                return Err(CoreError::CommandFailed(
+                    "injected restore transactional failure: trophies_swap".into(),
+                ));
+            }
+
+            std::fs::rename(staged_tr, &live_trophies)?;
+            verify_swapped_dir_files(&live_trophies, expected_tr)?;
+            restored_entries += expected_tr.len();
+        }
+
+        for (rel_posix, src_file) in &other_user_files {
+            let mut target = effective_user_dir.clone();
+            for seg in rel_posix.split('/') {
+                target.push(seg);
+            }
+            let old_f = if target.is_file() {
+                let bak = target
+                    .parent()
+                    .unwrap_or(&effective_user_dir)
+                    .join(format!(
+                        ".{}.lindeck-old.{}",
+                        target
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "file".into()),
+                        tx
+                    ));
+                std::fs::copy(&target, &bak)?;
+                Some(bak)
+            } else {
+                None
+            };
+            swapped_files.push((target, old_f));
+            safe_install_staged_file(src_file, &effective_user_dir, &canon_user_dir, rel_posix)?;
+            restored_entries += 1;
+        }
+
+        let mut restored_ini = false;
+        if let Some(ref src_ini) = ini_src {
+            let live_ini = roots.bbport_ini_path();
+            ensure_not_symlink(&live_ini)?;
+            let old_ini = if live_ini.is_file() {
+                let bak = roots.bb_data_dir.join(format!(".bbport.ini.lindeck-old.{}", tx));
+                std::fs::copy(&live_ini, &bak)?;
+                Some(bak)
+            } else {
+                None
+            };
+            swapped_files.push((live_ini, old_ini));
+
+            if fail_stage == Some("before_ini_commit") {
+                return Err(CoreError::CommandFailed(
+                    "injected restore transactional failure: before_ini_commit".into(),
+                ));
+            }
+
+            safe_install_staged_file(src_ini, &roots.bb_data_dir, &canon_bb_data, "bbport.ini")?;
+            restored_ini = true;
+            restored_entries += 1;
+        }
+
+        if fail_stage == Some("after_swap_before_commit") {
+            return Err(CoreError::CommandFailed(
+                "injected restore transactional failure: after_swap_before_commit".into(),
+            ));
+        }
+
+        Ok((restored_entries, restored_ini, restored_save_ids))
+    })();
+
+    let (restored_entries, restored_ini, restored_save_ids) = match swap_res {
+        Ok(ok) => {
+            // Commit succeeded: remove all old directory/file backups
+            for (_, old_opt) in swapped_dirs {
+                if let Some(old_dir) = old_opt {
+                    let _ = std::fs::remove_dir_all(&old_dir);
+                }
+            }
+            for (_, old_opt) in swapped_files {
+                if let Some(old_file) = old_opt {
+                    let _ = std::fs::remove_file(&old_file);
+                }
+            }
+            ok
+        }
+        Err(err) => {
+            // Roll back ALL swapped files & directories in reverse order!
+            for (live_file, old_opt) in swapped_files.into_iter().rev() {
+                let _ = std::fs::remove_file(&live_file);
+                if let Some(old_file) = old_opt {
+                    if old_file.exists() {
+                        let _ = std::fs::rename(&old_file, &live_file);
+                    }
+                }
+            }
+            for (live_dir, old_opt) in swapped_dirs.into_iter().rev() {
+                if live_dir.exists() {
+                    let _ = std::fs::remove_dir_all(&live_dir);
+                }
+                if let Some(old_dir) = old_opt {
+                    if old_dir.exists() {
+                        let _ = std::fs::rename(&old_dir, &live_dir);
+                    }
+                }
+            }
+            return Err(err);
+        }
+    };
+
     let safety_note = if pre_restore_backup_path.is_some() {
         "（已先自动备份原有存档至 backups/）"
     } else {
         ""
+    };
+    let region_note = if cross_region_mapped {
+        format!(
+            "（跨区导入：{} → {}）",
+            selected_source_sid.as_deref().unwrap_or("未知"),
+            effective_target_sid.as_deref().unwrap_or("当前游戏")
+        )
+    } else {
+        String::new()
     };
 
     Ok(BloodborneSaveRestoreResult {
@@ -5461,20 +6982,55 @@ pub fn restore_bloodborne_saves_backup_with_roots(
         detected_format: detected_format.into(),
         pre_restore_backup_path,
         target_user_dir: effective_user_dir.to_string_lossy().into_owned(),
+        source_save_id: selected_source_sid,
+        target_save_id: effective_target_sid,
+        restored_save_ids,
+        cross_region_mapped,
         message: format!(
-            "已安全恢复 {} 个《血源诅咒》存档/奖杯文件{}",
-            restored_entries, safety_note
+            "已按目录级事务安全恢复 {} 个《血源诅咒》存档/奖杯文件{}{}",
+            restored_entries, region_note, safety_note
         ),
     })
+}
+
+pub fn restore_bloodborne_saves_backup_with_roots(
+    roots: &BloodborneRoots,
+    zip_path_raw: &str,
+    restore_bbport_ini: bool,
+    proc_root: Option<&Path>,
+) -> CoreResult<BloodborneSaveRestoreResult> {
+    restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+        roots,
+        zip_path_raw,
+        restore_bbport_ini,
+        &BloodborneRestoreOptions::default(),
+        proc_root,
+        None,
+    )
 }
 
 pub fn restore_bloodborne_saves_backup(
     _db: &Database,
     zip_path: &str,
     restore_bbport_ini: bool,
+    source_save_id: Option<String>,
+    target_save_id: Option<String>,
+    confirm_cross_region: Option<bool>,
 ) -> CoreResult<BloodborneSaveRestoreResult> {
     let roots = BloodborneRoots::resolve_system();
-    restore_bloodborne_saves_backup_with_roots(&roots, zip_path, restore_bbport_ini, None)
+    let opts = BloodborneRestoreOptions {
+        source_save_id,
+        target_save_id,
+        confirm_cross_region: confirm_cross_region.unwrap_or(false),
+    };
+    restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+        &roots,
+        zip_path,
+        restore_bbport_ini,
+        &opts,
+        None,
+        None,
+    )
 }
 
 /// Migrate saves & trophies from removable media `user_dir` back to default internal SSD
@@ -5494,13 +7050,18 @@ pub fn migrate_bloodborne_saves_to_ssd_with_roots(
         ));
     }
 
+    let (mut settings_map, _) = read_settings_json_map(&roots.bb_launcher_settings_path)?;
+    let dir_src = resolve_effective_user_dir_source(roots, &settings_map);
+    if dir_src.extra_env_has_bb_user_dir {
+        return Err(CoreError::InvalidInput(
+            "上游启动器 extra_env 中配置了 BB_USER_DIR，会持续覆盖 user_dir 设置；请先在上游启动器「高级 -> 开发者」移除该 BB_USER_DIR 变量后再迁移至内置 SSD".into(),
+        ));
+    }
     if roots.bb_user_dir_env.is_some() {
         return Err(CoreError::InvalidInput(
             "当前环境变量 BB_USER_DIR 覆盖了存档目录，请先移除该环境变量后再迁移至内置 SSD".into(),
         ));
     }
-
-    let (mut settings_map, _) = read_settings_json_map(&roots.bb_launcher_settings_path)?;
     let source_user_dir = resolve_validated_user_dir(roots, &settings_map, true)?;
     let target_user_dir = resolve_non_symlink_dir_under_roots(
         &roots.default_ssd_user_dir().to_string_lossy(),
@@ -5581,7 +7142,12 @@ pub fn migrate_bloodborne_saves_to_ssd_with_roots(
         };
         let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
         let extra = [(BLOODBORNE_BACKUP_MANIFEST_FILE, manifest_bytes.as_slice())];
-        let _ = write_stored_zip_archive(&dest_zip, &existing_ssd_files, &extra)?;
+        let _ = write_stored_zip_archive_with_policy(
+            &dest_zip,
+            &existing_ssd_files,
+            &extra,
+            &BB_ZIP_SECURITY_POLICY,
+        )?;
         pre_migrate_backup = Some(dest_zip.to_string_lossy().into_owned());
     }
 
@@ -5653,7 +7219,10 @@ pub fn read_bloodborne_recent_log_with_roots(
         )));
     }
 
-    let mut newest: Option<(SystemTime, PathBuf, String)> = None;
+    // P3-2: Prioritize `.log` files and strictly ignore performance telemetry CSVs
+    // (`.frames.csv`, `.readbacks.csv`, or any `.csv`) written alongside logs by upstream `run.sh`.
+    let mut newest_log: Option<(SystemTime, PathBuf, String)> = None;
+    let mut newest_txt: Option<(SystemTime, PathBuf, String)> = None;
     for entry in std::fs::read_dir(&logs_dir)?.flatten() {
         let p = entry.path();
         let Ok(m) = std::fs::symlink_metadata(&p) else {
@@ -5666,13 +7235,27 @@ pub fn read_bloodborne_recent_log_with_roots(
         if name.starts_with('.') {
             continue;
         }
+        let lower_name = name.to_ascii_lowercase();
+        if lower_name.ends_with(".csv") {
+            continue;
+        }
         let mtime = m.modified().unwrap_or(UNIX_EPOCH);
-        if newest.as_ref().is_none_or(|(best_t, _, _)| mtime > *best_t) {
-            newest = Some((mtime, p, name));
+        let is_better = |cur: &Option<(SystemTime, PathBuf, String)>| -> bool {
+            match cur {
+                None => true,
+                Some((best_t, _, best_name)) => mtime > *best_t || (mtime == *best_t && name > *best_name),
+            }
+        };
+        if lower_name.ends_with(".log") {
+            if is_better(&newest_log) {
+                newest_log = Some((mtime, p, name));
+            }
+        } else if lower_name.ends_with(".txt") && is_better(&newest_txt) {
+            newest_txt = Some((mtime, p, name));
         }
     }
 
-    let Some((mtime, log_path, file_name)) = newest else {
+    let Some((mtime, log_path, file_name)) = newest_log.or(newest_txt) else {
         return Ok(BloodborneRecentLog::default());
     };
 
@@ -5807,6 +7390,9 @@ pub fn inspect_bloodborne_hub_with_roots(
     let latest_remote_sequence = cached_remote
         .as_ref()
         .and_then(|c| c.manifest.as_ref().map(|m| m.release_sequence));
+    let latest_remote_size_bytes = cached_remote
+        .as_ref()
+        .and_then(|c| c.manifest.as_ref().map(|m| m.size));
     let remote_check_error = cached_remote.as_ref().and_then(|c| c.error.clone());
 
     let update_available = match (&latest_remote_version, latest_remote_sequence) {
@@ -5932,17 +7518,44 @@ pub fn inspect_bloodborne_hub_with_roots(
     let mut managed_shortcut_has_stale_proton = false;
     let mut external_bloodborne_shortcuts = Vec::new();
 
+    let active_acct_id = active_account.as_ref().map(|a| a.account_id.as_str());
+    let managed_match = active_acct_id.and_then(|aid| {
+        find_managed_bloodborne_shortcut(
+            &shortcuts,
+            &wrapper_path,
+            aid,
+            cfg.managed_steam_account_id.as_deref(),
+            cfg.managed_steam_appid,
+        )
+    });
+    if let Some(sc) = managed_match {
+        managed_shortcut_present = true;
+        managed_shortcut_appid = Some(sc.appid_u32);
+        managed_shortcut_name = Some(sc.app_name.clone());
+        managed_shortcut_has_stale_proton = compat_map
+            .get(&sc.appid_u32)
+            .is_some_and(|c| !c.name.trim().is_empty());
+    }
+
     for sc in &shortcuts {
-        if is_lindeck_managed_bloodborne_shortcut(sc, &wrapper_path, cfg.managed_steam_appid) {
-            if !managed_shortcut_present {
-                managed_shortcut_present = true;
-                managed_shortcut_appid = Some(sc.appid_u32);
-                managed_shortcut_name = Some(sc.app_name.clone());
-                managed_shortcut_has_stale_proton = compat_map
-                    .get(&sc.appid_u32)
-                    .is_some_and(|c| !c.name.trim().is_empty());
-            }
-        } else if is_external_bloodborne_shortcut(sc, &wrapper_path, cfg.managed_steam_appid) {
+        if managed_shortcut_appid == Some(sc.appid_u32)
+            || is_lindeck_managed_bloodborne_shortcut(
+                sc,
+                &wrapper_path,
+                active_acct_id,
+                cfg.managed_steam_account_id.as_deref(),
+                cfg.managed_steam_appid,
+            )
+        {
+            continue;
+        }
+        if is_external_bloodborne_shortcut(
+            sc,
+            &wrapper_path,
+            active_acct_id,
+            cfg.managed_steam_account_id.as_deref(),
+            cfg.managed_steam_appid,
+        ) {
             let label = if sc.app_name.trim().is_empty() {
                 shortcut_exe_clean(sc).to_string()
             } else {
@@ -5978,6 +7591,7 @@ pub fn inspect_bloodborne_hub_with_roots(
         previous_installed_at,
         latest_remote_version,
         latest_remote_sequence,
+        latest_remote_size_bytes,
         update_available,
         skipped_version: cfg.skipped_build_version,
         remote_check_error,
@@ -6214,6 +7828,7 @@ mod tests {
     use super::*;
     use crate::core::games::classify_shortcut_recipe;
     use crate::core::runtime_download::{SignedRuntimeChunk, SignedRuntimeUpstream};
+    use crate::core::save_archive::write_stored_zip_archive;
     use crate::core::steam_vdf::{
         upsert_compat_tool_mapping_file, upsert_shortcut_file, UpsertShortcutParams,
     };
@@ -7681,6 +9296,787 @@ mod tests {
             1,
             "pre-migrate safety snapshot zip must exist when SSD had existing saves"
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn v0910_p1_2_pre_upgrade_backup_fails_closed_on_real_errors_and_unmounted_custom_user_dir() {
+        let _serial = lock_install_state_test();
+        let (base, db, roots) = make_temp_roots("p1_2_pre_upgrade");
+
+        // 0. Disk headroom check rejects low free space with concrete Chinese message
+        let low_disk = check_disk_headroom(16 * 1024 * 1024, 10 * 1024 * 1024, "创建存档备份");
+        assert!(matches!(low_disk, Err(CoreError::InvalidInput(_))));
+        assert!(low_disk.unwrap_err().to_string().contains("剩余空间不足"));
+
+        // 1. Install V1 on fresh system (default SSD user_dir doesn't exist yet)
+        let elf_v1 = make_mock_elf64_x86_64(b"BB_P1_2_V1");
+        let m1 = make_manifest_for_bytes("0.70-linux.12-lindeck.1", 1, &elf_v1);
+        let stage1 = base.join("s1.AppImage");
+        std::fs::write(&stage1, &elf_v1).unwrap();
+        let (_, bk1) = commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &stage1,
+            &m1,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+        assert!(bk1.is_none());
+
+        // 2. Upgrade V1 -> V2 when default SSD has NO saves yet -> clean NoSavesPresent succeeds
+        let elf_v2 = make_mock_elf64_x86_64(b"BB_P1_2_V2");
+        let m2 = make_manifest_for_bytes("0.70-linux.12-lindeck.2", 2, &elf_v2);
+        let stage2 = base.join("s2.AppImage");
+        std::fs::write(&stage2, &elf_v2).unwrap();
+        let (meta2, bk2) = commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &stage2,
+            &m2,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(meta2.build_version, "0.70-linux.12-lindeck.2");
+        assert!(bk2.is_none());
+
+        // 3. Configure custom user_dir on microSD that does NOT exist (simulating unmounted/missing dir)
+        //    -> Upgrade V2 -> V3 MUST fail closed and keep V2 untouched!
+        let missing_custom = roots.media_roots[0].join("unmounted_bb_saves");
+        std::fs::create_dir_all(roots.bb_launcher_settings_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &roots.bb_launcher_settings_path,
+            serde_json::to_string(&serde_json::json!({
+                "user_dir": missing_custom.to_string_lossy()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let elf_v3 = make_mock_elf64_x86_64(b"BB_P1_2_V3");
+        let m3 = make_manifest_for_bytes("0.70-linux.13-lindeck.1", 3, &elf_v3);
+        let stage3 = base.join("s3.AppImage");
+        std::fs::write(&stage3, &elf_v3).unwrap();
+        let res_unmounted = commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &stage3,
+            &m3,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        );
+        assert!(
+            matches!(res_unmounted, Err(CoreError::InvalidInput(_))),
+            "missing custom user_dir must abort upgrade instead of treating as NoSavesPresent: {:?}",
+            res_unmounted
+        );
+        assert_eq!(std::fs::read(roots.appimage_path()).unwrap(), elf_v2);
+
+        // 4. Real I/O error during pre-upgrade backup (backups_dir blocked by a regular file)
+        //    MUST abort upgrade instead of being swallowed!
+        std::fs::write(&roots.bb_launcher_settings_path, "{}").unwrap();
+        let live_save = roots
+            .default_ssd_user_dir()
+            .join("savedata/1/CUSA03173/SPRJ0005/userdata0000");
+        std::fs::create_dir_all(live_save.parent().unwrap()).unwrap();
+        std::fs::write(&live_save, b"PRECIOUS_SAVE").unwrap();
+        let backups_dir = roots.backups_dir();
+        if backups_dir.exists() {
+            let _ = std::fs::remove_dir_all(&backups_dir);
+        }
+        std::fs::create_dir_all(backups_dir.parent().unwrap()).unwrap();
+        std::fs::write(&backups_dir, b"BLOCK_BACKUPS_DIR_IO_ERR").unwrap();
+
+        let res_io = commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &stage3,
+            &m3,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        );
+        assert!(
+            res_io.is_err(),
+            "I/O failure creating pre-upgrade backup MUST abort upgrade"
+        );
+        assert_eq!(
+            std::fs::read(roots.appimage_path()).unwrap(),
+            elf_v2,
+            "active runtime V2 must stay untouched after aborted upgrade"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn v0910_p1_3_preserves_healthy_previous_on_reinstall_repair_and_rolls_back_failed_swap() {
+        let _serial = lock_install_state_test();
+        let (base, db, roots) = make_temp_roots("p1_3_tx_rollback");
+
+        // Install V1 -> Upgrade to V2 (active=V2, previous=V1)
+        let elf_v1 = make_mock_elf64_x86_64(b"BB_P1_3_V1");
+        let m1 = make_manifest_for_bytes("0.70-linux.12-lindeck.1", 1, &elf_v1);
+        let s1 = base.join("s1.AppImage");
+        std::fs::write(&s1, &elf_v1).unwrap();
+        commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &s1,
+            &m1,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+
+        let elf_v2 = make_mock_elf64_x86_64(b"BB_P1_3_V2");
+        let m2 = make_manifest_for_bytes("0.70-linux.12-lindeck.2", 2, &elf_v2);
+        let s2 = base.join("s2.AppImage");
+        std::fs::write(&s2, &elf_v2).unwrap();
+        commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &s2,
+            &m2,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(roots.appimage_path()).unwrap(), elf_v2);
+        assert_eq!(std::fs::read(roots.previous_appimage_path()).unwrap(), elf_v1);
+
+        // Case 1: Reinstalling SAME healthy V2 MUST preserve healthy previous V1!
+        let s2_again = base.join("s2_again.AppImage");
+        std::fs::write(&s2_again, &elf_v2).unwrap();
+        let (reinstalled, _) = commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &s2_again,
+            &m2,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(reinstalled.build_version, "0.70-linux.12-lindeck.2");
+        assert_eq!(std::fs::read(roots.appimage_path()).unwrap(), elf_v2);
+        assert_eq!(
+            std::fs::read(roots.previous_appimage_path()).unwrap(),
+            elf_v1,
+            "same-version healthy reinstall MUST NOT overwrite previous V1!"
+        );
+        assert_eq!(
+            read_runtime_meta_file(&roots.previous_meta_path())
+                .unwrap()
+                .build_version,
+            "0.70-linux.12-lindeck.1"
+        );
+
+        // Case 2: Corrupt active V2, then reinstall V2 -> repairs V2 in-place while preserving healthy V1!
+        std::fs::write(roots.appimage_path(), b"CORRUPTED_V2_BYTES").unwrap();
+        let s2_repair = base.join("s2_repair.AppImage");
+        std::fs::write(&s2_repair, &elf_v2).unwrap();
+        commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &s2_repair,
+            &m2,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(roots.appimage_path()).unwrap(), elf_v2);
+        assert_eq!(
+            std::fs::read(roots.previous_appimage_path()).unwrap(),
+            elf_v1,
+            "repairing corrupted V2 MUST preserve healthy previous V1!"
+        );
+
+        // Case 3: Corrupt active V2, then upgrade to V3 -> installs V3 while STILL preserving healthy V1!
+        std::fs::write(roots.appimage_path(), b"CORRUPTED_V2_AGAIN").unwrap();
+        let elf_v3 = make_mock_elf64_x86_64(b"BB_P1_3_V3");
+        let m3 = make_manifest_for_bytes("0.70-linux.13-lindeck.1", 3, &elf_v3);
+        let s3 = base.join("s3.AppImage");
+        std::fs::write(&s3, &elf_v3).unwrap();
+        commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &s3,
+            &m3,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(roots.appimage_path()).unwrap(), elf_v3);
+        assert_eq!(
+            std::fs::read(roots.previous_appimage_path()).unwrap(),
+            elf_v1,
+            "upgrading over corrupted V2 MUST NOT overwrite healthy previous V1 with corrupted V2!"
+        );
+
+        // Case 4: Mid-swap transactional failure rollback at all 3 injection points!
+        let elf_v4 = make_mock_elf64_x86_64(b"BB_P1_3_V4");
+        let m4 = make_manifest_for_bytes("0.70-linux.14-lindeck.1", 4, &elf_v4);
+        for stage_name in ["after_rotate", "before_meta", "before_wrapper"] {
+            let s4 = base.join(format!("s4_{}.AppImage", stage_name));
+            std::fs::write(&s4, &elf_v4).unwrap();
+            let err = commit_verified_bloodborne_runtime_with_hook(
+                &db,
+                &roots,
+                &s4,
+                &m4,
+                "gitcode",
+                1024,
+                1024 * 1024,
+                Some(stage_name),
+            );
+            assert!(err.is_err(), "injected failure {} must return Err", stage_name);
+            assert_eq!(std::fs::read(roots.appimage_path()).unwrap(), elf_v3);
+            assert_eq!(std::fs::read(roots.previous_appimage_path()).unwrap(), elf_v1);
+            assert_eq!(
+                read_runtime_meta_file(&roots.runtime_meta_path())
+                    .unwrap()
+                    .build_version,
+                "0.70-linux.13-lindeck.1"
+            );
+            assert_eq!(
+                read_runtime_meta_file(&roots.previous_meta_path())
+                    .unwrap()
+                    .build_version,
+                "0.70-linux.12-lindeck.1"
+            );
+            let (health, _, _, _) =
+                check_bloodborne_runtime_health_bounds(&roots.runtime_dir(), 1024, 1024 * 1024, true);
+            assert_eq!(
+                health, "ready",
+                "runtime must remain healthy after {} rollback",
+                stage_name
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn v0910_p1_4_directory_level_save_restore_prevents_mixed_slots_and_rolls_back_on_failure() {
+        let (base, _db, roots) = make_temp_roots("p1_4_dir_restore");
+        let empty_proc = base.join("empty_proc");
+        std::fs::create_dir_all(&empty_proc).unwrap();
+
+        let user_dir = roots.default_ssd_user_dir();
+        let sprj_eu = user_dir.join("savedata/1/CUSA03173/SPRJ0005");
+        let sprj_us = user_dir.join("savedata/1/CUSA00900/SPRJ0005");
+        std::fs::create_dir_all(&sprj_eu).unwrap();
+        std::fs::create_dir_all(&sprj_us).unwrap();
+
+        // Older state: ONLY userdata0000 and userdata0010 in EU + userdata0000 in US
+        std::fs::write(sprj_eu.join("userdata0000"), b"OLD_CHAR_0").unwrap();
+        std::fs::write(sprj_eu.join("userdata0010"), b"OLD_SYS_10").unwrap();
+        std::fs::write(sprj_us.join("userdata0000"), b"OLD_US_CHAR_0").unwrap();
+        std::fs::write(roots.bbport_ini_path(), "upscaler=fsr3\npreset=1\n").unwrap();
+
+        let old_snap = backup_bloodborne_saves_with_roots(
+            &roots,
+            "lindeck_snapshot",
+            true,
+            None,
+            Some(&empty_proc),
+        )
+        .unwrap();
+
+        // Newer live state adds extra character slots userdata0001 & userdata0002 + mutates existing
+        std::fs::write(sprj_eu.join("userdata0000"), b"NEW_CHAR_0").unwrap();
+        std::fs::write(sprj_eu.join("userdata0001"), b"STALE_EXTRA_CHAR_1").unwrap();
+        std::fs::write(sprj_eu.join("userdata0002"), b"STALE_EXTRA_CHAR_2").unwrap();
+        std::fs::write(sprj_eu.join("userdata0010"), b"NEW_SYS_10").unwrap();
+        std::fs::write(sprj_us.join("userdata0000"), b"NEW_US_CHAR_0").unwrap();
+        std::fs::write(roots.bbport_ini_path(), "upscaler=off\n").unwrap();
+
+        // 1. Mid-restore failure during swap MUST roll back ALL changes!
+        for fail_stage in [
+            "mid_sprj_swap",
+            "second_sprj_swap",
+            "before_ini_commit",
+            "after_swap_before_commit",
+        ] {
+            let err = restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+                &roots,
+                &old_snap.backup_path,
+                true,
+                &BloodborneRestoreOptions::default(),
+                Some(&empty_proc),
+                Some(fail_stage),
+            );
+            assert!(err.is_err(), "injected restore failure {} must return Err", fail_stage);
+            assert_eq!(std::fs::read(sprj_eu.join("userdata0000")).unwrap(), b"NEW_CHAR_0");
+            assert_eq!(
+                std::fs::read(sprj_eu.join("userdata0001")).unwrap(),
+                b"STALE_EXTRA_CHAR_1"
+            );
+            assert_eq!(
+                std::fs::read(sprj_eu.join("userdata0002")).unwrap(),
+                b"STALE_EXTRA_CHAR_2"
+            );
+            assert_eq!(
+                std::fs::read(sprj_us.join("userdata0000")).unwrap(),
+                b"NEW_US_CHAR_0"
+            );
+            assert_eq!(
+                std::fs::read_to_string(roots.bbport_ini_path()).unwrap(),
+                "upscaler=off\n"
+            );
+        }
+
+        // 2. Full restore succeeds and REMOVES stale userdata0001 & userdata0002 (ZERO mixed files!)
+        let ok = restore_bloodborne_saves_backup_with_roots(
+            &roots,
+            &old_snap.backup_path,
+            true,
+            Some(&empty_proc),
+        )
+        .unwrap();
+        assert_eq!(ok.restored_save_ids, vec!["CUSA00900", "CUSA03173"]);
+        assert_eq!(std::fs::read(sprj_eu.join("userdata0000")).unwrap(), b"OLD_CHAR_0");
+        assert_eq!(std::fs::read(sprj_eu.join("userdata0010")).unwrap(), b"OLD_SYS_10");
+        assert!(
+            !sprj_eu.join("userdata0001").exists(),
+            "stale userdata0001 must NOT remain after directory-level restore"
+        );
+        assert!(
+            !sprj_eu.join("userdata0002").exists(),
+            "stale userdata0002 must NOT remain after directory-level restore"
+        );
+        assert_eq!(
+            std::fs::read(sprj_us.join("userdata0000")).unwrap(),
+            b"OLD_US_CHAR_0"
+        );
+        assert_eq!(
+            std::fs::read_to_string(roots.bbport_ini_path()).unwrap(),
+            "upscaler=fsr3\npreset=1\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn v0910_p2_1_upstream_compat_cross_region_confirmation_and_multi_id_selection() {
+        let (base, db, roots) = make_temp_roots("p2_1_cross_region");
+        let empty_proc = base.join("empty_proc");
+        std::fs::create_dir_all(&empty_proc).unwrap();
+
+        // Configure active game as Asian GOTY CUSA03023
+        let game_dir = roots.home_dir.join("Games/BB_CUSA03023");
+        create_mock_bb_game_dir(&game_dir, "CUSA03023", "01.09", true, true);
+        set_bloodborne_game_paths_with_roots_and_proc(
+            &db,
+            &game_dir.to_string_lossy(),
+            None,
+            &roots,
+            Some(&empty_proc),
+        )
+        .unwrap();
+
+        // 1. Single-region EU CUSA03173 upstream-compat ZIP imported into active CUSA03023 game
+        let eu_zip = roots.home_dir.join("Games/eu_export.zip");
+        write_stored_zip_archive(
+            &eu_zip,
+            &[],
+            &[
+                ("CUSA03173_SPRJ0005/userdata0000", b"EU_CHAR_DATA"),
+                ("CUSA03173_SPRJ0005/userdata0010", b"EU_SYS_DATA"),
+            ],
+        )
+        .unwrap();
+
+        let inspected =
+            inspect_bloodborne_backup_zip_with_roots(&roots, &eu_zip.to_string_lossy()).unwrap();
+        assert_eq!(inspected.detected_format, "upstream_compat");
+        assert_eq!(inspected.source_save_ids, vec!["CUSA03173"]);
+        assert_eq!(inspected.current_game_save_id.as_deref(), Some("CUSA03023"));
+        assert_eq!(
+            inspected.recommended_target_save_id.as_deref(),
+            Some("CUSA03023")
+        );
+        assert!(inspected.is_cross_region);
+        assert!(!inspected.requires_source_selection);
+
+        // Without confirm_cross_region -> MUST reject and explain source vs target ID
+        let unconfirmed = restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+            &roots,
+            &eu_zip.to_string_lossy(),
+            false,
+            &BloodborneRestoreOptions::default(),
+            Some(&empty_proc),
+            None,
+        );
+        assert!(matches!(unconfirmed, Err(CoreError::InvalidInput(_))));
+        assert!(unconfirmed.unwrap_err().to_string().contains("CUSA03173"));
+
+        // With confirm_cross_region = true -> imports cleanly into CURRENT game's CUSA03023!
+        let confirmed = restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+            &roots,
+            &eu_zip.to_string_lossy(),
+            false,
+            &BloodborneRestoreOptions {
+                source_save_id: None,
+                target_save_id: None,
+                confirm_cross_region: true,
+            },
+            Some(&empty_proc),
+            None,
+        )
+        .unwrap();
+        assert!(confirmed.cross_region_mapped);
+        assert_eq!(confirmed.source_save_id.as_deref(), Some("CUSA03173"));
+        assert_eq!(confirmed.target_save_id.as_deref(), Some("CUSA03023"));
+        assert_eq!(
+            std::fs::read(
+                roots
+                    .default_ssd_user_dir()
+                    .join("savedata/1/CUSA03023/SPRJ0005/userdata0000")
+            )
+            .unwrap(),
+            b"EU_CHAR_DATA"
+        );
+        assert!(
+            !roots
+                .default_ssd_user_dir()
+                .join("savedata/1/CUSA03173/SPRJ0005/userdata0000")
+                .exists(),
+            "cross-region import must target active game's CUSA03023, not unreferenced CUSA03173"
+        );
+
+        // 2. Multi-ID upstream-compat ZIP requires explicit source_save_id selection
+        let multi_zip = roots.home_dir.join("Games/multi_export.zip");
+        write_stored_zip_archive(
+            &multi_zip,
+            &[],
+            &[
+                ("CUSA00900_SPRJ0005/userdata0000", b"US_DATA"),
+                ("CUSA03173_SPRJ0005/userdata0000", b"EU_DATA"),
+            ],
+        )
+        .unwrap();
+        let multi_info =
+            inspect_bloodborne_backup_zip_with_roots(&roots, &multi_zip.to_string_lossy()).unwrap();
+        assert!(multi_info.requires_source_selection);
+        assert_eq!(multi_info.source_save_ids, vec!["CUSA00900", "CUSA03173"]);
+
+        assert!(matches!(
+            restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+                &roots,
+                &multi_zip.to_string_lossy(),
+                false,
+                &BloodborneRestoreOptions {
+                    source_save_id: None,
+                    target_save_id: None,
+                    confirm_cross_region: true,
+                },
+                Some(&empty_proc),
+                None,
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+
+        let picked = restore_bloodborne_saves_backup_with_roots_opts_and_hook(
+            &roots,
+            &multi_zip.to_string_lossy(),
+            false,
+            &BloodborneRestoreOptions {
+                source_save_id: Some("CUSA00900".into()),
+                target_save_id: Some("CUSA03023".into()),
+                confirm_cross_region: true,
+            },
+            Some(&empty_proc),
+            None,
+        )
+        .unwrap();
+        assert_eq!(picked.source_save_id.as_deref(), Some("CUSA00900"));
+        assert_eq!(picked.target_save_id.as_deref(), Some("CUSA03023"));
+        assert_eq!(
+            std::fs::read(
+                roots
+                    .default_ssd_user_dir()
+                    .join("savedata/1/CUSA03023/SPRJ0005/userdata0000")
+            )
+            .unwrap(),
+            b"US_DATA"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn v0910_p2_2_user_dir_precedence_matches_upstream_launcher_and_redacts_extra_env() {
+        let (base, _db, mut roots) = make_temp_roots("p2_2_precedence");
+        let empty_proc = base.join("empty_proc");
+        std::fs::create_dir_all(&empty_proc).unwrap();
+
+        let env_dir = roots.home_dir.join("Games/from_env");
+        let cfg_dir = roots.home_dir.join("Games/from_settings");
+        let extra_first = roots.home_dir.join("Games/from_extra_first");
+        let extra_winner = roots.home_dir.join("Games/from_extra_winner");
+        for d in [&env_dir, &cfg_dir, &extra_first, &extra_winner] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+
+        roots.bb_user_dir_env = Some(env_dir.clone());
+
+        // 1. settings.json["user_dir"] overrides process BB_USER_DIR (matching bbport_launcher.py!)
+        let mut s1 = Map::new();
+        s1.insert(
+            "user_dir".into(),
+            Value::String(cfg_dir.to_string_lossy().into_owned()),
+        );
+        let resolved1 = resolve_validated_user_dir(&roots, &s1, true).unwrap();
+        assert_eq!(resolved1, canonical_or_self(&cfg_dir));
+        let ov1 = inspect_bloodborne_saves_with_roots(&roots, &s1, None);
+        assert!(ov1
+            .user_dir_warning
+            .as_deref()
+            .is_some_and(|w| w.contains("多处存档目录")));
+
+        // 2. extra_env string overrides BOTH settings["user_dir"] AND process env (last wins!),
+        //    and NEVER leaks sibling secret env vars into user_dir_warning!
+        let mut s2 = s1.clone();
+        s2.insert(
+            "extra_env".into(),
+            Value::String(format!(
+                "SECRET_TOKEN=DO_NOT_LEAK_XYZ BB_USER_DIR={} BB_USER_DIR={}",
+                extra_first.to_string_lossy(),
+                extra_winner.to_string_lossy()
+            )),
+        );
+        let resolved2 = resolve_validated_user_dir(&roots, &s2, true).unwrap();
+        assert_eq!(resolved2, canonical_or_self(&extra_winner));
+        let ov2 = inspect_bloodborne_saves_with_roots(&roots, &s2, None);
+        let warn2 = ov2.user_dir_warning.unwrap_or_default();
+        assert!(warn2.contains("extra_env"));
+        assert!(!warn2.contains("DO_NOT_LEAK_XYZ"));
+        assert!(!warn2.contains("SECRET_TOKEN"));
+
+        // 3. migrate_bloodborne_saves_to_ssd refuses when extra_env defines BB_USER_DIR
+        std::fs::create_dir_all(roots.bb_launcher_settings_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &roots.bb_launcher_settings_path,
+            serde_json::to_string(&Value::Object(s2)).unwrap(),
+        )
+        .unwrap();
+        let mig_err = migrate_bloodborne_saves_to_ssd_with_roots(&roots, Some(&empty_proc));
+        assert!(matches!(mig_err, Err(CoreError::InvalidInput(_))));
+        let mig_msg = mig_err.unwrap_err().to_string();
+        assert!(mig_msg.contains("extra_env"));
+        assert!(!mig_msg.contains("DO_NOT_LEAK_XYZ"));
+
+        // 4. Empty `BB_USER_DIR=` in extra_env resets to default SSD
+        std::fs::create_dir_all(roots.default_ssd_user_dir()).unwrap();
+        let mut s3 = s1.clone();
+        s3.insert("extra_env".into(), Value::String("BB_USER_DIR=".into()));
+        let resolved3 = resolve_validated_user_dir(&roots, &s3, false).unwrap();
+        assert_eq!(resolved3, canonical_or_self(&roots.default_ssd_user_dir()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn v0910_p2_3_p2_4_p3_2_p3_3_policy_shortcut_logs_and_launcher_config_guards() {
+        let (base, db, roots) = make_temp_roots("p2_3_4_p3_all");
+        let empty_proc = base.join("empty_proc");
+        std::fs::create_dir_all(&empty_proc).unwrap();
+
+        // --- P2-3: Unified backup/restore policy rejects oversized backups BEFORE leaving ZIP on disk ---
+        let sprj = roots
+            .default_ssd_user_dir()
+            .join("savedata/1/CUSA03173/SPRJ0005");
+        std::fs::create_dir_all(&sprj).unwrap();
+        std::fs::write(sprj.join("userdata0000"), vec![0xABu8; 512]).unwrap();
+        let tight = ZipSecurityPolicy {
+            max_entries: 10,
+            max_total_uncompressed_bytes: 1024,
+            max_single_file_bytes: 256,
+            compression: ZipCompressionPolicy::StoredOrDeflate,
+        };
+        let oversized_err = backup_bloodborne_saves_internal_with_policy(
+            &roots,
+            "lindeck_snapshot",
+            false,
+            None,
+            "tight-test",
+            false,
+            &tight,
+        );
+        assert!(matches!(oversized_err, Err(CoreError::SecurityViolation(_))));
+        assert!(
+            !roots.backups_dir().exists()
+                || std::fs::read_dir(roots.backups_dir()).unwrap().count() == 0,
+            "rejected backup must not leave an unrecoverable ZIP on disk"
+        );
+
+        // --- P2-4: Tags alone (`LinDeck` + `Bloodborne`) MUST NOT claim external shortcut ---
+        let elf = make_mock_elf64_x86_64(b"BB_P2_4");
+        let m1 = make_manifest_for_bytes("0.70-linux.12-lindeck.1", 1, &elf);
+        let stage = base.join("st.AppImage");
+        std::fs::write(&stage, &elf).unwrap();
+        commit_verified_bloodborne_runtime_with_roots(
+            &db,
+            &roots,
+            &stage,
+            &m1,
+            "gitcode",
+            1024,
+            1024 * 1024,
+        )
+        .unwrap();
+
+        let steam_root = roots.home_dir.join(".local/share/Steam");
+        let acct_cfg = steam_root.join("userdata/7777777/config");
+        std::fs::create_dir_all(&acct_cfg).unwrap();
+        std::fs::create_dir_all(steam_root.join("config")).unwrap();
+        let shortcuts_vdf = acct_cfg.join("shortcuts.vdf");
+
+        let user_tagged = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "My Custom Bloodborne".into(),
+                exe: "/home/deck/custom-bb-launcher.sh".into(),
+                start_dir: "/home/deck".into(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["LinDeck".into(), "Bloodborne".into()],
+            },
+        )
+        .unwrap();
+
+        assert!(!is_lindeck_managed_bloodborne_shortcut(
+            &user_tagged,
+            &roots.wrapper_path(),
+            Some("7777777"),
+            Some("7777777"),
+            Some(user_tagged.appid_u32),
+        ));
+        assert!(is_external_bloodborne_shortcut(
+            &user_tagged,
+            &roots.wrapper_path(),
+            Some("7777777"),
+            Some("7777777"),
+            Some(user_tagged.appid_u32),
+        ));
+
+        // Even if SQLite recorded user_tagged's AppID, remove MUST NOT delete it!
+        db.update_kv::<BloodbornePersistedConfig, ()>(BLOODBORNE_KV_KEY, |c| {
+            c.managed_steam_account_id = Some("7777777".into());
+            c.managed_steam_appid = Some(user_tagged.appid_u32);
+            Ok(())
+        })
+        .unwrap();
+        let removed_ext = remove_bloodborne_steam_shortcut_with_roots(
+            &db,
+            &roots,
+            Some("7777777"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(!removed_ext);
+        assert_eq!(read_shortcuts_file(&shortcuts_vdf).unwrap().len(), 1);
+
+        // --- P3-2: Log diagnostics eliminate false positives & recent log skips CSV files ---
+        assert_eq!(
+            diagnose_bloodborne_log_text("[INFO] Upscaler FSR3 preset=balanced (40 FPS)"),
+            None,
+            "'balanced' must NOT trigger 'lance' 60 FPS patch false positive"
+        );
+        assert_eq!(
+            diagnose_bloodborne_log_text(
+                "[INFO] Loaded sce_module/libc.prx and libSceFios2.prx OK"
+            ),
+            None,
+            "normal PRX load log must NOT trigger missing PRX false positive"
+        );
+        assert_eq!(
+            diagnose_bloodborne_log_text("[INFO] Caching dvdroot_ps4/shader/s01.dcx (12ms)"),
+            None,
+            "normal .dcx load log must NOT trigger corrupted shader false positive"
+        );
+        assert_eq!(
+            diagnose_bloodborne_log_text("[INFO] Frame delta 01.00 ms"),
+            None,
+            "timestamp 01.00 must NOT trigger wrong version false positive"
+        );
+        assert!(diagnose_bloodborne_log_text("ERROR: Lance McDonald 60 fps patch detected").is_some());
+        assert!(
+            diagnose_bloodborne_log_text("ERROR: failed to load sce_module/libSceFios2.prx")
+                .is_some()
+        );
+        assert!(
+            diagnose_bloodborne_log_text("ERROR: failed to decompress shader.dcx: invalid zlib")
+                .is_some()
+        );
+
+        std::fs::create_dir_all(roots.logs_dir()).unwrap();
+        std::fs::write(roots.logs_dir().join("session.log"), "REAL_LOG_CONTENT\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(
+            roots.logs_dir().join("session.frames.csv"),
+            "frame,ms\n1,25.0\n",
+        )
+        .unwrap();
+        std::fs::write(
+            roots.logs_dir().join("session.readbacks.csv"),
+            "rb,ms\n1,0.5\n",
+        )
+        .unwrap();
+        let recent = read_bloodborne_recent_log_with_roots(&roots).unwrap();
+        assert_eq!(recent.file_name.as_deref(), Some("session.log"));
+        assert!(recent.content.contains("REAL_LOG_CONTENT"));
+
+        // --- P3-3: Config edits refuse while upstream launcher is running ---
+        let game_dir = roots.home_dir.join("Games/BB_GUARD");
+        create_mock_bb_game_dir(&game_dir, "CUSA03173", "01.09", true, true);
+        let launcher_proc = base.join("launcher_proc");
+        std::fs::create_dir_all(launcher_proc.join("8888")).unwrap();
+        std::fs::write(launcher_proc.join("8888/comm"), "python3\n").unwrap();
+        std::fs::write(launcher_proc.join("8888/stat"), "8888 (python3) S 1 1").unwrap();
+        std::fs::write(
+            launcher_proc.join("8888/cmdline"),
+            b"python3\0/tmp/.mount_bb/bbport_launcher.py\0",
+        )
+        .unwrap();
+
+        assert!(matches!(
+            set_bloodborne_game_paths_with_roots_and_proc(
+                &db,
+                &game_dir.to_string_lossy(),
+                None,
+                &roots,
+                Some(&launcher_proc),
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            apply_bloodborne_steamdeck_preset_with_roots_and_proc(
+                &db,
+                &roots,
+                Some(&launcher_proc)
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            revert_bloodborne_preset_with_roots_and_proc(&db, &roots, Some(&launcher_proc)),
+            Err(CoreError::InvalidInput(_))
+        ));
 
         let _ = std::fs::remove_dir_all(&base);
     }

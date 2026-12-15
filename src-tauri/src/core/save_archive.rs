@@ -629,27 +629,36 @@ pub fn collect_regular_files_non_symlink(
     Ok(())
 }
 
-/// Write a standard PKWARE 2.0 Stored `.zip` archive atomically using pure Rust.
+/// Write a standard PKWARE 2.0 Stored `.zip` archive atomically using pure Rust while strictly
+/// enforcing a [`ZipSecurityPolicy`] on entry count, single-file size, and total uncompressed size.
 ///
 /// - Writes `extra_memory_entries` (e.g. manifest JSON) and streams `entries` from disk in
 ///   256 KiB chunks with **Pass-1 + Pass-2 CRC32 equality verification** to catch concurrent
 ///   in-place save file mutations.
-/// - Writes to a sibling `.backup-<uuid>.tmp` file, flushes/syncs, and atomically renames to
-///   `dest_zip` (refusing symlink destinations and symlink sources).
+/// - Re-opens and validates the written `.tmp` archive's Central Directory against `policy`
+///   BEFORE atomically renaming to `dest_zip`, guaranteeing every created backup satisfies the
+///   matching restore policy.
 /// - Returns `(zip_size_bytes, total_uncompressed_bytes)`.
-pub fn write_stored_zip_archive(
+pub fn write_stored_zip_archive_with_policy(
     dest_zip: &Path,
     entries: &[(String, PathBuf)],
     extra_memory_entries: &[(&str, &[u8])],
+    policy: &ZipSecurityPolicy,
 ) -> CoreResult<(u64, u64)> {
+    let effective_max_entries = policy.max_entries.min(MAX_ZIP_CD_SANITY_ENTRIES);
+    let effective_max_total = policy
+        .max_total_uncompressed_bytes
+        .min(MAX_STORED_ZIP_TOTAL_BYTES);
+    let effective_max_single = policy.max_single_file_bytes.min(effective_max_total);
+
     let total_planned = entries
         .len()
         .checked_add(extra_memory_entries.len())
         .ok_or_else(|| CoreError::InvalidInput("ZIP 条目数量溢出".into()))?;
-    if total_planned > MAX_ZIP_CD_SANITY_ENTRIES {
-        return Err(CoreError::InvalidInput(format!(
-            "待备份文件过多（{} 个，上限 {} 个）",
-            total_planned, MAX_ZIP_CD_SANITY_ENTRIES
+    if total_planned > effective_max_entries {
+        return Err(CoreError::SecurityViolation(format!(
+            "待备份文件过多（{} 个，安全上限 {} 个）",
+            total_planned, effective_max_entries
         )));
     }
 
@@ -712,13 +721,23 @@ pub fn write_stored_zip_archive(
                     raw_name
                 )));
             }
+            let payload_len = payload.len() as u64;
+            if payload_len > effective_max_single {
+                return Err(CoreError::SecurityViolation(format!(
+                    "备份元数据条目 '{}' 体积 ({} 字节) 超过单文件安全上限 ({} 字节)",
+                    clean_rel, payload_len, effective_max_single
+                )));
+            }
             let size = u32::try_from(payload.len())
                 .map_err(|_| CoreError::InvalidInput("ZIP 内存条目体积溢出".into()))?;
-            total_uncompressed = total_uncompressed.saturating_add(size as u64);
-            if total_uncompressed > MAX_STORED_ZIP_TOTAL_BYTES {
-                return Err(CoreError::InvalidInput(
-                    "存档备份总大小超过 2 GB ZIP32 安全上限".into(),
-                ));
+            total_uncompressed = total_uncompressed.checked_add(payload_len).ok_or_else(|| {
+                CoreError::SecurityViolation("存档备份总大小计算溢出".into())
+            })?;
+            if total_uncompressed > effective_max_total {
+                return Err(CoreError::SecurityViolation(format!(
+                    "存档备份总大小 ({} 字节) 超过安全上限 ({} 字节)",
+                    total_uncompressed, effective_max_total
+                )));
             }
             let mut crc = Crc32Hasher::new();
             crc.update(payload);
@@ -750,6 +769,14 @@ pub fn write_stored_zip_archive(
                     src_path.display()
                 )));
             }
+            if meta.len() > effective_max_single {
+                return Err(CoreError::SecurityViolation(format!(
+                    "单个备份文件 '{}' 体积 ({} 字节) 超过安全上限 ({} 字节)，为确保备份可恢复已中止",
+                    clean_rel,
+                    meta.len(),
+                    effective_max_single
+                )));
+            }
 
             // Pass 1: compute CRC32 & verified byte count
             let mut crc_pass1 = Crc32Hasher::new();
@@ -763,13 +790,22 @@ pub fn write_stored_zip_archive(
                     }
                     crc_pass1.update(&buf[..n]);
                     counted = counted.saturating_add(n as u64);
+                    if counted > effective_max_single {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "单个备份文件 '{}' 实际读取体积超过安全上限 ({} 字节)，已中止",
+                            clean_rel, effective_max_single
+                        )));
+                    }
                 }
             }
-            total_uncompressed = total_uncompressed.saturating_add(counted);
-            if total_uncompressed > MAX_STORED_ZIP_TOTAL_BYTES {
-                return Err(CoreError::InvalidInput(
-                    "存档备份总大小超过 2 GB ZIP32 安全上限".into(),
-                ));
+            total_uncompressed = total_uncompressed.checked_add(counted).ok_or_else(|| {
+                CoreError::SecurityViolation("存档备份总大小计算溢出".into())
+            })?;
+            if total_uncompressed > effective_max_total {
+                return Err(CoreError::SecurityViolation(format!(
+                    "存档备份总大小 ({} 字节) 超过安全上限 ({} 字节)，为确保备份可恢复已中止",
+                    total_uncompressed, effective_max_total
+                )));
             }
             let size_u32 = u32::try_from(counted)
                 .map_err(|_| CoreError::InvalidInput("单个存档文件超过 ZIP32 上限".into()))?;
@@ -858,6 +894,29 @@ pub fn write_stored_zip_archive(
         let zip_size_bytes = offset.saturating_add(cd_size).saturating_add(22);
         drop(out);
 
+        // 5. Post-write recoverability check BEFORE publishing `tmp_zip -> dest_zip`
+        {
+            let mut verify_f = std::fs::File::open(&tmp_zip)?;
+            let (verified_len, cd_entries) =
+                parse_zip_central_directory_with_limit(&mut verify_f, effective_max_entries)?;
+            if verified_len != zip_size_bytes || cd_entries.len() != cd_records.len() {
+                return Err(CoreError::CommandFailed(
+                    "备份 ZIP 写后完整性回读校验失败（条目数或长度不一致）".into(),
+                ));
+            }
+            let mut verified_total: u64 = 0;
+            for cd_entry in &cd_entries {
+                let _ = validate_zip_cd_entry_security(cd_entry, policy)?;
+                verified_total =
+                    verified_total.saturating_add(cd_entry.uncompressed_size as u64);
+                if verified_total > effective_max_total {
+                    return Err(CoreError::SecurityViolation(
+                        "备份 ZIP 写后回读校验总大小超出安全上限".into(),
+                    ));
+                }
+            }
+        }
+
         ensure_not_symlink(dest_zip)?;
         std::fs::rename(&tmp_zip, dest_zip)?;
         Ok((zip_size_bytes, total_uncompressed))
@@ -867,6 +926,22 @@ pub fn write_stored_zip_archive(
         let _ = std::fs::remove_file(&tmp_zip);
     }
     write_res
+}
+
+/// Write a standard PKWARE 2.0 Stored `.zip` archive atomically using pure Rust with default
+/// ZIP32 sanity limits (up to `MAX_ZIP_CD_SANITY_ENTRIES` and `2 GiB`).
+pub fn write_stored_zip_archive(
+    dest_zip: &Path,
+    entries: &[(String, PathBuf)],
+    extra_memory_entries: &[(&str, &[u8])],
+) -> CoreResult<(u64, u64)> {
+    let default_policy = ZipSecurityPolicy {
+        max_entries: MAX_ZIP_CD_SANITY_ENTRIES,
+        max_total_uncompressed_bytes: MAX_STORED_ZIP_TOTAL_BYTES,
+        max_single_file_bytes: MAX_STORED_ZIP_TOTAL_BYTES,
+        compression: ZipCompressionPolicy::StoredOnly,
+    };
+    write_stored_zip_archive_with_policy(dest_zip, entries, extra_memory_entries, &default_policy)
 }
 
 // ==================== Deflate Staging Extraction (Linux) ====================
@@ -1399,6 +1474,98 @@ mod tests {
                 Err(CoreError::SecurityViolation(_))
             ));
         }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_stored_zip_archive_with_policy_enforces_limits_and_cleans_tmp() {
+        let root = temp_test_dir("write_policy");
+        let f1 = root.join("a.bin");
+        let f2 = root.join("b.bin");
+        std::fs::write(&f1, vec![0x11u8; 64]).unwrap();
+        std::fs::write(&f2, vec![0x22u8; 64]).unwrap();
+
+        let tight_single = ZipSecurityPolicy {
+            max_entries: 10,
+            max_total_uncompressed_bytes: 1024,
+            max_single_file_bytes: 32,
+            compression: ZipCompressionPolicy::StoredOrDeflate,
+        };
+        let out_single = root.join("single.zip");
+        assert!(matches!(
+            write_stored_zip_archive_with_policy(
+                &out_single,
+                &[("a.bin".into(), f1.clone())],
+                &[],
+                &tight_single,
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        assert!(!out_single.exists());
+
+        let tight_total = ZipSecurityPolicy {
+            max_entries: 10,
+            max_total_uncompressed_bytes: 100,
+            max_single_file_bytes: 80,
+            compression: ZipCompressionPolicy::StoredOrDeflate,
+        };
+        let out_total = root.join("total.zip");
+        assert!(matches!(
+            write_stored_zip_archive_with_policy(
+                &out_total,
+                &[("a.bin".into(), f1.clone()), ("b.bin".into(), f2.clone())],
+                &[],
+                &tight_total,
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        assert!(!out_total.exists());
+
+        // Entry limit counts extra_memory_entries too (2 files + 1 manifest = 3 > max_entries 2)
+        let tight_entries = ZipSecurityPolicy {
+            max_entries: 2,
+            max_total_uncompressed_bytes: 1024,
+            max_single_file_bytes: 256,
+            compression: ZipCompressionPolicy::StoredOrDeflate,
+        };
+        let out_entries = root.join("entries.zip");
+        assert!(matches!(
+            write_stored_zip_archive_with_policy(
+                &out_entries,
+                &[("a.bin".into(), f1.clone()), ("b.bin".into(), f2.clone())],
+                &[("manifest.json", b"{}")],
+                &tight_entries,
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        assert!(!out_entries.exists());
+
+        // Valid write passes post-write CD verification and cleans temp files
+        let ok_policy = ZipSecurityPolicy {
+            max_entries: 3,
+            max_total_uncompressed_bytes: 200,
+            max_single_file_bytes: 80,
+            compression: ZipCompressionPolicy::StoredOrDeflate,
+        };
+        let out_ok = root.join("ok.zip");
+        let (sz, unc) = write_stored_zip_archive_with_policy(
+            &out_ok,
+            &[("a.bin".into(), f1), ("b.bin".into(), f2)],
+            &[("manifest.json", b"{}")],
+            &ok_policy,
+        )
+        .expect("policy-aligned backup should succeed");
+        assert!(sz > unc);
+        assert_eq!(unc, 130);
+        assert!(out_ok.is_file());
+        // Verify no leftover `.backup-*.tmp`
+        let leftovers: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

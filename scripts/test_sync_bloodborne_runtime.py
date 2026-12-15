@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -170,6 +171,66 @@ def _populate_meta_dir(meta_dir: Path, build_version: str = "0.70-linux.12-linde
     (meta_dir / "BUILD.md").write_text("# Build\n", encoding="utf-8")
     (meta_dir / "lindeck-nodlss.patch").write_text("--- a/x\n+++ b/x\n", encoding="utf-8")
     (meta_dir / sbr.make_source_archive_name(build_version)).write_bytes(b"fake-xz-source-archive")
+
+
+def _write_signed_manifest(
+    path: Path,
+    seed: bytes,
+    *,
+    build_version: str,
+    release_sequence: int = 4,
+    upstream_tag: str = "0.70-linux.12",
+    upstream_commit: str = sbr.DEFAULT_PINNED_COMMIT,
+    published_at: str = "2026-04-01T00:00:00Z",
+    expires_at: str = "2026-09-28T00:00:00Z",
+    chunk_bytes_list: list[bytes] | None = None,
+    write_sig: bool = True,
+) -> tuple[dict, bytes, bytes]:
+    """Create a schema-valid signed bloodborne-runtime.json (+ optional sibling .sig)."""
+    raw_chunks = chunk_bytes_list or [b"chunk-0-payload", b"chunk-1-payload"]
+    full_blob = b"".join(raw_chunks)
+    asset_name = sbr.make_appimage_asset_name(build_version)
+    chunks_meta = [
+        {
+            "name": f"{asset_name}.part{idx:02d}",
+            "size": len(chunk),
+            "sha256": hashlib.sha256(chunk).hexdigest(),
+        }
+        for idx, chunk in enumerate(raw_chunks)
+    ]
+    manifest = {
+        "schema_version": sbr.MANIFEST_SCHEMA_VERSION,
+        "runtime_id": sbr.RUNTIME_ID,
+        "provider": sbr.PROVIDER,
+        "display_name": sbr.DISPLAY_NAME_ZH,
+        "platform": "linux",
+        "arch": "x86_64",
+        "license": sbr.LICENSE_ID,
+        "key_id": sbr.DEFAULT_KEY_ID,
+        "release_sequence": release_sequence,
+        "published_at": published_at,
+        "expires_at": expires_at,
+        "upstream": {
+            "repo": sbr.DEFAULT_UPSTREAM_REPO,
+            "tag": upstream_tag,
+            "commit": upstream_commit,
+        },
+        "build_version": build_version,
+        "asset_name": asset_name,
+        "size": len(full_blob),
+        "sha256": hashlib.sha256(full_blob).hexdigest(),
+        "chunks": chunks_meta,
+        "source_archive": sbr.make_source_archive_name(build_version),
+        "notes_zh": sbr._build_notes_zh(sbr.DEFAULT_UPSTREAM_REPO, upstream_tag),
+    }
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    priv = Ed25519PrivateKey.from_private_bytes(seed)
+    sig_bytes = priv.sign(manifest_bytes)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(manifest_bytes)
+    if write_sig:
+        Path(f"{path}.sig").write_bytes(sig_bytes)
+    return manifest, manifest_bytes, sig_bytes
 
 
 class SyncBloodborneRuntimeTest(unittest.TestCase):
@@ -483,21 +544,14 @@ class SyncBloodborneRuntimeTest(unittest.TestCase):
                         expected_pubkey_hex=wrong_pub_hex,
                     )
 
-            # 3. Valid signing with base64 seed + monotonic auto sequence from previous manifest
+            # 3. Valid signing with base64 seed + monotonic auto sequence from signed previous manifest
             prev_manifest_path = root / "prev-manifest.json"
-            prev_manifest_path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "release_sequence": 4,
-                        "build_version": "0.70-linux.11-lindeck.1",
-                        "chunks": [
-                            {"name": "Bloodborne-bbport-0.70-linux.11-lindeck.1-x86_64.AppImage.part00"}
-                        ],
-                    }
-                )
-                + "\n",
-                encoding="utf-8",
+            _write_signed_manifest(
+                prev_manifest_path,
+                _seed,
+                build_version="0.70-linux.11-lindeck.1",
+                upstream_tag="0.70-linux.11",
+                release_sequence=4,
             )
 
             out_dir = root / "dist-bloodborne"
@@ -859,6 +913,667 @@ class SyncBloodborneRuntimeTest(unittest.TestCase):
         self.assertTrue(patched[0][0].endswith("/releases/v0.9.9"))
         self.assertIs(patched[0][1]["prerelease"], False)
 
+    def test_compare_build_versions_natural_ordering(self) -> None:
+        ordered = [
+            "0.70-linux.9-lindeck.1",
+            "0.70-linux.12-lindeck.1",
+            "0.70-linux.12-lindeck.2",
+            "0.70-linux.12-lindeck.10",
+            "0.70-linux.13-lindeck.1",
+        ]
+        for i, a in enumerate(ordered):
+            self.assertEqual(sbr.compare_build_versions(a, a), 0)
+            for j, b in enumerate(ordered):
+                expected = -1 if i < j else (1 if i > j else 0)
+                self.assertEqual(
+                    sbr.compare_build_versions(a, b),
+                    expected,
+                    f"compare_build_versions({a!r}, {b!r}) != {expected}",
+                )
+
+    def test_fetch_previous_manifest_verifies_https_sig_and_fails_closed(self) -> None:
+        seed, _seed_b64, _pem, pub_hex = _generate_test_ed25519_keypair()
+        _seed2, _seed2_b64, _pem2, wrong_pub_hex = _generate_test_ed25519_keypair()
+        base_url = "https://github.com/Hukerr/lindeck/releases/download/bloodborne-runtime/bloodborne-runtime.json"
+        sig_url = f"{base_url}.sig"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            m_path = Path(tmp) / "live.json"
+            _manifest, m_bytes, s_bytes = _write_signed_manifest(
+                m_path,
+                seed,
+                build_version="0.70-linux.13-lindeck.1",
+                upstream_tag="0.70-linux.13",
+                release_sequence=7,
+            )
+
+            class _FakeResp:
+                def __init__(self, payload: bytes) -> None:
+                    self._payload = payload
+
+                def read(self) -> bytes:
+                    return self._payload
+
+                def __enter__(self) -> _FakeResp:
+                    return self
+
+                def __exit__(self, *_exc: object) -> None:
+                    return None
+
+            # 1. Valid HTTPS manifest + sibling .sig verifies cleanly
+            def fake_ok(req: object, timeout: int = 25) -> _FakeResp:
+                url = getattr(req, "full_url", str(req))
+                if url == base_url:
+                    return _FakeResp(m_bytes)
+                if url == sig_url:
+                    return _FakeResp(s_bytes)
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            with mock.patch.object(sbr.urllib.request, "urlopen", side_effect=fake_ok):
+                fetched = sbr.fetch_previous_manifest(
+                    previous_manifest_urls=[base_url],
+                    expected_pubkey_hex=pub_hex,
+                )
+            self.assertIsNotNone(fetched)
+            self.assertEqual(fetched["build_version"], "0.70-linux.13-lindeck.1")
+            self.assertEqual(fetched["release_sequence"], 7)
+
+            # 2. Wrong public key fails closed
+            with mock.patch.object(sbr.urllib.request, "urlopen", side_effect=fake_ok):
+                with self.assertRaises(ValueError):
+                    sbr.fetch_previous_manifest(
+                        previous_manifest_urls=[base_url],
+                        expected_pubkey_hex=wrong_pub_hex,
+                    )
+
+            # 3. Manifest HTTP 404 returns None cleanly (initial release)
+            def fake_404(req: object, timeout: int = 25) -> _FakeResp:
+                url = getattr(req, "full_url", str(req))
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+            with mock.patch.object(sbr.urllib.request, "urlopen", side_effect=fake_404):
+                self.assertIsNone(
+                    sbr.fetch_previous_manifest(
+                        previous_manifest_urls=[base_url],
+                        expected_pubkey_hex=pub_hex,
+                    )
+                )
+
+            # 4. Manifest 200 + missing sibling .sig (HTTP 404) FAILS CLOSED
+            def fake_missing_sig(req: object, timeout: int = 25) -> _FakeResp:
+                url = getattr(req, "full_url", str(req))
+                if url == base_url:
+                    return _FakeResp(m_bytes)
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+            with mock.patch.object(sbr.urllib.request, "urlopen", side_effect=fake_missing_sig):
+                with self.assertRaises(ValueError):
+                    sbr.fetch_previous_manifest(
+                        previous_manifest_urls=[base_url],
+                        expected_pubkey_hex=pub_hex,
+                    )
+
+            # 5. Tampered manifest bytes or UTF-8 BOM FAILS CLOSED
+            tampered_bytes = m_bytes.replace(b"0.70-linux.13-lindeck.1", b"0.70-linux.12-lindeck.1")
+            for bad_payload in (tampered_bytes, b"\xef\xbb\xbf" + m_bytes):
+                def fake_bad(req: object, timeout: int = 25, _p: bytes = bad_payload) -> _FakeResp:
+                    url = getattr(req, "full_url", str(req))
+                    return _FakeResp(_p if url == base_url else s_bytes)
+
+                with mock.patch.object(sbr.urllib.request, "urlopen", side_effect=fake_bad):
+                    with self.assertRaises(ValueError):
+                        sbr.fetch_previous_manifest(
+                            previous_manifest_urls=[base_url],
+                            expected_pubkey_hex=pub_hex,
+                        )
+
+            # 6. Non-404 HTTP error fails closed with RuntimeError
+            def fake_500(req: object, timeout: int = 25) -> _FakeResp:
+                url = getattr(req, "full_url", str(req))
+                raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
+
+            with mock.patch.object(sbr.urllib.request, "urlopen", side_effect=fake_500):
+                with self.assertRaises(RuntimeError):
+                    sbr.fetch_previous_manifest(
+                        previous_manifest_urls=[base_url],
+                        expected_pubkey_hex=pub_hex,
+                    )
+
+            # 7. Non-HTTPS URL rejected
+            with self.assertRaises(ValueError):
+                sbr.fetch_previous_manifest(
+                    previous_manifest_urls=["http://example.com/bloodborne-runtime.json"],
+                    expected_pubkey_hex=pub_hex,
+                )
+
+    def test_check_plan_schedule_and_workflow_dispatch_anti_downgrade(self) -> None:
+        seed, _seed_b64, _pem, pub_hex = _generate_test_ed25519_keypair()
+        fixed_now = datetime(2026, 6, 1, 0, 0, 0, tzinfo=timezone.utc)
+        fresh_exp = sbr.format_rfc3339_utc(fixed_now + timedelta(days=90))
+        expiring_exp = sbr.format_rfc3339_utc(fixed_now + timedelta(days=15))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. schedule: live == target (0.70-linux.12-lindeck.1) fresh -> skip_fresh
+            m_same_fresh = root / "same_fresh.json"
+            _write_signed_manifest(
+                m_same_fresh,
+                seed,
+                build_version="0.70-linux.12-lindeck.1",
+                release_sequence=3,
+                expires_at=fresh_exp,
+            )
+            plan = sbr.compute_sync_plan(
+                event_name="schedule",
+                target_build_version="0.70-linux.12-lindeck.1",
+                live_manifest_file=m_same_fresh,
+                expected_pubkey_hex=pub_hex,
+                now_utc=fixed_now,
+            )
+            self.assertEqual(plan["action"], "skip_fresh")
+            self.assertFalse(plan["built"])
+            self.assertFalse(plan["renew_only"])
+
+            # 2. schedule: live == target expiring in 15 days -> renew (NO rebuild!)
+            m_same_exp = root / "same_exp.json"
+            _write_signed_manifest(
+                m_same_exp,
+                seed,
+                build_version="0.70-linux.12-lindeck.1",
+                release_sequence=3,
+                expires_at=expiring_exp,
+            )
+            plan = sbr.compute_sync_plan(
+                event_name="schedule",
+                target_build_version="0.70-linux.12-lindeck.1",
+                live_manifest_file=m_same_exp,
+                expected_pubkey_hex=pub_hex,
+                now_utc=fixed_now,
+            )
+            self.assertEqual(plan["action"], "renew")
+            self.assertFalse(plan["built"])
+            self.assertTrue(plan["renew_only"])
+
+            # 3. schedule: live newer (0.70-linux.12-lindeck.2 AND 0.70-linux.13-lindeck.1) fresh -> skip_live_newer (NO downgrade!)
+            for newer_ver, newer_tag in (
+                ("0.70-linux.12-lindeck.2", "0.70-linux.12"),
+                ("0.70-linux.13-lindeck.1", "0.70-linux.13"),
+            ):
+                m_newer = root / f"newer_{newer_ver}.json"
+                _write_signed_manifest(
+                    m_newer,
+                    seed,
+                    build_version=newer_ver,
+                    upstream_tag=newer_tag,
+                    release_sequence=8,
+                    expires_at=fresh_exp,
+                )
+                plan = sbr.compute_sync_plan(
+                    event_name="schedule",
+                    target_build_version="0.70-linux.12-lindeck.1",
+                    live_manifest_file=m_newer,
+                    expected_pubkey_hex=pub_hex,
+                    now_utc=fixed_now,
+                )
+                self.assertEqual(plan["action"], "skip_live_newer")
+                self.assertFalse(plan["built"])
+                self.assertFalse(plan["renew_only"])
+                self.assertEqual(plan["live_build_version"], newer_ver)
+
+            # 4. schedule: live newer (0.70-linux.13-lindeck.1) expiring in 15 days -> renew (NO downgrade!)
+            m_newer_exp = root / "newer_exp.json"
+            _write_signed_manifest(
+                m_newer_exp,
+                seed,
+                build_version="0.70-linux.13-lindeck.1",
+                upstream_tag="0.70-linux.13",
+                release_sequence=9,
+                expires_at=expiring_exp,
+            )
+            gh_out = root / "gh_output.txt"
+            with mock.patch.object(sys, "stdout", io.StringIO()) as out_buf:
+                rc = sbr.main(
+                    [
+                        "check-plan",
+                        "--event-name",
+                        "schedule",
+                        "--target-build-version",
+                        "0.70-linux.12-lindeck.1",
+                        "--live-manifest-file",
+                        str(m_newer_exp),
+                        "--expected-pubkey-hex",
+                        pub_hex,
+                        "--now-utc",
+                        sbr.format_rfc3339_utc(fixed_now),
+                        "--github-output",
+                        str(gh_out),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            cli_plan = json.loads(out_buf.getvalue())
+            self.assertEqual(cli_plan["action"], "renew")
+            self.assertFalse(cli_plan["built"])
+            self.assertTrue(cli_plan["renew_only"])
+            self.assertEqual(cli_plan["live_build_version"], "0.70-linux.13-lindeck.1")
+            gh_raw = gh_out.read_bytes()
+            self.assertNotIn(b"\r\n", gh_raw)
+            gh_text = gh_raw.decode("utf-8")
+            self.assertIn("action=renew\n", gh_text)
+            self.assertIn("built=false\n", gh_text)
+            self.assertIn("renew_only=true\n", gh_text)
+            self.assertIn("live_build_version=0.70-linux.13-lindeck.1\n", gh_text)
+            self.assertIn("live_release_sequence=9\n", gh_text)
+
+            # 5. schedule: live older (0.70-linux.11-lindeck.1) -> build upgrade
+            m_older = root / "older.json"
+            _write_signed_manifest(
+                m_older,
+                seed,
+                build_version="0.70-linux.11-lindeck.1",
+                upstream_tag="0.70-linux.11",
+                release_sequence=2,
+                expires_at=fresh_exp,
+            )
+            plan = sbr.compute_sync_plan(
+                event_name="schedule",
+                target_build_version="0.70-linux.12-lindeck.1",
+                live_manifest_file=m_older,
+                expected_pubkey_hex=pub_hex,
+                now_utc=fixed_now,
+            )
+            self.assertEqual(plan["action"], "build")
+            self.assertTrue(plan["built"])
+            self.assertFalse(plan["renew_only"])
+
+            # 6. schedule: missing live manifest (404) -> build initial release
+            plan = sbr.compute_sync_plan(
+                event_name="schedule",
+                target_build_version="0.70-linux.12-lindeck.1",
+                live_manifest_file=root / "does-not-exist.json",
+                expected_pubkey_hex=pub_hex,
+                now_utc=fixed_now,
+            )
+            self.assertEqual(plan["action"], "build")
+            self.assertTrue(plan["built"])
+            self.assertFalse(plan["renew_only"])
+            self.assertEqual(plan["live_build_version"], "")
+            self.assertEqual(plan["live_release_sequence"], 0)
+
+            # 7. Tampered live manifest or missing .sig FAILS CLOSED
+            m_tampered = root / "tampered.json"
+            _write_signed_manifest(
+                m_tampered,
+                seed,
+                build_version="0.70-linux.13-lindeck.1",
+                expires_at=fresh_exp,
+            )
+            m_tampered.write_bytes(m_tampered.read_bytes() + b" ")
+            with self.assertRaises(ValueError):
+                sbr.compute_sync_plan(
+                    event_name="schedule",
+                    target_build_version="0.70-linux.12-lindeck.1",
+                    live_manifest_file=m_tampered,
+                    expected_pubkey_hex=pub_hex,
+                    now_utc=fixed_now,
+                )
+
+            m_unsigned = root / "unsigned.json"
+            _write_signed_manifest(
+                m_unsigned,
+                seed,
+                build_version="0.70-linux.13-lindeck.1",
+                expires_at=fresh_exp,
+                write_sig=False,
+            )
+            with self.assertRaises(FileNotFoundError):
+                sbr.compute_sync_plan(
+                    event_name="schedule",
+                    target_build_version="0.70-linux.12-lindeck.1",
+                    live_manifest_file=m_unsigned,
+                    expected_pubkey_hex=pub_hex,
+                    now_utc=fixed_now,
+                )
+
+            # 8. allow_downgrade=True rejected on schedule
+            with self.assertRaises(ValueError):
+                sbr.compute_sync_plan(
+                    event_name="schedule",
+                    target_build_version="0.70-linux.12-lindeck.1",
+                    live_manifest_file=m_newer_exp,
+                    expected_pubkey_hex=pub_hex,
+                    allow_downgrade=True,
+                    now_utc=fixed_now,
+                )
+
+            # 9. workflow_dispatch: downgrade rejected unless allow_downgrade=True
+            with self.assertRaises(ValueError):
+                sbr.compute_sync_plan(
+                    event_name="workflow_dispatch",
+                    mode="auto",
+                    target_build_version="0.70-linux.12-lindeck.1",
+                    live_manifest_file=m_newer_exp,
+                    expected_pubkey_hex=pub_hex,
+                    allow_downgrade=False,
+                    now_utc=fixed_now,
+                )
+
+            dg_plan = sbr.compute_sync_plan(
+                event_name="workflow_dispatch",
+                mode="auto",
+                target_build_version="0.70-linux.12-lindeck.1",
+                live_manifest_file=m_newer_exp,
+                expected_pubkey_hex=pub_hex,
+                allow_downgrade=True,
+                now_utc=fixed_now,
+            )
+            self.assertEqual(dg_plan["action"], "build_downgrade")
+            self.assertTrue(dg_plan["built"])
+            self.assertFalse(dg_plan["renew_only"])
+
+            # 10. workflow_dispatch mode=renew_manifest works even when target < live, fails on 404
+            renew_plan = sbr.compute_sync_plan(
+                event_name="workflow_dispatch",
+                mode="renew_manifest",
+                target_build_version="0.70-linux.12-lindeck.1",
+                live_manifest_file=m_newer_exp,
+                expected_pubkey_hex=pub_hex,
+                now_utc=fixed_now,
+            )
+            self.assertEqual(renew_plan["action"], "renew")
+            self.assertFalse(renew_plan["built"])
+            self.assertTrue(renew_plan["renew_only"])
+            self.assertEqual(renew_plan["live_build_version"], "0.70-linux.13-lindeck.1")
+
+            with self.assertRaises(ValueError):
+                sbr.compute_sync_plan(
+                    event_name="workflow_dispatch",
+                    mode="renew_manifest",
+                    target_build_version="0.70-linux.12-lindeck.1",
+                    live_manifest_file=root / "missing-live.json",
+                    expected_pubkey_hex=pub_hex,
+                    now_utc=fixed_now,
+                )
+
+    def test_sign_release_anti_downgrade_and_previous_sig_verification(self) -> None:
+        seed, seed_b64, _pem, pub_hex = _generate_test_ed25519_keypair()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            appimage = root / "Bloodborne-bbport-x86_64.AppImage"
+            _make_fake_elf64_appimage(appimage, payload_size=4096)
+            meta_dir = root / "meta"
+            _populate_meta_dir(meta_dir, "0.70-linux.12-lindeck.1")
+
+            # 1. Refuses signing 0.70-linux.12-lindeck.1 when verified live is .12-lindeck.2 or .13-lindeck.1
+            for live_ver, live_tag in (
+                ("0.70-linux.12-lindeck.2", "0.70-linux.12"),
+                ("0.70-linux.13-lindeck.1", "0.70-linux.13"),
+            ):
+                prev_path = root / f"prev_{live_ver}.json"
+                _write_signed_manifest(
+                    prev_path,
+                    seed,
+                    build_version=live_ver,
+                    upstream_tag=live_tag,
+                    release_sequence=6,
+                )
+                with mock.patch.dict(os.environ, {"LINDECK_RUNTIME_SIGNING_KEY": seed_b64}, clear=False):
+                    with self.assertRaises(ValueError):
+                        sbr.sign_release(
+                            appimage_path=appimage,
+                            meta_dir=meta_dir,
+                            output_dir=root / f"out_blocked_{live_ver}",
+                            upstream_tag="0.70-linux.12",
+                            build_version="0.70-linux.12-lindeck.1",
+                            chunk_bytes=2048,
+                            min_bytes=64,
+                            max_bytes=16384,
+                            previous_manifest_file=prev_path,
+                            expected_pubkey_hex=pub_hex,
+                        )
+
+            # 2. Allows controlled manual downgrade ONLY when allow_downgrade=True
+            prev_13 = root / "prev_0.70-linux.13-lindeck.1.json"
+            out_dg = root / "out_allow_downgrade"
+            with mock.patch.dict(os.environ, {"LINDECK_RUNTIME_SIGNING_KEY": seed_b64}, clear=False):
+                dg_manifest = sbr.sign_release(
+                    appimage_path=appimage,
+                    meta_dir=meta_dir,
+                    output_dir=out_dg,
+                    upstream_tag="0.70-linux.12",
+                    build_version="0.70-linux.12-lindeck.1",
+                    chunk_bytes=2048,
+                    min_bytes=64,
+                    max_bytes=16384,
+                    previous_manifest_file=prev_13,
+                    expected_pubkey_hex=pub_hex,
+                    allow_downgrade=True,
+                )
+            self.assertEqual(dg_manifest["build_version"], "0.70-linux.12-lindeck.1")
+            self.assertEqual(dg_manifest["release_sequence"], 7)
+            sbr.verify_signed_bundle(out_dg, expected_pubkey_hex=pub_hex)
+
+            # 3. Rejects unsigned previous manifest (missing .sig)
+            prev_unsigned = root / "prev_unsigned.json"
+            _write_signed_manifest(
+                prev_unsigned,
+                seed,
+                build_version="0.70-linux.11-lindeck.1",
+                upstream_tag="0.70-linux.11",
+                release_sequence=2,
+                write_sig=False,
+            )
+            with mock.patch.dict(os.environ, {"LINDECK_RUNTIME_SIGNING_KEY": seed_b64}, clear=False):
+                with self.assertRaises(FileNotFoundError):
+                    sbr.sign_release(
+                        appimage_path=appimage,
+                        meta_dir=meta_dir,
+                        output_dir=root / "out_unsigned_prev",
+                        upstream_tag="0.70-linux.12",
+                        build_version="0.70-linux.12-lindeck.1",
+                        chunk_bytes=2048,
+                        min_bytes=64,
+                        max_bytes=16384,
+                        previous_manifest_file=prev_unsigned,
+                        expected_pubkey_hex=pub_hex,
+                    )
+
+            # 4. Rejects tampered previous manifest
+            prev_tampered = root / "prev_tampered.json"
+            _write_signed_manifest(
+                prev_tampered,
+                seed,
+                build_version="0.70-linux.11-lindeck.1",
+                upstream_tag="0.70-linux.11",
+                release_sequence=2,
+            )
+            prev_tampered.write_bytes(prev_tampered.read_bytes() + b"\n")
+            with mock.patch.dict(os.environ, {"LINDECK_RUNTIME_SIGNING_KEY": seed_b64}, clear=False):
+                with self.assertRaises(ValueError):
+                    sbr.sign_release(
+                        appimage_path=appimage,
+                        meta_dir=meta_dir,
+                        output_dir=root / "out_tampered_prev",
+                        upstream_tag="0.70-linux.12",
+                        build_version="0.70-linux.12-lindeck.1",
+                        chunk_bytes=2048,
+                        min_bytes=64,
+                        max_bytes=16384,
+                        previous_manifest_file=prev_tampered,
+                        expected_pubkey_hex=pub_hex,
+                    )
+
+    def test_renew_manifest_and_manifest_only_publish_preserves_live_binary_and_chunks(self) -> None:
+        seed, seed_b64, _pem, pub_hex = _generate_test_ed25519_keypair()
+        renew_now = datetime(2026, 9, 15, 8, 30, 0, tzinfo=timezone.utc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            live_path = root / "live" / sbr.MANIFEST_FILENAME
+            live_manifest, _m_bytes, _s_bytes = _write_signed_manifest(
+                live_path,
+                seed,
+                build_version="0.70-linux.13-lindeck.1",
+                upstream_tag="0.70-linux.13",
+                upstream_commit="a" * 40,
+                release_sequence=9,
+                published_at="2026-04-01T00:00:00Z",
+                expires_at="2026-09-28T00:00:00Z",
+                chunk_bytes_list=[b"live-13-part0" * 50, b"live-13-part1" * 40],
+            )
+
+            renew_dir = root / "dist-renew"
+            with mock.patch.dict(os.environ, {"LINDECK_RUNTIME_SIGNING_KEY": seed_b64}, clear=False):
+                renewed = sbr.renew_manifest(
+                    output_dir=renew_dir,
+                    live_manifest_file=live_path,
+                    expiry_days=180,
+                    expected_pubkey_hex=pub_hex,
+                    now_utc=renew_now,
+                )
+
+            # Exact live binary payload & metadata preserved without downgrade
+            for preserved_field in (
+                "build_version",
+                "upstream",
+                "asset_name",
+                "size",
+                "sha256",
+                "chunks",
+                "source_archive",
+                "notes_zh",
+            ):
+                self.assertEqual(
+                    renewed[preserved_field],
+                    live_manifest[preserved_field],
+                    f"renew_manifest modified preserved field {preserved_field!r}",
+                )
+            self.assertEqual(renewed["build_version"], "0.70-linux.13-lindeck.1")
+            self.assertEqual(renewed["release_sequence"], 10)
+            self.assertEqual(renewed["published_at"], "2026-09-15T08:30:00Z")
+            self.assertEqual(renewed["expires_at"], "2027-03-14T08:30:00Z")
+            self.assertTrue((renew_dir / sbr.RENEW_ONLY_MARKER_FILENAME).is_file())
+            self.assertTrue(sbr.is_renew_only_bundle(renew_dir))
+
+            # Raw signature verification succeeds and bundle has NO local chunk files
+            sbr.verify_signed_bundle(renew_dir, expected_pubkey_hex=pub_hex, manifest_only=True)
+            with self.assertRaises(FileNotFoundError):
+                sbr.verify_signed_bundle(renew_dir, expected_pubkey_hex=pub_hex, manifest_only=False)
+
+            # Publish in manifest_only mode uploads ONLY .sig + .json, NEVER prunes chunks,
+            # preserves GitCode release body (body_md=None), and guards /releases/latest
+            existing_gitcode_atts = [
+                {"id": 1, "file_name": "Bloodborne-bbport-0.70-linux.10-lindeck.1-x86_64.AppImage.part00"},
+                {"id": 2, "file_name": "Bloodborne-bbport-0.70-linux.11-lindeck.1-x86_64.AppImage.part00"},
+                {"id": 3, "file_name": "Bloodborne-bbport-0.70-linux.13-lindeck.1-x86_64.AppImage.part00"},
+                {"id": 4, "file_name": "bloodborne-runtime.json"},
+                {"id": 5, "file_name": "bloodborne-runtime.json.sig"},
+            ]
+            gc_events: list[tuple[str, object]] = []
+            gh_commands: list[list[str]] = []
+
+            def fake_ensure_gc(repo: str, tag: str, token: str, body_md: str | None = None) -> dict:
+                gc_events.append(("ensure", body_md))
+                return {"id": 99}
+
+            def fake_gh_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+                gh_commands.append(cmd)
+                if cmd[:3] == ["gh", "release", "view"]:
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout=json.dumps(
+                            {
+                                "assets": [
+                                    {"name": "Bloodborne-bbport-0.70-linux.10-lindeck.1-x86_64.AppImage.part00"},
+                                    {"name": "Bloodborne-bbport-0.70-linux.11-lindeck.1-x86_64.AppImage.part00"},
+                                    {"name": "Bloodborne-bbport-0.70-linux.13-lindeck.1-x86_64.AppImage.part00"},
+                                    {"name": "bloodborne-runtime.json"},
+                                    {"name": "bloodborne-runtime.json.sig"},
+                                ]
+                            }
+                        ),
+                        stderr="",
+                    )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                mock.patch.dict(os.environ, {"GITCODE_TOKEN": "fake-tok"}, clear=False),
+                mock.patch.object(sbr, "ensure_gitcode_prerelease", side_effect=fake_ensure_gc),
+                mock.patch.object(sbr, "list_gitcode_attachments", return_value=existing_gitcode_atts),
+                mock.patch.object(
+                    sbr,
+                    "delete_gitcode_attachment",
+                    side_effect=lambda _r, _t, _id, name, _tok: gc_events.append(("delete", name)),
+                ),
+                mock.patch.object(
+                    sbr,
+                    "upload_gitcode_asset",
+                    side_effect=lambda _r, _t, p, _tok: gc_events.append(("upload", p.name)),
+                ),
+                mock.patch.object(
+                    sbr,
+                    "restore_gitcode_latest_semver_release",
+                    side_effect=lambda repo, _tok: gc_events.append(("restore_latest", repo)),
+                ),
+                mock.patch.object(sbr.time, "sleep"),
+                mock.patch.object(sbr.subprocess, "run", side_effect=fake_gh_run),
+            ):
+                published = sbr.publish_release(
+                    output_dir=renew_dir,
+                    tag="bloodborne-runtime",
+                    github_repo="Hukerr/lindeck",
+                    gitcode_repo="alltogether/lindeck",
+                    publish_github=True,
+                    publish_gitcode=True,
+                    expected_pubkey_hex=pub_hex,
+                    manifest_only=True,
+                )
+
+            self.assertEqual(published["build_version"], "0.70-linux.13-lindeck.1")
+            self.assertEqual(published["release_sequence"], 10)
+
+            # GitCode: body_md=None (keeps existing release notes), uploads ONLY .sig & .json,
+            # NEVER deletes any chunk assets, NEVER uploads .renew-only.json, restores /releases/latest
+            self.assertIn(("ensure", None), gc_events)
+            gc_uploads = [name for kind, name in gc_events if kind == "upload"]
+            self.assertEqual(gc_uploads, [sbr.MANIFEST_SIG_FILENAME, sbr.MANIFEST_FILENAME])
+            gc_deletes = [name for kind, name in gc_events if kind == "delete"]
+            self.assertEqual(gc_deletes, [sbr.MANIFEST_SIG_FILENAME, sbr.MANIFEST_FILENAME])
+            self.assertNotIn(sbr.RENEW_ONLY_MARKER_FILENAME, gc_uploads)
+            self.assertEqual(gc_events[-1], ("restore_latest", "alltogether/lindeck"))
+
+            # GitHub: single upload wave with ONLY .sig + .json, ZERO deletes, ZERO edit
+            gh_uploads = [c for c in gh_commands if c[:3] == ["gh", "release", "upload"]]
+            self.assertEqual(len(gh_uploads), 1)
+            uploaded_basenames = [
+                Path(arg).name
+                for arg in gh_uploads[0][4:]
+                if not arg.startswith("--") and arg != "Hukerr/lindeck"
+            ]
+            self.assertEqual(
+                uploaded_basenames,
+                [sbr.MANIFEST_SIG_FILENAME, sbr.MANIFEST_FILENAME],
+            )
+            self.assertEqual([c for c in gh_commands if c[:3] == ["gh", "release", "delete-asset"]], [])
+            self.assertEqual([c for c in gh_commands if c[:3] == ["gh", "release", "edit"]], [])
+
+            # Auto-detection of .renew-only.json works even when manifest_only=False is omitted
+            gh_auto_commands: list[list[str]] = []
+            with mock.patch.object(
+                sbr.subprocess,
+                "run",
+                side_effect=lambda cmd, **kw: (gh_auto_commands.append(cmd), fake_gh_run(cmd, **kw))[1],
+            ):
+                sbr.publish_release(
+                    output_dir=renew_dir,
+                    publish_github=True,
+                    publish_gitcode=False,
+                    expected_pubkey_hex=pub_hex,
+                )
+            self.assertEqual(len([c for c in gh_auto_commands if c[:3] == ["gh", "release", "upload"]]), 1)
+            self.assertEqual([c for c in gh_auto_commands if c[:3] == ["gh", "release", "delete-asset"]], [])
+
     def test_workflow_security_and_lf_invariants(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         wf_path = repo_root / ".github" / "workflows" / "sync-bloodborne-runtime.yml"
@@ -887,6 +1602,13 @@ class SyncBloodborneRuntimeTest(unittest.TestCase):
         self.assertIn("python3-cryptography", text)
         self.assertNotIn("pip install", text)
         self.assertIn('data.find(b"hsqs", elf_end)', text)
+
+        # Anti-downgrade & separate signature renewal wiring (P1-1)
+        self.assertIn("check-plan", text)
+        self.assertIn("renew-manifest", text)
+        self.assertIn("--manifest-only", text)
+        self.assertIn("allow_downgrade", text)
+        self.assertIn("renew_manifest", text)
 
 
 if __name__ == "__main__":

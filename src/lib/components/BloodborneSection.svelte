@@ -38,6 +38,7 @@
     backupBloodborneSaves,
     cancelBloodborneRuntimeInstall,
     getBloodborneInstallProgress,
+    inspectBloodborneBackupZip,
     inspectBloodborneGameDir,
     inspectBloodborneHub,
     inspectBloodborneSaves,
@@ -57,6 +58,7 @@
     startBloodborneRuntimeInstall,
     syncBloodborneSteamShortcut,
     type BloodborneBackupFormat,
+    type BloodborneBackupInspectResult,
     type BloodborneGameDirCheck,
     type BloodborneHubOverview,
     type BloodborneInstallProgress,
@@ -114,6 +116,8 @@
   // Game & DLC Path Form (Stage ② Step 2)
   let gameDirDraft = $state<string>("");
   let dlcDirDraft = $state<string>("");
+  let lastSyncedGameDir = $state<string>("");
+  let lastSyncedDlcDir = $state<string>("");
   let previewGameCheck = $state<BloodborneGameDirCheck | null>(null);
   let busyPickKind = $state<string | null>(null);
   let busyInspectGameDir = $state<boolean>(false);
@@ -153,6 +157,13 @@
   let pendingRestoreIni = $state<boolean>(false);
   let pendingExternalRestore = $state<{ path: string; name: string } | null>(null);
   let pendingExternalRestoreIni = $state<boolean>(false);
+  let restoreInspect = $state<BloodborneBackupInspectResult | null>(null);
+  let busyInspectRestore = $state<boolean>(false);
+  let restoreInspectError = $state<string | null>(null);
+  let restoreSourceSid = $state<string>("");
+  let restoreTargetMode = $state<"current" | "original">("current");
+  let restoreCrossRegionConfirmed = $state<boolean>(false);
+  let restoreInspectSeq = 0;
   let savesReqSeq = 0;
 
   // Quick Folders & Recent Log Viewer (Stage ③)
@@ -176,6 +187,55 @@
 
   let isAnyProcessRunning = $derived<boolean>(
     Boolean(hub?.is_game_running || hub?.is_launcher_running),
+  );
+
+  let pathsDirty = $derived<boolean>(
+    gameDirDraft !== lastSyncedGameDir || dlcDirDraft !== lastSyncedDlcDir,
+  );
+
+  let dynamicRemoteSizeLabel = $derived<string>(
+    hub?.latest_remote_size_bytes
+      ? formatBytes(hub.latest_remote_size_bytes)
+      : "",
+  );
+
+  let effectiveRestoreSourceSid = $derived<string>(
+    restoreSourceSid ||
+      (restoreInspect &&
+      !restoreInspect.requires_source_selection &&
+      restoreInspect.source_save_ids.length === 1
+        ? restoreInspect.source_save_ids[0]
+        : ""),
+  );
+
+  let effectiveRestoreTargetSid = $derived<string>(
+    restoreInspect?.detected_format === "upstream_compat"
+      ? restoreTargetMode === "original" &&
+        effectiveRestoreSourceSid &&
+        effectiveRestoreSourceSid !== "SPRJ0005"
+        ? effectiveRestoreSourceSid
+        : (restoreInspect.current_game_save_id ??
+            restoreInspect.recommended_target_save_id ??
+            effectiveRestoreSourceSid)
+      : "",
+  );
+
+  let restoreNeedsCrossRegionConfirm = $derived<boolean>(
+    Boolean(
+      restoreInspect?.detected_format === "upstream_compat" &&
+        effectiveRestoreSourceSid &&
+        effectiveRestoreSourceSid !== "SPRJ0005" &&
+        effectiveRestoreTargetSid &&
+        effectiveRestoreSourceSid.toUpperCase() !==
+          effectiveRestoreTargetSid.toUpperCase(),
+    ),
+  );
+
+  let restoreCanConfirm = $derived<boolean>(
+    !busyInspectRestore &&
+      !restoreInspectError &&
+      (!restoreInspect?.requires_source_selection || Boolean(restoreSourceSid)) &&
+      (!restoreNeedsCrossRegionConfirm || restoreCrossRegionConfirmed),
   );
 
   let isInstallActive = $derived<boolean>(Boolean(installProgress?.active));
@@ -326,9 +386,13 @@
       hub = data;
       previewGameCheck = null;
 
-      if (!pathsInitialized) {
-        gameDirDraft = data.game_dir ?? "";
-        dlcDirDraft = data.dlc_dir ?? "";
+      const latestGameDir = data.game_dir ?? "";
+      const latestDlcDir = data.dlc_dir ?? "";
+      if (!pathsInitialized || !pathsDirty) {
+        gameDirDraft = latestGameDir;
+        dlcDirDraft = latestDlcDir;
+        lastSyncedGameDir = latestGameDir;
+        lastSyncedDlcDir = latestDlcDir;
         pathsInitialized = true;
       }
 
@@ -620,12 +684,11 @@
         backupExportTarget = "custom";
         toast.info(`备份导出目录已设为：${picked}`);
       } else if (kind === "backup_zip") {
-        pendingRestorePath = null;
-        pendingExternalRestore = {
-          path: picked,
-          name: picked.split("/").pop() || picked,
-        };
-        pendingExternalRestoreIni = false;
+        await openRestoreConfirmation(
+          picked,
+          true,
+          picked.split("/").pop() || picked,
+        );
       }
     } catch (e) {
       toast.error(`打开文件选择器失败：${String(e)}`);
@@ -680,6 +743,8 @@
       previewGameCheck = res.game_check;
       gameDirDraft = res.game_dir;
       dlcDirDraft = res.dlc_dir ?? "";
+      lastSyncedGameDir = res.game_dir;
+      lastSyncedDlcDir = res.dlc_dir ?? "";
       if (res.game_check.ready_to_play) {
         toast.ok(res.message);
       } else {
@@ -861,16 +926,70 @@
     }
   }
 
+  function clearPendingRestore() {
+    pendingRestorePath = null;
+    pendingExternalRestore = null;
+    restoreInspect = null;
+    restoreInspectError = null;
+    restoreSourceSid = "";
+    restoreTargetMode = "current";
+    restoreCrossRegionConfirmed = false;
+  }
+
+  async function openRestoreConfirmation(
+    zipPath: string,
+    isExternal: boolean,
+    displayName?: string,
+  ) {
+    const seq = ++restoreInspectSeq;
+    restoreInspect = null;
+    restoreInspectError = null;
+    restoreSourceSid = "";
+    restoreTargetMode = "current";
+    restoreCrossRegionConfirmed = false;
+    if (isExternal) {
+      pendingRestorePath = null;
+      pendingExternalRestore = {
+        path: zipPath,
+        name: displayName || zipPath.split("/").pop() || zipPath,
+      };
+      pendingExternalRestoreIni = false;
+    } else {
+      pendingExternalRestore = null;
+      pendingRestorePath = zipPath;
+      pendingRestoreIni = false;
+    }
+    busyInspectRestore = true;
+    try {
+      const info = await inspectBloodborneBackupZip({ zipPath });
+      if (destroyed || seq !== restoreInspectSeq) return;
+      restoreInspect = info;
+      if (!info.requires_source_selection && info.source_save_ids.length === 1) {
+        restoreSourceSid = info.source_save_ids[0];
+      }
+    } catch (e) {
+      if (destroyed || seq !== restoreInspectSeq) return;
+      restoreInspectError = String(e);
+    } finally {
+      if (!destroyed && seq === restoreInspectSeq) {
+        busyInspectRestore = false;
+      }
+    }
+  }
+
   async function handleConfirmRestore(zipPath: string, restoreIni: boolean) {
-    if (busyRestorePath !== null || isAnyProcessRunning) return;
+    if (busyRestorePath !== null || isAnyProcessRunning || !restoreCanConfirm) return;
     busyRestorePath = zipPath;
     try {
+      const isUpstream = restoreInspect?.detected_format === "upstream_compat";
       const res = await restoreBloodborneSavesBackup({
         zipPath,
         restoreBbportIni: restoreIni,
+        sourceSaveId: isUpstream && effectiveRestoreSourceSid ? effectiveRestoreSourceSid : null,
+        targetSaveId: isUpstream && effectiveRestoreTargetSid ? effectiveRestoreTargetSid : null,
+        confirmCrossRegion: restoreNeedsCrossRegionConfirm ? restoreCrossRegionConfirmed : false,
       });
-      pendingRestorePath = null;
-      pendingExternalRestore = null;
+      clearPendingRestore();
       toast.ok(res.message);
       await Promise.all([refreshSaves(false), refreshHub(false, false)]);
     } catch (e) {
@@ -1764,15 +1883,22 @@
               type="button"
               onclick={handleStartInstall}
               disabled={busyStartInstall || isAnyProcessRunning}
-              class="{runtimeHealthy ? 'ld-btn-ghost' : 'ld-btn-pri'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+              title={runtimeHealthy && !hub?.update_available
+                ? "若当前版本校验正常将直接跳过重复下载，绝不覆盖上一可用回滚版本"
+                : undefined}
+              class="{!runtimeHealthy || hub?.update_available ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Download class="h-3.5 w-3.5" />
               <span>
                 {busyStartInstall
                   ? "正在启动下载…"
-                  : runtimeHealthy
-                    ? "一键安装 / 更新运行器"
-                    : "一键安装运行器（Ed25519 验签镜像）"}
+                  : runtimeHealth === "corrupted"
+                    ? `重新下载修复运行器${dynamicRemoteSizeLabel ? `（${dynamicRemoteSizeLabel}）` : ""}`
+                    : runtimeHealthy && hub?.update_available && hub?.latest_remote_version
+                      ? `一键更新至 ${hub.latest_remote_version}${dynamicRemoteSizeLabel ? `（${dynamicRemoteSizeLabel}）` : ""}`
+                      : runtimeHealthy
+                        ? "检查并校验运行器（保留回滚版）"
+                        : `一键安装运行器${dynamicRemoteSizeLabel ? `（${dynamicRemoteSizeLabel}）` : "（Ed25519 验签镜像）"}`}
               </span>
             </button>
           {/if}
@@ -1974,7 +2100,11 @@
                 class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <Download class="h-3.5 w-3.5" />
-                <span>一键安装血源运行器（约 146 MB）</span>
+                <span>
+                  {dynamicRemoteSizeLabel
+                    ? `一键安装血源运行器（${dynamicRemoteSizeLabel}）`
+                    : "一键安装血源运行器（Ed25519 验签镜像）"}
+                </span>
               </button>
             {/if}
           </div>
@@ -2081,6 +2211,22 @@
             {/if}
           </span>
           <div class="flex flex-wrap items-center gap-2 shrink-0">
+            {#if pathsDirty && hub}
+              <button
+                type="button"
+                onclick={() => {
+                  gameDirDraft = hub?.game_dir ?? "";
+                  dlcDirDraft = hub?.dlc_dir ?? "";
+                  lastSyncedGameDir = gameDirDraft;
+                  lastSyncedDlcDir = dlcDirDraft;
+                  previewGameCheck = null;
+                }}
+                class="ld-btn-ghost rounded-lg px-2.5 py-1.5 text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                title="放弃未保存输入并同步上游最新目录"
+              >
+                同步最新路径
+              </button>
+            {/if}
             <button
               type="button"
               onclick={() => handleInspectGameDir(true)}
@@ -2093,7 +2239,8 @@
             <button
               type="button"
               onclick={handleSaveGamePaths}
-              disabled={busySaveGamePaths || !gameDirDraft.trim()}
+              disabled={busySaveGamePaths || !gameDirDraft.trim() || isAnyProcessRunning}
+              title={isAnyProcessRunning ? "请先退出《血源诅咒》与上游启动器后再保存配置" : undefined}
               class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Check class="h-3.5 w-3.5" />
@@ -2292,7 +2439,8 @@
             <button
               type="button"
               onclick={handleApplyPreset}
-              disabled={busyApplyPreset}
+              disabled={busyApplyPreset || isAnyProcessRunning}
+              title={isAnyProcessRunning ? "请先退出《血源诅咒》与上游启动器后再应用预设" : undefined}
               class="{hub?.preset_applied ? 'ld-btn-ghost' : 'ld-btn-pri'} flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Check class="h-3.5 w-3.5" />
@@ -2308,7 +2456,8 @@
               <button
                 type="button"
                 onclick={handleRevertPreset}
-                disabled={busyRevertPreset}
+                disabled={busyRevertPreset || isAnyProcessRunning}
+                title={isAnyProcessRunning ? "请先退出《血源诅咒》与上游启动器后再还原配置" : undefined}
                 class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw class="h-3.5 w-3.5" />
@@ -2721,6 +2870,114 @@
             </div>
           </div>
 
+          <!-- Reusable Pre-Restore ZIP Inspection & Cross-Region / Multi-ID Selector -->
+          {#snippet restoreInspectDetails()}
+            {#if busyInspectRestore}
+              <p class="text-[11px] text-ink-muted">正在预检备份包结构与存档地区 ID…</p>
+            {:else if restoreInspectError}
+              <div class="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-danger">
+                预检失败：{restoreInspectError}
+              </div>
+            {:else if restoreInspect}
+              <div class="space-y-2 text-[11px]">
+                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-ink-subtle">
+                  <span class="rounded border border-border bg-panel px-1.5 py-0.2 text-ink">
+                    {restoreInspect.detected_format === "upstream_compat" ? "上游兼容导出" : "LinDeck 完整快照"}
+                  </span>
+                  <span>{restoreInspect.entry_count} 文件 · {formatBytes(restoreInspect.total_uncompressed_bytes)}</span>
+                  {#if restoreInspect.current_game_save_id}
+                    <span>· 当前游戏 ID {restoreInspect.current_game_save_id}</span>
+                  {/if}
+                </div>
+
+                {#if restoreInspect.requires_source_selection}
+                  <div class="rounded-lg border border-border bg-panel p-2 space-y-1.5">
+                    <p class="text-[11px] font-medium text-ink">
+                      该备份包包含多个地区存档，请选择要导入的源存档版本：
+                    </p>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      {#each restoreInspect.source_save_ids as sid (sid)}
+                        <button
+                          type="button"
+                          onclick={() => {
+                            restoreSourceSid = sid;
+                            restoreCrossRegionConfirmed = false;
+                          }}
+                          class="rounded-lg border px-2 py-1 font-mono text-[10px] font-medium cursor-pointer transition-colors {restoreSourceSid === sid
+                            ? 'border-accent bg-accent-soft text-ink'
+                            : 'border-border bg-panel-alt text-ink-muted hover:text-ink'}"
+                        >
+                          {sid}
+                        </button>
+                      {/each}
+                      {#if restoreInspect.has_bare_sprj0005}
+                        <button
+                          type="button"
+                          onclick={() => {
+                            restoreSourceSid = "SPRJ0005";
+                            restoreCrossRegionConfirmed = false;
+                          }}
+                          class="rounded-lg border px-2 py-1 font-mono text-[10px] font-medium cursor-pointer transition-colors {restoreSourceSid === 'SPRJ0005'
+                            ? 'border-accent bg-accent-soft text-ink'
+                            : 'border-border bg-panel-alt text-ink-muted hover:text-ink'}"
+                        >
+                          SPRJ0005（无 ID 前缀）
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+
+                {#if restoreInspect.detected_format === "upstream_compat" && effectiveRestoreSourceSid && effectiveRestoreSourceSid !== "SPRJ0005" && restoreInspect.current_game_save_id && effectiveRestoreSourceSid.toUpperCase() !== restoreInspect.current_game_save_id.toUpperCase()}
+                  <div class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
+                    <div class="flex items-start gap-1.5 text-[11px] text-ink">
+                      <AlertTriangle class="h-3.5 w-3.5 text-warn shrink-0 mt-0.5" />
+                      <span>
+                        跨地区导入提醒：源存档 ID 为 <code class="font-mono font-semibold">{effectiveRestoreSourceSid}</code>，当前游戏有效存档 ID 为 <code class="font-mono font-semibold">{restoreInspect.current_game_save_id}</code>。
+                      </span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 pl-5">
+                      <button
+                        type="button"
+                        onclick={() => {
+                          restoreTargetMode = "current";
+                          restoreCrossRegionConfirmed = false;
+                        }}
+                        class="rounded-lg border px-2 py-1 text-[10px] font-medium cursor-pointer {restoreTargetMode === 'current'
+                          ? 'border-accent bg-accent-soft text-ink'
+                          : 'border-border bg-panel text-ink-muted hover:text-ink'}"
+                      >
+                        导入到当前游戏 {restoreInspect.current_game_save_id}（推荐，可直接读档）
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => {
+                          restoreTargetMode = "original";
+                          restoreCrossRegionConfirmed = false;
+                        }}
+                        class="rounded-lg border px-2 py-1 text-[10px] font-medium cursor-pointer {restoreTargetMode === 'original'
+                          ? 'border-accent bg-accent-soft text-ink'
+                          : 'border-border bg-panel text-ink-muted hover:text-ink'}"
+                      >
+                        保留原目录 {effectiveRestoreSourceSid}
+                      </button>
+                    </div>
+                    {#if restoreNeedsCrossRegionConfirm}
+                      <label class="inline-flex items-center gap-1.5 pl-5 text-[11px] text-ink cursor-pointer">
+                        <input
+                          type="checkbox"
+                          bind:checked={restoreCrossRegionConfirmed}
+                          class="accent-accent rounded"
+                        />
+                        <span>确认将 {effectiveRestoreSourceSid} 跨区导入并整目录替换 {effectiveRestoreTargetSid}/SPRJ0005</span>
+                      </label>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {/snippet}
+
           <!-- Inline 2-Click Confirmation for External Picked ZIP -->
           {#if pendingExternalRestore}
             <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 space-y-2 min-w-0">
@@ -2732,7 +2989,7 @@
                       确认恢复外部备份包：{pendingExternalRestore.name}
                     </p>
                     <p class="text-ink-muted">
-                      自动兼容 LinDeck 快照与上游导出包（DEFLATED）；恢复前会自动先生成当前存档的安全快照。
+                      自动兼容 LinDeck 快照与上游导出包（DEFLATED），采用目录级事务替换并在恢复前自动留存安全快照。
                     </p>
                   </div>
                 </div>
@@ -2742,7 +2999,7 @@
                     onclick={() =>
                       pendingExternalRestore &&
                       handleConfirmRestore(pendingExternalRestore.path, pendingExternalRestoreIni)}
-                    disabled={busyRestorePath !== null || isAnyProcessRunning}
+                    disabled={busyRestorePath !== null || isAnyProcessRunning || !restoreCanConfirm}
                     class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw class="h-3 w-3" />
@@ -2750,7 +3007,7 @@
                   </button>
                   <button
                     type="button"
-                    onclick={() => (pendingExternalRestore = null)}
+                    onclick={clearPendingRestore}
                     disabled={busyRestorePath !== null}
                     class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer"
                   >
@@ -2758,14 +3015,19 @@
                   </button>
                 </div>
               </div>
-              <label class="inline-flex items-center gap-1.5 pl-6 text-[11px] text-ink-muted cursor-pointer">
-                <input
-                  type="checkbox"
-                  bind:checked={pendingExternalRestoreIni}
-                  class="accent-accent rounded"
-                />
-                <span>若快照内含 <code class="font-mono text-ink">bbport.ini</code>，同时恢复画质配置</span>
-              </label>
+              <div class="pl-6 space-y-2">
+                {@render restoreInspectDetails()}
+                {#if !restoreInspect || restoreInspect.has_bbport_ini}
+                  <label class="inline-flex items-center gap-1.5 text-[11px] text-ink-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      bind:checked={pendingExternalRestoreIni}
+                      class="accent-accent rounded"
+                    />
+                    <span>若快照内含 <code class="font-mono text-ink">bbport.ini</code>，同时恢复画质配置</span>
+                  </label>
+                {/if}
+              </div>
             </div>
           {/if}
 
@@ -2849,11 +3111,7 @@
                         {#if pendingRestorePath !== b.path}
                           <button
                             type="button"
-                            onclick={() => {
-                              pendingExternalRestore = null;
-                              pendingRestorePath = b.path;
-                              pendingRestoreIni = false;
-                            }}
+                            onclick={() => openRestoreConfirmation(b.path, false, b.file_name)}
                             disabled={busyRestorePath !== null || isAnyProcessRunning}
                             class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
                           >
@@ -2865,38 +3123,41 @@
                     </div>
 
                     {#if pendingRestorePath === b.path}
-                      <div class="pt-2 border-t border-border/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <div class="flex flex-wrap items-center gap-3">
-                          <span class="text-warn font-medium">恢复前会自动先生成当前存档的安全快照</span>
-                          {#if b.has_bbport_ini}
-                            <label class="inline-flex items-center gap-1.5 text-ink-muted cursor-pointer">
-                              <input
-                                type="checkbox"
-                                bind:checked={pendingRestoreIni}
-                                class="accent-accent rounded"
-                              />
-                              <span>一并恢复 bbport.ini</span>
-                            </label>
-                          {/if}
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onclick={() => handleConfirmRestore(b.path, pendingRestoreIni)}
-                            disabled={busyRestorePath !== null || isAnyProcessRunning}
-                            class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-                          >
-                            <RotateCcw class="h-3 w-3" />
-                            <span>{busyRestorePath === b.path ? "恢复中…" : "确认恢复"}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onclick={() => (pendingRestorePath = null)}
-                            disabled={busyRestorePath !== null}
-                            class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer"
-                          >
-                            取消
-                          </button>
+                      <div class="pt-2 border-t border-border/70 space-y-2 text-[11px]">
+                        {@render restoreInspectDetails()}
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <div class="flex flex-wrap items-center gap-3">
+                            <span class="text-warn font-medium">目录级事务替换 · 恢复前会自动先生成当前存档的安全快照</span>
+                            {#if b.has_bbport_ini}
+                              <label class="inline-flex items-center gap-1.5 text-ink-muted cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  bind:checked={pendingRestoreIni}
+                                  class="accent-accent rounded"
+                                />
+                                <span>一并恢复 bbport.ini</span>
+                              </label>
+                            {/if}
+                          </div>
+                          <div class="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onclick={() => handleConfirmRestore(b.path, pendingRestoreIni)}
+                              disabled={busyRestorePath !== null || isAnyProcessRunning || !restoreCanConfirm}
+                              class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw class="h-3 w-3" />
+                              <span>{busyRestorePath === b.path ? "恢复中…" : "确认恢复"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onclick={clearPendingRestore}
+                              disabled={busyRestorePath !== null}
+                              class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
                         </div>
                       </div>
                     {/if}

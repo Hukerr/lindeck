@@ -7,6 +7,7 @@ use crate::core::bloodborne::{
     backup_bloodborne_saves as core_backup_bloodborne_saves,
     cancel_bloodborne_runtime_install as core_cancel_bloodborne_runtime_install,
     get_bloodborne_install_progress as core_get_bloodborne_install_progress,
+    inspect_bloodborne_backup_zip as core_inspect_bloodborne_backup_zip,
     inspect_bloodborne_game_dir as core_inspect_bloodborne_game_dir,
     inspect_bloodborne_hub as core_inspect_bloodborne_hub,
     inspect_bloodborne_saves as core_inspect_bloodborne_saves,
@@ -25,11 +26,12 @@ use crate::core::bloodborne::{
     skip_bloodborne_remote_version as core_skip_bloodborne_remote_version,
     start_bloodborne_runtime_install as core_start_bloodborne_runtime_install,
     sync_bloodborne_steam_shortcut as core_sync_bloodborne_steam_shortcut,
-    BloodborneGameDirCheck, BloodborneGamePathsResult, BloodborneHubOverview,
-    BloodborneInstallProgress, BloodborneLaunchResult, BloodborneMigrateSavesResult,
-    BloodbornePresetApplyResult, BloodbornePresetDiff, BloodborneRecentLog,
-    BloodborneRepairResult, BloodborneRollbackResult, BloodborneSaveBackupResult,
-    BloodborneSaveRestoreResult, BloodborneSavesOverview, BloodborneShortcutSyncResult,
+    BloodborneBackupInspectResult, BloodborneGameDirCheck, BloodborneGamePathsResult,
+    BloodborneHubOverview, BloodborneInstallProgress, BloodborneLaunchResult,
+    BloodborneMigrateSavesResult, BloodbornePresetApplyResult, BloodbornePresetDiff,
+    BloodborneRecentLog, BloodborneRepairResult, BloodborneRollbackResult,
+    BloodborneSaveBackupResult, BloodborneSaveRestoreResult, BloodborneSavesOverview,
+    BloodborneShortcutSyncResult,
 };
 use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
 use crate::core::desktop_shortcut::{
@@ -5111,14 +5113,37 @@ pub async fn backup_bloodborne_saves(
 }
 
 #[tauri::command]
+pub async fn inspect_bloodborne_backup_zip(
+    state: State<'_, AppState>,
+    zip_path: String,
+) -> Result<BloodborneBackupInspectResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_bloodborne_backup_zip(&db, &zip_path).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn restore_bloodborne_saves_backup(
     state: State<'_, AppState>,
     zip_path: String,
     restore_bbport_ini: bool,
+    source_save_id: Option<String>,
+    target_save_id: Option<String>,
+    confirm_cross_region: Option<bool>,
 ) -> Result<BloodborneSaveRestoreResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_restore_bloodborne_saves_backup(&db, &zip_path, restore_bbport_ini);
+        let res = core_restore_bloodborne_saves_backup(
+            &db,
+            &zip_path,
+            restore_bbport_ini,
+            source_save_id,
+            target_save_id,
+            confirm_cross_region,
+        );
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(
@@ -5126,11 +5151,14 @@ pub async fn restore_bloodborne_saves_backup(
                     "bloodborne_restore_saves",
                     &zip_path,
                     &format!(
-                        "format={} entries={} ini={} pre_backup={}",
+                        "format={} entries={} ini={} pre_backup={} src={} tgt={} cross_region={}",
                         done.detected_format,
                         done.restored_entries,
                         done.restored_bbport_ini,
-                        done.pre_restore_backup_path.is_some()
+                        done.pre_restore_backup_path.is_some(),
+                        done.source_save_id.as_deref().unwrap_or("-"),
+                        done.target_save_id.as_deref().unwrap_or("-"),
+                        done.cross_region_mapped
                     ),
                     0,
                     "ok",

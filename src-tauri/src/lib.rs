@@ -398,6 +398,7 @@ pub fn run() {
             commands::sync_bloodborne_steam_shortcut,
             commands::remove_bloodborne_steam_shortcut,
             commands::inspect_bloodborne_saves,
+            commands::inspect_bloodborne_backup_zip,
             commands::backup_bloodborne_saves,
             commands::restore_bloodborne_saves_backup,
             commands::migrate_bloodborne_saves_to_ssd,

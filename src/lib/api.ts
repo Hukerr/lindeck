@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.9",
+    app_version: "0.9.10",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.9";
+  const latest = "0.9.10";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 新增《血源诅咒》Steam Deck 原生专版（实验性 · 无 DLSS）`,
-    "• 上线纯开源自构建无 DLSS 血源运行器国内镜像（GitCode 优先 / GitHub 兜底），采用 4 阶段特权隔离构建与 Ed25519 强制清单验签，支持单文件续传与一键离线回滚上一版本。",
-    "• 新增三阶段部署工作台：v1.09 解包目录体检（含 libc.prx / libSceFios2.prx 与版本区分）、Steam Deck 16:10 均衡预设（含差值预览与一键还原）、原生 Linux `--play` 游戏模式直启与 2 秒中文病因诊断。",
-    "• 新增安全双格式存档与奖杯备份恢复（严格排除联机密码与 Token，支持 TF 卡导出与上游 DEFLATED 互通），并抽离 PSF、ZIP 与签名下载三大公共核心模块。",
+    `### LinDeck v${latest} 《血源诅咒》专区稳定性深度审计修复`,
+    "• 供应链与回滚安全加固：云端定时任务按版本号自然排序并强制校验历史清单 Ed25519 签名，彻底杜绝自动降级并将签名续签与重建分离；重复安装或修复损坏运行器时完整保留上一健康回滚版本，补齐运行器切换失败后的全量事务回滚。",
+    "• 存档与跨区恢复加固：升级前备份不再吞掉真实磁盘/I/O 错误或未挂载自定义目录异常；存档恢复改用目标存储同盘 SPRJ0005 目录级事务替换与失败回滚，杜绝新旧角色存档混合；外部兼容 ZIP 导档支持按当前游戏有效存档 ID 自动匹配与跨区确认。",
+    "• 路径与诊断体验修正：完整对齐上游 bbport_launcher.py 的 extra_env / user_dir / BB_USER_DIR 优先级，统一备份与恢复 ZIP 安全上限与写后校验，收紧 Steam 快捷方式归属识别，修复动态体积展示、日志误报（balanced/.prx/.dcx/CSV）及上游启动器运行期并发写保护。",
   ].join("\n");
 
   return {
-    current_version: "0.9.9",
+    current_version: "0.9.10",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

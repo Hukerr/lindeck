@@ -109,6 +109,7 @@ export interface BloodborneHubOverview {
   previous_installed_at: string | null;
   latest_remote_version: string | null;
   latest_remote_sequence: number | null;
+  latest_remote_size_bytes?: number | null;
   update_available: boolean;
   skipped_version: string | null;
   remote_check_error: string | null;
@@ -288,12 +289,32 @@ export interface BloodborneSaveBackupResult {
   message: string;
 }
 
+export interface BloodborneBackupInspectResult {
+  zip_path: string;
+  file_name: string;
+  detected_format: BloodborneBackupFormat | string;
+  has_bbport_ini: boolean;
+  entry_count: number;
+  total_uncompressed_bytes: number;
+  source_save_ids: string[];
+  has_bare_sprj0005: boolean;
+  current_game_save_id: string | null;
+  recommended_target_save_id: string | null;
+  is_cross_region: boolean;
+  requires_source_selection: boolean;
+  notice: string | null;
+}
+
 export interface BloodborneSaveRestoreResult {
   restored_entries: number;
   restored_bbport_ini: boolean;
   detected_format: string;
   pre_restore_backup_path: string | null;
   target_user_dir: string;
+  source_save_id?: string | null;
+  target_save_id?: string | null;
+  restored_save_ids?: string[];
+  cross_region_mapped?: boolean;
   message: string;
 }
 
@@ -396,7 +417,7 @@ let mockRuntimeVersion: string | null = "0.70-linux.12-lindeck.1";
 let mockUpstreamTag: string | null = "0.70-linux.12";
 let mockRuntimeSequence = 12;
 let mockMaxSeenSequence = 12;
-let mockRuntimeSizeBytes = 153_092_096; // ~146 MiB
+let mockRuntimeSizeBytes = 187_285_504; // 178.61 MiB (actual signed 0.70-linux.12-lindeck.1)
 let mockUseExtractAndRun = false;
 
 let mockRollbackAvailable = true;
@@ -406,6 +427,7 @@ let mockPreviousInstalledAt: string | null = "2026-04-10T11:30:00Z";
 
 let mockLatestRemoteVersion: string | null = null;
 let mockLatestRemoteSequence: number | null = null;
+let mockLatestRemoteSizeBytes: number | null = 187_285_504;
 let mockSkippedVersion: string | null = null;
 let mockRemoteCheckError: string | null = null;
 
@@ -819,6 +841,7 @@ function buildMockOverview(): BloodborneHubOverview {
     previous_installed_at: mockPreviousInstalledAt,
     latest_remote_version: mockLatestRemoteVersion,
     latest_remote_sequence: mockLatestRemoteSequence,
+    latest_remote_size_bytes: mockLatestRemoteSizeBytes,
     update_available: updateAvail,
     skipped_version: mockSkippedVersion,
     remote_check_error: mockRemoteCheckError,
@@ -894,6 +917,7 @@ export async function inspectBloodborneHub(opts?: {
     const remoteVer = `0.70-linux.${remoteSeq}-lindeck.1`;
     mockLatestRemoteVersion = remoteVer;
     mockLatestRemoteSequence = remoteSeq;
+    mockLatestRemoteSizeBytes = 187_285_504;
   }
   return buildMockOverview();
 }
@@ -1330,14 +1354,61 @@ export async function backupBloodborneSaves(args: {
   };
 }
 
+export async function inspectBloodborneBackupZip(args: {
+  zipPath: string;
+}): Promise<BloodborneBackupInspectResult> {
+  if (isTauriRuntime()) {
+    return invoke<BloodborneBackupInspectResult>("inspect_bloodborne_backup_zip", {
+      zipPath: args.zipPath,
+    });
+  }
+  await delay(100);
+  const found = mockBackups.find((b) => b.path === args.zipPath);
+  const fileName = args.zipPath.split("/").pop() ?? args.zipPath;
+  const detectedFormat =
+    found?.format ??
+    (fileName.toLowerCase().includes("upstream") || fileName.includes("SPRJ0005")
+      ? "upstream_compat"
+      : "lindeck_snapshot");
+  const currentSid = "CUSA03023";
+  const sourceSid =
+    detectedFormat === "upstream_compat" && fileName.toUpperCase().includes("CUSA03173")
+      ? "CUSA03173"
+      : currentSid;
+  const isCrossRegion = detectedFormat === "upstream_compat" && sourceSid !== currentSid;
+  return {
+    zip_path: args.zipPath,
+    file_name: fileName,
+    detected_format: detectedFormat,
+    has_bbport_ini: found?.has_bbport_ini ?? detectedFormat === "lindeck_snapshot",
+    entry_count: detectedFormat === "upstream_compat" ? 2 : 14,
+    total_uncompressed_bytes: found?.size_bytes ?? 14_680_064,
+    source_save_ids: [sourceSid],
+    has_bare_sprj0005: false,
+    current_game_save_id: currentSid,
+    recommended_target_save_id: currentSid,
+    is_cross_region: isCrossRegion,
+    requires_source_selection: false,
+    notice: isCrossRegion
+      ? `检测到跨地区导入：备份包源存档 ID 为 ${sourceSid}，当前游戏有效存档 ID 为 ${currentSid}。确认后将自动写入当前游戏目录 ${currentSid} 以便直接读档。`
+      : null,
+  };
+}
+
 export async function restoreBloodborneSavesBackup(args: {
   zipPath: string;
   restoreBbportIni: boolean;
+  sourceSaveId?: string | null;
+  targetSaveId?: string | null;
+  confirmCrossRegion?: boolean;
 }): Promise<BloodborneSaveRestoreResult> {
   if (isTauriRuntime()) {
     return invoke<BloodborneSaveRestoreResult>("restore_bloodborne_saves_backup", {
       zipPath: args.zipPath,
       restoreBbportIni: args.restoreBbportIni,
+      sourceSaveId: args.sourceSaveId ?? null,
+      targetSaveId: args.targetSaveId ?? null,
+      confirmCrossRegion: args.confirmCrossRegion ?? false,
     });
   }
   await delay(260);
@@ -1350,7 +1421,11 @@ export async function restoreBloodborneSavesBackup(args: {
     detected_format: detectedFormat,
     pre_restore_backup_path: prePath,
     target_user_dir: mockEffectiveUserDir,
-    message: `已从 ${args.zipPath.split("/").pop() ?? "备份包"} 恢复存档（覆盖前已自动留存安全快照）`,
+    source_save_id: args.sourceSaveId ?? null,
+    target_save_id: args.targetSaveId ?? "CUSA03023",
+    restored_save_ids: [args.targetSaveId ?? "CUSA03023"],
+    cross_region_mapped: Boolean(args.confirmCrossRegion),
+    message: `已按目录级事务安全恢复 ${args.zipPath.split("/").pop() ?? "备份包"}（覆盖前已自动留存安全快照）`,
   };
 }
 

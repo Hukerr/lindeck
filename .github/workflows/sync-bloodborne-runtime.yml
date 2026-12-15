@@ -3,6 +3,20 @@ name: Build & Publish Bloodborne Handheld No-DLSS Runtime
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'Execution mode (auto = build/renew, build = compile new AppImage, renew_manifest = re-sign live manifest only)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - build
+          - renew_manifest
+      allow_downgrade:
+        description: 'Explicitly allow controlled manual downgrade below live build_version'
+        required: false
+        default: false
+        type: boolean
       upstream_tag:
         description: 'Pinned upstream ayozetr/bloodborne_linux release tag'
         required: false
@@ -46,6 +60,9 @@ jobs:
       contents: read
     outputs:
       built: ${{ steps.plan.outputs.built }}
+      renew_only: ${{ steps.plan.outputs.renew_only }}
+      action: ${{ steps.plan.outputs.action }}
+      allow_downgrade: ${{ steps.plan.outputs.allow_downgrade }}
       upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
       upstream_commit: ${{ steps.plan.outputs.upstream_commit }}
       build_version: ${{ steps.plan.outputs.build_version }}
@@ -61,10 +78,12 @@ jobs:
           python3 -m py_compile scripts/sync_bloodborne_runtime.py
           python3 -m unittest scripts/test_sync_bloodborne_runtime.py -v
 
-      - name: Resolve build parameters and check scheduled freshness
+      - name: Resolve build parameters and check live signed manifest plan
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_ALLOW_DOWNGRADE: ${{ inputs.allow_downgrade }}
           INPUT_UPSTREAM_TAG: ${{ inputs.upstream_tag }}
           INPUT_UPSTREAM_COMMIT: ${{ inputs.upstream_commit }}
           INPUT_BUILD_SUFFIX: ${{ inputs.build_suffix }}
@@ -72,57 +91,32 @@ jobs:
           LIVE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/download/bloodborne-runtime/bloodborne-runtime.json
         run: |
           set -euo pipefail
+          MODE="${INPUT_MODE:-auto}"
+          ALLOW_DOWNGRADE="${INPUT_ALLOW_DOWNGRADE:-false}"
           UPSTREAM_TAG="${INPUT_UPSTREAM_TAG:-0.70-linux.12}"
           UPSTREAM_COMMIT="${INPUT_UPSTREAM_COMMIT:-d9778b8def4820bf735ca7e815470514d3c7a90f}"
           BUILD_SUFFIX="${INPUT_BUILD_SUFFIX:-lindeck.1}"
           RELEASE_SEQUENCE="${INPUT_RELEASE_SEQUENCE:-0}"
           BUILD_VERSION="${UPSTREAM_TAG}-${BUILD_SUFFIX}"
 
-          SHOULD_BUILD="true"
-          if [ "${EVENT_NAME}" = "schedule" ]; then
-            SHOULD_BUILD="$(python3 - "${LIVE_MANIFEST_URL}" "${BUILD_VERSION}" <<'PY'
-          import datetime, json, sys, urllib.error, urllib.request
-          url, target_ver = sys.argv[1], sys.argv[2]
-          try:
-              req = urllib.request.Request(url, headers={"User-Agent": "LinDeck-Bloodborne-Runtime/1.0"})
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  data = json.loads(resp.read().decode("utf-8"))
-          except urllib.error.HTTPError as exc:
-              if exc.code == 404:
-                  print("true")
-                  raise SystemExit(0)
-              print(f"Live manifest check HTTP {exc.code}; proceeding with build.", file=sys.stderr)
-              print("true")
-              raise SystemExit(0)
-          except Exception as exc:
-              print(f"Live manifest check error ({exc}); proceeding with build.", file=sys.stderr)
-              print("true")
-              raise SystemExit(0)
-
-          live_ver = str(data.get("build_version") or "").strip()
-          exp_raw = str(data.get("expires_at") or "").strip()
-          try:
-              exp_dt = datetime.datetime.strptime(exp_raw, "%Y-%m-%dT%H:%M:%SZ").replace(
-                  tzinfo=datetime.timezone.utc
-              )
-              remaining_days = (exp_dt - datetime.datetime.now(datetime.timezone.utc)).days
-          except Exception:
-              remaining_days = 0
-
-          if live_ver == target_ver and remaining_days > 30:
-              print(
-                  f"Pinned build {target_ver} already published with {remaining_days} days left; skipping scheduled rebuild.",
-                  file=sys.stderr,
-              )
-              print("false")
-          else:
-              print("true")
-          PY
-          )"
+          plan_args=(
+            check-plan
+            --event-name "${EVENT_NAME}"
+            --mode "${MODE}"
+            --target-build-version "${BUILD_VERSION}"
+            --live-manifest-url "${LIVE_MANIFEST_URL}"
+            --expected-pubkey-hex 1dce92e64d3ae22f35e30ea2213a7fbddd4de31c7bf0be63829a269005fbd3ef
+            --renew-window-days 30
+            --github-output "${GITHUB_OUTPUT}"
+          )
+          if [ "${ALLOW_DOWNGRADE}" = "true" ]; then
+            plan_args+=(--allow-downgrade)
           fi
 
+          python3 scripts/sync_bloodborne_runtime.py "${plan_args[@]}"
+
           {
-            echo "built=${SHOULD_BUILD}"
+            echo "allow_downgrade=${ALLOW_DOWNGRADE}"
             echo "upstream_tag=${UPSTREAM_TAG}"
             echo "upstream_commit=${UPSTREAM_COMMIT}"
             echo "build_version=${BUILD_VERSION}"
@@ -282,7 +276,7 @@ jobs:
   sign:
     name: Isolated Ed25519 Signing & Chunking
     needs: [build, audit]
-    if: ${{ needs.build.outputs.built == 'true' }}
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' && ((needs.build.outputs.built == 'true' && needs.audit.result == 'success') || needs.build.outputs.renew_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: runtime-signing
@@ -299,34 +293,62 @@ jobs:
           python3 -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey"
 
       - name: Download audited build artifact
+        if: ${{ needs.build.outputs.built == 'true' }}
         uses: actions/download-artifact@v4
         with:
           name: bloodborne-build-unsigned
           path: work/in
 
-      - name: Chunk AppImage and sign manifest with Ed25519
+      - name: Sign release bundle or renew live manifest with Ed25519
         env:
           LINDECK_RUNTIME_SIGNING_KEY: ${{ secrets.LINDECK_RUNTIME_SIGNING_KEY }}
+          BUILT: ${{ needs.build.outputs.built }}
+          RENEW_ONLY: ${{ needs.build.outputs.renew_only }}
+          ALLOW_DOWNGRADE: ${{ needs.build.outputs.allow_downgrade }}
           UPSTREAM_TAG: ${{ needs.build.outputs.upstream_tag }}
           UPSTREAM_COMMIT: ${{ needs.build.outputs.upstream_commit }}
           BUILD_VERSION: ${{ needs.build.outputs.build_version }}
           RELEASE_SEQUENCE: ${{ needs.build.outputs.release_sequence }}
         run: |
           set -euo pipefail
-          python3 scripts/sync_bloodborne_runtime.py sign \
-            --appimage work/in/Bloodborne-bbport-x86_64.AppImage \
-            --meta-dir work/in/meta \
-            --output-dir dist-bloodborne \
-            --upstream-tag "${UPSTREAM_TAG}" \
-            --upstream-commit "${UPSTREAM_COMMIT}" \
-            --build-version "${BUILD_VERSION}" \
-            --key-id lindeck-runtime-2026-01 \
-            --release-sequence "${RELEASE_SEQUENCE}" \
-            --expected-pubkey-hex 1dce92e64d3ae22f35e30ea2213a7fbddd4de31c7bf0be63829a269005fbd3ef \
-            --previous-manifest-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/bloodborne-runtime/bloodborne-runtime.json"
-          ls -lah dist-bloodborne/
-          cat dist-bloodborne/BLOODBORNE_SHA256SUMS.txt
-          cat dist-bloodborne/bloodborne-runtime.json
+          if [ "${RENEW_ONLY}" = "true" ] && [ "${BUILT}" = "true" ]; then
+            echo "ERROR: Invalid plan state: both BUILT and RENEW_ONLY are true." >&2
+            exit 1
+          fi
+          if [ "${RENEW_ONLY}" = "true" ]; then
+            python3 scripts/sync_bloodborne_runtime.py renew-manifest \
+              --output-dir dist-bloodborne \
+              --key-id lindeck-runtime-2026-01 \
+              --release-sequence "${RELEASE_SEQUENCE}" \
+              --expected-pubkey-hex 1dce92e64d3ae22f35e30ea2213a7fbddd4de31c7bf0be63829a269005fbd3ef \
+              --live-manifest-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/bloodborne-runtime/bloodborne-runtime.json"
+            ls -lah dist-bloodborne/
+            cat dist-bloodborne/bloodborne-runtime.json
+          elif [ "${BUILT}" = "true" ]; then
+            sign_args=(
+              sign
+              --appimage work/in/Bloodborne-bbport-x86_64.AppImage
+              --meta-dir work/in/meta
+              --output-dir dist-bloodborne
+              --upstream-tag "${UPSTREAM_TAG}"
+              --upstream-commit "${UPSTREAM_COMMIT}"
+              --build-version "${BUILD_VERSION}"
+              --key-id lindeck-runtime-2026-01
+              --release-sequence "${RELEASE_SEQUENCE}"
+              --expected-pubkey-hex 1dce92e64d3ae22f35e30ea2213a7fbddd4de31c7bf0be63829a269005fbd3ef
+              --previous-manifest-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/bloodborne-runtime/bloodborne-runtime.json"
+            )
+            if [ "${ALLOW_DOWNGRADE}" = "true" ]; then
+              sign_args+=(--allow-downgrade)
+            fi
+            python3 scripts/sync_bloodborne_runtime.py "${sign_args[@]}"
+            ls -lah dist-bloodborne/
+            cat dist-bloodborne/BLOODBORNE_SHA256SUMS.txt
+            cat dist-bloodborne/bloodborne-runtime.json
+          else
+            echo "ERROR: Neither BUILT nor RENEW_ONLY is true in sign job." >&2
+            exit 1
+          fi
 
       - name: Upload signed release bundle
         uses: actions/upload-artifact@v4
@@ -339,7 +361,7 @@ jobs:
   publish:
     name: Dual-Host Prerelease Publish (GitCode + GitHub)
     needs: [build, audit, sign]
-    if: ${{ needs.build.outputs.built == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish == true) }}
+    if: ${{ always() && !cancelled() && needs.sign.result == 'success' && (needs.build.outputs.built == 'true' || needs.build.outputs.renew_only == 'true') && (github.event_name != 'workflow_dispatch' || inputs.publish == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -365,6 +387,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
           GITCODE_REPO: ${{ secrets.GITCODE_REPO }}
+          RENEW_ONLY: ${{ needs.build.outputs.renew_only }}
         run: |
           set -euo pipefail
           EFFECTIVE_GITCODE_REPO="${GITCODE_REPO:-alltogether/lindeck}"
@@ -378,6 +401,9 @@ jobs:
             --expected-pubkey-hex 1dce92e64d3ae22f35e30ea2213a7fbddd4de31c7bf0be63829a269005fbd3ef
             --publish-github
           )
+          if [ "${RENEW_ONLY}" = "true" ]; then
+            args+=(--manifest-only)
+          fi
           if [ -n "${GITCODE_TOKEN}" ]; then
             args+=(--publish-gitcode)
           else
