@@ -1336,25 +1336,90 @@ pub fn compute_file_sha256_hex(path: &Path) -> CoreResult<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// SHA-256 here is a local baseline from the HTTPS download, not a publisher signature.
-/// Never learn a new digest from a file that was already in the cache.
-fn verify_cached_installer(path: &Path, profile: &SoftwareProfile) -> CoreResult<(u64, String)> {
-    let expected = profile
-        .installer_sha256
-        .as_deref()
-        .ok_or_else(|| CoreError::SecurityViolation("缺少安装包下载记录，请重新下载".into()))?;
+fn read_installer_digest(path: &Path) -> CoreResult<(u64, String)> {
     let size = validate_windows_pe_binary(
         path,
         MIN_BILIBILI_INSTALLER_BYTES,
         MAX_BILIBILI_INSTALLER_BYTES,
     )?;
-    let actual = compute_file_sha256_hex(path)?;
+    Ok((size, compute_file_sha256_hex(path)?))
+}
+
+/// SHA-256 here is a local baseline from the HTTPS download, not a publisher signature.
+/// Never learn a new digest from a file that was already in the cache.
+#[cfg(any(target_os = "linux", test))]
+fn verify_cached_installer(path: &Path, profile: &SoftwareProfile) -> CoreResult<(u64, String)> {
+    let expected = profile
+        .installer_sha256
+        .as_deref()
+        .ok_or_else(|| CoreError::SecurityViolation("缺少安装包下载记录，请重新下载".into()))?;
+    let (size, actual) = read_installer_digest(path)?;
     if !actual.eq_ignore_ascii_case(expected) {
         return Err(CoreError::SecurityViolation(
             "安装包 SHA-256 与下载记录不一致，已阻止运行，请重新下载".into(),
         ));
     }
     Ok((size, actual))
+}
+
+#[derive(PartialEq, Eq)]
+struct InstallerStamp {
+    path: PathBuf,
+    size: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl InstallerStamp {
+    fn read(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        Some(Self {
+            path: path.to_owned(),
+            size: meta.len(),
+            modified: meta.modified().ok()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
+/// One in-memory entry for the hub only. Reuse and execution always go through
+/// verify_cached_installer, regardless of metadata or the last display result.
+#[derive(Default)]
+struct InstallerDisplayCache {
+    last: Option<(InstallerStamp, String)>,
+}
+
+impl InstallerDisplayCache {
+    fn matches(&mut self, path: &Path, profile: &SoftwareProfile) -> bool {
+        let Some(expected) = profile.installer_sha256.as_deref() else {
+            return false;
+        };
+        let before = InstallerStamp::read(path);
+        if let Some((stamp, digest)) = &self.last {
+            if before.as_ref() == Some(stamp) {
+                return digest.eq_ignore_ascii_case(expected);
+            }
+        }
+        self.last = None;
+        let Ok((_, digest)) = read_installer_digest(path) else {
+            return false;
+        };
+        let matches = digest.eq_ignore_ascii_case(expected);
+        if let Some(stamp) = before {
+            if InstallerStamp::read(path).as_ref() != Some(&stamp) {
+                return false;
+            }
+            self.last = Some((stamp, digest));
+        }
+        matches
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -1386,6 +1451,77 @@ fn partial_identity(
     }
     let sha = compute_file_sha256_hex(part).ok()?;
     serde_json::to_string(&(version, total, etag, size, sha)).ok()
+}
+
+#[cfg(any(target_os = "linux", test))]
+struct InstallerPartial<'a> {
+    path: &'a Path,
+    record: &'a Path,
+    version: Option<&'a str>,
+    total: u64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl InstallerPartial<'_> {
+    fn matches(&self, tag: &str) -> bool {
+        partial_identity(self.path, self.version, self.total, Some(tag)).is_some_and(|current| {
+            std::fs::read_to_string(self.record).is_ok_and(|saved| saved == current)
+        })
+    }
+
+    fn discard(&self) -> CoreResult<()> {
+        for path in [self.path, self.record] {
+            if let Err(err) = std::fs::remove_file(path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    return Err(err.into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare<'a>(&self, force: bool, probe_tag: Option<&'a str>) -> CoreResult<Option<&'a str>> {
+        if !force && probe_tag.is_some_and(|tag| self.matches(tag)) {
+            // Keep the original record until the server actually responds.
+            return Ok(probe_tag);
+        }
+        self.discard()?;
+        Ok(None)
+    }
+
+    fn interrupted(&self, http: u16, resume_tag: Option<&str>, response_tag: Option<&str>) -> bool {
+        let keep = match (http, resume_tag) {
+            // No HTTP response: never sign new bytes. Only preserve an unchanged, verified partial.
+            (0, Some(tag)) => self.matches(tag),
+            // Bind a fresh partial to the actual GET, which may hit a different CDN node.
+            (200, None) | (206, Some(_)) if resume_tag.is_none() || resume_tag == response_tag => {
+                partial_identity(self.path, self.version, self.total, response_tag).is_some_and(
+                    |value| {
+                        atomic_write_file_no_backup(self.record, value.as_bytes(), 0o600).is_ok()
+                    },
+                )
+            }
+            _ => false,
+        };
+        if !keep {
+            let _ = self.discard();
+        }
+        keep
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn configure_installer_transfer(cmd: &mut std::process::Command, resume_tag: Option<&str>) {
+    cmd.args([
+        "--disable",
+        "--globoff",
+        "--write-out",
+        "ETag: %header{etag}\\n%{http_code}",
+    ]);
+    if let Some(tag) = resume_tag {
+        cmd.arg("--header").arg(format!("If-Match: {tag}"));
+        cmd.args(["--continue-at", "-"]);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1877,6 +2013,15 @@ pub fn parse_available_locales(output: &str) -> (Option<String>, String) {
     (zh_utf8, effective)
 }
 
+fn supported_font_file(path: &Path) -> bool {
+    path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+        ["ttf", "ttc", "otf", "otc"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    }) && path.is_absolute()
+        && path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn parse_cjk_match(line: &str) -> Option<(String, String)> {
     let mut fields = line.trim().split('\t');
@@ -1887,11 +2032,8 @@ fn parse_cjk_match(line: &str) -> Option<(String, String)> {
         .next()?
         .split('|')
         .any(|lang| matches!(lang, "zh-cn" | "zh-sg" | "zh"));
-    (supports_zh
-        && !family.is_empty()
-        && path.is_absolute()
-        && path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
-    .then(|| (family.to_string(), path.to_string_lossy().into_owned()))
+    (supports_zh && !family.is_empty() && supported_font_file(path))
+        .then(|| (family.to_string(), path.to_string_lossy().into_owned()))
 }
 
 #[cfg(target_os = "linux")]
@@ -2237,7 +2379,7 @@ fn host_fonts(diag: &SoftwareHostDiagnostics) -> CoreResult<(&str, &str, Vec<Pat
 }
 
 fn font_matches(src: &Path, dest: &Path) -> bool {
-    src.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+    supported_font_file(src)
         && src
             .canonicalize()
             .is_ok_and(|real| dest.canonicalize().is_ok_and(|path| real == path))
@@ -2447,7 +2589,8 @@ fn ensure_proton_prefix_initialized(
 
         cmd.env("STEAM_COMPAT_DATA_PATH", prefix_dir)
             .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", &env.steam_root)
-            .env("STEAM_COMPAT_APP_ID", "0");
+            .env("STEAM_COMPAT_APP_ID", "0")
+            .env("SteamAppId", "0");
 
         let out =
             run_command_with_timeout(cmd, std::time::Duration::from_secs(90)).map_err(|e| {
@@ -2475,6 +2618,27 @@ fn ensure_proton_prefix_initialized(
             "初始化 Steam Proton 兼容前缀仅在 SteamOS / Linux 环境下可用".into(),
         ))
     }
+}
+
+/// Replace only a dangling symlink. A regular file, live symlink or unreadable
+/// target belongs to the user and must never be replaced during font repair.
+#[cfg(unix)]
+fn link_host_font(src: &Path, dest: &Path) -> CoreResult<bool> {
+    use std::os::unix::fs::symlink;
+    match std::fs::symlink_metadata(dest) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => symlink(src, dest)?,
+        Err(err) => return Err(err.into()),
+        Ok(meta) if meta.is_symlink() && !dest.try_exists()? => {
+            let tmp = dest.with_file_name(format!(".lindeck-{}.tmp", uuid::Uuid::new_v4()));
+            symlink(src, &tmp)?;
+            if let Err(err) = std::fs::rename(&tmp, dest) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err.into());
+            }
+        }
+        Ok(_) => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// Apply host CJK font symlinks (non-destructive) and Wine `user.reg` font replacement rules
@@ -2511,13 +2675,18 @@ pub fn apply_cjk_fonts_to_prefix(
     #[cfg(not(unix))]
     let linked_count = 0usize;
     for src in host_font_files {
+        if !supported_font_file(src) {
+            return Err(CoreError::InvalidInput(format!(
+                "字体文件缺失或格式不受支持：{}",
+                src.display()
+            )));
+        }
         let leaf = src
             .file_name()
             .ok_or_else(|| CoreError::InvalidInput("字体文件名无效".into()))?;
         let dest = fonts_dir.join(leaf);
         #[cfg(unix)]
-        if std::fs::symlink_metadata(&dest).is_err() && src.is_file() {
-            std::os::unix::fs::symlink(src, &dest)?;
+        if link_host_font(src, &dest)? {
             linked_count += 1;
         }
         if !font_matches(src, &dest) {
@@ -3370,6 +3539,8 @@ pub fn generate_windows_wrapper_script(spec: &WindowsWrapperSpec) -> CoreResult<
     Ok(script)
 }
 
+const MANAGED_WRAPPER_HEADER: &str = "#!/usr/bin/env bash\n# Managed by LinDeck Software Hub ";
+
 /// Remove the diagnostic argument written by v0.9.6 even if its saved setting is already off.
 /// Only rewrite our generated exec lines, never arbitrary paths or user scripts.
 pub(crate) fn migrate_legacy_windows_wrapper(data_dir: &Path) -> CoreResult<()> {
@@ -3379,7 +3550,7 @@ pub(crate) fn migrate_legacy_windows_wrapper(data_dir: &Path) -> CoreResult<()> 
         return Ok(());
     }
     let script = std::fs::read_to_string(&path)?;
-    if script.starts_with("#!/usr/bin/env bash\n# Managed by LinDeck Software Hub ") {
+    if script.starts_with(MANAGED_WRAPPER_HEADER) {
         let mut safe = String::new();
         for line in script.lines() {
             if let Some(exec) = line
@@ -4191,6 +4362,7 @@ fn remove_shortcut_files_for_wm_class(
     xdg_config_home: Option<&Path>,
     wm_class: &str,
     run_desktop_tools: bool,
+    stale_exec: Option<&str>,
 ) -> CoreResult<(u64, bool)> {
     let (menu_path, desktop_path, icon_path) =
         shortcut_paths_for_wm_class(home_dir, xdg_data_home, xdg_config_home, wm_class);
@@ -4234,6 +4406,23 @@ fn remove_shortcut_files_for_wm_class(
                 )));
             }
             if meta.is_file() {
+                // Rescanning isn't an explicit uninstall. Leave unrelated entries and custom icons alone.
+                if let Some(exec) = stale_exec {
+                    if meta.len() > 64 * 1024 {
+                        continue;
+                    }
+                    let content = std::fs::read(path)?;
+                    if path == &icon_path {
+                        if content != BILIBILI_WIN_ICON_SVG.as_bytes() {
+                            continue;
+                        }
+                    } else if !String::from_utf8_lossy(&content)
+                        .lines()
+                        .any(|line| line == exec)
+                    {
+                        continue;
+                    }
+                }
                 freed = freed.saturating_add(meta.len());
                 std::fs::remove_file(path)?;
                 removed_any = true;
@@ -4251,6 +4440,35 @@ fn remove_shortcut_files_for_wm_class(
     }
 
     Ok((freed, removed_any))
+}
+
+/// Remove only the generated Windows script and shortcuts targeting it. A scan
+/// must never reset the prefix or remove a user's replacement script.
+fn retire_stale_windows_wrapper(home: &Path, data: &Path, wrapper: &Path) -> CoreResult<()> {
+    ensure_no_symlink_components_under(data, wrapper)?;
+    if !std::fs::read_to_string(wrapper)?.starts_with(MANAGED_WRAPPER_HEADER) {
+        return Ok(());
+    }
+    let real_home = home == resolve_home_dir();
+    let config = if real_home {
+        read_xdg_config_home_env()
+    } else {
+        None
+    };
+    let exec = format!(
+        "Exec={}",
+        format_desktop_exec_argv(&wrapper.to_string_lossy(), &[])?
+    );
+    remove_shortcut_files_for_wm_class(
+        home,
+        data.parent(),
+        config.as_deref(),
+        BILIBILI_WIN_WM_CLASS,
+        real_home && cfg!(target_os = "linux"),
+        Some(&exec),
+    )?;
+    std::fs::remove_file(wrapper)?;
+    Ok(())
 }
 
 fn check_webapp_target(actual: &Path, expected: Option<&str>) -> CoreResult<()> {
@@ -4409,6 +4627,7 @@ pub fn reset_software_windows_prefix_with_roots(
         xdg_config.as_deref(),
         BILIBILI_WIN_WM_CLASS,
         cfg!(target_os = "linux") && home_dir == resolve_home_dir(),
+        None,
     )?;
 
     if ensure_contained_non_symlink_dir(&app_dir, &software_root)? {
@@ -4481,6 +4700,7 @@ pub fn uninstall_software_mode_with_roots(
                 xdg_config_home,
                 BILIBILI_WIN_WM_CLASS,
                 run_desktop_tools,
+                None,
             )?;
             if ensure_contained_non_symlink_dir(&app_dir, &software_root)? {
                 for target in [
@@ -4532,6 +4752,7 @@ pub fn uninstall_software_mode_with_roots(
                 xdg_config_home,
                 BILIBILI_WEB_WM_CLASS,
                 run_desktop_tools,
+                None,
             )?;
             if std::fs::symlink_metadata(&validated_profile).is_ok() {
                 // Unlinks `lindeck-bilibili` itself safely even if symlinked (never follows into external target).
@@ -4743,9 +4964,11 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             .filter(|m| !m.file_type().is_symlink() && m.is_file())
             .map(|m| m.len())
             .unwrap_or(0);
+        static DISPLAY_CACHE: Mutex<InstallerDisplayCache> =
+            Mutex::new(InstallerDisplayCache { last: None });
         let installer_downloaded = installer_size_bytes > 0
             && ensure_no_symlink_components_under(&data_dir, &downloads_dir).is_ok()
-            && verify_cached_installer(&installer_path, &profile).is_ok();
+            && DISPLAY_CACHE.lock().matches(&installer_path, &profile);
 
         let prefix_exists = prefix_dir.is_dir();
         let prefix_initialized = ensure_no_symlink_components_under(&data_dir, &prefix_dir).is_ok()
@@ -5046,22 +5269,15 @@ pub fn download_software_installer(
             }
         }
 
-        let identity = || {
-            partial_identity(
-                &part_path,
-                remote_version.as_deref(),
-                total_bytes,
-                etag.as_deref(),
-            )
+        let partial = InstallerPartial {
+            path: &part_path,
+            record: &part_ver_path,
+            version: remote_version.as_deref(),
+            total: total_bytes,
         };
-        let resume = !force_redownload
-            && identity().is_some_and(|current| {
-                std::fs::read_to_string(&part_ver_path).is_ok_and(|saved| saved == current)
-            });
-        if !resume && part_path.try_exists().map_err(|e| finish_err(e.into()))? {
-            std::fs::remove_file(&part_path).map_err(|e| finish_err(e.into()))?;
-        }
-        let _ = std::fs::remove_file(&part_ver_path);
+        let resume_tag = partial
+            .prepare(force_redownload, etag.as_deref())
+            .map_err(&finish_err)?;
 
         {
             let mut p = download_progress_lock().lock();
@@ -5073,13 +5289,7 @@ pub fn download_software_installer(
 
         let max_filesize_str = MAX_BILIBILI_INSTALLER_BYTES.to_string();
         let mut cmd = host_command("curl");
-        cmd.args(["--disable", "--globoff", "--write-out", "%{http_code}"]);
-        if let Some(tag) = &etag {
-            cmd.arg("--header").arg(format!("If-Match: {}", tag));
-        }
-        if resume {
-            cmd.args(["--continue-at", "-"]);
-        }
+        configure_installer_transfer(&mut cmd, resume_tag);
         cmd.args([
             "--noproxy",
             "*",
@@ -5146,31 +5356,31 @@ pub fn download_software_installer(
             }
         };
 
-        let mut http = String::new();
+        let mut response = String::new();
         if let Some(mut stdout) = child.stdout.take() {
-            let _ = stdout.read_to_string(&mut http);
+            let _ = stdout.read_to_string(&mut response);
         }
-        let expected_status = if resume { "206" } else { "200" };
-        if !exit_status.success() || http.trim() != expected_status {
+        let (headers, status) = split_curl_body_and_http_code(&response);
+        let http = status.unwrap_or(0);
+        let response_tag = strong_etag(headers);
+        let valid_response = match resume_tag {
+            Some(tag) => http == 206 && response_tag == Some(tag),
+            None => http == 200,
+        };
+        if !exit_status.success() || !valid_response {
             let mut err_s = String::new();
             if let Some(mut se) = child.stderr.take() {
                 let _ = se.read_to_string(&mut err_s);
             }
-            let can_resume = http.trim() == expected_status
-                && identity().is_some_and(|value| {
-                    atomic_write_file_no_backup(&part_ver_path, value.as_bytes(), 0o600).is_ok()
-                });
-            if !can_resume {
-                let _ = std::fs::remove_file(&part_path);
-            }
+            let can_resume = partial.interrupted(http, resume_tag, response_tag);
             let hint = if can_resume {
                 "可重试续传"
             } else {
                 "请重新下载"
             };
             return Err(finish_err(CoreError::CommandFailed(format!(
-                "官方安装包下载中断（HTTP {}，{}，{}）{}",
-                http.trim(),
+                "官方安装包下载中断（HTTP {:03}，{}，{}）{}",
+                http,
                 exit_status,
                 hint,
                 concise_curl_stderr(&err_s)
@@ -5191,8 +5401,7 @@ pub fn download_software_installer(
         ) {
             Ok(sz) => {
                 if total_bytes > 0 && sz != total_bytes {
-                    let _ = std::fs::remove_file(&part_path);
-                    let _ = std::fs::remove_file(&part_ver_path);
+                    let _ = partial.discard();
                     return Err(finish_err(CoreError::CommandFailed(format!(
                         "下载文件大小不匹配（实际 {} 字节，预期 {} 字节），已清理损坏分片，请重试",
                         sz, total_bytes
@@ -5201,8 +5410,7 @@ pub fn download_software_installer(
                 sz
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&part_path);
-                let _ = std::fs::remove_file(&part_ver_path);
+                let _ = partial.discard();
                 return Err(finish_err(e));
             }
         };
@@ -5337,6 +5545,7 @@ pub fn update_software_profile_with_roots(
             let trimmed = exe.trim();
             if trimmed.is_empty() {
                 p.detected_exe_path = None;
+                p.playback_verified = false;
             } else {
                 let (canon_exe, _, _) = validate_exe_path_inside_prefix(trimmed, &prefix_dir)?;
                 p.detected_exe_path = Some(canon_exe.to_string_lossy().into_owned());
@@ -5349,11 +5558,19 @@ pub fn update_software_profile_with_roots(
     })?;
 
     let refresh = || -> CoreResult<()> {
-        if refresh_windows && software_wrapper_path(&app_dir).is_file() {
+        let wrapper = software_wrapper_path(&app_dir);
+        if refresh_windows && wrapper.is_file() {
             migrate_legacy_windows_wrapper(data_dir)?;
-            let exe = resolve_client_exe(&prefix_dir, &updated)?;
-            let env = resolve_windows_launch_env_with_roots(home_dir, &updated)?;
-            ensure_windows_wrapper_written(&app_dir, &updated, &env, &exe)?;
+            match resolve_client_exe(&prefix_dir, &updated) {
+                Ok(exe) => {
+                    let env = resolve_windows_launch_env_with_roots(home_dir, &updated)?;
+                    ensure_windows_wrapper_written(&app_dir, &updated, &env, &exe)?;
+                }
+                Err(CoreError::NotFound(_)) => {
+                    retire_stale_windows_wrapper(home_dir, data_dir, &wrapper)?
+                }
+                Err(err) => return Err(err),
+            }
         }
         if refresh_web {
             let real_home = home_dir == resolve_home_dir();
@@ -5616,9 +5833,18 @@ pub fn rescan_software_windows_exe(
     db: &Database,
     app_id: &str,
 ) -> CoreResult<Vec<SoftwareWindowsCandidate>> {
+    rescan_software_windows_exe_with_roots(db, app_id, &resolve_home_dir(), &resolve_data_dir())
+}
+
+fn rescan_software_windows_exe_with_roots(
+    db: &Database,
+    app_id: &str,
+    home: &Path,
+    data_dir: &Path,
+) -> CoreResult<Vec<SoftwareWindowsCandidate>> {
     let spec = ensure_active_catalog_spec(app_id)?;
-    let data_dir = resolve_data_dir();
-    let app_dir = software_app_dir_with_data(&data_dir, spec.id);
+    let app_dir = software_app_dir_with_data(data_dir, spec.id);
+    ensure_no_symlink_components_under(data_dir, &app_dir)?;
     let prefix_dir = software_prefix_dir(&app_dir);
     let profile = load_profile_for_app(db, spec.id)?;
 
@@ -5633,14 +5859,17 @@ pub fn rescan_software_windows_exe(
 
     if !current_valid {
         let best = candidates.first().map(|c| c.path.clone());
-        if best != profile.detected_exe_path {
-            update_software_profile(
+        // v0.9.7 could clear the database before failing to remove the stale wrapper.
+        if best != profile.detected_exe_path || software_wrapper_path(&app_dir).is_file() {
+            update_software_profile_with_roots(
                 db,
                 SoftwareProfileUpdateReq {
                     app_id: spec.id.to_string(),
                     detected_exe_path: Some(best.unwrap_or_default()),
                     ..Default::default()
                 },
+                home,
+                data_dir,
             )?;
         }
     }
@@ -6054,6 +6283,7 @@ pub fn remove_software_shortcut(
         xdg_config.as_deref(),
         wm_class,
         cfg!(target_os = "linux"),
+        None,
     )?;
 
     Ok(SoftwareActionResult {
@@ -6322,6 +6552,120 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         profile.installer_sha256 = Some(compute_file_sha256_hex(&path).unwrap());
         assert!(verify_cached_installer(&path, &profile).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hub_digest_cache_is_display_only_and_checks_file_and_profile_changes() {
+        let root = make_temp_dir("display_digest");
+        let path = root.join(BILIBILI_INSTALLER_FILENAME);
+        let mut bytes = build_synthetic_pe(MIN_BILIBILI_INSTALLER_BYTES as usize, 128);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut profile = default_profile_for_app(BILIBILI_APP_ID);
+        let mut cache = InstallerDisplayCache::default();
+        assert!(!cache.matches(&path, &profile));
+        let digest = compute_file_sha256_hex(&path).unwrap();
+        profile.installer_sha256 = Some(digest.clone());
+        assert!(cache.matches(&path, &profile));
+        assert!(cache.matches(&path, &profile));
+        profile.installer_sha256 = Some("0".repeat(64));
+        assert!(!cache.matches(&path, &profile));
+        profile.installer_sha256 = Some(digest.clone());
+
+        bytes[1024] ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        assert!(
+            !cache.matches(&path, &profile),
+            "same size, different timestamp"
+        );
+        // Simulate an undetectable metadata collision. Only display can hit the
+        // cached digest. Neither reuse nor execution can use it.
+        cache.last = Some((InstallerStamp::read(&path).unwrap(), digest));
+        assert!(cache.matches(&path, &profile));
+        assert!(verify_cached_installer(&path, &profile).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(!cache.matches(&path, &profile));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_verified_resumes_send_if_match_and_keep_intact_partials_on_http_000() {
+        let root = make_temp_dir("resume");
+        let partial = InstallerPartial {
+            path: &root.join("installer.part"),
+            record: &root.join("installer.part.ver"),
+            version: Some("1.0"),
+            total: 100,
+        };
+        let args = |resume| {
+            let mut cmd = crate::core::host_cmd::host_command("curl");
+            configure_installer_transfer(&mut cmd, resume);
+            cmd.get_args()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let probe = Some("\"probe\"");
+        let actual = Some("\"actual\"");
+        let first = partial.prepare(false, probe).unwrap();
+        assert_eq!(first, None);
+        assert!(!args(first)
+            .iter()
+            .any(|a| a.contains("If-Match") || a == "--continue-at"));
+        std::fs::write(partial.path, b"first").unwrap();
+        assert!(partial.interrupted(200, first, actual));
+        assert!(partial.matches(actual.unwrap()));
+        assert!(!partial.matches(probe.unwrap()));
+        let saved = std::fs::read(partial.record).unwrap();
+
+        let resume = partial.prepare(false, actual).unwrap();
+        assert_eq!(resume, actual);
+        assert!(args(resume).contains(&"If-Match: \"actual\"".to_string()));
+        assert!(args(resume).contains(&"--continue-at".to_string()));
+        assert!(partial.interrupted(0, resume, None));
+        assert_eq!(std::fs::read(partial.path).unwrap(), b"first");
+        assert_eq!(std::fs::read(partial.record).unwrap(), saved);
+        assert_eq!(partial.prepare(false, actual).unwrap(), actual);
+        std::fs::write(partial.path, b"first-more").unwrap();
+        assert!(partial.interrupted(206, resume, actual));
+        assert!(partial.matches(actual.unwrap()));
+        let forced = partial.prepare(true, actual).unwrap();
+        assert_eq!(forced, None);
+        assert!(!args(forced)
+            .iter()
+            .any(|a| a.contains("If-Match") || a == "--continue-at"));
+        assert!(!partial.path.exists() && !partial.record.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn never_resume_changed_bytes_or_unconfirmed_responses() {
+        let root = make_temp_dir("bad_resume");
+        let partial = InstallerPartial {
+            path: &root.join("installer.part"),
+            record: &root.join("installer.part.ver"),
+            version: Some("1.0"),
+            total: 100,
+        };
+        let tag = Some("\"a\"");
+        for (code, response) in [(0, None), (412, None), (206, Some("\"b\"")), (200, tag)] {
+            std::fs::write(partial.path, b"first").unwrap();
+            assert!(partial.interrupted(200, None, tag));
+            let resume = partial.prepare(false, tag).unwrap();
+            if code == 0 {
+                std::fs::write(partial.path, b"other").unwrap();
+            }
+            assert!(!partial.interrupted(code, resume, response));
+            assert!(!partial.path.exists() && !partial.record.exists());
+        }
+        std::fs::write(partial.path, b"first").unwrap();
+        assert!(!partial.interrupted(200, None, None));
+        assert!(!partial.path.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -7025,6 +7369,66 @@ mod tests {
     }
 
     #[test]
+    fn rescan_missing_client_retires_only_generated_windows_launchers_without_proton() {
+        let home = make_temp_dir("rescan");
+        let data = home.join(".local/share/lindeck");
+        let db = Database::open(&data.join("lindeck.db")).unwrap();
+        let app = software_app_dir_with_data(&data, BILIBILI_APP_ID);
+        let prefix = software_prefix_dir(&app);
+        let exe = prefix.join("pfx/drive_c/Program Files/Bilibili/Bilibili.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, build_synthetic_pe(1024, 128)).unwrap();
+        let scan = || rescan_software_windows_exe_with_roots(&db, BILIBILI_APP_ID, &home, &data);
+        assert!(!scan().unwrap().is_empty());
+        assert!(load_profile_for_app(&db, BILIBILI_APP_ID)
+            .unwrap()
+            .detected_exe_path
+            .is_some());
+        let wrapper = software_wrapper_path(&app);
+        let (menu, desktop, icon) =
+            shortcut_paths_for_wm_class(&home, None, None, BILIBILI_WIN_WM_CLASS);
+        let (web, _, _) = shortcut_paths_for_wm_class(&home, None, None, BILIBILI_WEB_WM_CLASS);
+        let entry = format_software_desktop_entry(
+            "Bilibili",
+            "test",
+            &wrapper.to_string_lossy(),
+            &[],
+            &icon.to_string_lossy(),
+            BILIBILI_WIN_WM_CLASS,
+        )
+        .unwrap();
+        let script = format!("{MANAGED_WRAPPER_HEADER}(test)\n");
+        atomic_write_file_no_backup(&wrapper, script.as_bytes(), 0o755).unwrap();
+        for path in [&menu, &desktop] {
+            atomic_write_file_no_backup(path, entry.as_bytes(), 0o755).unwrap();
+        }
+        atomic_write_file_no_backup(&icon, BILIBILI_WIN_ICON_SVG.as_bytes(), 0o644).unwrap();
+        atomic_write_file_no_backup(&web, b"web", 0o755).unwrap();
+        std::fs::remove_file(&exe).unwrap();
+        assert!(scan().unwrap().is_empty());
+        assert!(load_profile_for_app(&db, BILIBILI_APP_ID)
+            .unwrap()
+            .detected_exe_path
+            .is_none());
+        assert!([&menu, &desktop, &icon, &wrapper]
+            .iter()
+            .all(|p| !p.exists()));
+        assert!(prefix.is_dir() && web.is_file());
+
+        // Interrupted v0.9.7 cleanup, with an already cleared profile and custom files.
+        std::fs::write(&wrapper, &script).unwrap();
+        std::fs::write(&desktop, b"Exec=custom").unwrap();
+        std::fs::write(&icon, b"custom").unwrap();
+        assert!(scan().unwrap().is_empty());
+        assert!(!wrapper.exists() && desktop.is_file() && icon.is_file());
+        std::fs::write(&wrapper, b"custom").unwrap();
+        assert!(scan().unwrap().is_empty());
+        assert_eq!(std::fs::read(&wrapper).unwrap(), b"custom");
+        drop(db);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn migrate_unsafe_wrapper_and_remove_stale_launchers_on_reset() {
         let home = make_temp_dir("legacy_wrapper");
         let data = home.join(".local/share/lindeck");
@@ -7279,6 +7683,59 @@ mod tests {
             1
         );
         drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cjk_font_detection_rejects_bitmap_fonts_and_accepts_portable_outline_formats() {
+        let root = make_temp_dir("font_formats");
+        for ext in ["ttf", "TTC", "OTF", "otc", "pcf.gz", "pcf", "woff", "txt"] {
+            let path = root.join(format!("CJK.{ext}"));
+            std::fs::write(&path, b"font").unwrap();
+            let line = format!("CJK\t{}\tzh-cn", path.display());
+            assert_eq!(
+                parse_cjk_match(&line).is_some(),
+                matches!(ext, "ttf" | "TTC" | "OTF" | "otc")
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn font_repair_replaces_dangling_links_but_never_live_links_or_regular_files() {
+        use std::os::unix::fs::symlink;
+        let root = make_temp_dir("font_repair");
+        let prefix = root.join("prefix");
+        let fonts = prefix.join("pfx/drive_c/windows/Fonts");
+        std::fs::create_dir_all(&fonts).unwrap();
+        for reg in ["pfx/user.reg", "pfx/system.reg"] {
+            std::fs::write(prefix.join(reg), b"WINE REGISTRY Version 2\n[Software]\n").unwrap();
+        }
+        let src = root.join("Noto.ttc");
+        let dest = fonts.join("Noto.ttc");
+        let old = root.join("old.ttc");
+        std::fs::write(&src, b"new").unwrap();
+        symlink(&old, &dest).unwrap();
+        let repair =
+            || apply_cjk_fonts_to_prefix(&prefix, "Noto", "Noto", std::slice::from_ref(&src));
+        assert_eq!(repair().unwrap().0, 1);
+        assert_eq!(std::fs::read_link(&dest).unwrap(), src);
+        assert!(is_wine_cjk_fonts_configured(
+            &std::fs::read(prefix.join("pfx/user.reg")).unwrap(),
+            "Noto",
+            "Noto"
+        ));
+        assert_eq!(repair().unwrap().0, 0);
+        std::fs::remove_file(&dest).unwrap();
+        std::fs::write(&old, b"keep").unwrap();
+        symlink(&old, &dest).unwrap();
+        assert!(repair().is_err());
+        assert_eq!(std::fs::read_link(&dest).unwrap(), old);
+        std::fs::remove_file(&dest).unwrap();
+        std::fs::write(&dest, b"custom").unwrap();
+        assert!(repair().is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"custom");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -1649,7 +1649,7 @@
                   >
                     {#if selectedAppProtonId && !installedProtons.some((t) => t.tool_id === selectedAppProtonId)}
                       <option value={selectedAppProtonId}>
-                        {app.windows.selected_proton_name ?? selectedAppProtonId}（未检测到已安装）
+                        {selectedAppProtonId}（已固定但未安装）
                       </option>
                     {/if}
                     {#if installedProtons.length === 0}
