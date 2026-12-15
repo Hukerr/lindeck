@@ -3,7 +3,14 @@ import { isTauriRuntime } from "./api";
 
 // ==================== Exact Tauri IPC Types (1:1 with core/lan_drop.rs & core/emulators.rs) ====================
 
-export type PspFolderKind = "roms" | "saves" | "states" | "root";
+export type PspFolderKind = "roms" | "active_roms" | "saves" | "states" | "backups" | "root";
+
+export type PspRuntimeHealth =
+  | "not_installed"
+  | "ready"
+  | "corrupted"
+  | "missing_exec_perm"
+  | "missing_wrapper";
 
 export interface LanIpCandidate {
   iface: string;
@@ -63,6 +70,19 @@ export interface EmulatorInstallProgress {
   message: string;
 }
 
+export interface PspRomLibraryDir {
+  id: string;
+  label: string;
+  path: string;
+  kind: "internal" | "microsd" | "custom" | string;
+  mounted: boolean;
+  exists: boolean;
+  is_active_import: boolean;
+  free_bytes: number;
+  total_bytes: number;
+  game_count: number;
+}
+
 export interface PspGameEntry {
   file_name: string;
   path: string;
@@ -72,6 +92,9 @@ export interface PspGameEntry {
   disc_id: string | null;
   steam_shortcut_appid: number | null;
   steam_uri: string | null;
+  library_id: string;
+  library_label: string;
+  library_kind: "internal" | "microsd" | "custom" | string;
 }
 
 export interface PspPresetState {
@@ -100,20 +123,26 @@ export interface PspShortcutSummary {
 export interface PspHubOverview {
   emulator_id: string;
   runtime_installed: boolean;
+  runtime_health: PspRuntimeHealth | string;
+  runtime_health_detail: string | null;
   runtime_version: string | null;
   runtime_source: string | null;
   appimage_path: string;
   wrapper_path: string;
   root_dir: string;
   roms_dir: string;
+  active_roms_dir: string;
   memstick_dir: string;
   savedata_dir: string;
   states_dir: string;
+  backups_dir: string;
   free_bytes: number;
   total_bytes: number;
   requires_bios: boolean;
   preset: PspPresetState;
   console_shortcut: PspShortcutSummary | null;
+  external_shortcuts: PspShortcutSummary[];
+  rom_libraries: PspRomLibraryDir[];
   games: PspGameEntry[];
   active_account_id: string | null;
   warnings: string[];
@@ -158,6 +187,7 @@ export interface SyncPspShortcutRequest {
   game_path?: string | null;
   custom_name?: string | null;
   restart_steam: boolean;
+  adopt_external_appid?: number | null;
 }
 
 export interface SyncPspShortcutResult {
@@ -174,6 +204,70 @@ export interface SyncPspShortcutResult {
 export interface DeletePspGameResult {
   trashed_path: string;
   shortcut_removed: boolean;
+  shortcut_cleanup_warning: string | null;
+  orphaned_shortcut_appid: number | null;
+  message: string;
+}
+
+export interface PspMigrateGameResult {
+  old_path: string;
+  new_path: string;
+  steam_shortcut_updated: boolean;
+  steam_restarted: boolean;
+  shortcut_warning: string | null;
+  message: string;
+}
+
+export interface PspSaveSlotEntry {
+  dir_name: string;
+  disc_id: string | null;
+  title: string;
+  subtitle: string;
+  path: string;
+  size_bytes: number;
+  modified_at: string;
+  file_count: number;
+}
+
+export interface PspSaveStateEntry {
+  file_name: string;
+  path: string;
+  disc_id: string | null;
+  slot: number | null;
+  size_bytes: number;
+  modified_at: string;
+}
+
+export interface PspSaveBackupEntry {
+  file_name: string;
+  path: string;
+  scope: string;
+  size_bytes: number;
+  created_at: string;
+  location_label: string;
+}
+
+export interface PspSavesOverview {
+  savedata_bytes: number;
+  states_bytes: number;
+  backups_dir: string;
+  saves: PspSaveSlotEntry[];
+  savestates: PspSaveStateEntry[];
+  backups: PspSaveBackupEntry[];
+}
+
+export interface PspSaveBackupResult {
+  backup_path: string;
+  file_name: string;
+  scope: string;
+  included_entries: number;
+  size_bytes: number;
+  message: string;
+}
+
+export interface PspSaveRestoreResult {
+  restored_entries: number;
+  pre_restore_backup_path: string | null;
   message: string;
 }
 
@@ -287,6 +381,8 @@ const MOCK_PSP_ROMS = "/home/deck/Games/PSP/roms";
 const MOCK_PSP_MEMSTICK = "/home/deck/Games/PSP/memstick";
 const MOCK_PSP_SAVEDATA = "/home/deck/Games/PSP/memstick/PSP/SAVEDATA";
 const MOCK_PSP_STATES = "/home/deck/Games/PSP/memstick/PSP/PPSSPP_STATE";
+const MOCK_PSP_BACKUPS = "/home/deck/Games/PSP/backups";
+const MOCK_PSP_SD_ROMS = "/run/media/deck/SDCard/Games/PSP/roms";
 const MOCK_PSP_APPIMAGE = "/home/deck/.local/share/lindeck/emulators/ppsspp/PPSSPP.AppImage";
 const MOCK_PSP_WRAPPER = "/home/deck/.local/share/lindeck/emulators/ppsspp/launch-ppsspp.sh";
 
@@ -306,6 +402,8 @@ const MOCK_LAN_IPS: LanIpCandidate[] = [
 ];
 
 let mockRuntimeInstalled = true;
+let mockRuntimeHealth: PspRuntimeHealth = "ready";
+let mockRuntimeHealthDetail: string | null = null;
 let mockRuntimeVersion: string | null = "v2.0";
 let mockRuntimeSource: string | null = "GitCode 国内镜像";
 
@@ -315,7 +413,7 @@ let mockPreset: PspPresetState = {
   golden_preset_applied: true,
   language: "zh_CN",
   graphics_backend: "3 (VULKAN)",
-  internal_resolution: 4,
+  internal_resolution: 3,
   skip_buffer_effects: false,
   gamepad_l1_r1_fixed: true,
   pause_hotkey_configured: true,
@@ -332,6 +430,37 @@ let mockConsoleShortcut: PspShortcutSummary | null = {
   exe_exists: true,
 };
 
+let mockExternalShortcuts: PspShortcutSummary[] = [];
+
+let mockRomLibraries: PspRomLibraryDir[] = [
+  {
+    id: "internal",
+    label: "内置 SSD",
+    path: MOCK_PSP_ROMS,
+    kind: "internal",
+    mounted: true,
+    exists: true,
+    is_active_import: true,
+    free_bytes: 164_926_744_166,
+    total_bytes: 472_000_000_000,
+    game_count: 1,
+  },
+  {
+    id: "microsd-sdcard",
+    label: "microSD · SDCard",
+    path: MOCK_PSP_SD_ROMS,
+    kind: "microsd",
+    mounted: true,
+    exists: true,
+    is_active_import: false,
+    free_bytes: 137_438_953_472, // 128 GB free
+    total_bytes: 512_110_190_592,
+    game_count: 1,
+  },
+];
+
+let mockActiveRomsDir = MOCK_PSP_ROMS;
+
 let mockGames: PspGameEntry[] = [
   {
     file_name: "Silent_Hill_Origins_USA.iso",
@@ -342,16 +471,75 @@ let mockGames: PspGameEntry[] = [
     disc_id: "ULUS10285",
     steam_shortcut_appid: 3421889012,
     steam_uri: mockSteamUri(3421889012),
+    library_id: "internal",
+    library_label: "内置 SSD",
+    library_kind: "internal",
   },
   {
     file_name: "Monster_Hunter_Portable_3rd_CN.cso",
-    path: `${MOCK_PSP_ROMS}/Monster_Hunter_Portable_3rd_CN.cso`,
+    path: `${MOCK_PSP_SD_ROMS}/Monster_Hunter_Portable_3rd_CN.cso`,
     format: "CSO",
     size_bytes: 1_195_376_640,
     title: "Monster Hunter Portable 3rd",
     disc_id: "NPJH50398",
     steam_shortcut_appid: null,
     steam_uri: null,
+    library_id: "microsd-sdcard",
+    library_label: "microSD · SDCard",
+    library_kind: "microsd",
+  },
+];
+
+let mockSaves: PspSaveSlotEntry[] = [
+  {
+    dir_name: "ULUS102850000",
+    disc_id: "ULUS10285",
+    title: "Silent Hill: Origins",
+    subtitle: "Alchemilla Hospital · 02:18",
+    path: `${MOCK_PSP_SAVEDATA}/ULUS102850000`,
+    size_bytes: 294_912,
+    modified_at: "2026-04-12T14:22:08Z",
+    file_count: 4,
+  },
+  {
+    dir_name: "NPJH503980000",
+    disc_id: "NPJH50398",
+    title: "Monster Hunter Portable 3rd",
+    subtitle: "结云村 · 上位集会所 HR6",
+    path: `${MOCK_PSP_SAVEDATA}/NPJH503980000`,
+    size_bytes: 1_638_400,
+    modified_at: "2026-04-15T19:45:31Z",
+    file_count: 5,
+  },
+];
+
+let mockSavestates: PspSaveStateEntry[] = [
+  {
+    file_name: "ULUS10285_1.00_0.ppst",
+    path: `${MOCK_PSP_STATES}/ULUS10285_1.00_0.ppst`,
+    disc_id: "ULUS10285",
+    slot: 0,
+    size_bytes: 18_454_937,
+    modified_at: "2026-04-12T14:25:10Z",
+  },
+  {
+    file_name: "NPJH50398_1.00_1.ppst",
+    path: `${MOCK_PSP_STATES}/NPJH50398_1.00_1.ppst`,
+    disc_id: "NPJH50398",
+    slot: 1,
+    size_bytes: 21_757_952,
+    modified_at: "2026-04-15T20:03:19Z",
+  },
+];
+
+let mockBackups: PspSaveBackupEntry[] = [
+  {
+    file_name: "psp-saves-all-20260415-201000.zip",
+    path: `${MOCK_PSP_BACKUPS}/psp-saves-all-20260415-201000.zip`,
+    scope: "all",
+    size_bytes: 14_820_352,
+    created_at: "2026-04-15T20:10:00Z",
+    location_label: "内置 SSD",
   },
 ];
 
@@ -397,27 +585,64 @@ function cloneLanDropStatus(): LanDropStatus {
   };
 }
 
+function syncMockLibraries(): PspRomLibraryDir[] {
+  return mockRomLibraries.map((lib) => ({
+    ...lib,
+    is_active_import: lib.path === mockActiveRomsDir,
+    game_count: mockGames.filter((g) => g.library_id === lib.id).length,
+  }));
+}
+
+function findMockLibraryByPath(dirPath?: string | null): PspRomLibraryDir {
+  const normalized = (dirPath ?? "").replace(/\/+$/, "");
+  const found = mockRomLibraries.find(
+    (lib) => lib.path.replace(/\/+$/, "") === normalized,
+  );
+  if (found) return found;
+  const active = mockRomLibraries.find((lib) => lib.path === mockActiveRomsDir);
+  return active ?? mockRomLibraries[0];
+}
+
 function buildMockOverview(accountId?: string | null): PspHubOverview {
+  const libs = syncMockLibraries();
+  const activeLib = libs.find((l) => l.is_active_import) ?? libs[0];
   return {
     emulator_id: "psp",
     runtime_installed: mockRuntimeInstalled,
+    runtime_health: mockRuntimeHealth,
+    runtime_health_detail: mockRuntimeHealthDetail,
     runtime_version: mockRuntimeVersion,
     runtime_source: mockRuntimeSource,
     appimage_path: MOCK_PSP_APPIMAGE,
     wrapper_path: MOCK_PSP_WRAPPER,
     root_dir: MOCK_PSP_ROOT,
     roms_dir: MOCK_PSP_ROMS,
+    active_roms_dir: activeLib?.path ?? MOCK_PSP_ROMS,
     memstick_dir: MOCK_PSP_MEMSTICK,
     savedata_dir: MOCK_PSP_SAVEDATA,
     states_dir: MOCK_PSP_STATES,
-    free_bytes: 164_926_744_166,
-    total_bytes: 472_000_000_000,
+    backups_dir: MOCK_PSP_BACKUPS,
+    free_bytes: activeLib?.free_bytes ?? 164_926_744_166,
+    total_bytes: activeLib?.total_bytes ?? 472_000_000_000,
     requires_bios: false,
     preset: { ...mockPreset },
     console_shortcut: mockConsoleShortcut ? { ...mockConsoleShortcut } : null,
+    external_shortcuts: mockExternalShortcuts.map((s) => ({ ...s })),
+    rom_libraries: libs,
     games: mockGames.map((g) => ({ ...g })),
     active_account_id: accountId || "102938475",
     warnings: [],
+  };
+}
+
+function buildMockSavesOverview(): PspSavesOverview {
+  return {
+    savedata_bytes: mockSaves.reduce((acc, s) => acc + s.size_bytes, 0),
+    states_bytes: mockSavestates.reduce((acc, s) => acc + s.size_bytes, 0),
+    backups_dir: MOCK_PSP_BACKUPS,
+    saves: mockSaves.map((s) => ({ ...s })),
+    savestates: mockSavestates.map((s) => ({ ...s })),
+    backups: mockBackups.map((b) => ({ ...b })),
   };
 }
 
@@ -479,6 +704,8 @@ export async function installPspRuntime(): Promise<InstallEmulatorRuntimeResult>
   await delay(260);
 
   mockRuntimeInstalled = true;
+  mockRuntimeHealth = "ready";
+  mockRuntimeHealthDetail = null;
   mockRuntimeVersion = "v2.0";
   mockRuntimeSource = "GitCode 国内镜像";
 
@@ -507,6 +734,17 @@ export async function installPspRuntime(): Promise<InstallEmulatorRuntimeResult>
   };
 }
 
+export async function repairPspRuntimePermissions(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("repair_psp_runtime_permissions");
+  }
+  await delay(150);
+  mockRuntimeInstalled = true;
+  mockRuntimeHealth = "ready";
+  mockRuntimeHealthDetail = null;
+  return "已修复 PPSSPP AppImage 执行权限并重建 launch-ppsspp.sh 启动脚本";
+}
+
 export async function applyPspGoldenPreset(
   req: ApplyPspPresetRequest,
 ): Promise<ApplyPspPresetResult> {
@@ -514,7 +752,7 @@ export async function applyPspGoldenPreset(
     return invoke<ApplyPspPresetResult>("apply_psp_golden_preset", { req });
   }
   await delay(160);
-  const nextRes = req.internal_resolution ?? mockPreset.internal_resolution ?? 4;
+  const nextRes = req.internal_resolution ?? mockPreset.internal_resolution ?? 3;
   const nextBackendRaw = (req.graphics_backend ?? "vulkan").toLowerCase();
   const nextBackend = nextBackendRaw.includes("opengl") ? "0 (OPENGL)" : "3 (VULKAN)";
   const applyControls = req.apply_controls ?? true;
@@ -541,6 +779,28 @@ export async function applyPspGoldenPreset(
   };
 }
 
+export async function setPspInternalResolution(
+  resolution: number,
+): Promise<ApplyPspPresetResult> {
+  if (isTauriRuntime()) {
+    return invoke<ApplyPspPresetResult>("set_psp_internal_resolution", { resolution });
+  }
+  await delay(120);
+  const clamped = [1, 2, 3, 4].includes(resolution) ? resolution : 3;
+  mockPreset = {
+    ...mockPreset,
+    config_exists: true,
+    internal_resolution: clamped,
+  };
+  return {
+    config_path: `${MOCK_PSP_MEMSTICK}/PSP/SYSTEM/ppsspp.ini`,
+    controls_path: `${MOCK_PSP_MEMSTICK}/PSP/SYSTEM/controls.ini`,
+    internal_resolution: clamped,
+    graphics_backend: mockPreset.graphics_backend,
+    message: `已将内部分辨率切换为 ${clamped}×（其余语言、垂直同步与手柄设置保持不变）`,
+  };
+}
+
 export async function pickPspGameFiles(): Promise<string[]> {
   if (isTauriRuntime()) {
     return invoke<string[]>("pick_psp_game_files");
@@ -549,18 +809,25 @@ export async function pickPspGameFiles(): Promise<string[]> {
   return ["/home/deck/Downloads/God_of_War_Ghost_of_Sparta_USA.iso"];
 }
 
-export async function importPspGameFiles(paths: string[]): Promise<PspImportResult> {
+export async function importPspGameFiles(
+  paths: string[],
+  targetDir?: string | null,
+): Promise<PspImportResult> {
   if (isTauriRuntime()) {
-    return invoke<PspImportResult>("import_psp_game_files", { paths });
+    return invoke<PspImportResult>("import_psp_game_files", {
+      paths,
+      targetDir: targetDir ?? null,
+    });
   }
   await delay(220);
+  const lib = findMockLibraryByPath(targetDir);
   const imported: string[] = [];
   for (const raw of paths) {
     const fileName = raw.split("/").pop() || "PSP_Game.iso";
     const ext = fileName.includes(".") ? fileName.split(".").pop()!.toUpperCase() : "ISO";
     const format = ["ISO", "CSO", "CHD", "PBP"].includes(ext) ? ext : "ISO";
     const cleanStem = fileName.replace(/\.[^.]+$/, "").replace(/_/g, " ");
-    const targetPath = `${MOCK_PSP_ROMS}/${fileName}`;
+    const targetPath = `${lib.path}/${fileName}`;
     if (!mockGames.some((g) => g.path === targetPath)) {
       mockGames = [
         {
@@ -574,6 +841,9 @@ export async function importPspGameFiles(paths: string[]): Promise<PspImportResu
           disc_id: cleanStem.includes("God of War") ? "UCUS98737" : null,
           steam_shortcut_appid: null,
           steam_uri: null,
+          library_id: lib.id,
+          library_label: lib.label,
+          library_kind: lib.kind,
         },
         ...mockGames,
       ];
@@ -585,7 +855,7 @@ export async function importPspGameFiles(paths: string[]): Promise<PspImportResu
     skipped_files: [],
     extracted_archives: 0,
     warnings: [],
-    message: `已导入 ${imported.length} 个自备 PSP 游戏镜像到 ~/Games/PSP/roms/`,
+    message: `已导入 ${imported.length} 个自备 PSP 游戏镜像到「${lib.label}」`,
   };
 }
 
@@ -596,8 +866,10 @@ export async function openPspFolder(kind: PspFolderKind): Promise<string> {
   await delay(90);
   const map: Record<PspFolderKind, string> = {
     roms: MOCK_PSP_ROMS,
+    active_roms: mockActiveRomsDir,
     saves: MOCK_PSP_SAVEDATA,
     states: MOCK_PSP_STATES,
+    backups: MOCK_PSP_BACKUPS,
     root: MOCK_PSP_ROOT,
   };
   return `预览模式：已模拟打开目录 ${map[kind]}`;
@@ -646,8 +918,18 @@ export async function syncPspSteamShortcut(
     };
   }
 
-  const consoleName = req.custom_name?.trim() || "PPSSPP · PSP 掌机模式";
-  const appid = mockConsoleShortcut?.appid_u32 ?? 3182941021;
+  const adopted = req.adopt_external_appid
+    ? mockExternalShortcuts.find((s) => s.appid_u32 === req.adopt_external_appid)
+    : undefined;
+  if (adopted) {
+    mockExternalShortcuts = mockExternalShortcuts.filter(
+      (s) => s.appid_u32 !== adopted.appid_u32,
+    );
+  }
+
+  const consoleName =
+    req.custom_name?.trim() || adopted?.app_name || "PPSSPP · PSP 掌机模式";
+  const appid = adopted?.appid_u32 ?? mockConsoleShortcut?.appid_u32 ?? 3182941021;
   const uri = mockSteamUri(appid);
   mockConsoleShortcut = {
     appid_u32: appid,
@@ -667,8 +949,10 @@ export async function syncPspSteamShortcut(
     app_name: consoleName,
     is_per_game: false,
     steam_restarted: req.restart_steam,
-    cleared_stale_proton: false,
-    message: `已同步「${consoleName}」到 Steam 游戏模式（原生 Linux）`,
+    cleared_stale_proton: Boolean(adopted?.has_stale_proton_mapping),
+    message: adopted
+      ? `已将原有入口「${consoleName}」接管为 LinDeck 原生 Linux 入口`
+      : `已同步「${consoleName}」到 Steam 游戏模式（原生 Linux）`,
   };
 }
 
@@ -721,17 +1005,24 @@ export async function deletePspGameFile(
   return {
     trashed_path: gamePath,
     shortcut_removed: shortcutRemoved,
+    shortcut_cleanup_warning: null,
+    orphaned_shortcut_appid: null,
     message: `已将 ${found?.file_name ?? gamePath} 移入系统回收站`,
   };
 }
 
-export async function startPspLanDrop(preferredIp?: string | null): Promise<LanDropStatus> {
+export async function startPspLanDrop(
+  preferredIp?: string | null,
+  targetDir?: string | null,
+): Promise<LanDropStatus> {
   if (isTauriRuntime()) {
     return invoke<LanDropStatus>("start_psp_lan_drop", {
       preferredIp: preferredIp ?? null,
+      targetDir: targetDir ?? null,
     });
   }
   await delay(130);
+  const lib = findMockLibraryByPath(targetDir);
   const chosen =
     MOCK_LAN_IPS.find((c) => c.ip === preferredIp)?.ip ?? MOCK_LAN_IPS[0].ip;
   const port = 47821;
@@ -739,7 +1030,7 @@ export async function startPspLanDrop(preferredIp?: string | null): Promise<LanD
   const { qr_size, qr_svg_path } = buildPreviewQrPath(url);
   mockLanDrop = {
     running: true,
-    target_dir: MOCK_PSP_ROMS,
+    target_dir: lib.path,
     port,
     selected_ip: chosen,
     url,
@@ -799,4 +1090,229 @@ export async function stopPspLanDrop(): Promise<LanDropStatus> {
     active_transfer: null,
   };
   return cloneLanDropStatus();
+}
+
+// ==================== PSP Save Data & Savestate Backup/Restore ====================
+
+export async function inspectPspSaves(): Promise<PspSavesOverview> {
+  if (isTauriRuntime()) {
+    return invoke<PspSavesOverview>("inspect_psp_saves");
+  }
+  await delay(90);
+  return buildMockSavesOverview();
+}
+
+export async function backupPspSaves(
+  scope: string,
+  targetDir?: string | null,
+): Promise<PspSaveBackupResult> {
+  if (isTauriRuntime()) {
+    return invoke<PspSaveBackupResult>("backup_psp_saves", {
+      scope,
+      targetDir: targetDir ?? null,
+    });
+  }
+  await delay(220);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const cleanScope = scope.startsWith("slot:") ? scope.slice(5) : scope;
+  const fileName = `psp-saves-${cleanScope}-${stamp}.zip`;
+  const destDir = targetDir?.trim() || MOCK_PSP_BACKUPS;
+  const backupPath = `${destDir.replace(/\/+$/, "")}/${fileName}`;
+  const isMicroSd = destDir.startsWith("/run/media/");
+  const locationLabel = isMicroSd ? "microSD · SDCard" : "内置 SSD";
+
+  let includedEntries = mockSaves.length + mockSavestates.length;
+  let sizeBytes = 15_204_352;
+  if (scope.startsWith("slot:")) {
+    const slotDir = scope.slice(5);
+    const slot = mockSaves.find((s) => s.dir_name === slotDir);
+    includedEntries = slot?.file_count ?? 4;
+    sizeBytes = Math.max(65_536, Math.round((slot?.size_bytes ?? 524_288) * 0.72));
+  }
+
+  mockBackups = [
+    {
+      file_name: fileName,
+      path: backupPath,
+      scope,
+      size_bytes: sizeBytes,
+      created_at: now.toISOString(),
+      location_label: locationLabel,
+    },
+    ...mockBackups,
+  ];
+
+  return {
+    backup_path: backupPath,
+    file_name: fileName,
+    scope,
+    included_entries: includedEntries,
+    size_bytes: sizeBytes,
+    message: isMicroSd
+      ? `已将 PSP 存档备份导出至 TF 卡（${fileName}）`
+      : `已创建 PSP 存档备份：${fileName}`,
+  };
+}
+
+export async function restorePspSavesBackup(
+  backupPath: string,
+  confirmed: boolean,
+): Promise<PspSaveRestoreResult> {
+  if (isTauriRuntime()) {
+    return invoke<PspSaveRestoreResult>("restore_psp_saves_backup", {
+      backupPath,
+      confirmed,
+    });
+  }
+  await delay(260);
+  if (!confirmed) {
+    throw new Error("请先确认恢复操作");
+  }
+  const fileName = backupPath.split("/").pop() || backupPath;
+  const safetyName = `psp-pre-restore-safety-${Date.now()}.zip`;
+  const safetyPath = `${MOCK_PSP_BACKUPS}/${safetyName}`;
+  mockBackups = [
+    {
+      file_name: safetyName,
+      path: safetyPath,
+      scope: "all",
+      size_bytes: 14_900_000,
+      created_at: new Date().toISOString(),
+      location_label: "内置 SSD · 恢复前安全快照",
+    },
+    ...mockBackups,
+  ];
+  return {
+    restored_entries: mockSaves.length + mockSavestates.length,
+    pre_restore_backup_path: safetyPath,
+    message: `已从 ${fileName} 恢复存档（恢复前已自动生成安全快照 ${safetyName}）`,
+  };
+}
+
+export async function deletePspSavestate(statePath: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("delete_psp_savestate", { statePath });
+  }
+  await delay(140);
+  const target = mockSavestates.find((s) => s.path === statePath);
+  mockSavestates = mockSavestates.filter((s) => s.path !== statePath);
+  return `已将即时存档 ${target?.file_name ?? statePath} 移入系统回收站`;
+}
+
+export async function pickPspBackupZip(): Promise<string | null> {
+  if (isTauriRuntime()) {
+    return invoke<string | null>("pick_psp_backup_zip");
+  }
+  await delay(110);
+  return mockBackups[0]?.path ?? `${MOCK_PSP_BACKUPS}/psp-saves-all-20260415-201000.zip`;
+}
+
+// ==================== Multi-Library / MicroSD ROM Management & Migration ====================
+
+export async function setPspActiveRomDir(path: string): Promise<PspRomLibraryDir> {
+  if (isTauriRuntime()) {
+    return invoke<PspRomLibraryDir>("set_psp_active_rom_dir", { path });
+  }
+  await delay(100);
+  const target = findMockLibraryByPath(path);
+  mockActiveRomsDir = target.path;
+  const synced = syncMockLibraries();
+  return synced.find((l) => l.path === target.path) ?? synced[0];
+}
+
+export async function pickPspRomDir(): Promise<string | null> {
+  if (isTauriRuntime()) {
+    return invoke<string | null>("pick_psp_rom_dir");
+  }
+  await delay(120);
+  return "/home/deck/Documents/PSP_Collection";
+}
+
+export async function addPspCustomRomDir(path: string): Promise<PspRomLibraryDir[]> {
+  if (isTauriRuntime()) {
+    return invoke<PspRomLibraryDir[]>("add_psp_custom_rom_dir", { path });
+  }
+  await delay(130);
+  const clean = path.replace(/\/+$/, "");
+  if (!mockRomLibraries.some((l) => l.path.replace(/\/+$/, "") === clean)) {
+    const leaf = clean.split("/").pop() || "自定义目录";
+    mockRomLibraries = [
+      ...mockRomLibraries,
+      {
+        id: `custom-${mockHashAppId(clean).toString(16)}`,
+        label: `自定义 · ${leaf}`,
+        path: clean,
+        kind: "custom",
+        mounted: true,
+        exists: true,
+        is_active_import: false,
+        free_bytes: 164_926_744_166,
+        total_bytes: 472_000_000_000,
+        game_count: 0,
+      },
+    ];
+  }
+  return syncMockLibraries();
+}
+
+export async function removePspCustomRomDir(path: string): Promise<PspRomLibraryDir[]> {
+  if (isTauriRuntime()) {
+    return invoke<PspRomLibraryDir[]>("remove_psp_custom_rom_dir", { path });
+  }
+  await delay(110);
+  const clean = path.replace(/\/+$/, "");
+  mockRomLibraries = mockRomLibraries.filter(
+    (l) => !(l.kind === "custom" && l.path.replace(/\/+$/, "") === clean),
+  );
+  if (mockActiveRomsDir.replace(/\/+$/, "") === clean) {
+    mockActiveRomsDir = MOCK_PSP_ROMS;
+  }
+  return syncMockLibraries();
+}
+
+export async function migratePspGameToLibrary(
+  gamePath: string,
+  targetDir: string,
+  accountId?: string | null,
+  restartSteam = true,
+): Promise<PspMigrateGameResult> {
+  if (isTauriRuntime()) {
+    return invoke<PspMigrateGameResult>("migrate_psp_game_to_library", {
+      gamePath,
+      targetDir,
+      accountId: accountId ?? null,
+      restartSteam,
+    });
+  }
+  await delay(280);
+  const game = mockGames.find((g) => g.path === gamePath);
+  const targetLib = findMockLibraryByPath(targetDir);
+  if (!game) {
+    throw new Error("未找到待迁移的 PSP 游戏镜像");
+  }
+  const newPath = `${targetLib.path}/${game.file_name}`;
+  const hadShortcut = game.steam_shortcut_appid !== null;
+  mockGames = mockGames.map((g) =>
+    g.path === gamePath
+      ? {
+          ...g,
+          path: newPath,
+          library_id: targetLib.id,
+          library_label: targetLib.label,
+          library_kind: targetLib.kind,
+        }
+      : g,
+  );
+  return {
+    old_path: gamePath,
+    new_path: newPath,
+    steam_shortcut_updated: hadShortcut,
+    steam_restarted: Boolean(hadShortcut && restartSteam),
+    shortcut_warning: null,
+    message: hadShortcut
+      ? `已将「${game.title}」迁移至「${targetLib.label}」，并自动更新了 Steam 快捷方式路径`
+      : `已将「${game.title}」迁移至「${targetLib.label}」（游戏存档仍保留在内置 SSD，进度无损）`,
+  };
 }

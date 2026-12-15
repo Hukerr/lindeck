@@ -306,6 +306,25 @@
       };
     }
 
+    if (
+      pspOverview.runtime_health === "corrupted" ||
+      pspOverview.runtime_health === "missing_exec_perm" ||
+      pspOverview.runtime_health === "missing_wrapper"
+    ) {
+      const label =
+        pspOverview.runtime_health === "corrupted"
+          ? "本体损坏 · 需重装"
+          : pspOverview.runtime_health === "missing_exec_perm"
+            ? "缺执行权限 · 可一键修复"
+            : "缺启动脚本 · 可一键修复";
+      return {
+        pillText: label,
+        pillClass: "bg-amber-500/85 text-black border-amber-300/60",
+        footerText: pspOverview.runtime_health_detail ?? label,
+        footerOk: false,
+      };
+    }
+
     if (pspOverview.runtime_installed) {
       const ver = pspOverview.runtime_version ?? "已安装";
       const gameCount = pspOverview.games.length;
@@ -1158,7 +1177,13 @@
             <span class="font-medium {pspOverview?.runtime_installed ? 'text-ok' : 'text-warn'}">
               {pspOverview?.runtime_installed
                 ? `${pspOverview.runtime_version ?? "已安装"}（原生 Linux）`
-                : "未安装（进入卡片可一键国内镜像安装）"}
+                : pspOverview?.runtime_health === "corrupted"
+                  ? "本体损坏（点击卡片重新安装）"
+                  : pspOverview?.runtime_health === "missing_exec_perm"
+                    ? "缺少执行权限（点击卡片一键修复）"
+                    : pspOverview?.runtime_health === "missing_wrapper"
+                      ? "启动脚本缺失（点击卡片一键修复）"
+                      : "未安装（进入卡片可一键国内镜像安装）"}
             </span>
           </span>
 

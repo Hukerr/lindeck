@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.7",
+    app_version: "0.9.8",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.7";
+  const latest = "0.9.8";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 软件专区更新`,
-    "• 修复哔哩哔哩中文安装路径导致的异常退出，复用或运行安装包前核对本地 SHA-256。",
-    "• 关闭沙盒仅用于单次诊断，调整浏览器或渲染设置后同步已有快捷方式。",
-    "• 改进 Proton、中文字体和前缀备份检查，清理网页数据前核对浏览器隔离目录。",
+    `### LinDeck v${latest} PSP 专区稳定性加固、存档备份与 TF 卡多游戏库支持`,
+    "• 修复 PPSSPP v2.0 UTF-8 BOM 配置解析、Steam 快捷方式归属隔离、独立分辨率切换（新增 3× 1440×816 掌机均衡档）与 2 秒启动异常捕获。",
+    "• 新增 PSP 存档与即时存档一键 ZIP 备份/恢复（重装模拟器与恢复前自动安全快照），存档始终留内置 SSD，拔 TF 卡不丢档。",
+    "• 新增 MicroSD（TF 卡）与自定义多游戏库自动扫描、无损 SHA-256 校验跨盘迁移及 Steam 快捷方式自动更新，同步收录哔哩哔哩专区启动器/字体/续传加固。",
   ].join("\n");
 
   return {
-    current_version: "0.9.7",
+    current_version: "0.9.8",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

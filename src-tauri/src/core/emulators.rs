@@ -10,10 +10,11 @@
 //!   `crate::core::host_cmd::host_command`; all serde structs carry `#[serde(default)]`.
 
 use crate::core::archive::{extract_archive_windows_style, inspect_archive};
+use crate::core::db::Database;
 use crate::core::env::{resolve_data_dir, resolve_home_dir};
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::files::{trash_entries_with_roots, validate_single_entry_name};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::core::host_cmd::host_command;
 use crate::core::lan_drop::LanDropStartConfig;
 use crate::core::steam_vdf::{
@@ -22,21 +23,25 @@ use crate::core::steam_vdf::{
     remove_compat_tool_mapping_file, remove_shortcut_in_file, shutdown_steam_gracefully,
     upsert_shortcut_file, SteamAccountInfo, SteamShortcutEntry, UpsertShortcutParams,
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::core::steam_vdf::reap_child_process;
 #[cfg(target_os = "linux")]
 use crate::core::updater::{
     concise_curl_stderr, parse_http_redirect_header, split_curl_body_and_http_code,
 };
-#[cfg(target_os = "linux")]
-use chrono::Utc;
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+#[cfg(any(target_os = "linux", test))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+#[cfg(any(target_os = "linux", test))]
+use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
 /// Open-source emulator runtime mirror release tag & manifest filename (published to GitCode & GitHub).
@@ -73,6 +78,24 @@ pub const PSP_ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z", "rar"];
 
 /// Default Steam Non-Steam shortcut title for PPSSPP Big-Screen handheld console mode.
 pub const PSP_CONSOLE_SHORTCUT_NAME: &str = "PPSSPP · PSP 掌机模式";
+
+/// SQLite `kv_store` key persisting multi-library & microSD ROM directory preferences.
+pub const PSP_LIBRARIES_KV_KEY: &str = "psp_libraries_v1";
+
+/// Metadata manifest filename embedded inside LinDeck PSP save backup `.zip` archives.
+const PSP_BACKUP_MANIFEST_FILE: &str = "lindeck-psp-backup.json";
+
+/// Maximum entries and total uncompressed bytes permitted in a PSP save backup archive (2 GiB, ZIP32 safe).
+const MAX_PSP_BACKUP_ENTRIES: usize = 10_000;
+const MAX_PSP_BACKUP_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Maximum stderr bytes captured during the 2-second desktop startup observation window.
+#[cfg(any(target_os = "linux", test))]
+const MAX_LAUNCH_STDERR_BYTES: usize = 8 * 1024;
+
+/// Startup observation window for `launch_psp_desktop` to catch immediate exit/permission/FUSE crashes.
+#[cfg(target_os = "linux")]
+const PSP_LAUNCH_OBSERVE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Static launcher wrapper script (`0755`, LF endings, zero untrusted interpolation).
 /// - `DISABLE_AUTO_UPDATES=1` disables `quick-sharun` `10-self-updater.hook` GitHub popups.
@@ -199,6 +222,9 @@ pub struct PspGameEntry {
     pub disc_id: Option<String>,
     pub steam_shortcut_appid: Option<u32>,
     pub steam_uri: Option<String>,
+    pub library_id: String,
+    pub library_label: String,
+    pub library_kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -230,23 +256,129 @@ pub struct PspShortcutSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct PspRomLibrariesConfig {
+    pub active_import_dir: Option<String>,
+    pub custom_dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspRomLibraryDir {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    /// "internal" | "microsd" | "custom"
+    pub kind: String,
+    pub mounted: bool,
+    pub exists: bool,
+    pub is_active_import: bool,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+    pub game_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspMigrateGameResult {
+    pub old_path: String,
+    pub new_path: String,
+    pub steam_shortcut_updated: bool,
+    pub steam_restarted: bool,
+    pub shortcut_warning: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspSaveSlotEntry {
+    pub dir_name: String,
+    pub disc_id: Option<String>,
+    pub title: String,
+    pub subtitle: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    pub file_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspSaveStateEntry {
+    pub file_name: String,
+    pub path: String,
+    pub disc_id: Option<String>,
+    pub slot: Option<u32>,
+    pub size_bytes: u64,
+    pub modified_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspSaveBackupEntry {
+    pub file_name: String,
+    pub path: String,
+    pub scope: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+    pub location_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspSavesOverview {
+    pub savedata_bytes: u64,
+    pub states_bytes: u64,
+    pub backups_dir: String,
+    pub saves: Vec<PspSaveSlotEntry>,
+    pub savestates: Vec<PspSaveStateEntry>,
+    pub backups: Vec<PspSaveBackupEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspSaveBackupResult {
+    pub backup_path: String,
+    pub file_name: String,
+    pub scope: String,
+    pub included_entries: usize,
+    pub size_bytes: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PspSaveRestoreResult {
+    pub restored_entries: usize,
+    pub pre_restore_backup_path: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct PspHubOverview {
     pub emulator_id: String,
     pub runtime_installed: bool,
+    /// "not_installed" | "ready" | "corrupted" | "missing_exec_perm" | "missing_wrapper"
+    pub runtime_health: String,
+    pub runtime_health_detail: Option<String>,
     pub runtime_version: Option<String>,
     pub runtime_source: Option<String>,
     pub appimage_path: String,
     pub wrapper_path: String,
     pub root_dir: String,
     pub roms_dir: String,
+    pub active_roms_dir: String,
     pub memstick_dir: String,
     pub savedata_dir: String,
     pub states_dir: String,
+    pub backups_dir: String,
     pub free_bytes: u64,
     pub total_bytes: u64,
     pub requires_bios: bool,
     pub preset: PspPresetState,
     pub console_shortcut: Option<PspShortcutSummary>,
+    pub external_shortcuts: Vec<PspShortcutSummary>,
+    pub rom_libraries: Vec<PspRomLibraryDir>,
     pub games: Vec<PspGameEntry>,
     pub active_account_id: Option<String>,
     pub warnings: Vec<String>,
@@ -301,6 +433,7 @@ pub struct SyncPspShortcutRequest {
     pub game_path: Option<String>,
     pub custom_name: Option<String>,
     pub restart_steam: bool,
+    pub adopt_external_appid: Option<u32>,
 }
 
 impl Default for SyncPspShortcutRequest {
@@ -310,6 +443,7 @@ impl Default for SyncPspShortcutRequest {
             game_path: None,
             custom_name: None,
             restart_steam: true,
+            adopt_external_appid: None,
         }
     }
 }
@@ -332,6 +466,8 @@ pub struct SyncPspShortcutResult {
 pub struct DeletePspGameResult {
     pub trashed_path: String,
     pub shortcut_removed: bool,
+    pub shortcut_cleanup_warning: Option<String>,
+    pub orphaned_shortcut_appid: Option<u32>,
     pub message: String,
 }
 
@@ -391,6 +527,9 @@ pub struct EmulatorRuntimeMeta {
 
 static EMULATOR_INSTALL_PROGRESS: OnceLock<Mutex<EmulatorInstallProgress>> = OnceLock::new();
 static ROMS_DEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+/// In-memory `(len, mtime_nanos, ino) -> sha256` verification cache for `PPSSPP.AppImage`.
+static RUNTIME_SHA256_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, u64, u64, String)>>> =
+    OnceLock::new();
 
 fn install_progress_lock() -> &'static Mutex<EmulatorInstallProgress> {
     EMULATOR_INSTALL_PROGRESS.get_or_init(|| Mutex::new(EmulatorInstallProgress::default()))
@@ -398,6 +537,18 @@ fn install_progress_lock() -> &'static Mutex<EmulatorInstallProgress> {
 
 fn roms_dest_lock() -> &'static Mutex<()> {
     ROMS_DEST_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn runtime_sha256_cache() -> &'static Mutex<HashMap<PathBuf, (u64, u64, u64, String)>> {
+    RUNTIME_SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_runtime_sha256_cache(path: &Path) {
+    let mut cache = runtime_sha256_cache().lock();
+    cache.remove(path);
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        cache.remove(&canon);
+    }
 }
 
 /// Read current in-flight emulator runtime install progress.
@@ -479,6 +630,10 @@ pub fn psp_textures_dir_with_home(home_dir: &Path) -> PathBuf {
         .join("TEXTURES")
 }
 
+pub fn psp_backups_dir_with_home(home_dir: &Path) -> PathBuf {
+    psp_root_dir_with_home(home_dir).join("backups")
+}
+
 pub fn ppsspp_runtime_dir_with_data(data_dir: &Path) -> PathBuf {
     data_dir.join("emulators").join("ppsspp")
 }
@@ -487,10 +642,11 @@ pub fn ppsspp_runtime_dir() -> PathBuf {
     ppsspp_runtime_dir_with_data(&resolve_data_dir())
 }
 
-/// Ensure the portable `~/Games/PSP/{roms, memstick/PSP/{SYSTEM,SAVEDATA,PPSSPP_STATE,TEXTURES}}` tree exists.
+/// Ensure the portable `~/Games/PSP/{roms, backups, memstick/PSP/{SYSTEM,SAVEDATA,PPSSPP_STATE,TEXTURES}}` tree exists.
 pub fn ensure_psp_user_dirs_with_home(home_dir: &Path) -> CoreResult<()> {
     for dir in [
         psp_roms_dir_with_home(home_dir),
+        psp_backups_dir_with_home(home_dir),
         psp_system_dir_with_home(home_dir),
         psp_savedata_dir_with_home(home_dir),
         psp_states_dir_with_home(home_dir),
@@ -806,6 +962,257 @@ pub fn verify_elf64_x86_64_binary(path: &Path, min_bytes: u64, max_bytes: u64) -
     }
 
     Ok(size)
+}
+
+fn file_cache_fingerprint(meta: &std::fs::Metadata) -> (u64, u64, u64) {
+    let len = meta.len();
+    let mtime_nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| {
+            d.as_secs()
+                .saturating_mul(1_000_000_000)
+                .saturating_add(d.subsec_nanos() as u64)
+        })
+        .unwrap_or(0);
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    #[cfg(not(unix))]
+    let ino = 0u64;
+    (len, mtime_nanos, ino)
+}
+
+fn compute_file_sha256_hex(path: &Path) -> CoreResult<String> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝校验符号链接或非普通文件：{}",
+            path.display()
+        )));
+    }
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn cached_runtime_file_sha256(path: &Path, meta: &std::fs::Metadata) -> CoreResult<String> {
+    let key = canonical_or_self(path);
+    let (len, mtime_nanos, ino) = file_cache_fingerprint(meta);
+    {
+        let cache = runtime_sha256_cache().lock();
+        if let Some((c_len, c_mtime, c_ino, hex)) = cache.get(&key) {
+            if *c_len == len && *c_mtime == mtime_nanos && *c_ino == ino {
+                return Ok(hex.clone());
+            }
+        }
+    }
+    let hex = compute_file_sha256_hex(path)?;
+    {
+        let mut cache = runtime_sha256_cache().lock();
+        cache.insert(key, (len, mtime_nanos, ino, hex.clone()));
+    }
+    Ok(hex)
+}
+
+/// Strictly inspect the PPSSPP runtime directory health:
+/// - `"not_installed"`: `PPSSPP.AppImage` does not exist
+/// - `"corrupted"`: symlink/non-file, size out of bounds, invalid ELF64 x86_64 header, or `runtime-meta.json` SHA-256 mismatch
+/// - `"missing_exec_perm"`: valid binary missing Unix `+x` permission
+/// - `"missing_wrapper"`: `launch-ppsspp.sh` missing, symlink, or missing Unix `+x`
+/// - `"ready"`: binary + metadata SHA-256 + executable bits + wrapper all verified
+pub fn check_psp_runtime_health(
+    runtime_dir: &Path,
+) -> (String, Option<String>, Option<EmulatorRuntimeMeta>) {
+    let appimage_path = runtime_dir.join("PPSSPP.AppImage");
+    let wrapper_path = runtime_dir.join("launch-ppsspp.sh");
+    let meta_path = runtime_dir.join("runtime-meta.json");
+
+    let meta_exists = std::fs::symlink_metadata(&meta_path).is_ok();
+    let parsed_meta: Option<EmulatorRuntimeMeta> = if meta_exists {
+        std::fs::symlink_metadata(&meta_path)
+            .ok()
+            .filter(|m| !m.file_type().is_symlink() && m.is_file())
+            .and_then(|_| std::fs::read_to_string(&meta_path).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+    } else {
+        None
+    };
+
+    let appimage_meta = match std::fs::symlink_metadata(&appimage_path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return ("not_installed".into(), None, None);
+        }
+        Err(e) => {
+            return (
+                "corrupted".into(),
+                Some(format!("无法读取 PPSSPP.AppImage 状态：{}", e)),
+                parsed_meta,
+            );
+        }
+    };
+
+    if appimage_meta.file_type().is_symlink() || !appimage_meta.is_file() {
+        return (
+            "corrupted".into(),
+            Some("PPSSPP.AppImage 为符号链接或非普通文件，请重新安装 PPSSPP".into()),
+            parsed_meta,
+        );
+    }
+
+    if let Err(e) = verify_elf64_x86_64_binary(
+        &appimage_path,
+        MIN_PPSSPP_APPIMAGE_BYTES,
+        MAX_PPSSPP_APPIMAGE_BYTES,
+    ) {
+        return (
+            "corrupted".into(),
+            Some(format!("PPSSPP.AppImage 校验异常：{}", e)),
+            parsed_meta,
+        );
+    }
+
+    if meta_exists {
+        let Some(ref rt_meta) = parsed_meta else {
+            return (
+                "corrupted".into(),
+                Some("runtime-meta.json 损坏或为非法符号链接，请重新安装 PPSSPP".into()),
+                None,
+            );
+        };
+        if !rt_meta.sha256.trim().is_empty() {
+            let expected_sha = match validate_sha256_hex_format(&rt_meta.sha256) {
+                Ok(v) => v,
+                Err(e) => {
+                    return (
+                        "corrupted".into(),
+                        Some(format!("runtime-meta.json 中的 SHA-256 格式异常：{}", e)),
+                        parsed_meta,
+                    );
+                }
+            };
+            match cached_runtime_file_sha256(&appimage_path, &appimage_meta) {
+                Ok(actual_sha) => {
+                    if !bool::from(actual_sha.as_bytes().ct_eq(expected_sha.as_bytes())) {
+                        return (
+                            "corrupted".into(),
+                            Some(format!(
+                                "PPSSPP.AppImage SHA-256 与安装记录不符（实际 {}…，预期 {}…），请重新安装",
+                                &actual_sha[..16],
+                                &expected_sha[..16]
+                            )),
+                            parsed_meta,
+                        );
+                    }
+                }
+                Err(e) => {
+                    return (
+                        "corrupted".into(),
+                        Some(format!("校验 PPSSPP.AppImage SHA-256 失败：{}", e)),
+                        parsed_meta,
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if (appimage_meta.permissions().mode() & 0o100) == 0 {
+            return (
+                "missing_exec_perm".into(),
+                Some("PPSSPP.AppImage 缺少所有者可执行权限 (u+x)，点击「修复运行权限」即可一键恢复".into()),
+                parsed_meta,
+            );
+        }
+    }
+
+    let wrapper_ok = match std::fs::symlink_metadata(&wrapper_path) {
+        Ok(wm) if !wm.file_type().is_symlink() && wm.is_file() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                (wm.permissions().mode() & 0o100) != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
+        _ => false,
+    };
+
+    if !wrapper_ok {
+        return (
+            "missing_wrapper".into(),
+            Some("PPSSPP 便携启动脚本 launch-ppsspp.sh 缺失或缺少可执行权限，点击「修复运行权限」可自动重建".into()),
+            parsed_meta,
+        );
+    }
+
+    ("ready".into(), None, parsed_meta)
+}
+
+/// Core testable implementation of `repair_psp_runtime_permissions` targeting an explicit data dir.
+pub fn repair_psp_runtime_permissions_with_data(data_dir: &Path) -> CoreResult<String> {
+    let runtime_dir = ppsspp_runtime_dir_with_data(data_dir);
+    let appimage_path = runtime_dir.join("PPSSPP.AppImage");
+
+    let (health, detail, _meta) = check_psp_runtime_health(&runtime_dir);
+    match health.as_str() {
+        "not_installed" => {
+            return Err(CoreError::NotFound(
+                "尚未安装 PPSSPP.AppImage，无法修复权限，请先点击「一键安装 PPSSPP」".into(),
+            ));
+        }
+        "corrupted" => {
+            return Err(CoreError::SecurityViolation(format!(
+                "PPSSPP 运行时文件已损坏，仅修复权限无法恢复，请点击「重新安装 PPSSPP」（{}）",
+                detail.unwrap_or_else(|| "二进制或 SHA-256 校验未通过".into())
+            )));
+        }
+        _ => {}
+    }
+
+    ensure_not_symlink(&appimage_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&appimage_path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    write_ppsspp_wrapper_script(&runtime_dir)?;
+    invalidate_runtime_sha256_cache(&appimage_path);
+
+    let (after_health, after_detail, _) = check_psp_runtime_health(&runtime_dir);
+    if after_health != "ready" {
+        return Err(CoreError::CommandFailed(format!(
+            "修复后 PPSSPP 运行时状态仍为 {}（{}），建议重新安装 PPSSPP",
+            after_health,
+            after_detail.unwrap_or_else(|| "未知原因".into())
+        )));
+    }
+
+    Ok("已修复 PPSSPP.AppImage 可执行权限 (0755) 并原子重建便携启动脚本 launch-ppsspp.sh".into())
+}
+
+/// Repair executable permissions (`0755`) on a verified non-symlink `PPSSPP.AppImage`
+/// and atomically rewrite `launch-ppsspp.sh`. Rejects missing or corrupted binaries.
+pub fn repair_psp_runtime_permissions() -> CoreResult<String> {
+    let data_dir = resolve_data_dir();
+    repair_psp_runtime_permissions_with_data(&data_dir)
 }
 
 /// Parse and structurally validate `emulator-runtimes.json` (schema v1) and select the `psp`/`ppsspp` entry.
@@ -1427,10 +1834,25 @@ pub fn install_psp_runtime() -> CoreResult<InstallEmulatorRuntimeResult> {
             let _ = std::fs::remove_file(&tmp_appimage);
             return Err(finish_err(e));
         }
+
+        // Best-effort automatic save backup before overwriting an existing PPSSPP installation.
+        let mut upgrade_backup_note = String::new();
+        if final_appimage.exists() && has_any_psp_save_files(&home) {
+            match backup_psp_saves_with_prefix(&home, "all", None, "auto-pre-upgrade", &[]) {
+                Ok(b) => {
+                    upgrade_backup_note = format!("，升级前已自动备份存档至 {}", b.file_name);
+                }
+                Err(e) => {
+                    upgrade_backup_note = format!("（升级前自动备份存档跳过：{}）", e);
+                }
+            }
+        }
+
         if let Err(e) = std::fs::rename(&tmp_appimage, &final_appimage) {
             let _ = std::fs::remove_file(&tmp_appimage);
             return Err(finish_err(e.into()));
         }
+        invalidate_runtime_sha256_cache(&final_appimage);
 
         let wrapper_path = write_ppsspp_wrapper_script(&runtime_dir).map_err(&finish_err)?;
 
@@ -1470,8 +1892,8 @@ pub fn install_psp_runtime() -> CoreResult<InstallEmulatorRuntimeResult> {
             "GitHub 官方镜像"
         };
         let done_msg = format!(
-            "已通过{}安装开源 PPSSPP {}（SHA-256 与 ELF64 校验通过）{}",
-            final_label, entry.version, preset_note
+            "已通过{}安装开源 PPSSPP {}（SHA-256 与 ELF64 校验通过）{}{}",
+            final_label, entry.version, upgrade_backup_note, preset_note
         );
 
         {
@@ -1508,10 +1930,14 @@ pub fn install_psp_runtime() -> CoreResult<InstallEmulatorRuntimeResult> {
     }
 }
 
-// ==================== Line-Preserving INI Patcher & Golden Preset ====================
+// ==================== Line-Preserving INI Patcher, BOM Normalization & Golden Preset ====================
+
+fn strip_utf8_bom(s: &str) -> &str {
+    s.strip_prefix('\u{FEFF}').unwrap_or(s)
+}
 
 fn parse_ini_section_header(line: &str) -> Option<&str> {
-    let trimmed = line.trim();
+    let trimmed = strip_utf8_bom(line).trim();
     if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() >= 2 {
         let inner = trimmed[1..trimmed.len() - 1].trim();
         if !inner.is_empty() {
@@ -1522,7 +1948,7 @@ fn parse_ini_section_header(line: &str) -> Option<&str> {
 }
 
 fn parse_ini_kv_line(line: &str) -> Option<(&str, &str)> {
-    let trimmed = line.trim_start();
+    let trimmed = strip_utf8_bom(line).trim_start();
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
         return None;
     }
@@ -1534,88 +1960,164 @@ fn parse_ini_kv_line(line: &str) -> Option<(&str, &str)> {
     Some((key, v.trim()))
 }
 
-/// Idempotently patch `[Section]` key-value entries in an INI document while preserving
-/// user comments, blank lines, untouched sections, and untouched keys.
+struct IniSectionBlock {
+    header_line: String,
+    name_lower: String,
+    lines: Vec<String>,
+    had_trailing_blank: bool,
+}
+
+/// Idempotently patch `[Section]` key-value entries and optionally remove stale keys in an INI
+/// document while stripping any leading UTF-8 BOM, auto-repairing/merging duplicate `[Section]`
+/// blocks (case-insensitive, preferring first occurrence for untouched user keys), and preserving
+/// comments, untouched sections, and untouched keys.
 ///
-/// Output strictly uses LF (`\n`) line endings.
-pub fn patch_ini_sections(existing: &str, patches: &[(&str, &[(&str, String)])]) -> String {
-    let raw_lines: Vec<String> = existing
+/// Output strictly uses UTF-8 without BOM and LF (`\n`) line endings.
+pub fn patch_ini_sections_with_removals(
+    existing: &str,
+    patches: &[(&str, &[(&str, String)])],
+    removals: &[(&str, &[&str])],
+) -> String {
+    let clean_existing = strip_utf8_bom(existing);
+    let mut raw_lines: Vec<String> = clean_existing
         .split('\n')
         .map(|l| l.trim_end_matches('\r').to_string())
         .collect();
     // Drop single trailing empty split element caused by trailing '\n'
-    let mut lines = raw_lines;
-    if existing.ends_with('\n') && lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
+    if clean_existing.ends_with('\n') && raw_lines.last().is_some_and(|l| l.is_empty()) {
+        raw_lines.pop();
     }
 
-    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 32);
-    let mut handled_sections: HashSet<String> = HashSet::new();
+    let mut preamble: Vec<String> = Vec::new();
+    let mut blocks: Vec<IniSectionBlock> = Vec::new();
+    let mut block_index: HashMap<String, usize> = HashMap::new();
+    let mut current_block: Option<usize> = None;
 
-    let flush_missing_keys = |out_buf: &mut Vec<String>,
-                              section_idx: Option<usize>,
-                              seen_keys: &HashSet<String>| {
-        let Some(s_idx) = section_idx else {
-            return;
-        };
-        let (_, kv_list) = patches[s_idx];
-        let missing: Vec<String> = kv_list
-            .iter()
-            .filter(|(k, _)| !seen_keys.contains(&k.to_ascii_lowercase()))
-            .map(|(k, v)| format!("{} = {}", k, v))
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        // Insert before trailing blank separator lines so section spacing stays crisp.
-        let mut insert_pos = out_buf.len();
-        while insert_pos > 0 && out_buf[insert_pos - 1].trim().is_empty() {
-            insert_pos -= 1;
-        }
-        for (offset, line) in missing.into_iter().enumerate() {
-            out_buf.insert(insert_pos + offset, line);
-        }
-    };
-
-    let mut current_patch_idx: Option<usize> = None;
-    let mut seen_keys_in_section: HashSet<String> = HashSet::new();
-
-    for line in lines {
+    for line in raw_lines {
         if let Some(sec_name) = parse_ini_section_header(&line) {
-            flush_missing_keys(&mut out, current_patch_idx, &seen_keys_in_section);
-            seen_keys_in_section.clear();
-
-            current_patch_idx = patches
-                .iter()
-                .position(|(p_sec, _)| p_sec.eq_ignore_ascii_case(sec_name));
-            if let Some(idx) = current_patch_idx {
-                handled_sections.insert(patches[idx].0.to_ascii_lowercase());
+            let name_lower = sec_name.to_ascii_lowercase();
+            if let Some(&idx) = block_index.get(&name_lower) {
+                // Duplicate `[Section]` detected: merge lines into first occurrence cleanly.
+                let blk = &mut blocks[idx];
+                while blk.lines.last().is_some_and(|l| l.trim().is_empty()) {
+                    blk.lines.pop();
+                    blk.had_trailing_blank = true;
+                }
+                current_block = Some(idx);
+            } else {
+                let idx = blocks.len();
+                blocks.push(IniSectionBlock {
+                    header_line: format!("[{}]", sec_name),
+                    name_lower: name_lower.clone(),
+                    lines: Vec::new(),
+                    had_trailing_blank: false,
+                });
+                block_index.insert(name_lower, idx);
+                current_block = Some(idx);
             }
-            out.push(line);
             continue;
         }
 
-        if let Some(s_idx) = current_patch_idx {
-            if let Some((key, _)) = parse_ini_kv_line(&line) {
-                if let Some((canon_key, new_val)) = patches[s_idx]
-                    .1
-                    .iter()
-                    .find(|(pk, _)| pk.eq_ignore_ascii_case(key))
-                {
-                    let lower_k = canon_key.to_ascii_lowercase();
-                    if seen_keys_in_section.insert(lower_k) {
-                        out.push(format!("{} = {}", canon_key, new_val));
-                    }
-                    // Drop duplicate occurrences of the same patched key inside the same section.
-                    continue;
+        match current_block {
+            Some(idx) => blocks[idx].lines.push(line),
+            None => preamble.push(line),
+        }
+    }
+
+    let mut out: Vec<String> = Vec::with_capacity(preamble.len() + blocks.len() * 12 + 32);
+    out.extend(preamble);
+
+    let mut handled_sections: HashSet<String> = HashSet::new();
+    let total_blocks = blocks.len();
+
+    for (bi, block) in blocks.into_iter().enumerate() {
+        let patch_entry = patches
+            .iter()
+            .find(|(p_sec, _)| p_sec.eq_ignore_ascii_case(&block.name_lower));
+        let mut remove_keys: HashSet<String> = HashSet::new();
+        for (r_sec, r_keys) in removals {
+            if r_sec.eq_ignore_ascii_case(&block.name_lower) {
+                for rk in *r_keys {
+                    remove_keys.insert(rk.to_ascii_lowercase());
                 }
             }
         }
 
-        out.push(line);
+        let header = if let Some((canon_sec, _)) = patch_entry {
+            handled_sections.insert(block.name_lower.clone());
+            format!("[{}]", canon_sec)
+        } else {
+            block.header_line
+        };
+
+        let mut sec_lines: Vec<String> = Vec::with_capacity(block.lines.len() + 16);
+        let mut seen_keys: HashSet<String> = HashSet::new();
+
+        for line in block.lines {
+            if let Some((key, _)) = parse_ini_kv_line(&line) {
+                let key_lower = key.to_ascii_lowercase();
+                if remove_keys.contains(&key_lower) {
+                    continue;
+                }
+                if let Some((_, kv_list)) = patch_entry {
+                    if let Some((canon_key, new_val)) =
+                        kv_list.iter().find(|(pk, _)| pk.eq_ignore_ascii_case(key))
+                    {
+                        if seen_keys.insert(key_lower) {
+                            sec_lines.push(format!("{} = {}", canon_key, new_val));
+                        }
+                        continue;
+                    }
+                }
+                // Untouched user key: preserve first occurrence verbatim, drop later duplicates.
+                if seen_keys.insert(key_lower) {
+                    sec_lines.push(line);
+                }
+                continue;
+            }
+
+            // Avoid stacked consecutive blank lines produced by merging duplicate sections.
+            if line.trim().is_empty() && sec_lines.last().is_some_and(|l| l.trim().is_empty()) {
+                continue;
+            }
+            sec_lines.push(line);
+        }
+
+        if let Some((_, kv_list)) = patch_entry {
+            let missing: Vec<String> = kv_list
+                .iter()
+                .filter(|(k, _)| {
+                    let kl = k.to_ascii_lowercase();
+                    !seen_keys.contains(&kl) && !remove_keys.contains(&kl)
+                })
+                .map(|(k, v)| format!("{} = {}", k, v))
+                .collect();
+            if !missing.is_empty() {
+                let mut insert_pos = sec_lines.len();
+                while insert_pos > 0 && sec_lines[insert_pos - 1].trim().is_empty() {
+                    insert_pos -= 1;
+                }
+                for (offset, mline) in missing.into_iter().enumerate() {
+                    sec_lines.insert(insert_pos + offset, mline);
+                }
+            }
+        }
+
+        if bi + 1 < total_blocks
+            && block.had_trailing_blank
+            && !sec_lines.last().is_some_and(|l| l.trim().is_empty())
+        {
+            sec_lines.push(String::new());
+        }
+
+        out.push(header);
+        out.extend(sec_lines);
     }
 
-    flush_missing_keys(&mut out, current_patch_idx, &seen_keys_in_section);
+    // Trim any stray trailing blank lines left behind if a bottom duplicate section was merged upward.
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
 
     // Append any sections from `patches` that did not exist in the original file.
     for (sec_name, kv_list) in patches {
@@ -1640,10 +2142,22 @@ pub fn patch_ini_sections(existing: &str, patches: &[(&str, &[(&str, String)])])
     }
 }
 
-fn parse_ini_into_map(content: &str) -> HashMap<String, HashMap<String, String>> {
+/// Idempotently patch `[Section]` key-value entries in an INI document while preserving
+/// user comments, blank lines, untouched sections, and untouched keys, normalizing UTF-8 BOM
+/// and auto-repairing duplicate `[Section]` blocks.
+///
+/// Output strictly uses UTF-8 without BOM and LF (`\n`) line endings.
+pub fn patch_ini_sections(existing: &str, patches: &[(&str, &[(&str, String)])]) -> String {
+    patch_ini_sections_with_removals(existing, patches, &[])
+}
+
+/// Parse an INI document into `section_lower -> (key_lower -> value)`, normalizing any leading
+/// UTF-8 BOM (as written by PPSSPP v2.0) and case-insensitive section/key names.
+pub fn parse_ini_sections(content: &str) -> HashMap<String, HashMap<String, String>> {
+    let clean = strip_utf8_bom(content);
     let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut current_sec = String::new();
-    for raw_line in content.lines() {
+    for raw_line in clean.lines() {
         let line = raw_line.trim_end_matches('\r');
         if let Some(sec) = parse_ini_section_header(line) {
             current_sec = sec.to_ascii_lowercase();
@@ -1684,6 +2198,7 @@ fn normalize_backend_label(raw: &str) -> String {
 }
 
 /// Inspect `ppsspp.ini` & `controls.ini` inside `<memstick>/PSP/SYSTEM` to summarize preset health.
+/// Handles PPSSPP v2.0 UTF-8 BOM-prefixed INI files transparently.
 pub fn inspect_psp_preset_state(system_dir: &Path) -> PspPresetState {
     let config_path = system_dir.join("ppsspp.ini");
     let controls_path = system_dir.join("controls.ini");
@@ -1707,7 +2222,7 @@ pub fn inspect_psp_preset_state(system_dir: &Path) -> PspPresetState {
     };
 
     if let Some(ref cfg) = config_text {
-        let map = parse_ini_into_map(cfg);
+        let map = parse_ini_sections(strip_utf8_bom(cfg));
         if let Some(gen) = map.get("general") {
             if let Some(lang) = gen.get("language") {
                 state.language = lang.trim().to_string();
@@ -1729,7 +2244,7 @@ pub fn inspect_psp_preset_state(system_dir: &Path) -> PspPresetState {
     }
 
     if let Some(ref ctrl) = controls_text {
-        let map = parse_ini_into_map(ctrl);
+        let map = parse_ini_sections(strip_utf8_bom(ctrl));
         if let Some(cm) = map.get("controlmapping") {
             let l_ok = cm.get("l").is_some_and(|v| v.contains("10-193"));
             let r_ok = cm.get("r").is_some_and(|v| v.contains("10-192"));
@@ -1758,7 +2273,7 @@ pub fn apply_psp_golden_preset_with_home(
     req: ApplyPspPresetRequest,
 ) -> CoreResult<ApplyPspPresetResult> {
     let internal_res = req.internal_resolution.unwrap_or(4);
-    if !matches!(internal_res, 1 | 2 | 3 | 4) {
+    if !matches!(internal_res, 1..=4) {
         return Err(CoreError::InvalidInput(format!(
             "不支持的内部分辨率倍数：{}（允许值：1、2、3、4）",
             internal_res
@@ -1792,30 +2307,39 @@ pub fn apply_psp_golden_preset_with_home(
         String::new()
     };
 
-    // Preserve existing `ButtonPreference` (0 = O/B confirm, 1 = X/A confirm) when caller omits it
-    // (e.g. quick 1x/2x/4x resolution switching from Stage 3).
+    let existing_map = parse_ini_sections(&existing_cfg);
+
+    // Preserve existing `ButtonPreference` (0 = O/B confirm, 1 = X/A confirm) when caller omits it.
     let button_pref_val = match req.button_confirm_cross {
         Some(true) => "1".to_string(),
         Some(false) => "0".to_string(),
-        None => {
-            let existing_map = parse_ini_into_map(&existing_cfg);
-            existing_map
-                .get("systemparam")
-                .and_then(|sp| sp.get("buttonpreference"))
-                .map(|v| v.trim())
-                .filter(|v| *v == "0" || *v == "1")
-                .unwrap_or("1")
-                .to_string()
-        }
+        None => existing_map
+            .get("systemparam")
+            .and_then(|sp| sp.get("buttonpreference"))
+            .map(|v| v.trim())
+            .filter(|v| *v == "0" || *v == "1")
+            .unwrap_or("1")
+            .to_string(),
     };
 
-    let roms_dir_str = roms_dir.to_string_lossy().into_owned();
+    // Preserve an existing valid custom/microSD `CurrentDirectory` if present, otherwise use `roms_dir`.
+    let current_dir_val = existing_map
+        .get("general")
+        .and_then(|g| g.get("currentdirectory"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+        .map(String::from)
+        .unwrap_or_else(|| roms_dir.to_string_lossy().into_owned());
+
+    // Note: `VulkanDisableImplicitLayers` lives under `[General]` in `hrydgard/ppsspp@v2.0/Core/Config.cpp:533`.
+    // We also explicitly strip any stale `[Graphics] VulkanDisableImplicitLayers` left by older LinDeck builds.
     let general_kv = vec![
         ("Language", "zh_CN".to_string()),
-        ("CurrentDirectory", roms_dir_str),
+        ("CurrentDirectory", current_dir_val),
         ("DefaultTab", "1".to_string()),
         ("CheckForNewVersion", "False".to_string()),
         ("FirstRun", "False".to_string()),
+        ("VulkanDisableImplicitLayers", "False".to_string()),
     ];
     let graphics_kv = vec![
         ("GraphicsBackend", backend_ini_val.to_string()),
@@ -1830,20 +2354,20 @@ pub fn apply_psp_golden_preset_with_home(
         ("FrameSkip", "0".to_string()),
         ("AutoFrameSkip", "False".to_string()),
         ("DisplayCropTo16x9", "True".to_string()),
-        ("VulkanDisableImplicitLayers", "False".to_string()),
     ];
     let system_param_kv = vec![
         ("GameLanguage", "11".to_string()),
         ("ButtonPreference", button_pref_val),
     ];
 
-    let patched_cfg = patch_ini_sections(
+    let patched_cfg = patch_ini_sections_with_removals(
         &existing_cfg,
         &[
             ("General", &general_kv),
             ("Graphics", &graphics_kv),
             ("SystemParam", &system_param_kv),
         ],
+        &[("Graphics", &["VulkanDisableImplicitLayers"])],
     );
     atomic_write_with_backup(&config_path, patched_cfg.as_bytes())?;
 
@@ -1893,6 +2417,65 @@ pub fn apply_psp_golden_preset(req: ApplyPspPresetRequest) -> CoreResult<ApplyPs
     apply_psp_golden_preset_with_home(&home, req)
 }
 
+/// Core testable implementation of `set_psp_internal_resolution` targeting an explicit home dir.
+///
+/// Surgically patches ONLY `[Graphics] InternalResolution = <resolution>` (1..=4) in `ppsspp.ini`,
+/// normalizing BOM and preserving every other user setting (`Language`, `FullScreen`, `VerticalSync`,
+/// `FrameSkip`, `GameLanguage`, `CurrentDirectory`, `ButtonPreference`, and `controls.ini`).
+pub fn set_psp_internal_resolution_with_home(
+    home_dir: &Path,
+    resolution: u32,
+) -> CoreResult<ApplyPspPresetResult> {
+    if !matches!(resolution, 1..=4) {
+        return Err(CoreError::InvalidInput(format!(
+            "不支持的内部分辨率倍数：{}（允许值：1、2、3、4）",
+            resolution
+        )));
+    }
+
+    ensure_psp_user_dirs_with_home(home_dir)?;
+    let system_dir = psp_system_dir_with_home(home_dir);
+    let config_path = system_dir.join("ppsspp.ini");
+    let controls_path = system_dir.join("controls.ini");
+
+    ensure_not_symlink(&config_path)?;
+    let existing_cfg = if config_path.is_file() {
+        std::fs::read_to_string(&config_path)?
+    } else {
+        String::new()
+    };
+
+    let graphics_kv = vec![("InternalResolution", resolution.to_string())];
+    let patched_cfg = patch_ini_sections(&existing_cfg, &[("Graphics", &graphics_kv)]);
+    atomic_write_with_backup(&config_path, patched_cfg.as_bytes())?;
+
+    let after_map = parse_ini_sections(&patched_cfg);
+    let graphics_backend = after_map
+        .get("graphics")
+        .and_then(|g| g.get("graphicsbackend"))
+        .map(|b| normalize_backend_label(b))
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| "vulkan".to_string());
+
+    Ok(ApplyPspPresetResult {
+        config_path: config_path.to_string_lossy().into_owned(),
+        controls_path: controls_path.to_string_lossy().into_owned(),
+        internal_resolution: resolution,
+        graphics_backend,
+        message: format!(
+            "已将 PPSSPP 内部分辨率切换为 {}×（保留您的语言、按键、帧跳过与其余自定义设置）",
+            resolution
+        ),
+    })
+}
+
+/// Surgically update ONLY `[Graphics] InternalResolution` (`1..=4`) without clobbering any other
+/// user settings in `ppsspp.ini` or touching `controls.ini`.
+pub fn set_psp_internal_resolution(resolution: u32) -> CoreResult<ApplyPspPresetResult> {
+    let home = resolve_home_dir();
+    set_psp_internal_resolution_with_home(&home, resolution)
+}
+
 // ==================== Pure-Rust Bounded PARAM.SFO, ISO9660 & PBP Metadata Reader ====================
 
 fn sanitize_sfo_title(raw: &str) -> Option<String> {
@@ -1932,13 +2515,16 @@ fn sanitize_sfo_disc_id(raw: &str) -> Option<String> {
 }
 
 /// Pure-Rust, zero-panic, strictly bounded (`<= 64 KiB`) Sony PSF / `PARAM.SFO` parser.
-/// Extracts `(TITLE, DISC_ID)` cleanly, returning `(None, None)` on any malformed or truncated input.
-pub fn parse_param_sfo(bytes: &[u8]) -> (Option<String>, Option<String>) {
+/// Extracts `(TITLE, SAVEDATA_TITLE, SAVEDATA_DETAIL, DISC_ID)` cleanly, returning all `None`
+/// on any malformed or truncated input.
+pub fn parse_param_sfo_save_fields(
+    bytes: &[u8],
+) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
     if bytes.len() < 20 || bytes.len() > MAX_SFO_READ_BYTES {
-        return (None, None);
+        return (None, None, None, None);
     }
     if &bytes[0..4] != b"\x00PSF" {
-        return (None, None);
+        return (None, None, None, None);
     }
 
     let key_table_start = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
@@ -1948,10 +2534,12 @@ pub fn parse_param_sfo(bytes: &[u8]) -> (Option<String>, Option<String>) {
         (u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize).min(256);
 
     if key_table_start > bytes.len() || data_table_start > bytes.len() {
-        return (None, None);
+        return (None, None, None, None);
     }
 
     let mut title: Option<String> = None;
+    let mut savedata_title: Option<String> = None;
+    let mut savedata_detail: Option<String> = None;
     let mut disc_id: Option<String> = None;
 
     for i in 0..entry_count {
@@ -2002,7 +2590,10 @@ pub fn parse_param_sfo(bytes: &[u8]) -> (Option<String>, Option<String>) {
             .unwrap_or(key_region.len());
         let key_str = String::from_utf8_lossy(&key_region[..key_end]);
 
-        if key_str != "TITLE" && key_str != "DISC_ID" {
+        if !matches!(
+            key_str.as_ref(),
+            "TITLE" | "SAVEDATA_TITLE" | "SAVEDATA_DETAIL" | "DISC_ID"
+        ) {
             continue;
         }
 
@@ -2024,17 +2615,34 @@ pub fn parse_param_sfo(bytes: &[u8]) -> (Option<String>, Option<String>) {
         let nul_pos = val_raw.iter().position(|&b| b == 0).unwrap_or(val_raw.len());
         let decoded = String::from_utf8_lossy(&val_raw[..nul_pos]);
 
-        if key_str == "TITLE" && title.is_none() {
-            title = sanitize_sfo_title(&decoded);
-        } else if key_str == "DISC_ID" && disc_id.is_none() {
-            disc_id = sanitize_sfo_disc_id(&decoded);
+        match key_str.as_ref() {
+            "TITLE" if title.is_none() => title = sanitize_sfo_title(&decoded),
+            "SAVEDATA_TITLE" if savedata_title.is_none() => {
+                savedata_title = sanitize_sfo_title(&decoded);
+            }
+            "SAVEDATA_DETAIL" if savedata_detail.is_none() => {
+                savedata_detail = sanitize_sfo_title(&decoded);
+            }
+            "DISC_ID" if disc_id.is_none() => disc_id = sanitize_sfo_disc_id(&decoded),
+            _ => {}
         }
 
-        if title.is_some() && disc_id.is_some() {
+        if title.is_some()
+            && savedata_title.is_some()
+            && savedata_detail.is_some()
+            && disc_id.is_some()
+        {
             break;
         }
     }
 
+    (title, savedata_title, savedata_detail, disc_id)
+}
+
+/// Pure-Rust, zero-panic, strictly bounded (`<= 64 KiB`) Sony PSF / `PARAM.SFO` parser.
+/// Extracts `(TITLE, DISC_ID)` cleanly, returning `(None, None)` on any malformed or truncated input.
+pub fn parse_param_sfo(bytes: &[u8]) -> (Option<String>, Option<String>) {
+    let (title, _, _, disc_id) = parse_param_sfo_save_fields(bytes);
     (title, disc_id)
 }
 
@@ -2240,6 +2848,1656 @@ pub fn read_psp_metadata(path: &Path) -> (Option<String>, Option<String>) {
     match sfo_bytes {
         Some(bytes) => parse_param_sfo(&bytes),
         None => (None, None),
+    }
+}
+
+// ==================== Pure-Rust Standard ZIP Engine & PSP Save / Savestate Manager ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct PspBackupManifest {
+    schema_version: u32,
+    scope: String,
+    created_at: String,
+    entry_count: usize,
+}
+
+const fn build_crc32_ieee_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            if (c & 1) != 0 {
+                c = 0xEDB8_8320 ^ (c >> 1);
+            } else {
+                c >>= 1;
+            }
+            bit += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+
+const CRC32_IEEE_TABLE: [u32; 256] = build_crc32_ieee_table();
+
+struct Crc32Hasher {
+    state: u32,
+}
+
+impl Crc32Hasher {
+    fn new() -> Self {
+        Self { state: 0xFFFF_FFFF }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        let mut crc = self.state;
+        for &b in bytes {
+            let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
+            crc = (crc >> 8) ^ CRC32_IEEE_TABLE[idx];
+        }
+        self.state = crc;
+    }
+
+    fn finalize(self) -> u32 {
+        !self.state
+    }
+}
+
+fn current_dos_date_time() -> (u16, u16) {
+    let now = Utc::now();
+    let year = now.year().clamp(1980, 2107) as u16;
+    let month = now.month().clamp(1, 12) as u16;
+    let day = now.day().clamp(1, 31) as u16;
+    let hour = now.hour().min(23) as u16;
+    let min = now.minute().min(59) as u16;
+    let sec_half = (now.second().min(59) / 2) as u16;
+
+    let dos_time = (hour << 11) | (min << 5) | sec_half;
+    let dos_date = ((year - 1980) << 9) | (month << 5) | day;
+    (dos_time, dos_date)
+}
+
+fn format_system_time_rfc3339(st: SystemTime) -> String {
+    DateTime::<Utc>::from(st).to_rfc3339()
+}
+
+fn infer_psp_disc_id_from_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.len() < 9 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes[0..4].iter().all(|b| b.is_ascii_alphabetic())
+        && bytes[4..9].iter().all(|b| b.is_ascii_digit())
+    {
+        return Some(trimmed[0..9].to_ascii_uppercase());
+    }
+    None
+}
+
+fn parse_psp_savestate_filename(file_name: &str) -> (Option<String>, Option<u32>) {
+    let stem = if file_name.len() > 5
+        && file_name[file_name.len() - 5..].eq_ignore_ascii_case(".ppst")
+    {
+        &file_name[..file_name.len() - 5]
+    } else {
+        file_name
+    };
+    let parts: Vec<&str> = stem.split('_').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return (None, None);
+    }
+    let disc_id = infer_psp_disc_id_from_name(parts[0]);
+    let slot = if parts.len() >= 2 {
+        parts
+            .last()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|&n| n <= 99)
+    } else {
+        None
+    };
+    (disc_id, slot)
+}
+
+fn validate_psp_backup_entry_rel(raw_name: &str, is_dir_hint: bool) -> CoreResult<(String, bool)> {
+    if raw_name.is_empty()
+        || raw_name.contains('\0')
+        || raw_name.contains('\r')
+        || raw_name.contains('\n')
+    {
+        return Err(CoreError::SecurityViolation(
+            "安全策略已拦截：备份包条目路径为空或包含非法控制字符".into(),
+        ));
+    }
+    let norm = raw_name.replace('\\', "/");
+    let stripped = norm.strip_prefix("./").unwrap_or(&norm);
+    if stripped.starts_with('/') {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：备份包包含绝对路径条目（Zip-Slip 风险）：{}",
+            raw_name
+        )));
+    }
+    if stripped.len() >= 2
+        && stripped.as_bytes()[0].is_ascii_alphabetic()
+        && stripped.as_bytes()[1] == b':'
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：备份包包含盘符路径条目（Zip-Slip 风险）：{}",
+            raw_name
+        )));
+    }
+
+    let is_dir = is_dir_hint || stripped.ends_with('/');
+    let mut segs: Vec<&str> = Vec::new();
+    for seg in stripped.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：备份包包含路径穿越 '..'（Zip-Slip 风险）：{}",
+                raw_name
+            )));
+        }
+        segs.push(seg);
+    }
+    if segs.is_empty() {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：备份包包含无效空条目：{}",
+            raw_name
+        )));
+    }
+
+    let clean = segs.join("/");
+    if is_dir {
+        let allowed_dir = clean == "PSP"
+            || clean == "PSP/SAVEDATA"
+            || clean == "PSP/PPSSPP_STATE"
+            || clean.starts_with("PSP/SAVEDATA/")
+            || clean.starts_with("PSP/PPSSPP_STATE/");
+        if !allowed_dir {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：备份包包含非 PSP 存档目录 '{}'，已拒绝恢复",
+                raw_name
+            )));
+        }
+        return Ok((clean, true));
+    }
+
+    let allowed_file = clean == PSP_BACKUP_MANIFEST_FILE
+        || (clean.starts_with("PSP/SAVEDATA/") && segs.len() >= 3)
+        || (clean.starts_with("PSP/PPSSPP_STATE/") && segs.len() >= 3);
+    if !allowed_file {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：备份包包含允许范围之外的文件 '{}'，已拒绝恢复",
+            raw_name
+        )));
+    }
+
+    Ok((clean, false))
+}
+
+#[derive(Debug, Clone)]
+struct ZipCdEntry {
+    name: String,
+    compression_method: u16,
+    flags: u16,
+    crc32: u32,
+    compressed_size: u32,
+    uncompressed_size: u32,
+    local_header_offset: u32,
+    version_made_by: u16,
+    external_attrs: u32,
+}
+
+fn read_zip_central_directory(
+    file: &mut std::fs::File,
+    file_len: u64,
+) -> CoreResult<Vec<ZipCdEntry>> {
+    if file_len < 22 {
+        return Err(CoreError::InvalidInput("不是有效的 ZIP 备份文件（文件过小）".into()));
+    }
+    let search_len = file_len.min(65_535 + 22) as usize;
+    let search_start = file_len - (search_len as u64);
+    file.seek(SeekFrom::Start(search_start))?;
+    let mut tail = vec![0u8; search_len];
+    file.read_exact(&mut tail)?;
+
+    let mut eocd_off_in_tail: Option<usize> = None;
+    let mut pos = search_len.saturating_sub(22);
+    loop {
+        if tail[pos..pos + 4] == [0x50, 0x4B, 0x05, 0x06] {
+            let comment_len = u16::from_le_bytes([tail[pos + 20], tail[pos + 21]]) as usize;
+            if pos + 22 + comment_len == search_len {
+                eocd_off_in_tail = Some(pos);
+                break;
+            }
+        }
+        if pos == 0 {
+            break;
+        }
+        pos -= 1;
+    }
+
+    let Some(eocd_pos) = eocd_off_in_tail else {
+        return Err(CoreError::InvalidInput(
+            "无法解析 ZIP 中央目录结束标记（EOCD），文件可能已损坏".into(),
+        ));
+    };
+    let eocd = &tail[eocd_pos..eocd_pos + 22];
+    let disk_num = u16::from_le_bytes([eocd[4], eocd[5]]);
+    let cd_disk = u16::from_le_bytes([eocd[6], eocd[7]]);
+    let total_entries = u16::from_le_bytes([eocd[10], eocd[11]]);
+    let cd_size = u32::from_le_bytes([eocd[12], eocd[13], eocd[14], eocd[15]]);
+    let cd_offset = u32::from_le_bytes([eocd[16], eocd[17], eocd[18], eocd[19]]);
+
+    if disk_num != 0 || cd_disk != 0 {
+        return Err(CoreError::InvalidInput("不支持分卷 ZIP 存档备份包".into()));
+    }
+    if total_entries == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF {
+        return Err(CoreError::InvalidInput(
+            "不支持 ZIP64 超大存档备份包（上限 2 GB）".into(),
+        ));
+    }
+    if (total_entries as usize) > MAX_PSP_BACKUP_ENTRIES {
+        return Err(CoreError::SecurityViolation(format!(
+            "备份包条目数 ({}) 超过安全上限 ({})",
+            total_entries, MAX_PSP_BACKUP_ENTRIES
+        )));
+    }
+    let cd_end = (cd_offset as u64)
+        .checked_add(cd_size as u64)
+        .ok_or_else(|| CoreError::SecurityViolation("ZIP 中央目录偏移溢出".into()))?;
+    if cd_end > file_len || cd_size > 32 * 1024 * 1024 {
+        return Err(CoreError::InvalidInput("ZIP 中央目录区域越界或损坏".into()));
+    }
+
+    file.seek(SeekFrom::Start(cd_offset as u64))?;
+    let mut cd_buf = vec![0u8; cd_size as usize];
+    file.read_exact(&mut cd_buf)?;
+
+    let mut entries = Vec::with_capacity(total_entries as usize);
+    let mut cursor = 0usize;
+    for _ in 0..total_entries {
+        if cursor + 46 > cd_buf.len() {
+            return Err(CoreError::InvalidInput("ZIP 中央目录条目截断".into()));
+        }
+        let hdr = &cd_buf[cursor..cursor + 46];
+        if hdr[0..4] != [0x50, 0x4B, 0x01, 0x02] {
+            return Err(CoreError::InvalidInput("ZIP 中央目录条目签名无效".into()));
+        }
+        let version_made_by = u16::from_le_bytes([hdr[4], hdr[5]]);
+        let flags = u16::from_le_bytes([hdr[8], hdr[9]]);
+        let compression_method = u16::from_le_bytes([hdr[10], hdr[11]]);
+        let crc32 = u32::from_le_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
+        let compressed_size = u32::from_le_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
+        let uncompressed_size = u32::from_le_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]);
+        let name_len = u16::from_le_bytes([hdr[28], hdr[29]]) as usize;
+        let extra_len = u16::from_le_bytes([hdr[30], hdr[31]]) as usize;
+        let comment_len = u16::from_le_bytes([hdr[32], hdr[33]]) as usize;
+        let external_attrs = u32::from_le_bytes([hdr[38], hdr[39], hdr[40], hdr[41]]);
+        let local_header_offset = u32::from_le_bytes([hdr[42], hdr[43], hdr[44], hdr[45]]);
+
+        let name_start = cursor + 46;
+        let next_cursor = name_start
+            .checked_add(name_len)
+            .and_then(|v| v.checked_add(extra_len))
+            .and_then(|v| v.checked_add(comment_len))
+            .ok_or_else(|| CoreError::InvalidInput("ZIP 条目长度溢出".into()))?;
+        if next_cursor > cd_buf.len() {
+            return Err(CoreError::InvalidInput("ZIP 中央目录文件名区域越界".into()));
+        }
+        let name = String::from_utf8_lossy(&cd_buf[name_start..name_start + name_len]).into_owned();
+        entries.push(ZipCdEntry {
+            name,
+            compression_method,
+            flags,
+            crc32,
+            compressed_size,
+            uncompressed_size,
+            local_header_offset,
+            version_made_by,
+            external_attrs,
+        });
+        cursor = next_cursor;
+    }
+
+    Ok(entries)
+}
+
+fn validate_zip_cd_entry_security(entry: &ZipCdEntry) -> CoreResult<(String, bool)> {
+    if (entry.flags & 0x0001) != 0 {
+        return Err(CoreError::InvalidInput(
+            "暂不支持恢复加密的 ZIP 存档备份包".into(),
+        ));
+    }
+    if !matches!(entry.compression_method, 0 | 8) {
+        return Err(CoreError::InvalidInput(format!(
+            "暂不支持的 ZIP 压缩方式 (method={})：{}",
+            entry.compression_method, entry.name
+        )));
+    }
+    let host_os = entry.version_made_by >> 8;
+    let unix_mode = entry.external_attrs >> 16;
+    let unix_ftype = unix_mode & 0o170000;
+    // Enforce Unix file-type allowlist for both Unix (3) and macOS/Darwin (19) ZIP creators.
+    if matches!(host_os, 3 | 19) && unix_ftype != 0 && !matches!(unix_ftype, 0o100000 | 0o040000) {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：备份包包含符号链接或特殊文件条目 '{}' (host_os={}, mode=0o{:o})，已拒绝恢复",
+            entry.name, host_os, unix_mode
+        )));
+    }
+    let is_dir_hint = (matches!(host_os, 3 | 19) && unix_ftype == 0o040000)
+        || (host_os == 0 && (entry.external_attrs & 0x10) != 0);
+    validate_psp_backup_entry_rel(&entry.name, is_dir_hint)
+}
+
+fn read_stored_zip_entry_bytes(
+    file: &mut std::fs::File,
+    file_len: u64,
+    entry: &ZipCdEntry,
+    max_bytes: usize,
+) -> CoreResult<Vec<u8>> {
+    if entry.compression_method != 0 {
+        return Err(CoreError::InvalidInput("条目非 Stored 压缩方式".into()));
+    }
+    let size = entry.uncompressed_size as usize;
+    if size > max_bytes || entry.compressed_size != entry.uncompressed_size {
+        return Err(CoreError::InvalidInput("条目体积超出限制或压缩大小不一致".into()));
+    }
+    let lfh_off = entry.local_header_offset as u64;
+    if lfh_off.saturating_add(30) > file_len {
+        return Err(CoreError::InvalidInput("ZIP 本地文件头越界".into()));
+    }
+    file.seek(SeekFrom::Start(lfh_off))?;
+    let mut lfh = [0u8; 30];
+    file.read_exact(&mut lfh)?;
+    if lfh[0..4] != [0x50, 0x4B, 0x03, 0x04] {
+        return Err(CoreError::InvalidInput("ZIP 本地文件头签名无效".into()));
+    }
+    let lfh_name_len = u16::from_le_bytes([lfh[26], lfh[27]]) as u64;
+    let lfh_extra_len = u16::from_le_bytes([lfh[28], lfh[29]]) as u64;
+    let data_start = lfh_off
+        .checked_add(30)
+        .and_then(|v| v.checked_add(lfh_name_len))
+        .and_then(|v| v.checked_add(lfh_extra_len))
+        .ok_or_else(|| CoreError::InvalidInput("ZIP 数据偏移溢出".into()))?;
+    if data_start.saturating_add(size as u64) > file_len {
+        return Err(CoreError::InvalidInput("ZIP 数据区越界".into()));
+    }
+    file.seek(SeekFrom::Start(data_start))?;
+    let mut data = vec![0u8; size];
+    file.read_exact(&mut data)?;
+
+    let mut crc = Crc32Hasher::new();
+    crc.update(&data);
+    if crc.finalize() != entry.crc32 {
+        return Err(CoreError::SecurityViolation(format!(
+            "备份包内文件 '{}' CRC32 校验失败，文件可能已损坏",
+            entry.name
+        )));
+    }
+    Ok(data)
+}
+
+fn stream_extract_stored_zip_entry(
+    file: &mut std::fs::File,
+    file_len: u64,
+    entry: &ZipCdEntry,
+    dest_file: &Path,
+) -> CoreResult<()> {
+    if entry.compression_method != 0 {
+        return Err(CoreError::InvalidInput("条目非 Stored 压缩方式".into()));
+    }
+    if entry.compressed_size != entry.uncompressed_size {
+        return Err(CoreError::InvalidInput("ZIP Stored 条目大小不一致".into()));
+    }
+    let lfh_off = entry.local_header_offset as u64;
+    if lfh_off.saturating_add(30) > file_len {
+        return Err(CoreError::InvalidInput("ZIP 本地文件头越界".into()));
+    }
+    file.seek(SeekFrom::Start(lfh_off))?;
+    let mut lfh = [0u8; 30];
+    file.read_exact(&mut lfh)?;
+    if lfh[0..4] != [0x50, 0x4B, 0x03, 0x04] {
+        return Err(CoreError::InvalidInput("ZIP 本地文件头签名无效".into()));
+    }
+    let lfh_name_len = u16::from_le_bytes([lfh[26], lfh[27]]) as u64;
+    let lfh_extra_len = u16::from_le_bytes([lfh[28], lfh[29]]) as u64;
+    let data_start = lfh_off
+        .checked_add(30)
+        .and_then(|v| v.checked_add(lfh_name_len))
+        .and_then(|v| v.checked_add(lfh_extra_len))
+        .ok_or_else(|| CoreError::InvalidInput("ZIP 数据偏移溢出".into()))?;
+    let data_len = entry.uncompressed_size as u64;
+    if data_start.saturating_add(data_len) > file_len {
+        return Err(CoreError::InvalidInput("ZIP 条目数据区越界".into()));
+    }
+
+    if let Some(parent) = dest_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    ensure_not_symlink(dest_file)?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest_file)?;
+
+    file.seek(SeekFrom::Start(data_start))?;
+    let mut remaining = data_len;
+    let mut crc = Crc32Hasher::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    while remaining > 0 {
+        let to_read = (remaining as usize).min(buf.len());
+        file.read_exact(&mut buf[..to_read])?;
+        crc.update(&buf[..to_read]);
+        out.write_all(&buf[..to_read])?;
+        remaining -= to_read as u64;
+    }
+    out.flush()?;
+    drop(out);
+
+    if crc.finalize() != entry.crc32 {
+        let _ = std::fs::remove_file(dest_file);
+        return Err(CoreError::SecurityViolation(format!(
+            "备份包内文件 '{}' CRC32 校验失败，已中止恢复",
+            entry.name
+        )));
+    }
+    Ok(())
+}
+
+/// Write a standard PKWARE 2.0 Stored `.zip` archive atomically using pure Rust (zero external
+/// binaries, O(1) RAM streaming, non-symlink verified).
+fn write_stored_psp_backup_zip(
+    dest_zip: &Path,
+    manifest_bytes: &[u8],
+    files: &[(String, PathBuf)],
+) -> CoreResult<u64> {
+    if files.len() + 1 > MAX_PSP_BACKUP_ENTRIES {
+        return Err(CoreError::InvalidInput(format!(
+            "待备份文件过多（{} 个，上限 {} 个）",
+            files.len(),
+            MAX_PSP_BACKUP_ENTRIES
+        )));
+    }
+    ensure_not_symlink(dest_zip)?;
+    let parent = dest_zip
+        .parent()
+        .ok_or_else(|| CoreError::InvalidInput("无效的备份目标路径".into()))?;
+    std::fs::create_dir_all(parent)?;
+
+    let (dos_time, dos_date) = current_dos_date_time();
+    let tmp_zip = parent.join(format!(".backup-{}.tmp", uuid::Uuid::new_v4()));
+
+    struct WrittenCdRec {
+        name_bytes: Vec<u8>,
+        crc32: u32,
+        size: u32,
+        local_offset: u32,
+    }
+
+    let write_res: CoreResult<u64> = (|| {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_zip)?;
+        let mut offset: u64 = 0;
+        let mut total_uncompressed: u64 = 0;
+        let mut cd_records: Vec<WrittenCdRec> = Vec::with_capacity(files.len() + 1);
+        let mut buf = vec![0u8; 256 * 1024];
+
+        let write_lfh = |writer: &mut std::fs::File,
+                         name_bytes: &[u8],
+                         crc32: u32,
+                         size: u32|
+         -> CoreResult<u64> {
+            let name_len = u16::try_from(name_bytes.len())
+                .map_err(|_| CoreError::InvalidInput("ZIP 条目路径过长".into()))?;
+            let mut lfh = [0u8; 30];
+            lfh[0..4].copy_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+            lfh[4..6].copy_from_slice(&20u16.to_le_bytes()); // version needed 2.0
+            lfh[6..8].copy_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 filename flag
+            lfh[8..10].copy_from_slice(&0u16.to_le_bytes()); // method 0 (Stored)
+            lfh[10..12].copy_from_slice(&dos_time.to_le_bytes());
+            lfh[12..14].copy_from_slice(&dos_date.to_le_bytes());
+            lfh[14..18].copy_from_slice(&crc32.to_le_bytes());
+            lfh[18..22].copy_from_slice(&size.to_le_bytes());
+            lfh[22..26].copy_from_slice(&size.to_le_bytes());
+            lfh[26..28].copy_from_slice(&name_len.to_le_bytes());
+            lfh[28..30].copy_from_slice(&0u16.to_le_bytes());
+            writer.write_all(&lfh)?;
+            writer.write_all(name_bytes)?;
+            Ok(30 + name_bytes.len() as u64)
+        };
+
+        // 1. Write `lindeck-psp-backup.json`
+        {
+            let name_bytes = PSP_BACKUP_MANIFEST_FILE.as_bytes().to_vec();
+            let size = u32::try_from(manifest_bytes.len())
+                .map_err(|_| CoreError::InvalidInput("备份清单体积溢出".into()))?;
+            let mut crc = Crc32Hasher::new();
+            crc.update(manifest_bytes);
+            let crc32 = crc.finalize();
+            let local_offset = u32::try_from(offset)
+                .map_err(|_| CoreError::InvalidInput("ZIP 偏移溢出".into()))?;
+            offset = offset.saturating_add(write_lfh(&mut out, &name_bytes, crc32, size)?);
+            out.write_all(manifest_bytes)?;
+            offset = offset.saturating_add(size as u64);
+            total_uncompressed = total_uncompressed.saturating_add(size as u64);
+            cd_records.push(WrittenCdRec {
+                name_bytes,
+                crc32,
+                size,
+                local_offset,
+            });
+        }
+
+        // 2. Stream every regular non-symlink save / savestate file
+        for (rel_path, src_path) in files {
+            let (clean_rel, is_dir) = validate_psp_backup_entry_rel(rel_path, false)?;
+            if is_dir {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(src_path)?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            let file_size = meta.len();
+            total_uncompressed = total_uncompressed.saturating_add(file_size);
+            if total_uncompressed > MAX_PSP_BACKUP_TOTAL_BYTES {
+                return Err(CoreError::InvalidInput(
+                    "存档总大小超过 2 GB ZIP 备份安全上限，建议分批按单游戏槽位备份".into(),
+                ));
+            }
+
+            // Pass 1: compute CRC32 & verified byte count
+            let mut crc = Crc32Hasher::new();
+            let mut counted: u64 = 0;
+            {
+                let mut f = std::fs::File::open(src_path)?;
+                loop {
+                    let n = f.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    crc.update(&buf[..n]);
+                    counted = counted.saturating_add(n as u64);
+                }
+            }
+            let size_u32 = u32::try_from(counted)
+                .map_err(|_| CoreError::InvalidInput("单个存档文件超过 ZIP32 上限".into()))?;
+            let crc32 = crc.finalize();
+            let local_offset = u32::try_from(offset)
+                .map_err(|_| CoreError::InvalidInput("备份 ZIP 总体积超过 4 GB 上限".into()))?;
+
+            let name_bytes = clean_rel.into_bytes();
+            offset = offset.saturating_add(write_lfh(&mut out, &name_bytes, crc32, size_u32)?);
+
+            // Pass 2: stream exact bytes into ZIP payload and verify CRC32 matches Pass 1
+            // (detects concurrent in-place same-length save mutation while PPSSPP is running).
+            let mut f = std::fs::File::open(src_path)?;
+            let mut crc_pass2 = Crc32Hasher::new();
+            let mut written_this: u64 = 0;
+            while written_this < counted {
+                let want = ((counted - written_this) as usize).min(buf.len());
+                let n = f.read(&mut buf[..want])?;
+                if n == 0 {
+                    return Err(CoreError::CommandFailed(format!(
+                        "备份过程中源文件大小发生变化：{}",
+                        src_path.display()
+                    )));
+                }
+                crc_pass2.update(&buf[..n]);
+                out.write_all(&buf[..n])?;
+                written_this = written_this.saturating_add(n as u64);
+            }
+            let mut eof_probe = [0u8; 1];
+            if f.read(&mut eof_probe)? != 0 || crc_pass2.finalize() != crc32 {
+                return Err(CoreError::CommandFailed(format!(
+                    "备份过程中存档文件 '{}' 内容发生变化（游戏可能正在写入），请退出 PPSSPP 后重试",
+                    src_path.display()
+                )));
+            }
+            offset = offset.saturating_add(written_this);
+
+            cd_records.push(WrittenCdRec {
+                name_bytes,
+                crc32,
+                size: size_u32,
+                local_offset,
+            });
+        }
+
+        // 3. Write Central Directory headers
+        let cd_offset = u32::try_from(offset)
+            .map_err(|_| CoreError::InvalidInput("ZIP 中央目录偏移溢出".into()))?;
+        let mut cd_size: u64 = 0;
+        for rec in &cd_records {
+            let name_len = u16::try_from(rec.name_bytes.len())
+                .map_err(|_| CoreError::InvalidInput("ZIP 文件名过长".into()))?;
+            let mut cdh = [0u8; 46];
+            cdh[0..4].copy_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+            cdh[4..6].copy_from_slice(&0x0314u16.to_le_bytes()); // Unix + 2.0
+            cdh[6..8].copy_from_slice(&20u16.to_le_bytes()); // version needed 2.0
+            cdh[8..10].copy_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 flag
+            cdh[10..12].copy_from_slice(&0u16.to_le_bytes()); // Stored
+            cdh[12..14].copy_from_slice(&dos_time.to_le_bytes());
+            cdh[14..16].copy_from_slice(&dos_date.to_le_bytes());
+            cdh[16..20].copy_from_slice(&rec.crc32.to_le_bytes());
+            cdh[20..24].copy_from_slice(&rec.size.to_le_bytes());
+            cdh[24..28].copy_from_slice(&rec.size.to_le_bytes());
+            cdh[28..30].copy_from_slice(&name_len.to_le_bytes());
+            cdh[38..42].copy_from_slice(&(0o100644u32 << 16).to_le_bytes()); // regular 0644
+            cdh[42..46].copy_from_slice(&rec.local_offset.to_le_bytes());
+            out.write_all(&cdh)?;
+            out.write_all(&rec.name_bytes)?;
+            cd_size = cd_size.saturating_add(46 + rec.name_bytes.len() as u64);
+        }
+
+        let cd_size_u32 = u32::try_from(cd_size)
+            .map_err(|_| CoreError::InvalidInput("ZIP 中央目录体积溢出".into()))?;
+        let count_u16 = u16::try_from(cd_records.len())
+            .map_err(|_| CoreError::InvalidInput("ZIP 条目数溢出".into()))?;
+
+        // 4. Write End of Central Directory (EOCD)
+        let mut eocd = [0u8; 22];
+        eocd[0..4].copy_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+        eocd[8..10].copy_from_slice(&count_u16.to_le_bytes());
+        eocd[10..12].copy_from_slice(&count_u16.to_le_bytes());
+        eocd[12..16].copy_from_slice(&cd_size_u32.to_le_bytes());
+        eocd[16..20].copy_from_slice(&cd_offset.to_le_bytes());
+        out.write_all(&eocd)?;
+        out.flush()?;
+        let _ = out.sync_all();
+        let final_size = offset.saturating_add(cd_size).saturating_add(22);
+        drop(out);
+
+        std::fs::rename(&tmp_zip, dest_zip)?;
+        Ok(final_size)
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_zip);
+    }
+    write_res
+}
+
+fn dir_stats_no_symlinks(dir: &Path) -> (u64, usize, Option<SystemTime>) {
+    let mut total_bytes = 0u64;
+    let mut file_count = 0usize;
+    let mut latest: Option<SystemTime> = None;
+
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > 8 {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if let Ok(m) = meta.modified() {
+                if latest.map(|l| m > l).unwrap_or(true) {
+                    latest = Some(m);
+                }
+            }
+            if meta.is_dir() {
+                stack.push((p, depth + 1));
+            } else if meta.is_file() {
+                total_bytes = total_bytes.saturating_add(meta.len());
+                file_count += 1;
+            }
+        }
+    }
+    (total_bytes, file_count, latest)
+}
+
+fn collect_regular_files_for_zip(
+    base_dir: &Path,
+    zip_prefix: &str,
+    out: &mut Vec<(String, PathBuf)>,
+) -> CoreResult<()> {
+    let base_meta = match std::fs::symlink_metadata(base_dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(CoreError::Io(e)),
+    };
+    if base_meta.file_type().is_symlink() {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：拒绝从符号链接目录 '{}' 备份 PSP 存档",
+            base_dir.display()
+        )));
+    }
+    if !base_meta.is_dir() {
+        return Ok(());
+    }
+    let mut stack = vec![(base_dir.to_path_buf(), zip_prefix.trim_end_matches('/').to_string(), 0usize)];
+    while let Some((cur_dir, cur_prefix, depth)) = stack.pop() {
+        if depth > 8 {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&cur_dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.is_empty() || name.starts_with('.') {
+                continue;
+            }
+            let rel = format!("{}/{}", cur_prefix, name);
+            if meta.is_dir() {
+                stack.push((p, rel, depth + 1));
+            } else if meta.is_file() {
+                out.push((rel, p));
+                if out.len() >= MAX_PSP_BACKUP_ENTRIES {
+                    return Err(CoreError::InvalidInput(format!(
+                        "存档文件总数超过安全上限 ({})",
+                        MAX_PSP_BACKUP_ENTRIES
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn has_any_psp_save_files(home_dir: &Path) -> bool {
+    let mut files = Vec::new();
+    let _ = collect_regular_files_for_zip(
+        &psp_savedata_dir_with_home(home_dir),
+        "PSP/SAVEDATA",
+        &mut files,
+    );
+    if !files.is_empty() {
+        return true;
+    }
+    let _ = collect_regular_files_for_zip(
+        &psp_states_dir_with_home(home_dir),
+        "PSP/PPSSPP_STATE",
+        &mut files,
+    );
+    !files.is_empty()
+}
+
+fn peek_backup_manifest_from_zip(zip_path: &Path) -> Option<PspBackupManifest> {
+    let meta = std::fs::symlink_metadata(zip_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let mut f = std::fs::File::open(zip_path).ok()?;
+    let entries = read_zip_central_directory(&mut f, meta.len()).ok()?;
+    let manifest_entry = entries
+        .into_iter()
+        .find(|e| e.name.trim_start_matches("./") == PSP_BACKUP_MANIFEST_FILE)?;
+    let bytes = read_stored_zip_entry_bytes(&mut f, meta.len(), &manifest_entry, 64 * 1024).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn scan_backup_zips_in_dir(
+    dir: &Path,
+    location_label: &str,
+    out: &mut Vec<PspSaveBackupEntry>,
+) {
+    if !dir.is_dir() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if file_name.starts_with('.') {
+            continue;
+        }
+        let is_zip = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+        if !is_zip {
+            continue;
+        }
+
+        let manifest = peek_backup_manifest_from_zip(&p);
+        let scope = manifest
+            .as_ref()
+            .map(|m| m.scope.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                if file_name.contains("savedata") {
+                    "savedata".into()
+                } else if file_name.contains("states") {
+                    "states".into()
+                } else {
+                    "all".into()
+                }
+            });
+        let created_at = manifest
+            .as_ref()
+            .map(|m| m.created_at.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                meta.modified()
+                    .map(format_system_time_rfc3339)
+                    .unwrap_or_default()
+            });
+
+        out.push(PspSaveBackupEntry {
+            file_name,
+            path: p.to_string_lossy().into_owned(),
+            scope,
+            size_bytes: meta.len(),
+            created_at,
+            location_label: location_label.to_string(),
+        });
+    }
+}
+
+/// Core testable implementation of `inspect_psp_saves` with explicit home dir & removable media roots.
+pub fn inspect_psp_saves_with_roots(
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+) -> CoreResult<PspSavesOverview> {
+    let savedata_dir = psp_savedata_dir_with_home(home_dir);
+    let states_dir = psp_states_dir_with_home(home_dir);
+    let backups_dir = psp_backups_dir_with_home(home_dir);
+
+    let mut saves: Vec<PspSaveSlotEntry> = Vec::new();
+    let mut savedata_bytes: u64 = 0;
+
+    if savedata_dir.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&savedata_dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    continue;
+                }
+                let dir_name = entry.file_name().to_string_lossy().into_owned();
+                if dir_name.starts_with('.') {
+                    continue;
+                }
+
+                let (slot_bytes, file_count, latest_mtime) = dir_stats_no_symlinks(&p);
+                savedata_bytes = savedata_bytes.saturating_add(slot_bytes);
+
+                let sfo_path = p.join("PARAM.SFO");
+                let (sfo_title, sfo_subtitle, sfo_detail, sfo_disc_id) =
+                    std::fs::symlink_metadata(&sfo_path)
+                        .ok()
+                        .filter(|m| {
+                            !m.file_type().is_symlink()
+                                && m.is_file()
+                                && m.len() <= MAX_SFO_READ_BYTES as u64
+                        })
+                        .and_then(|_| std::fs::read(&sfo_path).ok())
+                        .map(|bytes| parse_param_sfo_save_fields(&bytes))
+                        .unwrap_or((None, None, None, None));
+
+                let disc_id = sfo_disc_id.or_else(|| infer_psp_disc_id_from_name(&dir_name));
+                let title = sfo_title.unwrap_or_else(|| dir_name.clone());
+                let subtitle = sfo_subtitle.or(sfo_detail).unwrap_or_default();
+                let modified_at = latest_mtime
+                    .or_else(|| meta.modified().ok())
+                    .map(format_system_time_rfc3339)
+                    .unwrap_or_default();
+
+                saves.push(PspSaveSlotEntry {
+                    dir_name,
+                    disc_id,
+                    title,
+                    subtitle,
+                    path: p.to_string_lossy().into_owned(),
+                    size_bytes: slot_bytes,
+                    modified_at,
+                    file_count,
+                });
+            }
+        }
+    }
+    saves.sort_by(|a, b| {
+        b.modified_at
+            .cmp(&a.modified_at)
+            .then_with(|| a.dir_name.cmp(&b.dir_name))
+    });
+
+    let mut savestates: Vec<PspSaveStateEntry> = Vec::new();
+    let mut states_bytes: u64 = 0;
+
+    if states_dir.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&states_dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    continue;
+                }
+                let file_name = entry.file_name().to_string_lossy().into_owned();
+                if file_name.starts_with('.') {
+                    continue;
+                }
+                states_bytes = states_bytes.saturating_add(meta.len());
+
+                let is_ppst = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("ppst"));
+                if !is_ppst {
+                    continue;
+                }
+
+                let (disc_id, slot) = parse_psp_savestate_filename(&file_name);
+                let modified_at = meta
+                    .modified()
+                    .map(format_system_time_rfc3339)
+                    .unwrap_or_default();
+
+                savestates.push(PspSaveStateEntry {
+                    file_name,
+                    path: p.to_string_lossy().into_owned(),
+                    disc_id,
+                    slot,
+                    size_bytes: meta.len(),
+                    modified_at,
+                });
+            }
+        }
+    }
+    savestates.sort_by(|a, b| {
+        b.modified_at
+            .cmp(&a.modified_at)
+            .then_with(|| a.file_name.cmp(&b.file_name))
+    });
+
+    let mut backups: Vec<PspSaveBackupEntry> = Vec::new();
+    scan_backup_zips_in_dir(&backups_dir, "内置存储", &mut backups);
+
+    for mount in media_roots {
+        let sd_backups = mount.join("Games").join("PSP").join("backups");
+        if sd_backups.is_dir() {
+            let mount_name = mount
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "microSD".into());
+            scan_backup_zips_in_dir(
+                &sd_backups,
+                &format!("microSD · {}", mount_name),
+                &mut backups,
+            );
+        }
+    }
+    backups.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| b.file_name.cmp(&a.file_name))
+    });
+
+    Ok(PspSavesOverview {
+        savedata_bytes,
+        states_bytes,
+        backups_dir: backups_dir.to_string_lossy().into_owned(),
+        saves,
+        savestates,
+        backups,
+    })
+}
+
+/// Inspect PSP save data slots (`SAVEDATA`), savestates (`PPSSPP_STATE/*.ppst`), and ZIP backups
+/// across internal storage and mounted microSD cards.
+pub fn inspect_psp_saves() -> CoreResult<PspSavesOverview> {
+    let home = resolve_home_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    inspect_psp_saves_with_roots(&home, &mounts)
+}
+
+fn backup_psp_saves_with_prefix(
+    home_dir: &Path,
+    scope: &str,
+    target_dir: Option<&str>,
+    file_prefix: &str,
+    media_roots: &[PathBuf],
+) -> CoreResult<PspSaveBackupResult> {
+    let trimmed_scope = scope.trim();
+    let savedata_dir = psp_savedata_dir_with_home(home_dir);
+    let states_dir = psp_states_dir_with_home(home_dir);
+
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let (normalized_scope, scope_slug): (String, String) = if trimmed_scope.eq_ignore_ascii_case("all") {
+        collect_regular_files_for_zip(&savedata_dir, "PSP/SAVEDATA", &mut files)?;
+        collect_regular_files_for_zip(&states_dir, "PSP/PPSSPP_STATE", &mut files)?;
+        ("all".into(), "all".into())
+    } else if trimmed_scope.eq_ignore_ascii_case("savedata") {
+        collect_regular_files_for_zip(&savedata_dir, "PSP/SAVEDATA", &mut files)?;
+        ("savedata".into(), "savedata".into())
+    } else if trimmed_scope.eq_ignore_ascii_case("states") {
+        collect_regular_files_for_zip(&states_dir, "PSP/PPSSPP_STATE", &mut files)?;
+        ("states".into(), "states".into())
+    } else if let Some(raw_slot) = trimmed_scope.strip_prefix("slot:") {
+        let safe_slot = validate_single_entry_name(raw_slot)?;
+        if safe_slot.starts_with('.') {
+            return Err(CoreError::SecurityViolation("无效的存档槽位目录名".into()));
+        }
+        let slot_dir = savedata_dir.join(&safe_slot);
+        let meta = std::fs::symlink_metadata(&slot_dir).map_err(|_| {
+            CoreError::NotFound(format!("找不到 PSP 存档槽位：{}", safe_slot))
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝备份符号链接或非目录存档槽位：{}",
+                safe_slot
+            )));
+        }
+        collect_regular_files_for_zip(
+            &slot_dir,
+            &format!("PSP/SAVEDATA/{}", safe_slot),
+            &mut files,
+        )?;
+        let slug: String = safe_slot
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(32)
+            .collect();
+        (
+            format!("slot:{}", safe_slot),
+            if slug.is_empty() { "slot".into() } else { slug },
+        )
+    } else {
+        return Err(CoreError::InvalidInput(format!(
+            "不支持的备份范围：{}（允许：all / savedata / states / slot:<目录名>）",
+            trimmed_scope
+        )));
+    };
+
+    if files.is_empty() {
+        return Err(CoreError::NotFound(
+            "当前所选范围内没有可备份的 PSP 存档或即时存档文件".into(),
+        ));
+    }
+
+    let dest_dir = match target_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let resolved = resolve_non_symlink_dir_under_roots(raw, home_dir, media_roots, false)?;
+            std::fs::create_dir_all(&resolved)?;
+            resolved
+        }
+        None => {
+            let default_dir = psp_backups_dir_with_home(home_dir);
+            std::fs::create_dir_all(&default_dir)?;
+            default_dir
+        }
+    };
+
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+    let desired_name = if file_prefix.is_empty() {
+        format!("psp-saves-{}-{}.zip", scope_slug, stamp)
+    } else {
+        format!("{}-{}-{}.zip", file_prefix, scope_slug, stamp)
+    };
+    let dest_zip = resolve_unique_roms_dest(&dest_dir, &desired_name);
+    let file_name = dest_zip
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or(desired_name);
+
+    let manifest = PspBackupManifest {
+        schema_version: 1,
+        scope: normalized_scope.clone(),
+        created_at: Utc::now().to_rfc3339(),
+        entry_count: files.len(),
+    };
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+    let size_bytes = write_stored_psp_backup_zip(&dest_zip, &manifest_bytes, &files)?;
+
+    Ok(PspSaveBackupResult {
+        backup_path: dest_zip.to_string_lossy().into_owned(),
+        file_name: file_name.clone(),
+        scope: normalized_scope,
+        included_entries: files.len(),
+        size_bytes,
+        message: format!(
+            "已创建 PSP 存档 ZIP 备份「{}」（共包含 {} 个文件）",
+            file_name,
+            files.len()
+        ),
+    })
+}
+
+/// Core testable implementation of `backup_psp_saves` with explicit home dir & removable media roots.
+pub fn backup_psp_saves_with_roots(
+    home_dir: &Path,
+    scope: &str,
+    target_dir: Option<&str>,
+    media_roots: &[PathBuf],
+) -> CoreResult<PspSaveBackupResult> {
+    backup_psp_saves_with_prefix(home_dir, scope, target_dir, "psp-saves", media_roots)
+}
+
+/// Create a clean pure-Rust ZIP backup of PSP save data (`"all" | "savedata" | "states" | "slot:<dir_name>"`).
+pub fn backup_psp_saves(
+    scope: &str,
+    target_dir: Option<&str>,
+) -> CoreResult<PspSaveBackupResult> {
+    let home = resolve_home_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    backup_psp_saves_with_roots(&home, scope, target_dir, &mounts)
+}
+
+fn collect_staged_restore_files(
+    staging_root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) -> CoreResult<()> {
+    if depth > 10 {
+        return Err(CoreError::SecurityViolation(
+            "安全策略已拦截：备份包目录嵌套深度超过安全上限".into(),
+        ));
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let meta = std::fs::symlink_metadata(&p)?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：解压产物包含符号链接 '{}'，已中止恢复",
+                p.display()
+            )));
+        }
+        let rel_path = p
+            .strip_prefix(staging_root)
+            .map_err(|_| CoreError::SecurityViolation("恢复暂存路径越界".into()))?;
+        let rel_str = rel_path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        if meta.is_dir() {
+            let _ = validate_psp_backup_entry_rel(&rel_str, true)?;
+            collect_staged_restore_files(staging_root, &p, depth + 1, out)?;
+        } else if meta.is_file() {
+            let (clean_rel, _) = validate_psp_backup_entry_rel(&rel_str, false)?;
+            if clean_rel == PSP_BACKUP_MANIFEST_FILE {
+                continue;
+            }
+            out.push((clean_rel, p));
+        } else {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：解压产物包含非普通文件 '{}'",
+                p.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Core testable implementation of `restore_psp_saves_backup` with explicit home dir.
+pub fn restore_psp_saves_backup_with_home(
+    home_dir: &Path,
+    backup_path: &str,
+    confirmed: bool,
+) -> CoreResult<PspSaveRestoreResult> {
+    if !confirmed {
+        return Err(CoreError::InvalidInput(
+            "恢复存档会覆盖现有同名存档或即时存档，请先确认后再继续".into(),
+        ));
+    }
+    let trimmed = backup_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r')
+    {
+        return Err(CoreError::InvalidInput("备份文件路径无效".into()));
+    }
+    let zip_path = PathBuf::from(trimmed);
+    let meta = std::fs::symlink_metadata(&zip_path)
+        .map_err(|_| CoreError::NotFound(format!("找不到存档备份文件：{}", zip_path.display())))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝从符号链接或非普通文件恢复：{}",
+            zip_path.display()
+        )));
+    }
+    let is_zip = zip_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if !is_zip {
+        return Err(CoreError::InvalidInput("仅支持恢复 .zip 格式的 PSP 存档备份包".into()));
+    }
+
+    // 1. Pre-validate EVERY entry in ZIP Central Directory BEFORE touching user saves!
+    let mut f = std::fs::File::open(&zip_path)?;
+    let file_len = meta.len();
+    let cd_entries = read_zip_central_directory(&mut f, file_len)?;
+    if cd_entries.is_empty() {
+        return Err(CoreError::InvalidInput("备份 ZIP 为空，无法恢复".into()));
+    }
+
+    let mut total_uncompressed: u64 = 0;
+    let mut validated_entries: Vec<(ZipCdEntry, String, bool)> =
+        Vec::with_capacity(cd_entries.len());
+    let mut save_file_count: usize = 0;
+    let mut all_stored = true;
+
+    for entry in cd_entries {
+        let (clean_rel, is_dir) = validate_zip_cd_entry_security(&entry)?;
+        total_uncompressed = total_uncompressed.saturating_add(entry.uncompressed_size as u64);
+        if total_uncompressed > MAX_PSP_BACKUP_TOTAL_BYTES {
+            return Err(CoreError::SecurityViolation(
+                "安全策略已拦截：备份包声明解压体积超过 2 GB 上限".into(),
+            ));
+        }
+        if !is_dir {
+            if entry.compression_method != 0 {
+                all_stored = false;
+            }
+            if clean_rel != PSP_BACKUP_MANIFEST_FILE {
+                save_file_count += 1;
+            }
+        }
+        validated_entries.push((entry, clean_rel, is_dir));
+    }
+
+    if save_file_count == 0 {
+        return Err(CoreError::InvalidInput(
+            "该 ZIP 备份包内不包含任何 PSP/SAVEDATA 或 PSP/PPSSPP_STATE 存档文件".into(),
+        ));
+    }
+
+    let backups_dir = psp_backups_dir_with_home(home_dir);
+    let memstick_dir = psp_memstick_dir_with_home(home_dir);
+    let savedata_dir = psp_savedata_dir_with_home(home_dir);
+    let states_dir = psp_states_dir_with_home(home_dir);
+
+    // Reject symlinked memstick / backup root directories before creating or mutating anything.
+    ensure_not_symlink(&psp_root_dir_with_home(home_dir))?;
+    ensure_not_symlink(&backups_dir)?;
+    ensure_not_symlink(&memstick_dir)?;
+    ensure_not_symlink(&memstick_dir.join("PSP"))?;
+    ensure_not_symlink(&savedata_dir)?;
+    ensure_not_symlink(&states_dir)?;
+    ensure_psp_user_dirs_with_home(home_dir)?;
+
+    let memstick_meta = std::fs::symlink_metadata(&memstick_dir)?;
+    if memstick_meta.file_type().is_symlink() || !memstick_meta.is_dir() {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：memstick 目录 '{}' 为符号链接或非目录，已拒绝恢复",
+            memstick_dir.display()
+        )));
+    }
+    let canon_memstick = std::fs::canonicalize(&memstick_dir)?;
+
+    // Check available free disk space on both `backups_dir` (staging) and `memstick_dir` (final target).
+    let (_b_total, b_free) = statvfs_nearest_existing_bytes(&backups_dir);
+    check_extract_free_space(b_free, total_uncompressed)?;
+    let (_m_total, m_free) = statvfs_nearest_existing_bytes(&memstick_dir);
+    check_extract_free_space(m_free, total_uncompressed)?;
+
+    // 2. Automatically create a pre-restore safety backup if existing saves/states are non-empty.
+    let mut existing_check = Vec::new();
+    collect_regular_files_for_zip(&savedata_dir, "PSP/SAVEDATA", &mut existing_check)?;
+    if existing_check.is_empty() {
+        collect_regular_files_for_zip(&states_dir, "PSP/PPSSPP_STATE", &mut existing_check)?;
+    }
+
+    let pre_restore_backup_path = if !existing_check.is_empty() {
+        let safety = backup_psp_saves_with_prefix(home_dir, "all", None, "pre-restore", &[])?;
+        Some(safety.backup_path)
+    } else {
+        None
+    };
+
+    // 3. Extract into isolated staging directory inside `backups/.restore-<uuid>/` (RAII Drop guard).
+    let staging = StagingDirGuard::create_with_prefix(&backups_dir, ".restore-")?;
+    if all_stored {
+        for (entry, clean_rel, is_dir) in &validated_entries {
+            if *is_dir || clean_rel == PSP_BACKUP_MANIFEST_FILE {
+                continue;
+            }
+            let dest_in_stage = staging.path.join(clean_rel);
+            stream_extract_stored_zip_entry(&mut f, file_len, entry, &dest_in_stage)?;
+        }
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            drop(f);
+            let archive_str = zip_path.to_string_lossy().into_owned();
+            let inspection = inspect_archive(&archive_str)?;
+            if !inspection.can_extract {
+                return Err(CoreError::CommandFailed(
+                    inspection
+                        .missing_tool_hint
+                        .unwrap_or_else(|| "当前系统缺少解压该 ZIP 备份包所需的工具".into()),
+                ));
+            }
+            if inspection.truncated {
+                return Err(CoreError::SecurityViolation(
+                    "安全策略已拦截：备份包条目列表被截断，无法完整校验所有路径，已拒绝恢复".into(),
+                ));
+            }
+            if inspection.total_entries > MAX_PSP_BACKUP_ENTRIES {
+                return Err(CoreError::SecurityViolation(format!(
+                    "安全策略已拦截：备份包条目数 ({}) 超过安全上限 ({})",
+                    inspection.total_entries, MAX_PSP_BACKUP_ENTRIES
+                )));
+            }
+            if inspection.total_uncompressed_bytes > MAX_PSP_BACKUP_TOTAL_BYTES {
+                return Err(CoreError::SecurityViolation(
+                    "安全策略已拦截：备份包声明解压体积超过 2 GB 上限".into(),
+                ));
+            }
+            if inspection.tool_name.eq_ignore_ascii_case("unzip") {
+                return Err(CoreError::CommandFailed(
+                    "安全策略已拦截：当前仅检测到 unzip（无法在解压前可靠拦截符号链接），请安装 bsdtar 或 7z 后再恢复外部 Deflate 备份包".into(),
+                ));
+            }
+            check_extract_free_space(b_free, inspection.total_uncompressed_bytes)?;
+            check_extract_free_space(m_free, inspection.total_uncompressed_bytes)?;
+            for e in &inspection.entries {
+                let _ = validate_psp_backup_entry_rel(&e.path, e.is_dir)?;
+            }
+            let stage_str = staging.path.to_string_lossy().into_owned();
+            let _ = extract_archive_windows_style(&archive_str, "custom", Some(&stage_str), false)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            return Err(CoreError::UnsupportedPlatform(
+                "包含 Deflate 压缩条目的外部 ZIP 仅在 SteamOS / Linux 环境下支持解压恢复".into(),
+            ));
+        }
+    }
+
+    // 4. Walk staged tree (rejecting symlinks & unexpected paths) and atomically write into `memstick/`.
+    let mut staged_files: Vec<(String, PathBuf)> = Vec::new();
+    collect_staged_restore_files(&staging.path, &staging.path, 0, &mut staged_files)?;
+    if staged_files.is_empty() {
+        return Err(CoreError::InvalidInput(
+            "解压后未找到有效的 PSP 存档文件，未改动现有存档".into(),
+        ));
+    }
+
+    let mut restored_entries = 0usize;
+    for (rel_path, src_file) in staged_files {
+        let segs: Vec<&str> = rel_path.split('/').collect();
+        if segs.len() < 3 {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：非法的恢复目标路径 '{}'",
+                rel_path
+            )));
+        }
+        // Incrementally walk and verify EVERY parent component below `memstick_dir` is a real non-symlink dir!
+        let mut parent_cursor = memstick_dir.clone();
+        for dir_seg in &segs[..segs.len() - 1] {
+            parent_cursor.push(dir_seg);
+            match std::fs::symlink_metadata(&parent_cursor) {
+                Ok(m) => {
+                    if m.file_type().is_symlink() {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "安全策略已拦截：恢复目标父目录 '{}' 为符号链接，已中止恢复",
+                            parent_cursor.display()
+                        )));
+                    }
+                    if !m.is_dir() {
+                        return Err(CoreError::SecurityViolation(format!(
+                            "安全策略已拦截：恢复目标父路径 '{}' 不是目录",
+                            parent_cursor.display()
+                        )));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir(&parent_cursor)?;
+                }
+                Err(e) => return Err(CoreError::Io(e)),
+            }
+        }
+        let canon_parent = std::fs::canonicalize(&parent_cursor)?;
+        if !canon_parent.starts_with(&canon_memstick) {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：恢复目标目录 '{}' 超出受管 memstick 范围",
+                canon_parent.display()
+            )));
+        }
+
+        let target = parent_cursor.join(segs[segs.len() - 1]);
+        ensure_not_symlink(&target)?;
+        let tmp_dest = parent_cursor.join(format!(".restore-{}.tmp", uuid::Uuid::new_v4()));
+        let copy_res = (|| -> CoreResult<()> {
+            let mut reader = std::fs::File::open(&src_file)?;
+            let mut writer = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_dest)?;
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let n = reader.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                writer.write_all(&buf[..n])?;
+            }
+            writer.flush()?;
+            drop(writer);
+            std::fs::rename(&tmp_dest, &target)?;
+            Ok(())
+        })();
+        if let Err(e) = copy_res {
+            let _ = std::fs::remove_file(&tmp_dest);
+            return Err(e);
+        }
+        restored_entries += 1;
+    }
+
+    let safety_note = if pre_restore_backup_path.is_some() {
+        "（已自动先将原有存档安全备份到 backups/）"
+    } else {
+        ""
+    };
+
+    Ok(PspSaveRestoreResult {
+        restored_entries,
+        pre_restore_backup_path,
+        message: format!(
+            "已从备份包安全恢复 {} 个 PSP 存档/即时存档文件{}",
+            restored_entries, safety_note
+        ),
+    })
+}
+
+/// Restore a validated PSP save ZIP backup into `~/Games/PSP/memstick/`, automatically creating
+/// a `pre-restore-*.zip` safety snapshot before overwriting any existing saves.
+pub fn restore_psp_saves_backup(
+    backup_path: &str,
+    confirmed: bool,
+) -> CoreResult<PspSaveRestoreResult> {
+    let home = resolve_home_dir();
+    restore_psp_saves_backup_with_home(&home, backup_path, confirmed)
+}
+
+/// Core testable implementation of `delete_psp_savestate` moving `.ppst` (+ optional `.jpg`) to XDG Trash.
+pub fn delete_psp_savestate_with_roots(
+    home_dir: &Path,
+    xdg_data_home: Option<&Path>,
+    state_path: &str,
+) -> CoreResult<String> {
+    let trimmed = state_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r')
+    {
+        return Err(CoreError::InvalidInput("即时存档路径无效".into()));
+    }
+    let candidate = PathBuf::from(trimmed);
+    let meta = std::fs::symlink_metadata(&candidate).map_err(|_| {
+        CoreError::NotFound(format!("找不到即时存档文件：{}", candidate.display()))
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝删除符号链接或非普通文件：{}",
+            candidate.display()
+        )));
+    }
+    let is_ppst = candidate
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("ppst"));
+    if !is_ppst {
+        return Err(CoreError::SecurityViolation(
+            "仅允许删除 PPSSPP_STATE 目录下的 .ppst 即时存档文件".into(),
+        ));
+    }
+
+    let states_dir = psp_states_dir_with_home(home_dir);
+    let canon_states = std::fs::canonicalize(&states_dir).map_err(|_| {
+        CoreError::NotFound(format!("即时存档目录不存在：{}", states_dir.display()))
+    })?;
+    let canon_target = std::fs::canonicalize(&candidate)?;
+    if !canon_target.starts_with(&canon_states) || canon_target == canon_states {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：文件 '{}' 不在受管的 PPSSPP_STATE 目录内",
+            canon_target.display()
+        )));
+    }
+
+    let mut to_trash = vec![canon_target.to_string_lossy().into_owned()];
+    // Also trash companion PPSSPP screenshot thumbnail (`<stem>.jpg`) if present and contained.
+    let companion_jpg = canon_target.with_extension("jpg");
+    if let Ok(jm) = std::fs::symlink_metadata(&companion_jpg) {
+        if !jm.file_type().is_symlink() && jm.is_file() {
+            if let Ok(canon_jpg) = std::fs::canonicalize(&companion_jpg) {
+                if canon_jpg.starts_with(&canon_states) && canon_jpg != canon_states {
+                    to_trash.push(canon_jpg.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
+    let trash_res = trash_entries_with_roots(&to_trash, home_dir, xdg_data_home)?;
+    if trash_res.trashed_count == 0 {
+        let detail = if trash_res.errors.is_empty() {
+            "移入回收站未生效".to_string()
+        } else {
+            trash_res.errors.join("；")
+        };
+        return Err(CoreError::CommandFailed(format!(
+            "将即时存档移入回收站失败：{}",
+            detail
+        )));
+    }
+
+    let leaf = canon_target
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| trimmed.to_string());
+    Ok(format!(
+        "已将即时存档「{}」{}移入系统回收站",
+        leaf,
+        if to_trash.len() > 1 { "及缩略图" } else { "" }
+    ))
+}
+
+/// Move a validated `.ppst` savestate (and optional companion `.jpg`) inside `PPSSPP_STATE/` to Trash.
+pub fn delete_psp_savestate(state_path: &str) -> CoreResult<String> {
+    let home = resolve_home_dir();
+    let xdg_owned = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    delete_psp_savestate_with_roots(&home, xdg_owned.as_deref(), state_path)
+}
+
+/// Open a native KDE (`kdialog`) or GTK (`zenity`) file picker for selecting a PSP backup `.zip`.
+pub fn pick_psp_backup_zip() -> CoreResult<Option<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = resolve_home_dir();
+        let backups = psp_backups_dir_with_home(&home);
+        let start_dir = if backups.is_dir() {
+            backups
+        } else if psp_root_dir_with_home(&home).is_dir() {
+            psp_root_dir_with_home(&home)
+        } else {
+            home
+        };
+        let start_str = start_dir.to_string_lossy().into_owned();
+
+        let kd = host_command("kdialog")
+            .args([
+                "--title",
+                "选择 PSP 存档备份包 (.zip) - LinDeck",
+                "--getopenfilename",
+                &start_str,
+                "*.zip *.ZIP|PSP 存档备份包 (.zip)",
+            ])
+            .output();
+        if let Ok(out) = kd {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            if out.status.code() == Some(1) {
+                return Ok(None);
+            }
+        }
+
+        let zn = host_command("zenity")
+            .args([
+                "--file-selection",
+                "--title=选择 PSP 存档备份包 (.zip) - LinDeck",
+                "--file-filter=PSP 存档备份包 (.zip) | *.zip *.ZIP",
+                &format!("--filename={}/", start_str.trim_end_matches('/')),
+            ])
+            .output();
+        if let Ok(out) = zn {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            if out.status.code() == Some(1) {
+                return Ok(None);
+            }
+        }
+
+        Err(CoreError::UnsupportedPlatform(
+            "未检测到系统文件选择器（kdialog / zenity）".into(),
+        ))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(CoreError::UnsupportedPlatform(
+            "原生文件选择器仅在 SteamOS / Linux 桌面环境下可用".into(),
+        ))
     }
 }
 
@@ -2475,13 +4733,30 @@ pub fn validate_psp_game_path_contained(raw_path: &str, roms_dir: &Path) -> Core
     Ok(canon_target)
 }
 
-fn is_ppsspp_shortcut(sc: &SteamShortcutEntry, wrapper_path: &Path) -> bool {
-    let exe_str = sc.exe_unquoted.trim();
-    let lower = exe_str.to_ascii_lowercase();
+fn shortcut_exe_clean(entry: &SteamShortcutEntry) -> &str {
+    let u = entry.exe_unquoted.trim();
+    if !u.is_empty() {
+        u
+    } else {
+        entry.exe.trim().trim_matches('"')
+    }
+}
+
+/// Strictly determine whether a Steam Non-Steam shortcut is owned and managed by LinDeck's PSP Hub.
+///
+/// Returns `true` ONLY when:
+/// - `entry` is NOT a Windows `.exe` shortcut, AND
+/// - Either `entry`'s executable matches LinDeck's `launch-ppsspp.sh` wrapper (direct/canonical
+///   path or exact filename `launch-ppsspp.sh` inside LinDeck's data dir),
+/// - OR `entry` carries BOTH the `"LinDeck"` tag AND (`"PSP"` or `"Emulator"`) tag.
+pub fn is_lindeck_managed_psp_shortcut(entry: &SteamShortcutEntry, wrapper_path: &Path) -> bool {
+    let exe_str = shortcut_exe_clean(entry);
+    let exe_lower = exe_str.to_ascii_lowercase();
     // Never classify Windows `.exe` emulators (e.g. PPSSPPWindows64.exe under Proton) as native Linux PPSSPP.
-    if lower.ends_with(".exe") {
+    if exe_lower.ends_with(".exe") {
         return false;
     }
+
     if !exe_str.is_empty() {
         let exe_p = Path::new(exe_str);
         if exe_p == wrapper_path {
@@ -2493,29 +4768,636 @@ fn is_ppsspp_shortcut(sc: &SteamShortcutEntry, wrapper_path: &Path) -> bool {
                 return true;
             }
         }
-        if lower.ends_with("launch-ppsspp.sh") || lower.contains("ppsspp") {
-            return true;
+        let is_wrapper_leaf = exe_p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("launch-ppsspp.sh"));
+        if is_wrapper_leaf {
+            if let (Some(ep), Some(wp)) = (exe_p.parent(), wrapper_path.parent()) {
+                if ep == wp || canonical_or_self(ep) == canonical_or_self(wp) {
+                    return true;
+                }
+            }
+            let slash_norm = exe_lower.replace('\\', "/");
+            if slash_norm.contains("/lindeck/emulators/ppsspp/launch-ppsspp.sh") {
+                return true;
+            }
         }
     }
-    let has_psp = sc.tags.iter().any(|t| t.eq_ignore_ascii_case("psp"));
-    let has_emu = sc.tags.iter().any(|t| t.eq_ignore_ascii_case("emulator"));
-    has_psp && has_emu
+
+    let has_lindeck = entry.tags.iter().any(|t| t.eq_ignore_ascii_case("lindeck"));
+    let has_psp_or_emu = entry
+        .tags
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case("psp") || t.eq_ignore_ascii_case("emulator"));
+    has_lindeck && has_psp_or_emu
+}
+
+/// Detect an unmanaged / external native Linux PPSSPP shortcut (e.g. `/opt/PPSSPP/PPSSPPSDL`
+/// or Flatpak `org.ppsspp.PPSSPP`) that is NOT owned by LinDeck. Windows `.exe` entries are excluded.
+pub fn is_external_ppsspp_shortcut(entry: &SteamShortcutEntry, wrapper_path: &Path) -> bool {
+    let exe_str = shortcut_exe_clean(entry);
+    let exe_lower = exe_str.to_ascii_lowercase();
+    if exe_lower.ends_with(".exe") {
+        return false;
+    }
+    if is_lindeck_managed_psp_shortcut(entry, wrapper_path) {
+        return false;
+    }
+    let opts_lower = entry.launch_options.to_ascii_lowercase();
+    if exe_lower.contains("ppsspp") || exe_lower.contains("org.ppsspp.ppsspp") {
+        return true;
+    }
+    if exe_lower.contains("flatpak") && opts_lower.contains("org.ppsspp.ppsspp") {
+        return true;
+    }
+    false
 }
 
 fn canonical_or_self(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn scan_psp_games_in_dir(
-    roms_dir: &Path,
+// ==================== Multi-Library & MicroSD / TF Card Discovery ====================
+
+/// Discover mounted microSD / external removable storage roots under `/run/media/<user>/*` and
+/// `/run/media/*` on Linux (skipping hidden entries, symlinks, non-dirs, and POSIX root `/`).
+#[cfg(target_os = "linux")]
+pub fn discover_psp_microsd_mounts_linux() -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    for base in [Path::new("/run/media"), Path::new("/media")] {
+        let Ok(base_meta) = std::fs::symlink_metadata(base) else {
+            continue;
+        };
+        if !base_meta.is_dir() {
+            continue;
+        }
+        let base_dev = base_meta.dev();
+        let Ok(rd) = std::fs::read_dir(base) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                continue;
+            }
+            // Strictly require a distinct filesystem device (`st_dev`) so stale unmounted
+            // directories on tmpfs/rootfs (e.g. `/run/media/mmcblk0p1` or `/run/media/sdeck`)
+            // are NEVER misclassified as mounted removable storage.
+            if meta.dev() != base_dev {
+                if let Ok(canon) = std::fs::canonicalize(&p) {
+                    if canon != Path::new("/") && seen.insert(canon.clone()) {
+                        out.push(canon);
+                    }
+                }
+                continue;
+            }
+
+            // `/run/media/<user>/<mount_label>` layout (udisks2 / SteamOS 3.5+)
+            let user_dir_dev = meta.dev();
+            if let Ok(sub_rd) = std::fs::read_dir(&p) {
+                for sub in sub_rd.flatten() {
+                    let sp = sub.path();
+                    let sub_name = sub.file_name().to_string_lossy().into_owned();
+                    if sub_name.starts_with('.') {
+                        continue;
+                    }
+                    let Ok(sub_meta) = std::fs::symlink_metadata(&sp) else {
+                        continue;
+                    };
+                    if sub_meta.file_type().is_symlink() || !sub_meta.is_dir() {
+                        continue;
+                    }
+                    if sub_meta.dev() == user_dir_dev {
+                        continue;
+                    }
+                    if let Ok(canon) = std::fs::canonicalize(&sp) {
+                        if canon != Path::new("/") && seen.insert(canon.clone()) {
+                            out.push(canon);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    out.sort();
+    out
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn discover_psp_microsd_mounts_linux() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+fn is_forbidden_psp_system_path(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('\\', "/");
+    let norm = s.trim_end_matches('/');
+    if norm.is_empty() || norm == "/" || norm == "/var" {
+        return true;
+    }
+    // Note: intentionally list explicit `/var/*` system subdirs (NOT broad `/var`) so immutable
+    // distros where `$HOME` lives under `/var/home/<user>` (Bazzite / Fedora Silverblue / Kinoite)
+    // are never falsely blocked!
+    const FORBIDDEN_PREFIXES: &[&str] = &[
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/boot",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/var/lib",
+        "/var/log",
+        "/var/spool",
+        "/var/cache",
+        "/var/run",
+        "/var/db",
+        "/root",
+    ];
+    for p in FORBIDDEN_PREFIXES {
+        if norm == *p || norm.starts_with(&format!("{}/", p)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Strictly validate that a user-provided directory path is non-symlink, free of `..` / control
+/// chars, not a forbidden system dir, and lives inside `$HOME` (excluding `$HOME` itself and
+/// optionally `~/Games/PSP/memstick`) or inside an existing mounted removable media root.
+fn resolve_non_symlink_dir_under_roots(
+    raw: &str,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    disallow_memstick: bool,
+) -> CoreResult<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidInput("目录路径不能为空".into()));
+    }
+    if trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(CoreError::SecurityViolation(
+            "目录路径包含非法控制字符".into(),
+        ));
+    }
+
+    let expanded = if trimmed == "~" {
+        home_dir.to_path_buf()
+    } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        home_dir.join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+
+    if !expanded.is_absolute() {
+        return Err(CoreError::InvalidInput(format!(
+            "请提供绝对路径（或以 ~/ 开头的路径）：{}",
+            trimmed
+        )));
+    }
+    for comp in expanded.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(CoreError::SecurityViolation(format!(
+                "目录路径不允许包含相对穿越 '..'：{}",
+                trimmed
+            )));
+        }
+    }
+    if is_forbidden_psp_system_path(&expanded) {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：拒绝使用系统目录 '{}'",
+            expanded.display()
+        )));
+    }
+
+    // Find the deepest existing ancestor by popping tail components from the end,
+    // avoiding OS-level root/prefix pitfalls (Windows `\\?\C:`, immutable distros `/home -> /var/home`).
+    let mut existing_prefix = expanded.clone();
+    let mut tail_segments: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match std::fs::symlink_metadata(&existing_prefix) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：拒绝操作符号链接目录 '{}'",
+                        existing_prefix.display()
+                    )));
+                }
+                if !meta.is_dir() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "目标路径不是目录：{}",
+                        existing_prefix.display()
+                    )));
+                }
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let Some(leaf) = existing_prefix.file_name().map(|s| s.to_os_string()) else {
+                    return Err(CoreError::NotFound(format!(
+                        "目标目录所在的存储根路径不存在：{}",
+                        expanded.display()
+                    )));
+                };
+                tail_segments.push(leaf);
+                if !existing_prefix.pop() {
+                    return Err(CoreError::NotFound(format!(
+                        "目标目录所在的存储根路径不存在：{}",
+                        expanded.display()
+                    )));
+                }
+            }
+            Err(e) => {
+                return Err(CoreError::Io(e));
+            }
+        }
+    }
+    tail_segments.reverse();
+
+    let canon_existing = std::fs::canonicalize(&existing_prefix)?;
+    let mut resolved = canon_existing.clone();
+    for seg in &tail_segments {
+        resolved.push(seg);
+    }
+
+    if is_forbidden_psp_system_path(&resolved) {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：解析后的目录位于受保护系统路径 '{}'",
+            resolved.display()
+        )));
+    }
+
+    let canon_home = std::fs::canonicalize(home_dir).unwrap_or_else(|_| home_dir.to_path_buf());
+    let inside_home = resolved.starts_with(&canon_home) && resolved != canon_home;
+
+    // For removable media, require the mount root ITSELF to already exist (never create ghost folders on tmpfs!).
+    let matched_media_root: Option<(PathBuf, PathBuf)> = media_roots.iter().find_map(|m| {
+        if !m.is_dir() {
+            return None;
+        }
+        let cm = canonical_or_self(m);
+        if canon_existing.starts_with(&cm) && resolved.starts_with(&cm) {
+            Some((m.clone(), cm))
+        } else {
+            None
+        }
+    });
+
+    let (matched_raw_base, matched_canon_base) = if inside_home {
+        (home_dir.to_path_buf(), canon_home)
+    } else if let Some((raw_m, canon_m)) = matched_media_root {
+        (raw_m, canon_m)
+    } else {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：目录 '{}' 必须位于用户主目录 ($HOME) 子目录或已挂载的外置存储 (/run/media) 内",
+            expanded.display()
+        )));
+    };
+
+    // Walk the NON-canonicalized `existing_prefix` relative to the raw (or canonical) allowed root
+    // so intermediate symlinks inside `$HOME` or removable media are caught before canonicalization hides them.
+    let raw_rel_opt = existing_prefix
+        .strip_prefix(&matched_raw_base)
+        .ok()
+        .map(|rel| (matched_raw_base.clone(), rel.to_path_buf()))
+        .or_else(|| {
+            existing_prefix
+                .strip_prefix(&matched_canon_base)
+                .ok()
+                .map(|rel| (matched_canon_base.clone(), rel.to_path_buf()))
+        });
+
+    if let Some((walk_base, rel_existing)) = raw_rel_opt {
+        let mut cursor = walk_base;
+        for comp in rel_existing.components() {
+            cursor.push(comp.as_os_str());
+            if let Ok(meta) = std::fs::symlink_metadata(&cursor) {
+                if meta.file_type().is_symlink() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：目录路径包含符号链接 '{}'",
+                        cursor.display()
+                    )));
+                }
+            }
+        }
+    } else {
+        // `existing_prefix` only landed inside the allowed root via an external alias; verify no
+        // symlink component was traversed anywhere along `existing_prefix`.
+        let mut probe = existing_prefix.clone();
+        while probe.parent().is_some() {
+            if let Ok(meta) = std::fs::symlink_metadata(&probe) {
+                if meta.file_type().is_symlink() {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：目录路径包含符号链接 '{}'",
+                        probe.display()
+                    )));
+                }
+            }
+            if !probe.pop() {
+                break;
+            }
+        }
+    }
+
+    if disallow_memstick {
+        let memstick_canon = canonical_or_self(&psp_memstick_dir_with_home(home_dir));
+        if resolved == memstick_canon || resolved.starts_with(&memstick_canon) {
+            return Err(CoreError::InvalidInput(
+                "请勿将 PSP 存档配置目录 (memstick) 设为游戏镜像库目录".into(),
+            ));
+        }
+    }
+
+    Ok(resolved)
+}
+
+fn load_psp_libraries_config(db: &Database) -> CoreResult<PspRomLibrariesConfig> {
+    db.get_kv::<PspRomLibrariesConfig>(PSP_LIBRARIES_KV_KEY)
+}
+
+fn make_library_id(kind: &str, path: &Path) -> String {
+    if kind == "internal" {
+        return "internal".into();
+    }
+    let norm = path.to_string_lossy().replace('\\', "/");
+    let mut crc = Crc32Hasher::new();
+    crc.update(norm.as_bytes());
+    format!("{}-{:08x}", kind, crc.finalize())
+}
+
+fn resolve_microsd_roms_candidates(mount_root: &Path) -> Vec<(PathBuf, String)> {
+    let mount_name = mount_root
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "microSD".into());
+
+    let lindeck_roms = mount_root.join("Games").join("PSP").join("roms");
+    let emudeck_roms = mount_root.join("Emulation").join("roms").join("psp");
+
+    let mut out = Vec::new();
+    let lindeck_exists = lindeck_roms.is_dir();
+    let emudeck_exists = emudeck_roms.is_dir();
+
+    if lindeck_exists {
+        out.push((lindeck_roms, format!("microSD · {}", mount_name)));
+        if emudeck_exists {
+            out.push((emudeck_roms, format!("microSD · {} (EmuDeck)", mount_name)));
+        }
+    } else if emudeck_exists {
+        out.push((emudeck_roms, format!("microSD · {} (EmuDeck)", mount_name)));
+    } else {
+        out.push((lindeck_roms, format!("microSD · {}", mount_name)));
+    }
+
+    out
+}
+
+/// Build the full list of PSP ROM libraries (`internal`, auto-discovered `microsd`, and `custom`),
+/// returning `(libraries, effective_active_roms_dir, optional_unmounted_fallback_warning)`.
+pub fn build_psp_rom_libraries_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+) -> CoreResult<(Vec<PspRomLibraryDir>, String, Option<String>)> {
+    let cfg = load_psp_libraries_config(db)?;
+    let internal_roms = psp_roms_dir_with_home(home_dir);
+    let internal_canon = canonical_or_self(&internal_roms);
+    let (int_total, int_free) = statvfs_nearest_existing_bytes(&internal_roms);
+
+    let mut libraries: Vec<PspRomLibraryDir> = Vec::new();
+    let mut seen_canon: HashSet<PathBuf> = HashSet::new();
+
+    seen_canon.insert(internal_canon.clone());
+    libraries.push(PspRomLibraryDir {
+        id: "internal".into(),
+        label: "内置存储 (~/Games/PSP/roms)".into(),
+        path: internal_roms.to_string_lossy().into_owned(),
+        kind: "internal".into(),
+        mounted: true,
+        exists: internal_roms.is_dir(),
+        is_active_import: false,
+        free_bytes: int_free,
+        total_bytes: int_total,
+        game_count: 0,
+    });
+
+    for mount in media_roots {
+        if !mount.is_dir() {
+            continue;
+        }
+        let (sd_total, sd_free) = statvfs_nearest_existing_bytes(mount);
+        for (roms_path, label) in resolve_microsd_roms_candidates(mount) {
+            let canon = canonical_or_self(&roms_path);
+            if !seen_canon.insert(canon) {
+                continue;
+            }
+            libraries.push(PspRomLibraryDir {
+                id: make_library_id("microsd", &roms_path),
+                label,
+                path: roms_path.to_string_lossy().into_owned(),
+                kind: "microsd".into(),
+                mounted: true,
+                exists: roms_path.is_dir(),
+                is_active_import: false,
+                free_bytes: sd_free,
+                total_bytes: sd_total,
+                game_count: 0,
+            });
+        }
+    }
+
+    for raw_custom in &cfg.custom_dirs {
+        let trimmed = raw_custom.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(trimmed);
+        let sym_meta = std::fs::symlink_metadata(&p).ok();
+        let is_symlink_leaf = sym_meta
+            .as_ref()
+            .is_some_and(|m| m.file_type().is_symlink());
+        let slash_str = trimmed.replace('\\', "/");
+        let is_media_path =
+            slash_str.starts_with("/run/media/") || slash_str.starts_with("/media/");
+
+        let validation_res = if sym_meta.is_some() || is_media_path {
+            Some(resolve_non_symlink_dir_under_roots(
+                trimmed,
+                home_dir,
+                media_roots,
+                true,
+            ))
+        } else {
+            None
+        };
+        let security_rejected = is_symlink_leaf
+            || matches!(validation_res, Some(Err(CoreError::SecurityViolation(_))));
+
+        let dedup_key = if security_rejected {
+            p.clone()
+        } else {
+            canonical_or_self(&p)
+        };
+        if !seen_canon.insert(dedup_key) {
+            continue;
+        }
+
+        let (exists, mounted) = if security_rejected {
+            (false, false)
+        } else {
+            let ex = sym_meta
+                .as_ref()
+                .is_some_and(|m| !m.file_type().is_symlink() && m.is_dir());
+            let mt = if is_media_path {
+                matches!(validation_res, Some(Ok(_)))
+                    && (ex || media_roots.iter().any(|m| m.is_dir() && p.starts_with(m)))
+            } else {
+                ex && matches!(validation_res, Some(Ok(_)))
+            };
+            (ex, mt)
+        };
+        let (c_total, c_free) = if mounted {
+            statvfs_nearest_existing_bytes(&p)
+        } else {
+            (0, 0)
+        };
+        let leaf = p
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| trimmed.to_string());
+        libraries.push(PspRomLibraryDir {
+            id: make_library_id("custom", &p),
+            label: format!("自定义目录 · {}", leaf),
+            path: trimmed.to_string(),
+            kind: "custom".into(),
+            mounted,
+            exists,
+            is_active_import: false,
+            free_bytes: c_free,
+            total_bytes: c_total,
+            game_count: 0,
+        });
+    }
+
+    let mut fallback_warning: Option<String> = None;
+    let mut active_idx: usize = 0;
+
+    if let Some(ref raw_active) = cfg.active_import_dir {
+        let trimmed = raw_active.trim();
+        if !trimmed.is_empty() {
+            let active_canon = canonical_or_self(Path::new(trimmed));
+            if let Some(pos) = libraries.iter().position(|lib| {
+                lib.mounted
+                    && (Path::new(&lib.path) == Path::new(trimmed)
+                        || canonical_or_self(Path::new(&lib.path)) == active_canon)
+            }) {
+                active_idx = pos;
+            } else {
+                fallback_warning = Some(format!(
+                    "此前设为默认导入目录的存储路径 '{}' 当前未挂载或不可访问，已自动回退到内置存储 ~/Games/PSP/roms",
+                    trimmed
+                ));
+            }
+        }
+    }
+
+    if let Some(active_lib) = libraries.get_mut(active_idx) {
+        active_lib.is_active_import = true;
+    }
+    let active_roms_dir = libraries
+        .get(active_idx)
+        .map(|l| l.path.clone())
+        .unwrap_or_else(|| internal_roms.to_string_lossy().into_owned());
+
+    Ok((libraries, active_roms_dir, fallback_warning))
+}
+
+fn validate_psp_game_path_in_libraries(
+    raw_path: &str,
+    libraries: &[PspRomLibraryDir],
+) -> CoreResult<(PathBuf, PspRomLibraryDir)> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidInput("PSP 游戏文件路径不能为空".into()));
+    }
+    if trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(CoreError::SecurityViolation(
+            "文件路径包含非法控制字符".into(),
+        ));
+    }
+
+    let candidate = PathBuf::from(trimmed);
+    let meta = std::fs::symlink_metadata(&candidate).map_err(|_| {
+        CoreError::NotFound(format!("找不到 PSP 游戏文件：{}", candidate.display()))
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝操作符号链接或非普通文件：{}",
+            candidate.display()
+        )));
+    }
+
+    let ext = candidate
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !is_psp_disc_extension(&ext) {
+        return Err(CoreError::SecurityViolation(format!(
+            "仅允许操作受支持的 PSP 游戏镜像（.iso/.cso/.chd/.pbp）：{}",
+            candidate.display()
+        )));
+    }
+
+    let canon_target = std::fs::canonicalize(&candidate)?;
+    for lib in libraries {
+        if !lib.mounted || !lib.exists {
+            continue;
+        }
+        let Ok(canon_lib) = std::fs::canonicalize(&lib.path) else {
+            continue;
+        };
+        if canon_target.starts_with(&canon_lib) && canon_target != canon_lib {
+            return Ok((canon_target, lib.clone()));
+        }
+    }
+
+    Err(CoreError::SecurityViolation(format!(
+        "安全策略已拦截：文件 '{}' 不在任何已挂载的受管 PSP 游戏库目录内",
+        canon_target.display()
+    )))
+}
+
+fn scan_psp_games_in_library(
+    lib: &PspRomLibraryDir,
     per_game_shortcuts: &HashMap<PathBuf, (u32, u64)>,
+    global_seen: &mut HashSet<PathBuf>,
 ) -> Vec<PspGameEntry> {
-    if !roms_dir.is_dir() {
+    let roms_dir = Path::new(&lib.path);
+    let non_symlink_dir = std::fs::symlink_metadata(roms_dir)
+        .map(|m| !m.file_type().is_symlink() && m.is_dir())
+        .unwrap_or(false);
+    if !lib.mounted || !lib.exists || !non_symlink_dir {
         return Vec::new();
     }
 
     let mut games: Vec<PspGameEntry> = Vec::new();
-    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(roms_dir.to_path_buf(), 0)];
 
     while let Some((dir, depth)) = stack.pop() {
@@ -2531,7 +5413,11 @@ fn scan_psp_games_in_dir(
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name.ends_with(".part") || name.starts_with(".extract-") {
+            if name.starts_with('.')
+                || name.ends_with(".part")
+                || name.starts_with(".extract-")
+                || name.starts_with(".migrate-")
+            {
                 continue;
             }
 
@@ -2555,7 +5441,7 @@ fn scan_psp_games_in_dir(
             }
 
             let canon = canonical_or_self(&p);
-            if !seen_paths.insert(canon.clone()) {
+            if !global_seen.insert(canon.clone()) {
                 continue;
             }
 
@@ -2576,17 +5462,37 @@ fn scan_psp_games_in_dir(
                 disc_id,
                 steam_shortcut_appid: matched_sc.map(|(appid, _)| appid),
                 steam_uri: matched_sc.map(|(_, rgid)| format!("steam://rungameid/{}", rgid)),
+                library_id: lib.id.clone(),
+                library_label: lib.label.clone(),
+                library_kind: lib.kind.clone(),
             });
         }
     }
 
-    games.sort_by(|a, b| {
+    games
+}
+
+fn scan_psp_games_across_libraries(
+    libraries: &mut [PspRomLibraryDir],
+    per_game_shortcuts: &HashMap<PathBuf, (u32, u64)>,
+) -> Vec<PspGameEntry> {
+    let mut all_games = Vec::new();
+    let mut global_seen: HashSet<PathBuf> = HashSet::new();
+
+    for lib in libraries.iter_mut() {
+        let found = scan_psp_games_in_library(lib, per_game_shortcuts, &mut global_seen);
+        lib.game_count = found.len();
+        all_games.extend(found);
+    }
+
+    all_games.sort_by(|a, b| {
         a.title
             .to_ascii_lowercase()
             .cmp(&b.title.to_ascii_lowercase())
             .then_with(|| a.file_name.cmp(&b.file_name))
+            .then_with(|| a.path.cmp(&b.path))
     });
-    games
+    all_games
 }
 
 // ==================== Hardened Archive Extraction, Local Picker & Importer ====================
@@ -2597,8 +5503,12 @@ struct StagingDirGuard {
 
 impl StagingDirGuard {
     fn create_in(parent: &Path) -> CoreResult<Self> {
+        Self::create_with_prefix(parent, ".extract-")
+    }
+
+    fn create_with_prefix(parent: &Path, prefix: &str) -> CoreResult<Self> {
         std::fs::create_dir_all(parent)?;
-        let path = parent.join(format!(".extract-{}", uuid::Uuid::new_v4()));
+        let path = parent.join(format!("{}{}", prefix, uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path)?;
         Ok(Self { path })
     }
@@ -3087,7 +5997,11 @@ pub fn import_psp_game_files_into(
             extracted_archives
         )
     } else {
-        format!("已导入 {} 款 PSP 游戏到 ~/Games/PSP/roms/", imported_games.len())
+        format!(
+            "已导入 {} 款 PSP 游戏到 {}",
+            imported_games.len(),
+            roms_dir.display()
+        )
     };
 
     Ok(PspImportResult {
@@ -3099,21 +6013,66 @@ pub fn import_psp_game_files_into(
     })
 }
 
-/// Import user-selected PSP disc images (`.iso`/`.cso`/`.chd`/`.pbp`) or archives
-/// (`.zip`/`.7z`/`.rar`) into `~/Games/PSP/roms/`.
-pub fn import_psp_game_files(paths: Vec<String>) -> CoreResult<PspImportResult> {
-    let home = resolve_home_dir();
-    ensure_psp_user_dirs_with_home(&home)?;
-    let roms_dir = psp_roms_dir_with_home(&home);
-    import_psp_game_files_into(paths, &roms_dir)
+/// Core testable implementation of `import_psp_game_files` supporting multi-library & microSD targets.
+pub fn import_psp_game_files_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    paths: Vec<String>,
+    target_dir: Option<&str>,
+) -> CoreResult<PspImportResult> {
+    ensure_psp_user_dirs_with_home(home_dir)?;
+    let dest_dir = match target_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => resolve_non_symlink_dir_under_roots(raw, home_dir, media_roots, true)?,
+        None => {
+            let (_libs, active_dir, _) =
+                build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+            resolve_non_symlink_dir_under_roots(&active_dir, home_dir, media_roots, true)?
+        }
+    };
+    import_psp_game_files_into(paths, &dest_dir)
 }
 
-/// Build the ready-to-start Pure-LAN QR Drop configuration targeting `~/Games/PSP/roms/`.
-pub fn psp_lan_drop_config(preferred_ip: Option<String>) -> LanDropStartConfig {
+/// Import user-selected PSP disc images (`.iso`/`.cso`/`.chd`/`.pbp`) or archives
+/// (`.zip`/`.7z`/`.rar`) into the specified or active PSP ROM library directory.
+pub fn import_psp_game_files(
+    db: &Database,
+    paths: Vec<String>,
+    target_dir: Option<&str>,
+) -> CoreResult<PspImportResult> {
     let home = resolve_home_dir();
-    let _ = ensure_psp_user_dirs_with_home(&home);
-    LanDropStartConfig {
-        target_dir: psp_roms_dir_with_home(&home),
+    let mounts = discover_psp_microsd_mounts_linux();
+    import_psp_game_files_with_roots(db, &home, &mounts, paths, target_dir)
+}
+
+/// Core testable implementation of `psp_lan_drop_config` targeting `target_dir` or the active
+/// ROM library directory (automatically falling back to `~/Games/PSP/roms` if microSD is unmounted).
+pub fn psp_lan_drop_config_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    preferred_ip: Option<String>,
+    target_dir: Option<&str>,
+) -> CoreResult<LanDropStartConfig> {
+    ensure_psp_user_dirs_with_home(home_dir)?;
+    let dest_dir = match target_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let resolved = resolve_non_symlink_dir_under_roots(raw, home_dir, media_roots, true)?;
+            std::fs::create_dir_all(&resolved)?;
+            resolved
+        }
+        None => {
+            let (_libs, active_dir, _) =
+                build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+            let resolved =
+                resolve_non_symlink_dir_under_roots(&active_dir, home_dir, media_roots, true)?;
+            std::fs::create_dir_all(&resolved)?;
+            resolved
+        }
+    };
+
+    Ok(LanDropStartConfig {
+        target_dir: dest_dir,
         preferred_ip,
         allowed_extensions: vec![
             "iso".into(),
@@ -3128,7 +6087,539 @@ pub fn psp_lan_drop_config(preferred_ip: Option<String>) -> LanDropStartConfig {
         max_file_bytes: PSP_LAN_DROP_MAX_FILE_BYTES,
         title: "LinDeck · PSP 游戏局域网直传".into(),
         extractor: Some(Arc::new(extract_psp_archive_into_roms)),
+    })
+}
+
+/// Build the ready-to-start Pure-LAN QR Drop configuration targeting `target_dir` or the active
+/// PSP ROM library (falling back to `~/Games/PSP/roms` if the selected microSD card is unmounted).
+pub fn psp_lan_drop_config(
+    db: &Database,
+    preferred_ip: Option<String>,
+    target_dir: Option<&str>,
+) -> CoreResult<LanDropStartConfig> {
+    let home = resolve_home_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    psp_lan_drop_config_with_roots(db, &home, &mounts, preferred_ip, target_dir)
+}
+
+// ==================== Multi-Library Configuration & SHA-256-Verified Game Migration ====================
+
+/// Core testable implementation of `set_psp_active_rom_dir`.
+///
+/// Validates a non-symlink writable user/microSD directory, creates it if needed, persists
+/// `active_import_dir` under SQLite key `"psp_libraries_v1"`, and updates ONLY
+/// `[General] CurrentDirectory` in `ppsspp.ini` when `ppsspp.ini` already exists.
+pub fn set_psp_active_rom_dir_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    path: &str,
+) -> CoreResult<PspRomLibraryDir> {
+    ensure_psp_user_dirs_with_home(home_dir)?;
+    let resolved = resolve_non_symlink_dir_under_roots(path, home_dir, media_roots, true)?;
+    std::fs::create_dir_all(&resolved)?;
+    let canon = std::fs::canonicalize(&resolved)?;
+    let canon_str = canon.to_string_lossy().into_owned();
+
+    let internal_canon = canonical_or_self(&psp_roms_dir_with_home(home_dir));
+    let auto_microsd_canons: HashSet<PathBuf> = media_roots
+        .iter()
+        .filter(|m| m.is_dir())
+        .flat_map(|m| resolve_microsd_roms_candidates(m))
+        .map(|(p, _)| canonical_or_self(&p))
+        .collect();
+
+    db.update_kv::<PspRomLibrariesConfig, ()>(PSP_LIBRARIES_KV_KEY, |cfg| {
+        if canon == internal_canon {
+            cfg.active_import_dir = Some(canon_str.clone());
+        } else {
+            cfg.active_import_dir = Some(canon_str.clone());
+            if !auto_microsd_canons.contains(&canon)
+                && !cfg
+                    .custom_dirs
+                    .iter()
+                    .any(|d| canonical_or_self(Path::new(d)) == canon)
+            {
+                cfg.custom_dirs.push(canon_str.clone());
+            }
+        }
+        Ok(())
+    })?;
+
+    // If `ppsspp.ini` already exists, update ONLY `[General] CurrentDirectory` cleanly (BOM-safe).
+    let config_path = psp_system_dir_with_home(home_dir).join("ppsspp.ini");
+    if let Ok(meta) = std::fs::symlink_metadata(&config_path) {
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            let existing = std::fs::read_to_string(&config_path)?;
+            let gen_kv = vec![("CurrentDirectory", canon_str.clone())];
+            let patched = patch_ini_sections(&existing, &[("General", &gen_kv)]);
+            atomic_write_with_backup(&config_path, patched.as_bytes())?;
+        }
     }
+
+    let (mut libs, _, _) = build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+    let _ = scan_psp_games_across_libraries(&mut libs, &HashMap::new());
+    libs.into_iter()
+        .find(|l| l.is_active_import)
+        .ok_or_else(|| CoreError::NotFound("无法定位激活的 PSP 游戏库目录".into()))
+}
+
+/// Select the active PSP ROM import directory (internal storage, microSD card, or custom folder).
+pub fn set_psp_active_rom_dir(db: &Database, path: &str) -> CoreResult<PspRomLibraryDir> {
+    let home = resolve_home_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    set_psp_active_rom_dir_with_roots(db, &home, &mounts, path)
+}
+
+/// Open a native KDE (`kdialog`) or GTK (`zenity`) folder picker for adding a PSP ROM library directory.
+pub fn pick_psp_rom_dir() -> CoreResult<Option<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = resolve_home_dir();
+        let start_dir = if Path::new("/run/media").is_dir()
+            && !discover_psp_microsd_mounts_linux().is_empty()
+        {
+            PathBuf::from("/run/media")
+        } else if psp_root_dir_with_home(&home).is_dir() {
+            psp_root_dir_with_home(&home)
+        } else {
+            home
+        };
+        let start_str = start_dir.to_string_lossy().into_owned();
+
+        let kd = host_command("kdialog")
+            .args([
+                "--title",
+                "选择 PSP 游戏库目录 - LinDeck",
+                "--getexistingdirectory",
+                &start_str,
+            ])
+            .output();
+        if let Ok(out) = kd {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            if out.status.code() == Some(1) {
+                return Ok(None);
+            }
+        }
+
+        let zn = host_command("zenity")
+            .args([
+                "--file-selection",
+                "--directory",
+                "--title=选择 PSP 游戏库目录 - LinDeck",
+                &format!("--filename={}/", start_str.trim_end_matches('/')),
+            ])
+            .output();
+        if let Ok(out) = zn {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok((!picked.is_empty()).then_some(picked));
+            }
+            if out.status.code() == Some(1) {
+                return Ok(None);
+            }
+        }
+
+        Err(CoreError::UnsupportedPlatform(
+            "未检测到系统目录选择器（kdialog / zenity）".into(),
+        ))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(CoreError::UnsupportedPlatform(
+            "原生目录选择器仅在 SteamOS / Linux 桌面环境下可用".into(),
+        ))
+    }
+}
+
+/// Core testable implementation of `add_psp_custom_rom_dir`.
+pub fn add_psp_custom_rom_dir_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    path: &str,
+) -> CoreResult<Vec<PspRomLibraryDir>> {
+    ensure_psp_user_dirs_with_home(home_dir)?;
+    let resolved = resolve_non_symlink_dir_under_roots(path, home_dir, media_roots, true)?;
+    std::fs::create_dir_all(&resolved)?;
+    let canon = std::fs::canonicalize(&resolved)?;
+    let canon_str = canon.to_string_lossy().into_owned();
+
+    let internal_canon = canonical_or_self(&psp_roms_dir_with_home(home_dir));
+    let auto_microsd_canons: HashSet<PathBuf> = media_roots
+        .iter()
+        .filter(|m| m.is_dir())
+        .flat_map(|m| resolve_microsd_roms_candidates(m))
+        .map(|(p, _)| canonical_or_self(&p))
+        .collect();
+
+    if canon != internal_canon && !auto_microsd_canons.contains(&canon) {
+        db.update_kv::<PspRomLibrariesConfig, ()>(PSP_LIBRARIES_KV_KEY, |cfg| {
+            if !cfg
+                .custom_dirs
+                .iter()
+                .any(|d| canonical_or_self(Path::new(d)) == canon)
+            {
+                cfg.custom_dirs.push(canon_str);
+            }
+            Ok(())
+        })?;
+    }
+
+    let (mut libs, _, _) = build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+    let _ = scan_psp_games_across_libraries(&mut libs, &HashMap::new());
+    Ok(libs)
+}
+
+/// Register an additional custom user/microSD PSP ROM library directory.
+pub fn add_psp_custom_rom_dir(db: &Database, path: &str) -> CoreResult<Vec<PspRomLibraryDir>> {
+    let home = resolve_home_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    add_psp_custom_rom_dir_with_roots(db, &home, &mounts, path)
+}
+
+/// Core testable implementation of `remove_psp_custom_rom_dir` (unregisters only; never deletes ROMs).
+pub fn remove_psp_custom_rom_dir_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    path: &str,
+) -> CoreResult<Vec<PspRomLibraryDir>> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidInput("要移除的目录路径不能为空".into()));
+    }
+    let target_p = PathBuf::from(trimmed);
+    let target_canon = canonical_or_self(&target_p);
+    let internal_canon = canonical_or_self(&psp_roms_dir_with_home(home_dir));
+    if target_canon == internal_canon {
+        return Err(CoreError::InvalidInput(
+            "内置默认游戏目录 ~/Games/PSP/roms 不可移除".into(),
+        ));
+    }
+
+    db.update_kv::<PspRomLibrariesConfig, ()>(PSP_LIBRARIES_KV_KEY, |cfg| {
+        cfg.custom_dirs.retain(|d| {
+            let dp = Path::new(d);
+            dp != target_p && canonical_or_self(dp) != target_canon
+        });
+        if let Some(ref act) = cfg.active_import_dir {
+            let ap = Path::new(act);
+            if ap == target_p || canonical_or_self(ap) == target_canon {
+                cfg.active_import_dir = None;
+            }
+        }
+        Ok(())
+    })?;
+
+    let (mut libs, _, _) = build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+    let _ = scan_psp_games_across_libraries(&mut libs, &HashMap::new());
+    Ok(libs)
+}
+
+/// Unregister a custom PSP ROM library directory without deleting any game files on disk.
+pub fn remove_psp_custom_rom_dir(db: &Database, path: &str) -> CoreResult<Vec<PspRomLibraryDir>> {
+    let home = resolve_home_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    remove_psp_custom_rom_dir_with_roots(db, &home, &mounts, path)
+}
+
+/// Core testable implementation of `migrate_psp_game_to_library`.
+///
+/// Protocol:
+/// 1. Validates source game is contained inside a configured/mounted PSP ROM library and target
+///    is a different mounted PSP ROM library (non-symlink, sufficient disk space).
+/// 2. Copies source to `<target_dir>/.migrate-<uuid>.part` computing source SHA-256 on the fly.
+/// 3. Re-reads `.part` from target storage and verifies SHA-256 in constant time (`ct_eq`).
+/// 4. Atomically renames `.part` into a non-colliding filename in `<target_dir>`, and ONLY then
+///    deletes the source file.
+/// 5. Automatically updates any LinDeck-managed per-game Steam shortcut pointing to `old_path`
+///    (preserving its AppID & tags and stripping any stale Proton mapping).
+pub fn migrate_psp_game_to_library_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    data_dir: &Path,
+    media_roots: &[PathBuf],
+    game_path: &str,
+    target_dir: &str,
+    account_id: Option<&str>,
+    restart_steam: bool,
+    manage_live_steam: bool,
+) -> CoreResult<PspMigrateGameResult> {
+    let (libraries, _, _) = build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+    let (canon_src, src_lib) = validate_psp_game_path_in_libraries(game_path, &libraries)?;
+    let src_lib_canon = canonical_or_self(Path::new(&src_lib.path));
+
+    let raw_target = target_dir.trim();
+    if raw_target.is_empty() {
+        return Err(CoreError::InvalidInput("目标游戏库目录不能为空".into()));
+    }
+    let resolved_target =
+        resolve_non_symlink_dir_under_roots(raw_target, home_dir, media_roots, true)?;
+    let resolved_target_canon = canonical_or_self(&resolved_target);
+
+    // Ensure `target_dir` matches one of the currently mounted PSP ROM libraries.
+    let target_lib = libraries
+        .iter()
+        .find(|lib| {
+            lib.mounted
+                && (Path::new(&lib.path) == Path::new(raw_target)
+                    || canonical_or_self(Path::new(&lib.path)) == resolved_target_canon)
+        })
+        .cloned()
+        .ok_or_else(|| {
+            CoreError::SecurityViolation(format!(
+                "安全策略已拦截：目标目录 '{}' 不是已挂载的受管 PSP 游戏库目录",
+                raw_target
+            ))
+        })?;
+
+    std::fs::create_dir_all(&resolved_target)?;
+    let canon_target_dir = std::fs::canonicalize(&resolved_target)?;
+    ensure_not_symlink(&canon_target_dir)?;
+
+    if canon_target_dir == src_lib_canon
+        || canon_src.parent().map(canonical_or_self) == Some(canon_target_dir.clone())
+    {
+        return Err(CoreError::InvalidInput(
+            "源游戏已位于目标游戏库目录中，无需重复迁移".into(),
+        ));
+    }
+
+    let src_meta = std::fs::symlink_metadata(&canon_src)?;
+    if src_meta.file_type().is_symlink() || !src_meta.is_file() {
+        return Err(CoreError::SecurityViolation("拒绝迁移符号链接或非普通文件".into()));
+    }
+    let src_size = src_meta.len();
+    let (_total_disk, free_disk) = statvfs_nearest_existing_bytes(&canon_target_dir);
+    check_extract_free_space(free_disk, src_size)?;
+
+    let raw_leaf = canon_src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| CoreError::InvalidInput("无法解析源游戏文件名".into()))?;
+    let safe_leaf = validate_single_entry_name(raw_leaf)?;
+
+    // 1. Copy source -> `.migrate-<uuid>.part` while computing source SHA-256
+    let part_path = canon_target_dir.join(format!(".migrate-{}.part", uuid::Uuid::new_v4()));
+    let copy_and_hash_res: CoreResult<(String, u64)> = (|| {
+        let mut reader = std::fs::File::open(&canon_src)?;
+        let mut writer = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part_path)?;
+        let mut src_hasher = Sha256::new();
+        let mut copied: u64 = 0;
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            src_hasher.update(&buf[..n]);
+            writer.write_all(&buf[..n])?;
+            copied = copied.saturating_add(n as u64);
+        }
+        writer.flush()?;
+        let _ = writer.sync_all();
+        Ok((format!("{:x}", src_hasher.finalize()), copied))
+    })();
+
+    let (src_sha, copied_bytes) = match copy_and_hash_res {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(e);
+        }
+    };
+
+    // 2. Re-read `.part` from target media and constant-time verify SHA-256 + byte length!
+    let dest_sha = match compute_file_sha256_hex(&part_path) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(e);
+        }
+    };
+    let part_len = std::fs::symlink_metadata(&part_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if copied_bytes != src_size
+        || part_len != src_size
+        || !bool::from(src_sha.as_bytes().ct_eq(dest_sha.as_bytes()))
+    {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(CoreError::SecurityViolation(
+            "迁移后目标文件 SHA-256 校验不一致（外置存储卡可能存在坏块或写入异常），已取消迁移并完整保留源文件".into(),
+        ));
+    }
+
+    // 3. Atomically rename verified `.part` into final destination inside `canon_target_dir`
+    let final_dest = {
+        let _dest_guard = roms_dest_lock().lock();
+        let dest = resolve_unique_roms_dest(&canon_target_dir, &safe_leaf);
+        if let Err(e) = ensure_not_symlink(&dest)
+            .and_then(|()| std::fs::rename(&part_path, &dest).map_err(CoreError::Io))
+        {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(e);
+        }
+        dest
+    };
+    let canon_dest = canonical_or_self(&final_dest);
+
+    // Locate matching LinDeck-managed per-game Steam shortcut BEFORE deleting `canon_src`
+    // so symlinked aliases (e.g. `/home/...` -> `/var/home/...` or `/run/media/...`) still
+    // canonicalize properly while the source file still exists on disk!
+    let runtime_dir = ppsspp_runtime_dir_with_data(data_dir);
+    let wrapper_path = runtime_dir.join("launch-ppsspp.sh");
+    let pre_matched_shortcut: Option<(PathBuf, PathBuf, u32)> =
+        find_primary_steam_root(home_dir).and_then(|steam_root| {
+            let account = select_steam_account_for_psp(&steam_root, account_id).ok()?;
+            let shortcuts_vdf = PathBuf::from(&account.shortcuts_vdf_path);
+            let config_vdf = steam_root.join("config/config.vdf");
+            let matched_appid = read_shortcuts_file(&shortcuts_vdf)
+                .unwrap_or_default()
+                .into_iter()
+                .find_map(|sc| {
+                    if !is_lindeck_managed_psp_shortcut(&sc, &wrapper_path) {
+                        return None;
+                    }
+                    let sc_game = extract_game_path_from_launch_options(&sc.launch_options)?;
+                    let sc_p = Path::new(&sc_game);
+                    if sc_p == canon_src
+                        || canonical_or_self(sc_p) == canon_src
+                        || sc_p == Path::new(game_path.trim())
+                    {
+                        Some(sc.appid_u32)
+                    } else {
+                        None
+                    }
+                })?;
+            Some((shortcuts_vdf, config_vdf, matched_appid))
+        });
+
+    // 4. Delete source ONLY after verified atomic rename succeeded!
+    std::fs::remove_file(&canon_src)?;
+
+    // 5. Auto-update the pre-matched LinDeck-managed per-game Steam shortcut to point to `canon_dest`
+    let mut steam_shortcut_updated = false;
+    let mut steam_restarted = false;
+    let mut shortcut_warning: Option<String> = None;
+
+    if let Some((shortcuts_vdf, config_vdf, matched_appid)) = pre_matched_shortcut {
+        let update_res: CoreResult<(bool, bool)> = (|| {
+            let new_launch_opts = build_per_game_launch_options(&canon_dest)?;
+            let steam_was_running =
+                ensure_steam_safe_for_psp_vdf_write(home_dir, restart_steam, manage_live_steam)?;
+            let inner: CoreResult<bool> = (|| {
+                let current_shortcuts = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
+                let Some(old_sc) = current_shortcuts
+                    .into_iter()
+                    .find(|s| s.appid_u32 == matched_appid && is_lindeck_managed_psp_shortcut(s, &wrapper_path))
+                else {
+                    return Ok(false);
+                };
+                let mut preserved_tags = old_sc.tags.clone();
+                for t in ["LinDeck", "Emulator", "PSP", "NativeLinux"] {
+                    if !preserved_tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        preserved_tags.push(t.to_string());
+                    }
+                }
+                let _ = upsert_shortcut_file(
+                    &shortcuts_vdf,
+                    &UpsertShortcutParams {
+                        existing_appid_u32: Some(old_sc.appid_u32),
+                        app_name: old_sc.app_name.clone(),
+                        exe: shortcut_exe_clean(&old_sc).to_string(),
+                        start_dir: old_sc.start_dir_unquoted.clone(),
+                        icon: if old_sc.icon.trim().is_empty() {
+                            None
+                        } else {
+                            Some(old_sc.icon.clone())
+                        },
+                        launch_options: Some(new_launch_opts),
+                        allow_desktop_config: old_sc.allow_desktop_config,
+                        allow_overlay: old_sc.allow_overlay,
+                        tags: preserved_tags,
+                    },
+                )?;
+                let _ = remove_compat_tool_mapping_file(&config_vdf, old_sc.appid_u32)?;
+                Ok(true)
+            })();
+            let restarted =
+                finalize_psp_steam_restart(steam_was_running, restart_steam, manage_live_steam);
+            let updated = inner?;
+            Ok((updated, restarted))
+        })();
+
+        match update_res {
+            Ok((updated, restarted)) => {
+                steam_shortcut_updated = updated;
+                steam_restarted = restarted;
+            }
+            Err(e) => {
+                shortcut_warning = Some(format!(
+                    "游戏镜像已迁移并 SHA-256 校验通过，但更新 Steam 快捷方式启动路径失败：{}",
+                    e
+                ));
+            }
+        }
+    }
+
+    let sc_note = if steam_shortcut_updated {
+        "，并已自动更新对应 Steam 快捷方式路径"
+    } else if shortcut_warning.is_some() {
+        "，但 Steam 快捷方式更新失败，请稍后重新同步"
+    } else {
+        ""
+    };
+
+    Ok(PspMigrateGameResult {
+        old_path: canon_src.to_string_lossy().into_owned(),
+        new_path: canon_dest.to_string_lossy().into_owned(),
+        steam_shortcut_updated,
+        steam_restarted,
+        shortcut_warning,
+        message: format!(
+            "已将「{}」安全迁移至「{}」（SHA-256 校验一致）{}",
+            safe_leaf, target_lib.label, sc_note
+        ),
+    })
+}
+
+/// Safely migrate a PSP game image to another mounted library (e.g. internal <-> microSD) with
+/// full SHA-256 verification before removing the source and automatic Steam shortcut retargeting.
+pub fn migrate_psp_game_to_library(
+    db: &Database,
+    game_path: &str,
+    target_dir: &str,
+    account_id: Option<&str>,
+    restart_steam: bool,
+) -> CoreResult<PspMigrateGameResult> {
+    let home = resolve_home_dir();
+    let data_dir = resolve_data_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
+    #[cfg(target_os = "linux")]
+    let manage_live_steam = true;
+    #[cfg(not(target_os = "linux"))]
+    let manage_live_steam = false;
+
+    migrate_psp_game_to_library_with_roots(
+        db,
+        &home,
+        &data_dir,
+        &mounts,
+        game_path,
+        target_dir,
+        account_id,
+        restart_steam,
+        manage_live_steam,
+    )
 }
 
 // ==================== Steam Hub Inspection, Shortcuts & Desktop Actions ====================
@@ -3189,29 +6680,30 @@ fn finalize_psp_steam_restart(
     }
 }
 
-/// Core testable implementation of `inspect_psp_hub` with explicit home & data roots.
+/// Core testable implementation of `inspect_psp_hub` with explicit DB, home, data & media roots.
 pub fn inspect_psp_hub_with_roots(
+    db: &Database,
     home_dir: &Path,
     data_dir: &Path,
+    media_roots: &[PathBuf],
     account_id: Option<&str>,
-) -> PspHubOverview {
+) -> CoreResult<PspHubOverview> {
     let root_dir = psp_root_dir_with_home(home_dir);
     let roms_dir = psp_roms_dir_with_home(home_dir);
     let memstick_dir = psp_memstick_dir_with_home(home_dir);
     let system_dir = psp_system_dir_with_home(home_dir);
     let savedata_dir = psp_savedata_dir_with_home(home_dir);
     let states_dir = psp_states_dir_with_home(home_dir);
+    let backups_dir = psp_backups_dir_with_home(home_dir);
 
     let runtime_dir = ppsspp_runtime_dir_with_data(data_dir);
     let appimage_path = runtime_dir.join("PPSSPP.AppImage");
     let wrapper_path = runtime_dir.join("launch-ppsspp.sh");
-    let meta_path = runtime_dir.join("runtime-meta.json");
 
-    let runtime_installed = appimage_path.is_file();
-    let runtime_meta: Option<EmulatorRuntimeMeta> = std::fs::read_to_string(&meta_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
-    let runtime_version = if runtime_installed {
+    let (runtime_health, runtime_health_detail, runtime_meta) =
+        check_psp_runtime_health(&runtime_dir);
+    let runtime_installed = runtime_health == "ready";
+    let runtime_version = if runtime_health != "not_installed" {
         runtime_meta
             .as_ref()
             .map(|m| m.version.trim().to_string())
@@ -3219,7 +6711,7 @@ pub fn inspect_psp_hub_with_roots(
     } else {
         None
     };
-    let runtime_source = if runtime_installed {
+    let runtime_source = if runtime_health != "not_installed" {
         runtime_meta
             .as_ref()
             .map(|m| m.source.trim().to_string())
@@ -3232,11 +6724,35 @@ pub fn inspect_psp_hub_with_roots(
     let preset = inspect_psp_preset_state(&system_dir);
 
     let mut warnings: Vec<String> = Vec::new();
-    if runtime_installed && !wrapper_path.is_file() {
-        warnings.push("PPSSPP 便携启动脚本缺失，点击「加入 Steam」或重新安装会自动补全".into());
+    match runtime_health.as_str() {
+        "corrupted" => {
+            warnings.push(format!(
+                "检测到 PPSSPP 运行时损坏：{}",
+                runtime_health_detail
+                    .clone()
+                    .unwrap_or_else(|| "请点击重新安装 PPSSPP".into())
+            ));
+        }
+        "missing_exec_perm" => {
+            warnings.push(
+                "PPSSPP.AppImage 缺少可执行权限 (+x)，点击「修复运行权限」可一键修复".into(),
+            );
+        }
+        "missing_wrapper" => {
+            warnings.push(
+                "PPSSPP 便携启动脚本 launch-ppsspp.sh 缺失或不可执行，点击「修复运行权限」或「加入 Steam」会自动补全".into(),
+            );
+        }
+        _ => {}
     }
     if free_bytes > 0 && free_bytes < 2 * 1024 * 1024 * 1024 {
         warnings.push("内置存储剩余空间不足 2 GB，导入大型 PSP 镜像或压缩包解压可能空间不足".into());
+    }
+
+    let (mut rom_libraries, active_roms_dir, lib_warning) =
+        build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+    if let Some(w) = lib_warning {
+        warnings.push(w);
     }
 
     let steam_root = find_primary_steam_root(home_dir);
@@ -3262,38 +6778,49 @@ pub fn inspect_psp_hub_with_roots(
         .unwrap_or_default();
 
     let mut console_shortcut: Option<PspShortcutSummary> = None;
+    let mut external_shortcuts: Vec<PspShortcutSummary> = Vec::new();
     let mut per_game_shortcuts: HashMap<PathBuf, (u32, u64)> = HashMap::new();
     let mut stale_proton_count: usize = 0;
 
     for sc in raw_shortcuts {
-        if !is_ppsspp_shortcut(&sc, &wrapper_path) {
-            continue;
-        }
+        let exe_clean = shortcut_exe_clean(&sc).to_string();
         let has_stale_proton = compat_map
             .get(&sc.appid_u32)
             .is_some_and(|c| !c.name.trim().is_empty());
-        if has_stale_proton {
-            stale_proton_count += 1;
-        }
+        let exe_exists = !exe_clean.is_empty() && Path::new(&exe_clean).is_file();
 
-        if let Some(game_raw) = extract_game_path_from_launch_options(&sc.launch_options) {
-            let p = PathBuf::from(&game_raw);
-            let canon = canonical_or_self(&p);
-            per_game_shortcuts
-                .entry(canon)
-                .or_insert((sc.appid_u32, sc.rungameid));
-            per_game_shortcuts
-                .entry(p)
-                .or_insert((sc.appid_u32, sc.rungameid));
-        } else if console_shortcut.is_none() {
-            let exe_exists = !sc.exe_unquoted.trim().is_empty()
-                && Path::new(&sc.exe_unquoted).is_file();
-            console_shortcut = Some(PspShortcutSummary {
+        if is_lindeck_managed_psp_shortcut(&sc, &wrapper_path) {
+            if has_stale_proton {
+                stale_proton_count += 1;
+            }
+            if let Some(game_raw) = extract_game_path_from_launch_options(&sc.launch_options) {
+                let p = PathBuf::from(&game_raw);
+                let canon = canonical_or_self(&p);
+                per_game_shortcuts
+                    .entry(canon)
+                    .or_insert((sc.appid_u32, sc.rungameid));
+                per_game_shortcuts
+                    .entry(p)
+                    .or_insert((sc.appid_u32, sc.rungameid));
+            } else if console_shortcut.is_none() {
+                console_shortcut = Some(PspShortcutSummary {
+                    appid_u32: sc.appid_u32,
+                    rungameid: sc.rungameid,
+                    steam_uri: format!("steam://rungameid/{}", sc.rungameid),
+                    app_name: sc.app_name,
+                    exe_path: exe_clean,
+                    launch_options: sc.launch_options,
+                    has_stale_proton_mapping: has_stale_proton,
+                    exe_exists,
+                });
+            }
+        } else if is_external_ppsspp_shortcut(&sc, &wrapper_path) {
+            external_shortcuts.push(PspShortcutSummary {
                 appid_u32: sc.appid_u32,
                 rungameid: sc.rungameid,
                 steam_uri: format!("steam://rungameid/{}", sc.rungameid),
                 app_name: sc.app_name,
-                exe_path: sc.exe_unquoted,
+                exe_path: exe_clean,
                 launch_options: sc.launch_options,
                 has_stale_proton_mapping: has_stale_proton,
                 exe_exists,
@@ -3303,41 +6830,48 @@ pub fn inspect_psp_hub_with_roots(
 
     if stale_proton_count > 0 {
         warnings.push(format!(
-            "检测到 {} 个 PPSSPP 快捷方式残留了 Proton 兼容层映射（原生 Linux 模拟器不需要 Proton），重新同步快捷方式可自动清除",
+            "检测到 {} 个 LinDeck PPSSPP 快捷方式残留了 Proton 兼容层映射（原生 Linux 模拟器不需要 Proton），重新同步快捷方式可自动清除",
             stale_proton_count
         ));
     }
 
-    let games = scan_psp_games_in_dir(&roms_dir, &per_game_shortcuts);
+    let games = scan_psp_games_across_libraries(&mut rom_libraries, &per_game_shortcuts);
 
-    PspHubOverview {
+    Ok(PspHubOverview {
         emulator_id: "psp".into(),
         runtime_installed,
+        runtime_health,
+        runtime_health_detail,
         runtime_version,
         runtime_source,
         appimage_path: appimage_path.to_string_lossy().into_owned(),
         wrapper_path: wrapper_path.to_string_lossy().into_owned(),
         root_dir: root_dir.to_string_lossy().into_owned(),
         roms_dir: roms_dir.to_string_lossy().into_owned(),
+        active_roms_dir,
         memstick_dir: memstick_dir.to_string_lossy().into_owned(),
         savedata_dir: savedata_dir.to_string_lossy().into_owned(),
         states_dir: states_dir.to_string_lossy().into_owned(),
+        backups_dir: backups_dir.to_string_lossy().into_owned(),
         free_bytes,
         total_bytes,
         requires_bios: false,
         preset,
         console_shortcut,
+        external_shortcuts,
+        rom_libraries,
         games,
         active_account_id,
         warnings,
-    }
+    })
 }
 
 /// Inspect the complete PSP (PPSSPP) hub state for an optional Steam account ID.
-pub fn inspect_psp_hub(account_id: Option<&str>) -> PspHubOverview {
+pub fn inspect_psp_hub(db: &Database, account_id: Option<&str>) -> CoreResult<PspHubOverview> {
     let home = resolve_home_dir();
     let data_dir = resolve_data_dir();
-    inspect_psp_hub_with_roots(&home, &data_dir, account_id)
+    let mounts = discover_psp_microsd_mounts_linux();
+    inspect_psp_hub_with_roots(db, &home, &data_dir, &mounts, account_id)
 }
 
 fn shortcut_name_collides(
@@ -3346,28 +6880,45 @@ fn shortcut_name_collides(
     candidate_name: &str,
 ) -> bool {
     existing_shortcuts.iter().any(|sc| {
-        is_ppsspp_shortcut(sc, wrapper_path) && sc.app_name.eq_ignore_ascii_case(candidate_name)
+        is_lindeck_managed_psp_shortcut(sc, wrapper_path)
+            && sc.app_name.eq_ignore_ascii_case(candidate_name)
     })
 }
 
-/// Core testable implementation of `sync_psp_steam_shortcut` with explicit roots & live Steam control.
+/// Core testable implementation of `sync_psp_steam_shortcut` with explicit DB, roots & live Steam control.
 pub fn sync_psp_steam_shortcut_with_roots(
+    db: &Database,
     home_dir: &Path,
     data_dir: &Path,
+    media_roots: &[PathBuf],
     req: SyncPspShortcutRequest,
     manage_live_steam: bool,
 ) -> CoreResult<SyncPspShortcutResult> {
     let runtime_dir = ppsspp_runtime_dir_with_data(data_dir);
-    let appimage_path = runtime_dir.join("PPSSPP.AppImage");
-    if !appimage_path.is_file() {
-        return Err(CoreError::NotFound(
-            "尚未安装 PPSSPP 模拟器本体，请先完成步骤 1 一键安装后再加入 Steam 游戏模式".into(),
-        ));
+    let (health, health_detail, _) = check_psp_runtime_health(&runtime_dir);
+    match health.as_str() {
+        "not_installed" => {
+            return Err(CoreError::NotFound(
+                "尚未安装 PPSSPP 模拟器本体，请先完成步骤 1 一键安装后再加入 Steam 游戏模式".into(),
+            ));
+        }
+        "corrupted" => {
+            return Err(CoreError::SecurityViolation(format!(
+                "PPSSPP 运行时文件已损坏，请先重新安装后再加入 Steam（{}）",
+                health_detail.unwrap_or_else(|| "校验未通过".into())
+            )));
+        }
+        "missing_exec_perm" => {
+            return Err(CoreError::CommandFailed(
+                "PPSSPP.AppImage 缺少可执行权限 (+x)，请先点击「修复运行权限」后再加入 Steam".into(),
+            ));
+        }
+        _ => {}
     }
 
     ensure_psp_user_dirs_with_home(home_dir)?;
     let wrapper_path = write_ppsspp_wrapper_script(&runtime_dir)?;
-    let roms_dir = psp_roms_dir_with_home(home_dir);
+    let (libraries, _, _) = build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
 
     let steam_root = find_primary_steam_root(home_dir).ok_or_else(|| {
         CoreError::NotFound("未检测到本机 Steam 安装目录（~/.local/share/Steam）".into())
@@ -3383,7 +6934,7 @@ pub fn sync_psp_steam_shortcut_with_roots(
         .filter(|s| !s.is_empty())
         .map(String::from);
 
-    // Pre-validate per-game path & launch options BEFORE shutting down live Steam.
+    // Pre-validate per-game path across ALL configured/mounted PSP ROM libraries BEFORE shutting down Steam.
     let prepared_game: Option<(PathBuf, String, String, String)> = match req
         .game_path
         .as_deref()
@@ -3392,9 +6943,9 @@ pub fn sync_psp_steam_shortcut_with_roots(
     {
         None => None,
         Some(raw_game_path) => {
-            let canon_game = validate_psp_game_path_contained(raw_game_path, &roms_dir)?;
+            let (canon_game, lib) = validate_psp_game_path_in_libraries(raw_game_path, &libraries)?;
             let (sfo_title, _) = read_psp_metadata(&canon_game);
-            let file_stem = clean_psp_filename_title(&canon_game, Some(&roms_dir));
+            let file_stem = clean_psp_filename_title(&canon_game, Some(Path::new(&lib.path)));
             let derived_title = sfo_title.unwrap_or_else(|| file_stem.clone());
             let launch_opts = build_per_game_launch_options(&canon_game)?;
             Some((canon_game, derived_title, file_stem, launch_opts))
@@ -3410,42 +6961,73 @@ pub fn sync_psp_steam_shortcut_with_roots(
         // Read `existing_shortcuts` AFTER Steam exits so freshly-flushed entries are never missed.
         let existing_shortcuts = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
 
+        // Validate optional explicit adoption of an external PPSSPP shortcut.
+        let adopted_appid: Option<u32> = match req.adopt_external_appid {
+            None => None,
+            Some(adopt_id) => {
+                let target = existing_shortcuts
+                    .iter()
+                    .find(|sc| sc.appid_u32 == adopt_id)
+                    .ok_or_else(|| {
+                        CoreError::NotFound(format!(
+                            "未找到 AppID {} 对应的 Steam 快捷方式，无法接管",
+                            adopt_id
+                        ))
+                    })?;
+                if !is_external_ppsspp_shortcut(target, &wrapper_path)
+                    && !is_lindeck_managed_psp_shortcut(target, &wrapper_path)
+                {
+                    return Err(CoreError::SecurityViolation(format!(
+                        "安全策略已拦截：快捷方式「{}」(AppID {}) 不是原生 Linux PPSSPP 条目，拒绝接管",
+                        target.app_name, adopt_id
+                    )));
+                }
+                Some(adopt_id)
+            }
+        };
+
         let (is_per_game, app_name, launch_options, existing_appid_u32) = match &prepared_game {
             None => {
-                let existing_id = existing_shortcuts
-                    .iter()
-                    .find(|sc| {
-                        is_ppsspp_shortcut(sc, &wrapper_path)
-                            && extract_game_path_from_launch_options(&sc.launch_options).is_none()
-                    })
-                    .map(|sc| sc.appid_u32);
+                // Strictly update ONLY a LinDeck-managed console shortcut unless explicit adoption was requested.
+                let existing_id = adopted_appid.or_else(|| {
+                    existing_shortcuts
+                        .iter()
+                        .find(|sc| {
+                            is_lindeck_managed_psp_shortcut(sc, &wrapper_path)
+                                && extract_game_path_from_launch_options(&sc.launch_options)
+                                    .is_none()
+                        })
+                        .map(|sc| sc.appid_u32)
+                });
                 let name = cleaned_custom_name
                     .clone()
                     .unwrap_or_else(|| PSP_CONSOLE_SHORTCUT_NAME.to_string());
                 (false, name, "--fullscreen".to_string(), existing_id)
             }
             Some((canon_game, derived_title, file_stem, launch_opts)) => {
-                let existing_id = existing_shortcuts
-                    .iter()
-                    .find(|sc| {
-                        if !is_ppsspp_shortcut(sc, &wrapper_path) {
-                            return false;
-                        }
-                        let Some(sc_game) =
-                            extract_game_path_from_launch_options(&sc.launch_options)
-                        else {
-                            return false;
-                        };
-                        canonical_or_self(Path::new(&sc_game)) == *canon_game
-                    })
-                    .map(|sc| sc.appid_u32);
+                let existing_id = adopted_appid.or_else(|| {
+                    existing_shortcuts
+                        .iter()
+                        .find(|sc| {
+                            if !is_lindeck_managed_psp_shortcut(sc, &wrapper_path) {
+                                return false;
+                            }
+                            let Some(sc_game) =
+                                extract_game_path_from_launch_options(&sc.launch_options)
+                            else {
+                                return false;
+                            };
+                            canonical_or_self(Path::new(&sc_game)) == *canon_game
+                        })
+                        .map(|sc| sc.appid_u32)
+                });
 
                 let name = if let Some(custom) = cleaned_custom_name.clone() {
                     if existing_id.is_none()
                         && shortcut_name_collides(&existing_shortcuts, &wrapper_path, &custom)
                     {
                         return Err(CoreError::InvalidInput(format!(
-                            "已存在同名的 PPSSPP Steam 快捷方式「{}」，请更换自定义名称以防覆盖已有条目",
+                            "已存在同名的 LinDeck PPSSPP 快捷方式「{}」，请更换自定义名称以防覆盖已有条目",
                             custom
                         )));
                     }
@@ -3466,8 +7048,10 @@ pub fn sync_psp_steam_shortcut_with_roots(
                         } else {
                             let mut chosen = stem_name.clone();
                             for idx in 2..=999usize {
-                                let cand = format!("{} · {} [{}] (PSP)", derived_title, file_stem, idx);
-                                if !shortcut_name_collides(&existing_shortcuts, &wrapper_path, &cand) {
+                                let cand =
+                                    format!("{} · {} [{}] (PSP)", derived_title, file_stem, idx);
+                                if !shortcut_name_collides(&existing_shortcuts, &wrapper_path, &cand)
+                                {
                                     chosen = cand;
                                     break;
                                 }
@@ -3551,25 +7135,30 @@ pub fn sync_psp_steam_shortcut_with_roots(
 }
 
 /// Register or update a native Linux PPSSPP Steam shortcut (Console Big-Screen or Per-Game).
-pub fn sync_psp_steam_shortcut(req: SyncPspShortcutRequest) -> CoreResult<SyncPspShortcutResult> {
+pub fn sync_psp_steam_shortcut(
+    db: &Database,
+    req: SyncPspShortcutRequest,
+) -> CoreResult<SyncPspShortcutResult> {
     #[cfg(target_os = "linux")]
     {
         let home = resolve_home_dir();
         let data_dir = resolve_data_dir();
-        sync_psp_steam_shortcut_with_roots(&home, &data_dir, req, true)
+        let mounts = discover_psp_microsd_mounts_linux();
+        sync_psp_steam_shortcut_with_roots(db, &home, &data_dir, &mounts, req, true)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = req;
+        let _ = (db, req);
         Err(CoreError::UnsupportedPlatform(
             "写入 Steam 快捷方式仅在 SteamOS / Linux 环境下可用".into(),
         ))
     }
 }
 
-/// Core testable implementation of `remove_psp_steam_shortcut` with explicit roots.
+/// Core testable implementation of `remove_psp_steam_shortcut` with strict LinDeck ownership guard.
 pub fn remove_psp_steam_shortcut_with_roots(
     home_dir: &Path,
+    data_dir: &Path,
     appid_u32: u32,
     account_id: Option<&str>,
     restart_steam: bool,
@@ -3581,6 +7170,7 @@ pub fn remove_psp_steam_shortcut_with_roots(
         ));
     }
 
+    let wrapper_path = ppsspp_runtime_dir_with_data(data_dir).join("launch-ppsspp.sh");
     let steam_root = find_primary_steam_root(home_dir).ok_or_else(|| {
         CoreError::NotFound("未检测到本机 Steam 安装目录（~/.local/share/Steam）".into())
     })?;
@@ -3588,12 +7178,22 @@ pub fn remove_psp_steam_shortcut_with_roots(
     let shortcuts_vdf = PathBuf::from(&account.shortcuts_vdf_path);
     let config_vdf = steam_root.join("config/config.vdf");
 
-    let existing_has_sc = read_shortcuts_file(&shortcuts_vdf)
-        .unwrap_or_default()
-        .iter()
-        .any(|s| s.appid_u32 == appid_u32);
-    let existing_has_compat = read_compat_tool_mapping_file(&config_vdf).contains_key(&appid_u32);
-    if !existing_has_sc && !existing_has_compat {
+    let shortcuts_before = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
+    if let Some(found) = shortcuts_before.iter().find(|s| s.appid_u32 == appid_u32) {
+        if !is_lindeck_managed_psp_shortcut(found, &wrapper_path) {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：快捷方式「{}」(AppID {}) 不属于 LinDeck 管理的 PPSSPP 条目，拒绝删除",
+                found.app_name, appid_u32
+            )));
+        }
+    } else {
+        let existing_has_compat = read_compat_tool_mapping_file(&config_vdf).contains_key(&appid_u32);
+        if existing_has_compat {
+            return Err(CoreError::SecurityViolation(format!(
+                "安全策略已拦截：shortcuts.vdf 中未找到属于 LinDeck 管理的 PPSSPP 快捷方式 (AppID {})，拒绝修改未知兼容层映射",
+                appid_u32
+            )));
+        }
         return Ok(false);
     }
 
@@ -3602,6 +7202,19 @@ pub fn remove_psp_steam_shortcut_with_roots(
 
     // Always relaunch Steam even if either VDF removal encounters an I/O error.
     let removal_res: CoreResult<bool> = (|| {
+        // Re-verify ownership after Steam exits before mutating shortcuts.vdf
+        let post_shortcuts = read_shortcuts_file(&shortcuts_vdf).unwrap_or_default();
+        if let Some(found) = post_shortcuts.iter().find(|s| s.appid_u32 == appid_u32) {
+            if !is_lindeck_managed_psp_shortcut(found, &wrapper_path) {
+                return Err(CoreError::SecurityViolation(format!(
+                    "安全策略已拦截：快捷方式「{}」(AppID {}) 不属于 LinDeck 管理的 PPSSPP 条目，拒绝删除",
+                    found.app_name, appid_u32
+                )));
+            }
+        } else {
+            return Ok(false);
+        }
+
         let removed_sc = remove_shortcut_in_file(&shortcuts_vdf, appid_u32)?;
         let removed_compat = remove_compat_tool_mapping_file(&config_vdf, appid_u32)?;
         Ok(removed_sc || removed_compat)
@@ -3611,7 +7224,8 @@ pub fn remove_psp_steam_shortcut_with_roots(
     removal_res
 }
 
-/// Remove a PPSSPP Non-Steam shortcut from `shortcuts.vdf` and clear any stale `CompatToolMapping`.
+/// Remove a LinDeck-managed PPSSPP Non-Steam shortcut from `shortcuts.vdf` and clear any stale
+/// `CompatToolMapping`. Refuses to delete unrelated apps or unmanaged external PPSSPP shortcuts.
 pub fn remove_psp_steam_shortcut(
     appid_u32: u32,
     account_id: Option<&str>,
@@ -3620,7 +7234,15 @@ pub fn remove_psp_steam_shortcut(
     #[cfg(target_os = "linux")]
     {
         let home = resolve_home_dir();
-        remove_psp_steam_shortcut_with_roots(&home, appid_u32, account_id, restart_steam, true)
+        let data_dir = resolve_data_dir();
+        remove_psp_steam_shortcut_with_roots(
+            &home,
+            &data_dir,
+            appid_u32,
+            account_id,
+            restart_steam,
+            true,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -3631,10 +7253,14 @@ pub fn remove_psp_steam_shortcut(
     }
 }
 
-/// Core testable implementation of `delete_psp_game_file` with strict `roms/` containment guard.
+/// Core testable implementation of `delete_psp_game_file` with multi-library containment guard
+/// and explicit orphaned-shortcut warning feedback.
+#[allow(clippy::too_many_arguments)]
 pub fn delete_psp_game_file_with_roots(
+    db: &Database,
     home_dir: &Path,
     data_dir: &Path,
+    media_roots: &[PathBuf],
     xdg_data_home: Option<&Path>,
     game_path: &str,
     remove_shortcut: bool,
@@ -3642,15 +7268,15 @@ pub fn delete_psp_game_file_with_roots(
     restart_steam: bool,
     manage_live_steam: bool,
 ) -> CoreResult<DeletePspGameResult> {
-    let roms_dir = psp_roms_dir_with_home(home_dir);
-    let canon_target = validate_psp_game_path_contained(game_path, &roms_dir)?;
+    let (libraries, _, _) = build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+    let (canon_target, _) = validate_psp_game_path_in_libraries(game_path, &libraries)?;
     let canon_str = canon_target.to_string_lossy().into_owned();
     let leaf = canon_target
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| canon_str.clone());
 
-    // Locate matching per-game Steam shortcut BEFORE trashing the file so canonicalization matches.
+    // Locate matching LinDeck-managed per-game Steam shortcut BEFORE trashing so canonicalization matches.
     let matching_appid: Option<u32> = if remove_shortcut {
         let wrapper_path = ppsspp_runtime_dir_with_data(data_dir).join("launch-ppsspp.sh");
         find_primary_steam_root(home_dir)
@@ -3658,7 +7284,7 @@ pub fn delete_psp_game_file_with_roots(
             .and_then(|acc| read_shortcuts_file(Path::new(&acc.shortcuts_vdf_path)).ok())
             .and_then(|shortcuts| {
                 shortcuts.into_iter().find_map(|sc| {
-                    if !is_ppsspp_shortcut(&sc, &wrapper_path) {
+                    if !is_lindeck_managed_psp_shortcut(&sc, &wrapper_path) {
                         return None;
                     }
                     let sc_game = extract_game_path_from_launch_options(&sc.launch_options)?;
@@ -3688,33 +7314,57 @@ pub fn delete_psp_game_file_with_roots(
     }
 
     let mut shortcut_removed = false;
+    let mut shortcut_cleanup_warning: Option<String> = None;
+    let mut orphaned_shortcut_appid: Option<u32> = None;
+
     if let Some(appid) = matching_appid {
-        if let Ok(removed) = remove_psp_steam_shortcut_with_roots(
+        match remove_psp_steam_shortcut_with_roots(
             home_dir,
+            data_dir,
             appid,
             account_id,
             restart_steam,
             manage_live_steam,
         ) {
-            shortcut_removed = removed;
+            Ok(removed) => {
+                shortcut_removed = removed;
+            }
+            Err(err) => {
+                shortcut_removed = false;
+                orphaned_shortcut_appid = Some(appid);
+                shortcut_cleanup_warning = Some(format!(
+                    "Steam 快捷方式 (AppID {}) 清理失败：{}",
+                    appid, err
+                ));
+            }
         }
     }
 
-    let sc_note = if shortcut_removed {
-        "，并已同步移除对应的 Steam 快捷方式"
+    let message = if shortcut_cleanup_warning.is_some() {
+        "游戏镜像已移入回收站，存档已保留。Steam 快捷方式清理失败，可点击重新清理".to_string()
+    } else if shortcut_removed {
+        format!(
+            "已将「{}」移入系统回收站（不会删除存档），并已同步移除对应的 Steam 快捷方式",
+            leaf
+        )
     } else {
-        ""
+        format!("已将「{}」移入系统回收站（不会删除存档）", leaf)
     };
+
     Ok(DeletePspGameResult {
         trashed_path: canon_str,
         shortcut_removed,
-        message: format!("已将「{}」移入系统回收站（不会删除存档）{}", leaf, sc_note),
+        shortcut_cleanup_warning,
+        orphaned_shortcut_appid,
+        message,
     })
 }
 
-/// Move a validated PSP game image inside `~/Games/PSP/roms/` to the user's XDG Trash,
-/// optionally removing its associated per-game Steam shortcut.
+/// Move a validated PSP game image inside any configured/mounted PSP ROM library to XDG Trash,
+/// optionally removing its associated LinDeck-managed per-game Steam shortcut with explicit
+/// warning feedback if shortcut cleanup fails.
 pub fn delete_psp_game_file(
+    db: &Database,
     game_path: &str,
     remove_shortcut: bool,
     account_id: Option<&str>,
@@ -3722,6 +7372,7 @@ pub fn delete_psp_game_file(
 ) -> CoreResult<DeletePspGameResult> {
     let home = resolve_home_dir();
     let data_dir = resolve_data_dir();
+    let mounts = discover_psp_microsd_mounts_linux();
     let xdg_owned = std::env::var("XDG_DATA_HOME")
         .ok()
         .map(|s| s.trim().to_string())
@@ -3733,8 +7384,10 @@ pub fn delete_psp_game_file(
     let manage_live_steam = false;
 
     delete_psp_game_file_with_roots(
+        db,
         &home,
         &data_dir,
+        &mounts,
         xdg_owned.as_deref(),
         game_path,
         remove_shortcut,
@@ -3744,16 +7397,28 @@ pub fn delete_psp_game_file(
     )
 }
 
-/// Resolve and create one of the user-facing PSP folders (`"roms" | "saves" | "states" | "root"`).
-pub fn resolve_psp_folder_with_home(home_dir: &Path, kind: &str) -> CoreResult<PathBuf> {
+/// Resolve and create one of the user-facing PSP folders
+/// (`"roms" | "active_roms" | "saves" | "states" | "backups" | "root"`).
+pub fn resolve_psp_folder_with_roots(
+    db: &Database,
+    home_dir: &Path,
+    media_roots: &[PathBuf],
+    kind: &str,
+) -> CoreResult<PathBuf> {
     let dir = match kind.trim().to_ascii_lowercase().as_str() {
         "roms" => psp_roms_dir_with_home(home_dir),
+        "active_roms" => {
+            let (_libs, active_dir, _) =
+                build_psp_rom_libraries_with_roots(db, home_dir, media_roots)?;
+            resolve_non_symlink_dir_under_roots(&active_dir, home_dir, media_roots, true)?
+        }
         "saves" | "savedata" => psp_savedata_dir_with_home(home_dir),
         "states" | "savestates" => psp_states_dir_with_home(home_dir),
+        "backups" => psp_backups_dir_with_home(home_dir),
         "root" => psp_root_dir_with_home(home_dir),
         other => {
             return Err(CoreError::InvalidInput(format!(
-                "不支持的 PSP 目录类型：{}（允许：roms / saves / states / root）",
+                "不支持的 PSP 目录类型：{}（允许：roms / active_roms / saves / states / backups / root）",
                 other
             )));
         }
@@ -3762,10 +7427,31 @@ pub fn resolve_psp_folder_with_home(home_dir: &Path, kind: &str) -> CoreResult<P
     Ok(dir)
 }
 
-/// Open a portable PSP folder (`"roms" | "saves" | "states" | "root"`) via `xdg-open` in a clean host env.
-pub fn open_psp_folder(kind: &str) -> CoreResult<String> {
+/// Resolve and create one of the static portable PSP folders (`"roms" | "saves" | "states" | "backups" | "root"`).
+pub fn resolve_psp_folder_with_home(home_dir: &Path, kind: &str) -> CoreResult<PathBuf> {
+    let dir = match kind.trim().to_ascii_lowercase().as_str() {
+        "roms" | "active_roms" => psp_roms_dir_with_home(home_dir),
+        "saves" | "savedata" => psp_savedata_dir_with_home(home_dir),
+        "states" | "savestates" => psp_states_dir_with_home(home_dir),
+        "backups" => psp_backups_dir_with_home(home_dir),
+        "root" => psp_root_dir_with_home(home_dir),
+        other => {
+            return Err(CoreError::InvalidInput(format!(
+                "不支持的 PSP 目录类型：{}（允许：roms / active_roms / saves / states / backups / root）",
+                other
+            )));
+        }
+    };
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Open a portable PSP folder (`"roms" | "active_roms" | "saves" | "states" | "backups" | "root"`)
+/// via `xdg-open` in a clean host env.
+pub fn open_psp_folder(db: &Database, kind: &str) -> CoreResult<String> {
     let home = resolve_home_dir();
-    let dir = resolve_psp_folder_with_home(&home, kind)?;
+    let mounts = discover_psp_microsd_mounts_linux();
+    let dir = resolve_psp_folder_with_roots(db, &home, &mounts, kind)?;
 
     #[cfg(target_os = "linux")]
     {
@@ -3790,24 +7476,183 @@ pub fn open_psp_folder(kind: &str) -> CoreResult<String> {
     }
 }
 
-/// Launch PPSSPP directly on Desktop Mode via `launch-ppsspp.sh` (optional validated PSP game path),
-/// detached and reaped in a clean host environment (`host_command`).
-pub fn launch_psp_desktop(game_path: Option<&str>) -> CoreResult<String> {
+#[cfg(any(target_os = "linux", test))]
+fn sanitize_stderr_snippet(raw: &str) -> String {
+    let collapsed: String = raw
+        .chars()
+        .map(|c| {
+            if c == '\r' || c == '\n' || c == '\t' {
+                ' '
+            } else if c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let compact = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for ch in compact.chars().take(400) {
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn classify_psp_launch_failure(label: &str, exit_code: Option<i32>, raw_stderr: &str) -> String {
+    let lower = raw_stderr.to_ascii_lowercase();
+    let snippet = sanitize_stderr_snippet(raw_stderr);
+    let code_str = exit_code
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "信号中止".into());
+
+    let base = if exit_code == Some(126) || lower.contains("permission denied") {
+        format!(
+            "{} 启动失败（权限不足 / 退出码 {}）：可执行权限缺失或所在文件系统挂载了 noexec，请点击「修复运行权限」后重试",
+            label, code_str
+        )
+    } else if lower.contains("fusermount")
+        || lower.contains("appimage_extract_and_run")
+        || lower.contains("cannot mount appimage")
+        || lower.contains("libfuse")
+    {
+        format!(
+            "{} 启动失败（AppImage FUSE 挂载异常 / 退出码 {}）：系统 FUSE 挂载受限，可检查 fuse2/fuse3 或设置 APPIMAGE_EXTRACT_AND_RUN=1",
+            label, code_str
+        )
+    } else if lower.contains("error while loading shared libraries")
+        || lower.contains("cannot open shared object file")
+    {
+        format!(
+            "{} 启动失败（缺少共享库依赖 / 退出码 {}）：检测到动态链接库加载失败，请检查系统图形/音频运行库或重新安装最新版 AppImage",
+            label, code_str
+        )
+    } else {
+        format!("{} 启动后立即异常退出（退出码 {}）", label, code_str)
+    };
+
+    if snippet.is_empty() {
+        base
+    } else {
+        format!("{}。错误输出：{}", base, snippet)
+    }
+}
+
+/// Observe a spawned PPSSPP child process for up to `timeout` (`50ms` ticks) while draining stderr
+/// in a background thread capped at 8 KiB (continuing to drain until EOF so a long-running child
+/// never hits `SIGPIPE` or blocks on a full pipe).
+///
+/// - Non-zero exit within `timeout` -> returns classified Chinese error + stderr snippet.
+/// - Clean exit `0` OR still running past `timeout` -> hands child to `reap_child_process` and returns `Ok(())`.
+#[cfg(any(target_os = "linux", test))]
+fn observe_psp_launch(
+    mut child: std::process::Child,
+    label: &str,
+    timeout: Duration,
+) -> CoreResult<()> {
+    let stderr_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let stderr_done = Arc::new(AtomicBool::new(true));
+
+    if let Some(mut stderr_pipe) = child.stderr.take() {
+        stderr_done.store(false, Ordering::Release);
+        let buf_clone = Arc::clone(&stderr_buf);
+        let done_clone = Arc::clone(&stderr_done);
+        let _ = std::thread::Builder::new()
+            .name("lindeck-psp-stderr".into())
+            .spawn(move || {
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stderr_pipe.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let mut guard = buf_clone.lock();
+                            if guard.len() < MAX_LAUNCH_STDERR_BYTES {
+                                let avail = MAX_LAUNCH_STDERR_BYTES - guard.len();
+                                let take = n.min(avail);
+                                guard.extend_from_slice(&chunk[..take]);
+                            }
+                            // Continue draining pipe past cap to prevent SIGPIPE / pipe stall!
+                        }
+                    }
+                }
+                done_clone.store(true, Ordering::Release);
+            });
+    }
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                // Wait briefly (<= 200ms) for the stderr reader thread to observe pipe EOF.
+                for _ in 0..10 {
+                    if stderr_done.load(Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let raw_stderr = String::from_utf8_lossy(&stderr_buf.lock()).into_owned();
+                return Err(CoreError::CommandFailed(classify_psp_launch_failure(
+                    label,
+                    status.code(),
+                    &raw_stderr,
+                )));
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(None) => {
+                reap_child_process(child);
+                return Ok(());
+            }
+            Err(e) => {
+                reap_child_process(child);
+                return Err(CoreError::CommandFailed(format!(
+                    "监控 {} 进程启动状态失败：{}",
+                    label, e
+                )));
+            }
+        }
+    }
+}
+
+/// Launch PPSSPP directly on Desktop Mode via `launch-ppsspp.sh` (optional validated PSP game path
+/// across any configured/mounted ROM library), verifying runtime health pre-launch and observing
+/// startup for 2 seconds with bounded stderr capture.
+pub fn launch_psp_desktop(db: &Database, game_path: Option<&str>) -> CoreResult<String> {
     let home = resolve_home_dir();
     let runtime_dir = ppsspp_runtime_dir();
-    let appimage_path = runtime_dir.join("PPSSPP.AppImage");
-    if !appimage_path.is_file() {
-        return Err(CoreError::NotFound(
-            "尚未安装 PPSSPP 模拟器本体，请先完成步骤 1 一键安装".into(),
-        ));
+    let mounts = discover_psp_microsd_mounts_linux();
+
+    let (health, health_detail, _) = check_psp_runtime_health(&runtime_dir);
+    match health.as_str() {
+        "not_installed" => {
+            return Err(CoreError::NotFound(
+                "尚未安装 PPSSPP 模拟器本体，请先完成步骤 1 一键安装".into(),
+            ));
+        }
+        "corrupted" => {
+            return Err(CoreError::SecurityViolation(format!(
+                "PPSSPP 运行时文件已损坏，请先重新安装后再启动（{}）",
+                health_detail.unwrap_or_else(|| "校验未通过".into())
+            )));
+        }
+        "missing_exec_perm" => {
+            return Err(CoreError::CommandFailed(
+                "PPSSPP.AppImage 缺少可执行权限 (+x)，请先点击「修复运行权限」后再启动".into(),
+            ));
+        }
+        _ => {}
     }
 
     ensure_psp_user_dirs_with_home(&home)?;
     let wrapper_path = write_ppsspp_wrapper_script(&runtime_dir)?;
-    let roms_dir = psp_roms_dir_with_home(&home);
+    let (libraries, _, _) = build_psp_rom_libraries_with_roots(db, &home, &mounts)?;
 
     let validated_game = match game_path.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(validate_psp_game_path_contained(raw, &roms_dir)?),
+        Some(raw) => Some(validate_psp_game_path_in_libraries(raw, &libraries)?.0),
         None => None,
     };
 
@@ -3822,10 +7667,11 @@ pub fn launch_psp_desktop(game_path: Option<&str>) -> CoreResult<String> {
             .current_dir(&runtime_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| CoreError::CommandFailed(format!("启动 PPSSPP 失败：{}", e)))?;
-        reap_child_process(child);
+
+        observe_psp_launch(child, "PPSSPP", PSP_LAUNCH_OBSERVE_TIMEOUT)?;
 
         Ok(match validated_game {
             Some(ref game) => format!(
@@ -3852,13 +7698,126 @@ pub fn launch_psp_desktop(game_path: Option<&str>) -> CoreResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::steam_vdf::{upsert_compat_tool_mapping_file, BinaryVdfValue, serialize_binary_vdf};
+    use crate::core::steam_vdf::{
+        crc32_ieee, serialize_binary_vdf, upsert_compat_tool_mapping_file, BinaryVdfValue,
+    };
+    use std::process::Stdio;
     use uuid::Uuid;
 
     fn temp_test_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lindeck_emu_{}_{}", tag, Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create temp test dir");
         dir
+    }
+
+    fn temp_test_db(root: &Path) -> Database {
+        Database::open(&root.join("lindeck_test.db")).expect("open test sqlite db")
+    }
+
+    fn cached_valid_appimage_fixture() -> &'static (Vec<u8>, String) {
+        static FIXTURE: OnceLock<(Vec<u8>, String)> = OnceLock::new();
+        FIXTURE.get_or_init(|| {
+            let bytes = build_elf64_x86_64_bytes(MIN_PPSSPP_APPIMAGE_BYTES as usize);
+            let sha = format!("{:x}", Sha256::digest(&bytes));
+            (bytes, sha)
+        })
+    }
+
+    fn install_valid_test_runtime(data_dir: &Path) -> PathBuf {
+        let runtime_dir = ppsspp_runtime_dir_with_data(data_dir);
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+        let (bytes, sha) = cached_valid_appimage_fixture();
+        let appimage = runtime_dir.join("PPSSPP.AppImage");
+        std::fs::write(&appimage, bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let meta = EmulatorRuntimeMeta {
+            emulator_id: "psp".into(),
+            runtime_id: "ppsspp".into(),
+            version: "v2.0".into(),
+            source: "gitcode".into(),
+            asset_name: "PPSSPP-v2.0-anylinux-x86_64.AppImage".into(),
+            sha256: sha.clone(),
+            size_bytes: bytes.len() as u64,
+            upstream_repo: "hrydgard/ppsspp".into(),
+            license: "GPL-2.0-or-later".into(),
+            installed_at: "2026-12-15T00:00:00Z".into(),
+        };
+        std::fs::write(
+            runtime_dir.join("runtime-meta.json"),
+            serde_json::to_vec_pretty(&meta).unwrap(),
+        )
+        .unwrap();
+        let _ = write_ppsspp_wrapper_script(&runtime_dir).unwrap();
+        invalidate_runtime_sha256_cache(&appimage);
+        runtime_dir
+    }
+
+    /// Build a raw Stored ZIP buffer with explicit `version_made_by` & `external_attrs`
+    /// so tests can construct adversarial Zip-Slip, symlink, and disallowed-path archives.
+    fn build_synthetic_raw_zip(entries: &[(&str, &[u8], u16, u32)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+
+        for &(name, data, version_made_by, external_attrs) in entries {
+            let local_off = out.len() as u32;
+            let name_bytes = name.as_bytes();
+            let crc = crc32_ieee(data);
+            let sz = data.len() as u32;
+
+            // Local File Header
+            out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0x0800u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            // Central Directory Header
+            cd.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+            cd.extend_from_slice(&version_made_by.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0x0800u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&external_attrs.to_le_bytes());
+            cd.extend_from_slice(&local_off.to_le_bytes());
+            cd.extend_from_slice(name_bytes);
+        }
+
+        let cd_offset = out.len() as u32;
+        let cd_size = cd.len() as u32;
+        out.extend_from_slice(&cd);
+
+        // End of Central Directory
+        out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
     }
 
     /// Build a valid synthetic Sony `PARAM.SFO` binary for deterministic offline testing.
@@ -4441,6 +8400,7 @@ SkipBufferEffects = True\n\
     #[test]
     fn enforces_path_containment_for_delete_psp_game_file() {
         let root = temp_test_dir("delete_guard");
+        let db = temp_test_db(&root);
         let home = root.join("home");
         let data = home.join(".local/share/lindeck");
         let xdg = home.join(".local/share");
@@ -4464,8 +8424,10 @@ SkipBufferEffects = True\n\
         // 1. Outside file MUST be rejected
         assert!(matches!(
             delete_psp_game_file_with_roots(
+                &db,
                 &home,
                 &data,
+                &[],
                 Some(&xdg),
                 &outside_iso.to_string_lossy(),
                 false,
@@ -4487,8 +8449,10 @@ SkipBufferEffects = True\n\
         // 3. Non-PSP file inside roms/ MUST be rejected
         assert!(matches!(
             delete_psp_game_file_with_roots(
+                &db,
                 &home,
                 &data,
+                &[],
                 Some(&xdg),
                 &readme.to_string_lossy(),
                 false,
@@ -4502,8 +8466,10 @@ SkipBufferEffects = True\n\
 
         // 4. Legitimate PSP game inside roms/ moves safely to Trash
         let del = delete_psp_game_file_with_roots(
+            &db,
             &home,
             &data,
+            &[],
             Some(&xdg),
             &good_iso.to_string_lossy(),
             false,
@@ -4514,6 +8480,8 @@ SkipBufferEffects = True\n\
         .expect("trash contained iso");
         assert!(!good_iso.exists(), "game should be moved out of roms/");
         assert!(!del.shortcut_removed);
+        assert!(del.shortcut_cleanup_warning.is_none());
+        assert!(del.orphaned_shortcut_appid.is_none());
         assert!(xdg.join("Trash/files/Patapon.iso").is_file());
 
         let _ = std::fs::remove_dir_all(&root);
@@ -4522,6 +8490,7 @@ SkipBufferEffects = True\n\
     #[test]
     fn sync_and_remove_native_linux_psp_shortcuts_strip_stale_proton_and_link_games() {
         let root = temp_test_dir("shortcuts");
+        let db = temp_test_db(&root);
         let home = root.join("home");
         let data = home.join(".local/share/lindeck");
         let steam_root = home.join(".local/share/Steam");
@@ -4544,11 +8513,8 @@ SkipBufferEffects = True\n\
         )
         .unwrap();
 
-        // Create runtime AppImage + portable game ISO
-        let runtime_dir = ppsspp_runtime_dir_with_data(&data);
-        std::fs::create_dir_all(&runtime_dir).unwrap();
-        std::fs::write(runtime_dir.join("PPSSPP.AppImage"), build_elf64_x86_64_bytes(1024))
-            .unwrap();
+        // Create verified runtime AppImage + portable game ISO
+        let runtime_dir = install_valid_test_runtime(&data);
         ensure_psp_user_dirs_with_home(&home).unwrap();
         let roms = psp_roms_dir_with_home(&home);
         let iso_path = roms.join("SilentHill.iso");
@@ -4560,13 +8526,16 @@ SkipBufferEffects = True\n\
 
         // 1. Sync Console shortcut
         let console_res = sync_psp_steam_shortcut_with_roots(
+            &db,
             &home,
             &data,
+            &[],
             SyncPspShortcutRequest {
                 account_id: Some("123456".into()),
                 game_path: None,
                 custom_name: None,
                 restart_steam: false,
+                adopt_external_appid: None,
             },
             false,
         )
@@ -4586,13 +8555,16 @@ SkipBufferEffects = True\n\
         assert!(read_compat_tool_mapping_file(&config_vdf).contains_key(&console_res.appid_u32));
 
         let console_res2 = sync_psp_steam_shortcut_with_roots(
+            &db,
             &home,
             &data,
+            &[],
             SyncPspShortcutRequest {
                 account_id: Some("123456".into()),
                 game_path: None,
                 custom_name: None,
                 restart_steam: false,
+                adopt_external_appid: None,
             },
             false,
         )
@@ -4603,13 +8575,16 @@ SkipBufferEffects = True\n\
 
         // 2. Sync per-game shortcut
         let game_res = sync_psp_steam_shortcut_with_roots(
+            &db,
             &home,
             &data,
+            &[],
             SyncPspShortcutRequest {
                 account_id: Some("123456".into()),
                 game_path: Some(iso_path.to_string_lossy().into_owned()),
                 custom_name: None,
                 restart_steam: false,
+                adopt_external_appid: None,
             },
             false,
         )
@@ -4618,21 +8593,32 @@ SkipBufferEffects = True\n\
         assert_eq!(game_res.app_name, "Silent Hill: Origins (PSP)");
 
         // 3. Inspect hub links both console shortcut and per-game shortcut
-        let overview = inspect_psp_hub_with_roots(&home, &data, Some("123456"));
+        let overview =
+            inspect_psp_hub_with_roots(&db, &home, &data, &[], Some("123456")).expect("inspect hub");
         assert!(overview.runtime_installed);
+        assert_eq!(overview.runtime_health, "ready");
         assert!(!overview.requires_bios);
         assert!(overview.console_shortcut.is_some());
         assert_eq!(overview.games.len(), 1);
         assert_eq!(overview.games[0].title, "Silent Hill: Origins");
         assert_eq!(overview.games[0].disc_id.as_deref(), Some("ULUS10285"));
         assert_eq!(overview.games[0].steam_shortcut_appid, Some(game_res.appid_u32));
+        assert_eq!(overview.games[0].library_id, "internal");
+        assert_eq!(overview.games[0].library_kind, "internal");
 
         // 4. Remove per-game shortcut
-        let removed =
-            remove_psp_steam_shortcut_with_roots(&home, game_res.appid_u32, Some("123456"), false, false)
-                .expect("remove per-game shortcut");
+        let removed = remove_psp_steam_shortcut_with_roots(
+            &home,
+            &data,
+            game_res.appid_u32,
+            Some("123456"),
+            false,
+            false,
+        )
+        .expect("remove per-game shortcut");
         assert!(removed);
-        let overview_after = inspect_psp_hub_with_roots(&home, &data, Some("123456"));
+        let overview_after =
+            inspect_psp_hub_with_roots(&db, &home, &data, &[], Some("123456")).expect("inspect hub");
         assert_eq!(overview_after.games[0].steam_shortcut_appid, None);
 
         let _ = std::fs::remove_dir_all(&root);
@@ -4641,9 +8627,12 @@ SkipBufferEffects = True\n\
     #[test]
     fn imports_disc_images_atomically_and_builds_lan_drop_config() {
         let root = temp_test_dir("import");
+        let db = temp_test_db(&root);
+        let home = root.join("home");
         let src_dir = root.join("src");
         let roms_dir = root.join("roms");
         std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
 
         let iso = src_dir.join("TestGame.iso");
         let junk = src_dir.join("readme.txt");
@@ -4662,7 +8651,14 @@ SkipBufferEffects = True\n\
         assert_eq!(res.skipped_files, vec!["readme.txt".to_string()]);
         assert_eq!(std::fs::read(roms_dir.join("TestGame.iso")).unwrap(), b"iso-bytes-123");
 
-        let cfg = psp_lan_drop_config(Some("192.168.1.50".into()));
+        let cfg = psp_lan_drop_config_with_roots(
+            &db,
+            &home,
+            &[],
+            Some("192.168.1.50".into()),
+            None,
+        )
+        .expect("lan drop config");
         assert_eq!(cfg.preferred_ip.as_deref(), Some("192.168.1.50"));
         assert_eq!(cfg.max_file_bytes, 4 * 1024 * 1024 * 1024);
         assert!(cfg.extractor.is_some());
@@ -4706,6 +8702,7 @@ SkipBufferEffects = True\n\
     #[test]
     fn disambiguates_multi_disc_titles_and_excludes_windows_exe_ppsspp_shortcuts() {
         let root = temp_test_dir("multidisc_exe");
+        let db = temp_test_db(&root);
         let home = root.join("home");
         let data = home.join(".local/share/lindeck");
         let steam_root = home.join(".local/share/Steam");
@@ -4746,19 +8743,19 @@ SkipBufferEffects = True\n\
         upsert_compat_tool_mapping_file(&config_vdf, win_sc.appid_u32, "proton_experimental")
             .unwrap();
 
-        let runtime_dir = ppsspp_runtime_dir_with_data(&data);
-        std::fs::create_dir_all(&runtime_dir).unwrap();
-        std::fs::write(runtime_dir.join("PPSSPP.AppImage"), build_elf64_x86_64_bytes(1024))
-            .unwrap();
+        let runtime_dir = install_valid_test_runtime(&data);
         let wrapper_path = runtime_dir.join("launch-ppsspp.sh");
         assert!(
-            !is_ppsspp_shortcut(&win_sc, &wrapper_path),
+            !is_lindeck_managed_psp_shortcut(&win_sc, &wrapper_path)
+                && !is_external_ppsspp_shortcut(&win_sc, &wrapper_path),
             "Windows .exe shortcut must never be classified as native Linux PPSSPP"
         );
 
         // Hub inspection must NOT claim Windows `.exe` as console_shortcut or emit stale-Proton warning
-        let overview_initial = inspect_psp_hub_with_roots(&home, &data, Some("777777"));
+        let overview_initial =
+            inspect_psp_hub_with_roots(&db, &home, &data, &[], Some("777777")).expect("inspect hub");
         assert!(overview_initial.console_shortcut.is_none());
+        assert!(overview_initial.external_shortcuts.is_empty());
         assert!(
             !overview_initial
                 .warnings
@@ -4780,25 +8777,31 @@ SkipBufferEffects = True\n\
         std::fs::write(&disc2, build_synthetic_psp_iso(&shared_sfo)).unwrap();
 
         let sc1 = sync_psp_steam_shortcut_with_roots(
+            &db,
             &home,
             &data,
+            &[],
             SyncPspShortcutRequest {
                 account_id: Some("777777".into()),
                 game_path: Some(disc1.to_string_lossy().into_owned()),
                 custom_name: None,
                 restart_steam: false,
+                adopt_external_appid: None,
             },
             false,
         )
         .expect("sync disc 1");
         let sc2 = sync_psp_steam_shortcut_with_roots(
+            &db,
             &home,
             &data,
+            &[],
             SyncPspShortcutRequest {
                 account_id: Some("777777".into()),
                 game_path: Some(disc2.to_string_lossy().into_owned()),
                 custom_name: None,
                 restart_steam: false,
+                adopt_external_appid: None,
             },
             false,
         )
@@ -4809,7 +8812,8 @@ SkipBufferEffects = True\n\
         assert_ne!(sc1.app_name, sc2.app_name);
         assert!(sc2.app_name.contains("FF Type0 Disc2"));
 
-        let overview_after = inspect_psp_hub_with_roots(&home, &data, Some("777777"));
+        let overview_after =
+            inspect_psp_hub_with_roots(&db, &home, &data, &[], Some("777777")).expect("inspect hub");
         assert_eq!(overview_after.games.len(), 2);
         let appids: HashSet<u32> = overview_after
             .games
@@ -4819,6 +8823,1142 @@ SkipBufferEffects = True\n\
         assert_eq!(appids.len(), 2);
         assert!(appids.contains(&sc1.appid_u32));
         assert!(appids.contains(&sc2.appid_u32));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ==================== P1/P2 Defect Fix & New Feature Regression Tests ====================
+
+    #[test]
+    fn normalizes_utf8_bom_and_auto_repairs_duplicate_ini_sections() {
+        let root = temp_test_dir("bom_dup_ini");
+        ensure_psp_user_dirs_with_home(&root).unwrap();
+        let system_dir = psp_system_dir_with_home(&root);
+
+        // (a) PPSSPP v2.0 writes UTF-8 BOM (`\u{FEFF}`) at byte 0 of `ppsspp.ini` & `controls.ini`.
+        let bom_ppsspp = "\u{FEFF}[General]\n\
+            Language = zh_CN\n\
+            FirstRun = False\n\
+            \n\
+            [Graphics]\n\
+            GraphicsBackend = 3 (VULKAN)\n\
+            InternalResolution = 4\n\
+            SkipBufferEffects = False\n";
+        let bom_controls = "\u{FEFF}[ControlMapping]\n\
+            L = 1-45,10-193\n\
+            R = 1-51,10-192\n\
+            Pause = 1-111,10-4034,10-106:10-107\n";
+        std::fs::write(system_dir.join("ppsspp.ini"), bom_ppsspp.as_bytes()).unwrap();
+        std::fs::write(system_dir.join("controls.ini"), bom_controls.as_bytes()).unwrap();
+
+        let state = inspect_psp_preset_state(&system_dir);
+        assert!(state.config_exists);
+        assert!(state.controls_exists);
+        assert_eq!(state.language, "zh_CN");
+        assert_eq!(state.internal_resolution, 4);
+        assert!(state.gamepad_l1_r1_fixed);
+        assert!(state.pause_hotkey_configured);
+        assert!(
+            state.golden_preset_applied,
+            "BOM-prefixed PPSSPP v2.0 INIs must be recognized as golden_preset_applied == true"
+        );
+
+        // (b) Already-corrupted INI with BOM + duplicate `[General]` / `[general]` sections
+        //     must be auto-repaired into ONE canonical `[General]` section without BOM!
+        let corrupted = "\u{FEFF}[General]\n\
+            Language = en_US\n\
+            EnableCheats = True\n\
+            UserFirstOnly = alpha\n\
+            \n\
+            [Graphics]\n\
+            InternalResolution = 2\n\
+            VulkanDisableImplicitLayers = True\n\
+            \n\
+            [general]\n\
+            Language = ja_JP\n\
+            EnableCheats = False\n\
+            UserSecondOnly = beta\n";
+
+        let gen_patch = vec![
+            ("Language", "zh_CN".to_string()),
+            ("VulkanDisableImplicitLayers", "False".to_string()),
+        ];
+        let repaired = patch_ini_sections_with_removals(
+            corrupted,
+            &[("General", &gen_patch)],
+            &[("Graphics", &["VulkanDisableImplicitLayers"])],
+        );
+
+        assert!(
+            !repaired.starts_with('\u{FEFF}'),
+            "output must never carry a UTF-8 BOM"
+        );
+        assert_eq!(
+            repaired
+                .lines()
+                .filter(|l| l.trim().eq_ignore_ascii_case("[general]"))
+                .count(),
+            1,
+            "duplicate [General] sections must be merged into one canonical section"
+        );
+        let parsed = parse_ini_sections(&repaired);
+        let gen = parsed.get("general").expect("single general section");
+        assert_eq!(gen.get("language").map(String::as_str), Some("zh_CN"));
+        assert_eq!(
+            gen.get("enablecheats").map(String::as_str),
+            Some("True"),
+            "first occurrence must win for untouched duplicate user key"
+        );
+        assert_eq!(gen.get("userfirstonly").map(String::as_str), Some("alpha"));
+        assert_eq!(gen.get("usersecondonly").map(String::as_str), Some("beta"));
+        assert_eq!(
+            gen.get("vulkandisableimplicitlayers").map(String::as_str),
+            Some("False")
+        );
+
+        let gfx = parsed.get("graphics").expect("graphics section");
+        assert!(
+            !gfx.contains_key("vulkandisableimplicitlayers"),
+            "stale [Graphics] VulkanDisableImplicitLayers must be stripped"
+        );
+
+        // Re-running must be strictly idempotent
+        let repaired_twice = patch_ini_sections_with_removals(
+            &repaired,
+            &[("General", &gen_patch)],
+            &[("Graphics", &["VulkanDisableImplicitLayers"])],
+        );
+        assert_eq!(repaired, repaired_twice);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn isolates_steam_shortcut_ownership_and_blocks_external_hijack_or_unrelated_delete() {
+        let root = temp_test_dir("shortcut_ownership");
+        let db = temp_test_db(&root);
+        let home = root.join("home");
+        let data = home.join(".local/share/lindeck");
+        let steam_root = home.join(".local/share/Steam");
+        let userdata_cfg = steam_root.join("userdata/555555/config");
+        let steam_cfg = steam_root.join("config");
+        std::fs::create_dir_all(&userdata_cfg).unwrap();
+        std::fs::create_dir_all(&steam_cfg).unwrap();
+
+        let shortcuts_vdf = userdata_cfg.join("shortcuts.vdf");
+        std::fs::write(
+            &shortcuts_vdf,
+            serialize_binary_vdf(&[("shortcuts".into(), BinaryVdfValue::Map(Vec::new()))]),
+        )
+        .unwrap();
+        let config_vdf = steam_cfg.join("config.vdf");
+        std::fs::write(
+            &config_vdf,
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        // Insert user's own personal PPSSPP shortcut (`/opt/PPSSPP/PPSSPPSDL`)
+        let personal_ppsspp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "My personal PPSSPP".into(),
+                exe: "/opt/PPSSPP/PPSSPPSDL".into(),
+                start_dir: "/opt/PPSSPP".into(),
+                icon: None,
+                launch_options: Some("--fullscreen".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec!["Emulator".into(), "PSP".into()],
+            },
+        )
+        .unwrap();
+
+        // Insert user's Flatpak PPSSPP shortcut
+        let flatpak_ppsspp = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Flatpak PPSSPP".into(),
+                exe: "/usr/bin/flatpak".into(),
+                start_dir: "/usr/bin".into(),
+                icon: None,
+                launch_options: Some("run org.ppsspp.PPSSPP".into()),
+                allow_desktop_config: false,
+                allow_overlay: true,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        // Insert an unrelated text editor shortcut
+        let editor_sc = upsert_shortcut_file(
+            &shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Kate Text Editor".into(),
+                exe: "/usr/bin/kate".into(),
+                start_dir: "/usr/bin".into(),
+                icon: None,
+                launch_options: Some(String::new()),
+                allow_desktop_config: true,
+                allow_overlay: false,
+                tags: vec!["Tools".into()],
+            },
+        )
+        .unwrap();
+
+        let runtime_dir = install_valid_test_runtime(&data);
+        let wrapper_path = runtime_dir.join("launch-ppsspp.sh");
+
+        assert!(!is_lindeck_managed_psp_shortcut(&personal_ppsspp, &wrapper_path));
+        assert!(is_external_ppsspp_shortcut(&personal_ppsspp, &wrapper_path));
+        assert!(!is_lindeck_managed_psp_shortcut(&flatpak_ppsspp, &wrapper_path));
+        assert!(is_external_ppsspp_shortcut(&flatpak_ppsspp, &wrapper_path));
+        assert!(!is_lindeck_managed_psp_shortcut(&editor_sc, &wrapper_path));
+        assert!(!is_external_ppsspp_shortcut(&editor_sc, &wrapper_path));
+
+        // 1. Hub overview exposes external shortcuts read-only without claiming console_shortcut
+        let ov_before =
+            inspect_psp_hub_with_roots(&db, &home, &data, &[], Some("555555")).unwrap();
+        assert!(ov_before.console_shortcut.is_none());
+        assert_eq!(ov_before.external_shortcuts.len(), 2);
+
+        // 2. Syncing LinDeck console shortcut MUST create a NEW entry and leave `/opt/PPSSPP/PPSSPPSDL` untouched!
+        let synced = sync_psp_steam_shortcut_with_roots(
+            &db,
+            &home,
+            &data,
+            &[],
+            SyncPspShortcutRequest {
+                account_id: Some("555555".into()),
+                game_path: None,
+                custom_name: None,
+                restart_steam: false,
+                adopt_external_appid: None,
+            },
+            false,
+        )
+        .expect("sync lindeck console shortcut");
+        assert_ne!(synced.appid_u32, personal_ppsspp.appid_u32);
+        assert_ne!(synced.appid_u32, flatpak_ppsspp.appid_u32);
+
+        let all_after = read_shortcuts_file(&shortcuts_vdf).unwrap();
+        let personal_after = all_after
+            .iter()
+            .find(|s| s.appid_u32 == personal_ppsspp.appid_u32)
+            .expect("personal PPSSPP must still exist");
+        assert_eq!(personal_after.app_name, "My personal PPSSPP");
+        assert_eq!(personal_after.exe_unquoted, "/opt/PPSSPP/PPSSPPSDL");
+
+        // 3. `remove_psp_steam_shortcut` MUST refuse unrelated editor AND unmanaged external PPSSPP!
+        assert!(matches!(
+            remove_psp_steam_shortcut_with_roots(
+                &home,
+                &data,
+                editor_sc.appid_u32,
+                Some("555555"),
+                false,
+                false
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            remove_psp_steam_shortcut_with_roots(
+                &home,
+                &data,
+                personal_ppsspp.appid_u32,
+                Some("555555"),
+                false,
+                false
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        // 4. Attempting to adopt an unrelated editor shortcut MUST be rejected with SecurityViolation
+        assert!(matches!(
+            sync_psp_steam_shortcut_with_roots(
+                &db,
+                &home,
+                &data,
+                &[],
+                SyncPspShortcutRequest {
+                    account_id: Some("555555".into()),
+                    game_path: None,
+                    custom_name: None,
+                    restart_steam: false,
+                    adopt_external_appid: Some(editor_sc.appid_u32),
+                },
+                false,
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        // 5. Explicit adoption of user's external PPSSPP shortcut succeeds preserving its AppID
+        let adopted = sync_psp_steam_shortcut_with_roots(
+            &db,
+            &home,
+            &data,
+            &[],
+            SyncPspShortcutRequest {
+                account_id: Some("555555".into()),
+                game_path: None,
+                custom_name: Some("Adopted PPSSPP".into()),
+                restart_steam: false,
+                adopt_external_appid: Some(personal_ppsspp.appid_u32),
+            },
+            false,
+        )
+        .expect("explicitly adopt external PPSSPP shortcut");
+        assert_eq!(adopted.appid_u32, personal_ppsspp.appid_u32);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_psp_internal_resolution_preserves_all_user_settings_and_supports_3x() {
+        let root = temp_test_dir("res_only");
+        ensure_psp_user_dirs_with_home(&root).unwrap();
+        let system_dir = psp_system_dir_with_home(&root);
+        let cfg_path = system_dir.join("ppsspp.ini");
+        let ctrl_path = system_dir.join("controls.ini");
+
+        let custom_cfg = "\u{FEFF}[General]\n\
+            Language = en_US\n\
+            CurrentDirectory = /run/media/mmcblk0p1/Games/PSP/roms\n\
+            \n\
+            [Graphics]\n\
+            GraphicsBackend = 0 (OPENGL)\n\
+            InternalResolution = 4\n\
+            FullScreen = False\n\
+            VerticalSync = False\n\
+            FrameSkip = 2\n\
+            \n\
+            [SystemParam]\n\
+            GameLanguage = 1\n\
+            ButtonPreference = 0\n";
+        let custom_ctrl = "[ControlMapping]\nCross = 1-54,10-189\nCustomKey = 10-999\n";
+        std::fs::write(&cfg_path, custom_cfg.as_bytes()).unwrap();
+        std::fs::write(&ctrl_path, custom_ctrl.as_bytes()).unwrap();
+
+        // Switch to 2x and 3x: ONLY InternalResolution may change; everything else untouched!
+        for target_res in [2u32, 3u32] {
+            let res = set_psp_internal_resolution_with_home(&root, target_res)
+                .expect("set internal resolution");
+            assert_eq!(res.internal_resolution, target_res);
+            assert_eq!(res.graphics_backend, "opengl");
+
+            let text = std::fs::read_to_string(&cfg_path).unwrap();
+            assert!(!text.starts_with('\u{FEFF}'));
+            let map = parse_ini_sections(&text);
+            assert_eq!(
+                map["general"].get("language").map(String::as_str),
+                Some("en_US")
+            );
+            assert_eq!(
+                map["general"].get("currentdirectory").map(String::as_str),
+                Some("/run/media/mmcblk0p1/Games/PSP/roms")
+            );
+            let expected_res = target_res.to_string();
+            assert_eq!(
+                map["graphics"].get("internalresolution").map(String::as_str),
+                Some(expected_res.as_str())
+            );
+            assert_eq!(
+                map["graphics"].get("fullscreen").map(String::as_str),
+                Some("False")
+            );
+            assert_eq!(
+                map["graphics"].get("verticalsync").map(String::as_str),
+                Some("False")
+            );
+            assert_eq!(
+                map["graphics"].get("frameskip").map(String::as_str),
+                Some("2")
+            );
+            assert_eq!(
+                map["systemparam"].get("gamelanguage").map(String::as_str),
+                Some("1")
+            );
+            assert_eq!(
+                map["systemparam"].get("buttonpreference").map(String::as_str),
+                Some("0")
+            );
+            assert_eq!(
+                std::fs::read_to_string(&ctrl_path).unwrap(),
+                custom_ctrl,
+                "controls.ini must remain 100% untouched"
+            );
+        }
+
+        // Reject out-of-range resolutions (0, 5)
+        assert!(set_psp_internal_resolution_with_home(&root, 0).is_err());
+        assert!(set_psp_internal_resolution_with_home(&root, 5).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn places_vulkan_disable_implicit_layers_in_general_and_strips_stale_graphics_key() {
+        let root = temp_test_dir("vulkan_section");
+        ensure_psp_user_dirs_with_home(&root).unwrap();
+        let cfg_path = psp_system_dir_with_home(&root).join("ppsspp.ini");
+
+        // Seed older LinDeck config that mistakenly placed VulkanDisableImplicitLayers in [Graphics]
+        std::fs::write(
+            &cfg_path,
+            "[General]\nLanguage = en_US\n\n[Graphics]\nVulkanDisableImplicitLayers = False\nInternalResolution = 2\n",
+        )
+        .unwrap();
+
+        let _ = apply_psp_golden_preset_with_home(&root, ApplyPspPresetRequest::default())
+            .expect("apply golden preset");
+
+        let text = std::fs::read_to_string(&cfg_path).unwrap();
+        let map = parse_ini_sections(&text);
+        assert_eq!(
+            map.get("general")
+                .and_then(|g| g.get("vulkandisableimplicitlayers"))
+                .map(String::as_str),
+            Some("False"),
+            "VulkanDisableImplicitLayers must be written under [General]"
+        );
+        assert!(
+            !map.get("graphics")
+                .is_some_and(|g| g.contains_key("vulkandisableimplicitlayers")),
+            "stale [Graphics] VulkanDisableImplicitLayers must be removed"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enforces_strict_runtime_health_status_and_repairs_permissions() {
+        let root = temp_test_dir("runtime_health");
+        let db = temp_test_db(&root);
+        let home = root.join("home");
+        let data = home.join(".local/share/lindeck");
+        let runtime_dir = ppsspp_runtime_dir_with_data(&data);
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+
+        // 1. Not installed
+        let ov_empty = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+        assert_eq!(ov_empty.runtime_health, "not_installed");
+        assert!(!ov_empty.runtime_installed);
+        assert!(repair_psp_runtime_permissions_with_data(&data).is_err());
+
+        // 2. 0-byte PPSSPP.AppImage MUST report "corrupted" (never "ready"!) and repair refuses it
+        let appimage = runtime_dir.join("PPSSPP.AppImage");
+        std::fs::write(&appimage, b"").unwrap();
+        let ov_zero = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+        assert_eq!(ov_zero.runtime_health, "corrupted");
+        assert!(!ov_zero.runtime_installed);
+        assert!(ov_zero.runtime_health_detail.is_some());
+        assert!(matches!(
+            repair_psp_runtime_permissions_with_data(&data),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        // 3. Valid binary + meta, missing wrapper -> "missing_wrapper" -> repaired to "ready"
+        let _ = install_valid_test_runtime(&data);
+        let wrapper = runtime_dir.join("launch-ppsspp.sh");
+        std::fs::remove_file(&wrapper).unwrap();
+        let ov_nowrap = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+        assert_eq!(ov_nowrap.runtime_health, "missing_wrapper");
+        assert!(!ov_nowrap.runtime_installed);
+
+        let repaired_msg =
+            repair_psp_runtime_permissions_with_data(&data).expect("repair missing wrapper");
+        assert!(repaired_msg.contains("launch-ppsspp.sh"));
+
+        let ov_ready = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+        assert_eq!(ov_ready.runtime_health, "ready");
+        assert!(ov_ready.runtime_installed);
+        assert_eq!(ov_ready.runtime_version.as_deref(), Some("v2.0"));
+
+        // 4. On Unix, stripping owner +x (even with group/other +x `0o655`) reports "missing_exec_perm"
+        //    and repair restores 0755 -> "ready"
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o655)).unwrap();
+            let ov_noexec = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+            assert_eq!(ov_noexec.runtime_health, "missing_exec_perm");
+            assert!(!ov_noexec.runtime_installed);
+
+            repair_psp_runtime_permissions_with_data(&data).expect("repair +x perm");
+            let ov_fixed = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+            assert_eq!(ov_fixed.runtime_health, "ready");
+            assert!(ov_fixed.runtime_installed);
+        }
+
+        // 5. SHA-256 mismatch in runtime-meta.json reports "corrupted"
+        let bad_meta = EmulatorRuntimeMeta {
+            emulator_id: "psp".into(),
+            runtime_id: "ppsspp".into(),
+            version: "v2.0".into(),
+            source: "gitcode".into(),
+            sha256: "f".repeat(64),
+            size_bytes: MIN_PPSSPP_APPIMAGE_BYTES,
+            ..EmulatorRuntimeMeta::default()
+        };
+        std::fs::write(
+            runtime_dir.join("runtime-meta.json"),
+            serde_json::to_vec_pretty(&bad_meta).unwrap(),
+        )
+        .unwrap();
+        let ov_badsha = inspect_psp_hub_with_roots(&db, &home, &data, &[], None).unwrap();
+        assert_eq!(ov_badsha.runtime_health, "corrupted");
+        assert!(!ov_badsha.runtime_installed);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn observes_desktop_launch_startup_and_classifies_stderr_failures() {
+        let spawn_shell = |script_win: &str, script_unix: &str| -> std::process::Child {
+            #[cfg(windows)]
+            {
+                let _ = script_unix;
+                host_command("cmd")
+                    .args(["/C", script_win])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn cmd test child")
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = script_win;
+                host_command("sh")
+                    .args(["-c", script_unix])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn sh test child")
+            }
+        };
+
+        // 1. Permission denied / exit 126 classification
+        let c126 = spawn_shell(
+            "echo Permission denied 1>&2 & exit 126",
+            "echo 'Permission denied' >&2; exit 126",
+        );
+        let err126 = observe_psp_launch(c126, "PPSSPP", Duration::from_secs(2))
+            .expect_err("exit 126 must fail");
+        let msg126 = err126.to_string();
+        assert!(msg126.contains("权限") || msg126.contains("126"), "got: {}", msg126);
+        assert!(msg126.contains("Permission denied"), "stderr snippet preserved");
+
+        // 2. FUSE / AppImage mount error classification
+        let cfuse = spawn_shell(
+            "echo fusermount: failed to mount AppImage 1>&2 & exit 1",
+            "echo 'fusermount: failed to mount AppImage' >&2; exit 1",
+        );
+        let err_fuse = observe_psp_launch(cfuse, "PPSSPP", Duration::from_secs(2))
+            .expect_err("fuse failure must fail");
+        let msg_fuse = err_fuse.to_string();
+        assert!(msg_fuse.contains("FUSE") || msg_fuse.contains("APPIMAGE_EXTRACT_AND_RUN"));
+
+        // 3. Missing shared library classification
+        let clib = spawn_shell(
+            "echo error while loading shared libraries: libSDL3.so.0 1>&2 & exit 127",
+            "echo 'error while loading shared libraries: libSDL3.so.0' >&2; exit 127",
+        );
+        let err_lib = observe_psp_launch(clib, "PPSSPP", Duration::from_secs(2))
+            .expect_err("missing shared lib must fail");
+        assert!(err_lib.to_string().contains("共享库"));
+
+        // 4. Clean exit 0 returns Ok
+        let cok = spawn_shell("exit 0", "exit 0");
+        assert!(observe_psp_launch(cok, "PPSSPP", Duration::from_secs(2)).is_ok());
+
+        // 5. Still-running child past observation timeout hands off cleanly to reaper
+        let calive = spawn_shell("ping -n 2 127.0.0.1 >nul", "sleep 0.4");
+        assert!(observe_psp_launch(calive, "PPSSPP", Duration::from_millis(120)).is_ok());
+    }
+
+    #[test]
+    fn reports_explicit_shortcut_cleanup_warning_when_shortcut_removal_fails() {
+        let root = temp_test_dir("delete_warn");
+        let db = temp_test_db(&root);
+        let home = root.join("home");
+        let data = home.join(".local/share/lindeck");
+        let xdg = home.join(".local/share");
+        let steam_root = home.join(".local/share/Steam");
+        let userdata_cfg = steam_root.join("userdata/222222/config");
+        let steam_cfg = steam_root.join("config");
+        std::fs::create_dir_all(&userdata_cfg).unwrap();
+        std::fs::create_dir_all(&steam_cfg).unwrap();
+
+        let shortcuts_vdf = userdata_cfg.join("shortcuts.vdf");
+        std::fs::write(
+            &shortcuts_vdf,
+            serialize_binary_vdf(&[("shortcuts".into(), BinaryVdfValue::Map(Vec::new()))]),
+        )
+        .unwrap();
+        let config_vdf = steam_cfg.join("config.vdf");
+        std::fs::write(
+            &config_vdf,
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        let _ = install_valid_test_runtime(&data);
+        ensure_psp_user_dirs_with_home(&home).unwrap();
+        let iso = psp_roms_dir_with_home(&home).join("LocoRoco.iso");
+        std::fs::write(&iso, b"locoroco-iso").unwrap();
+
+        let sc = sync_psp_steam_shortcut_with_roots(
+            &db,
+            &home,
+            &data,
+            &[],
+            SyncPspShortcutRequest {
+                account_id: Some("222222".into()),
+                game_path: Some(iso.to_string_lossy().into_owned()),
+                custom_name: None,
+                restart_steam: false,
+                adopt_external_appid: None,
+            },
+            false,
+        )
+        .expect("sync per-game shortcut");
+
+        // Replace `config.vdf` with a directory so `remove_compat_tool_mapping_file` deterministically fails!
+        std::fs::remove_file(&config_vdf).unwrap();
+        std::fs::create_dir_all(&config_vdf).unwrap();
+
+        let del = delete_psp_game_file_with_roots(
+            &db,
+            &home,
+            &data,
+            &[],
+            Some(&xdg),
+            &iso.to_string_lossy(),
+            true,
+            Some("222222"),
+            false,
+            false,
+        )
+        .expect("ROM deletion must succeed even when shortcut cleanup fails");
+
+        assert!(!iso.exists(), "ROM must be trashed");
+        assert!(!del.shortcut_removed);
+        assert_eq!(del.orphaned_shortcut_appid, Some(sc.appid_u32));
+        assert!(del.shortcut_cleanup_warning.is_some());
+        assert_eq!(
+            del.message,
+            "游戏镜像已移入回收站，存档已保留。Steam 快捷方式清理失败，可点击重新清理"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backs_up_inspects_restores_and_deletes_psp_saves_with_security_guards() {
+        // Cross-check our streaming Crc32Hasher against steam_vdf::crc32_ieee
+        let mut h = Crc32Hasher::new();
+        h.update(b"12345");
+        h.update(b"6789");
+        assert_eq!(h.finalize(), crc32_ieee(b"123456789"));
+
+        let root = temp_test_dir("saves_zip");
+        let home = root.join("home");
+        let xdg = home.join(".local/share");
+        let sd_mount = root.join("sd_card");
+        std::fs::create_dir_all(&sd_mount).unwrap();
+        ensure_psp_user_dirs_with_home(&home).unwrap();
+
+        // Populate synthetic save slot with PARAM.SFO + save payload + savestate + companion jpg
+        let slot_dir = psp_savedata_dir_with_home(&home).join("ULUS102850000");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        let save_sfo = build_synthetic_param_sfo(&[
+            ("TITLE", "Silent Hill: Origins"),
+            ("SAVEDATA_TITLE", "Hospital 2F · 02:14"),
+            ("DISC_ID", "ULUS10285"),
+        ]);
+        std::fs::write(slot_dir.join("PARAM.SFO"), &save_sfo).unwrap();
+        std::fs::write(slot_dir.join("DATA.BIN"), b"original-save-payload-v1").unwrap();
+
+        let state_file = psp_states_dir_with_home(&home).join("ULUS10285_1.00_2.ppst");
+        let state_thumb = psp_states_dir_with_home(&home).join("ULUS10285_1.00_2.jpg");
+        std::fs::write(&state_file, b"ppst-state-bytes-v1").unwrap();
+        std::fs::write(&state_thumb, b"jpeg-thumb").unwrap();
+
+        // 1. Inspect saves
+        let ov = inspect_psp_saves_with_roots(&home, &[sd_mount.clone()]).expect("inspect saves");
+        assert_eq!(ov.saves.len(), 1);
+        assert_eq!(ov.saves[0].dir_name, "ULUS102850000");
+        assert_eq!(ov.saves[0].title, "Silent Hill: Origins");
+        assert_eq!(ov.saves[0].subtitle, "Hospital 2F · 02:14");
+        assert_eq!(ov.saves[0].disc_id.as_deref(), Some("ULUS10285"));
+        assert_eq!(ov.saves[0].file_count, 2);
+        assert_eq!(ov.savestates.len(), 1);
+        assert_eq!(ov.savestates[0].disc_id.as_deref(), Some("ULUS10285"));
+        assert_eq!(ov.savestates[0].slot, Some(2));
+
+        // 2. Full backup ("all") + single slot backup to microSD
+        let full_backup =
+            backup_psp_saves_with_roots(&home, "all", None, &[sd_mount.clone()]).expect("backup all");
+        assert_eq!(full_backup.included_entries, 4);
+        assert!(Path::new(&full_backup.backup_path).is_file());
+
+        let sd_backups_dir = sd_mount.join("Games/PSP/backups");
+        let slot_backup = backup_psp_saves_with_roots(
+            &home,
+            "slot:ULUS102850000",
+            Some(&sd_backups_dir.to_string_lossy()),
+            &[sd_mount.clone()],
+        )
+        .expect("backup single slot to microSD");
+        assert_eq!(slot_backup.included_entries, 2);
+        assert!(Path::new(&slot_backup.backup_path).is_file());
+
+        // Inspect discovers both internal + microSD backups
+        let ov2 = inspect_psp_saves_with_roots(&home, &[sd_mount.clone()]).unwrap();
+        assert_eq!(ov2.backups.len(), 2);
+        assert!(ov2.backups.iter().any(|b| b.location_label == "内置存储"));
+        assert!(ov2.backups.iter().any(|b| b.location_label.contains("microSD")));
+
+        // 3. Mutate save data, then verify restore requires `confirmed == true` and restores cleanly
+        std::fs::write(slot_dir.join("DATA.BIN"), b"overwritten-bad-save").unwrap();
+        assert!(restore_psp_saves_backup_with_home(&home, &full_backup.backup_path, false).is_err());
+
+        let restored = restore_psp_saves_backup_with_home(&home, &full_backup.backup_path, true)
+            .expect("restore confirmed backup");
+        assert_eq!(restored.restored_entries, 4);
+        assert!(
+            restored
+                .pre_restore_backup_path
+                .as_deref()
+                .is_some_and(|p| Path::new(p).is_file()),
+            "pre-restore safety backup must be created automatically"
+        );
+        assert_eq!(
+            std::fs::read(slot_dir.join("DATA.BIN")).unwrap(),
+            b"original-save-payload-v1"
+        );
+
+        // 4. Security guards: Zip-Slip, symlink ZIP entry, and disallowed path MUST all be rejected!
+        let bad_zipslip = root.join("zipslip.zip");
+        std::fs::write(
+            &bad_zipslip,
+            build_synthetic_raw_zip(&[("../../evil.txt", b"pwn", 0x0314, 0o100644 << 16)]),
+        )
+        .unwrap();
+        assert!(matches!(
+            restore_psp_saves_backup_with_home(&home, &bad_zipslip.to_string_lossy(), true),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        let bad_symlink = root.join("symlink.zip");
+        std::fs::write(
+            &bad_symlink,
+            build_synthetic_raw_zip(&[(
+                "PSP/SAVEDATA/ULUS102850000/link",
+                b"/etc/passwd",
+                0x0314,
+                0o120777 << 16,
+            )]),
+        )
+        .unwrap();
+        assert!(matches!(
+            restore_psp_saves_backup_with_home(&home, &bad_symlink.to_string_lossy(), true),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        let bad_scope = root.join("bad_scope.zip");
+        std::fs::write(
+            &bad_scope,
+            build_synthetic_raw_zip(&[(
+                "PSP/SYSTEM/ppsspp.ini",
+                b"[General]\n",
+                0x0314,
+                0o100644 << 16,
+            )]),
+        )
+        .unwrap();
+        assert!(matches!(
+            restore_psp_saves_backup_with_home(&home, &bad_scope.to_string_lossy(), true),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        // 5. Delete savestate moves `.ppst` and companion `.jpg` to Trash and blocks outside files
+        let outside_ppst = home.join("outside.ppst");
+        std::fs::write(&outside_ppst, b"nope").unwrap();
+        assert!(matches!(
+            delete_psp_savestate_with_roots(&home, Some(&xdg), &outside_ppst.to_string_lossy()),
+            Err(CoreError::SecurityViolation(_))
+        ));
+        let del_msg =
+            delete_psp_savestate_with_roots(&home, Some(&xdg), &state_file.to_string_lossy())
+                .expect("trash savestate + jpg");
+        assert!(del_msg.contains("ULUS10285_1.00_2.ppst"));
+        assert!(!state_file.exists());
+        assert!(!state_thumb.exists());
+        assert!(xdg.join("Trash/files/ULUS10285_1.00_2.ppst").is_file());
+        assert!(xdg.join("Trash/files/ULUS10285_1.00_2.jpg").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discovers_microsd_libraries_switches_active_dir_and_migrates_games_with_sha256_and_shortcut_retarget() {
+        let root = temp_test_dir("multi_lib");
+        let db = temp_test_db(&root);
+        let home = root.join("home");
+        let data = home.join(".local/share/lindeck");
+        let steam_root = home.join(".local/share/Steam");
+        let userdata_cfg = steam_root.join("userdata/999999/config");
+        let steam_cfg = steam_root.join("config");
+        std::fs::create_dir_all(&userdata_cfg).unwrap();
+        std::fs::create_dir_all(&steam_cfg).unwrap();
+
+        let shortcuts_vdf = userdata_cfg.join("shortcuts.vdf");
+        std::fs::write(
+            &shortcuts_vdf,
+            serialize_binary_vdf(&[("shortcuts".into(), BinaryVdfValue::Map(Vec::new()))]),
+        )
+        .unwrap();
+        let config_vdf = steam_cfg.join("config.vdf");
+        std::fs::write(
+            &config_vdf,
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+
+        let _ = install_valid_test_runtime(&data);
+        ensure_psp_user_dirs_with_home(&home).unwrap();
+        let _ = apply_psp_golden_preset_with_home(&home, ApplyPspPresetRequest::default()).unwrap();
+
+        // Synthetic mounted microSD cards: one fresh SD (`SD_A`) and one existing EmuDeck SD (`SD_B`)
+        let sd_a = root.join("media").join("SD_A");
+        let sd_b = root.join("media").join("SD_B");
+        std::fs::create_dir_all(&sd_a).unwrap();
+        std::fs::create_dir_all(sd_b.join("Emulation/roms/psp")).unwrap();
+        let media_roots = vec![sd_a.clone(), sd_b.clone()];
+
+        // Place one game on internal storage and one game on EmuDeck microSD
+        let internal_iso = psp_roms_dir_with_home(&home).join("MonsterHunter.iso");
+        let mh_sfo = build_synthetic_param_sfo(&[
+            ("TITLE", "Monster Hunter Portable 3rd"),
+            ("DISC_ID", "NPJH50398"),
+        ]);
+        let mh_bytes = build_synthetic_psp_iso(&mh_sfo);
+        std::fs::write(&internal_iso, &mh_bytes).unwrap();
+
+        let emudeck_iso = sd_b.join("Emulation/roms/psp/Patapon2.cso");
+        std::fs::write(&emudeck_iso, b"patapon-2-cso").unwrap();
+
+        // 1. Inspect hub discovers internal + SD_A + SD_B (EmuDeck) and scans games across all libraries
+        let ov = inspect_psp_hub_with_roots(&db, &home, &data, &media_roots, Some("999999")).unwrap();
+        assert_eq!(ov.rom_libraries.len(), 3);
+        assert_eq!(ov.games.len(), 2);
+        assert!(ov.games.iter().any(|g| g.library_kind == "internal"));
+        assert!(ov.games.iter().any(|g| g.library_kind == "microsd"));
+
+        // 2. Add & remove custom ROM dir (persisted in SQLite `psp_libraries_v1`)
+        let custom_dir = home.join("CustomPspRoms");
+        let libs_added = add_psp_custom_rom_dir_with_roots(
+            &db,
+            &home,
+            &media_roots,
+            &custom_dir.to_string_lossy(),
+        )
+        .expect("add custom rom dir");
+        assert_eq!(libs_added.len(), 4);
+        assert!(libs_added.iter().any(|l| l.kind == "custom"));
+
+        let libs_removed = remove_psp_custom_rom_dir_with_roots(
+            &db,
+            &home,
+            &media_roots,
+            &custom_dir.to_string_lossy(),
+        )
+        .expect("remove custom rom dir");
+        assert_eq!(libs_removed.len(), 3);
+        // Removing internal default directory must be rejected
+        assert!(remove_psp_custom_rom_dir_with_roots(
+            &db,
+            &home,
+            &media_roots,
+            &psp_roms_dir_with_home(&home).to_string_lossy(),
+        )
+        .is_err());
+
+        // 3. Switch active import dir to SD_A `<mount>/Games/PSP/roms`: creates dir & updates ONLY CurrentDirectory
+        let sd_a_roms = sd_a.join("Games/PSP/roms");
+        let active_lib = set_psp_active_rom_dir_with_roots(
+            &db,
+            &home,
+            &media_roots,
+            &sd_a_roms.to_string_lossy(),
+        )
+        .expect("set active rom dir to SD_A");
+        assert!(active_lib.is_active_import);
+        assert!(sd_a_roms.is_dir());
+
+        let ini_after =
+            std::fs::read_to_string(psp_system_dir_with_home(&home).join("ppsspp.ini")).unwrap();
+        let ini_map = parse_ini_sections(&ini_after);
+        assert_eq!(
+            canonical_or_self(Path::new(
+                ini_map["general"]["currentdirectory"].as_str()
+            )),
+            canonical_or_self(&sd_a_roms)
+        );
+        assert_eq!(
+            ini_map["graphics"].get("internalresolution").map(String::as_str),
+            Some("4"),
+            "other ppsspp.ini settings must remain untouched"
+        );
+
+        // 4. `open_psp_folder` resolves `active_roms` & `backups`, and LAN drop falls back if SD unmounted!
+        let resolved_active =
+            resolve_psp_folder_with_roots(&db, &home, &media_roots, "active_roms").unwrap();
+        assert_eq!(canonical_or_self(&resolved_active), canonical_or_self(&sd_a_roms));
+        let resolved_backups =
+            resolve_psp_folder_with_roots(&db, &home, &media_roots, "backups").unwrap();
+        assert_eq!(resolved_backups, psp_backups_dir_with_home(&home));
+
+        // Simulate unplugging SD_A (`media_roots = &[]`): LAN drop MUST gracefully fall back to internal!
+        let fallback_cfg =
+            psp_lan_drop_config_with_roots(&db, &home, &[], None, None).expect("fallback lan drop");
+        assert_eq!(
+            canonical_or_self(&fallback_cfg.target_dir),
+            canonical_or_self(&psp_roms_dir_with_home(&home))
+        );
+
+        // 5. Sync per-game Steam shortcut for `internal_iso`, inject stale Proton, then migrate to SD_A!
+        let sc_before = sync_psp_steam_shortcut_with_roots(
+            &db,
+            &home,
+            &data,
+            &media_roots,
+            SyncPspShortcutRequest {
+                account_id: Some("999999".into()),
+                game_path: Some(internal_iso.to_string_lossy().into_owned()),
+                custom_name: None,
+                restart_steam: false,
+                adopt_external_appid: None,
+            },
+            false,
+        )
+        .expect("sync shortcut before migration");
+        upsert_compat_tool_mapping_file(&config_vdf, sc_before.appid_u32, "proton_experimental")
+            .unwrap();
+
+        let mig = migrate_psp_game_to_library_with_roots(
+            &db,
+            &home,
+            &data,
+            &media_roots,
+            &internal_iso.to_string_lossy(),
+            &sd_a_roms.to_string_lossy(),
+            Some("999999"),
+            false,
+            false,
+        )
+        .expect("migrate internal ISO to microSD SD_A");
+
+        assert!(!internal_iso.exists(), "source removed ONLY after verified rename");
+        assert!(Path::new(&mig.new_path).is_file());
+        assert_eq!(std::fs::read(&mig.new_path).unwrap(), mh_bytes);
+        assert!(mig.steam_shortcut_updated);
+        assert!(mig.shortcut_warning.is_none());
+
+        // Verify Steam shortcut kept exact same AppID, updated LaunchOptions to new SD path, and cleared Proton!
+        let shortcuts_after = read_shortcuts_file(&shortcuts_vdf).unwrap();
+        let retargeted = shortcuts_after
+            .iter()
+            .find(|s| s.appid_u32 == sc_before.appid_u32)
+            .expect("shortcut AppID preserved");
+        let extracted_new = extract_game_path_from_launch_options(&retargeted.launch_options)
+            .expect("new path in launch options");
+        assert_eq!(
+            canonical_or_self(Path::new(&extracted_new)),
+            canonical_or_self(Path::new(&mig.new_path))
+        );
+        assert!(
+            !read_compat_tool_mapping_file(&config_vdf).contains_key(&sc_before.appid_u32),
+            "stale Proton mapping must be cleared during shortcut retarget"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hardens_bazzite_paths_macos_zip_entries_owner_exec_and_symlink_guards() {
+        // 1. [P1-3] Bazzite / Fedora Atomic `/var/home/<user>` allowed while `/var/{lib,log,spool,cache,run,db}` blocked
+        assert!(!is_forbidden_psp_system_path(Path::new(
+            "/var/home/deck/Games/PSP/roms"
+        )));
+        assert!(!is_forbidden_psp_system_path(Path::new(
+            "/var/home/bazzite/CustomRoms"
+        )));
+        assert!(is_forbidden_psp_system_path(Path::new("/var")));
+        assert!(is_forbidden_psp_system_path(Path::new("/var/lib/pacman")));
+        assert!(is_forbidden_psp_system_path(Path::new("/var/log")));
+        assert!(is_forbidden_psp_system_path(Path::new("/var/spool")));
+        assert!(is_forbidden_psp_system_path(Path::new("/var/cache")));
+        assert!(is_forbidden_psp_system_path(Path::new("/var/run")));
+        assert!(is_forbidden_psp_system_path(Path::new("/var/db")));
+
+        // 2. [P1-2] macOS/Darwin (`host_os == 19`) symlink, special file, and unsupported compression method rejected
+        let root = temp_test_dir("audit_hardening");
+        let home = root.join("home");
+        ensure_psp_user_dirs_with_home(&home).unwrap();
+
+        let macos_symlink_zip = root.join("macos_symlink.zip");
+        std::fs::write(
+            &macos_symlink_zip,
+            build_synthetic_raw_zip(&[(
+                "PSP/SAVEDATA/ULUS102850000/link",
+                b"/etc/passwd",
+                (19u16 << 8) | 20, // macOS/Darwin + ZIP 2.0
+                0o120777 << 16,
+            )]),
+        )
+        .unwrap();
+        assert!(matches!(
+            restore_psp_saves_backup_with_home(&home, &macos_symlink_zip.to_string_lossy(), true),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        let macos_fifo_entry = ZipCdEntry {
+            name: "PSP/SAVEDATA/ULUS102850000/fifo".into(),
+            compression_method: 0,
+            flags: 0,
+            crc32: 0,
+            compressed_size: 0,
+            uncompressed_size: 0,
+            local_header_offset: 0,
+            version_made_by: (19u16 << 8) | 20,
+            external_attrs: 0o010644 << 16,
+        };
+        assert!(matches!(
+            validate_zip_cd_entry_security(&macos_fifo_entry),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        let bad_method_entry = ZipCdEntry {
+            name: "PSP/SAVEDATA/ULUS102850000/DATA.BIN".into(),
+            compression_method: 99, // unsupported method
+            flags: 0,
+            crc32: 0,
+            compressed_size: 4,
+            uncompressed_size: 4,
+            local_header_offset: 0,
+            version_made_by: (19u16 << 8) | 20,
+            external_attrs: 0o100644 << 16,
+        };
+        assert!(matches!(
+            validate_zip_cd_entry_security(&bad_method_entry),
+            Err(CoreError::InvalidInput(_))
+        ));
+
+        let ok_macos_deflate = ZipCdEntry {
+            name: "PSP/SAVEDATA/ULUS102850000/DATA.BIN".into(),
+            compression_method: 8,
+            flags: 0,
+            crc32: 0,
+            compressed_size: 4,
+            uncompressed_size: 4,
+            local_header_offset: 0,
+            version_made_by: (19u16 << 8) | 20,
+            external_attrs: 0o100644 << 16,
+        };
+        assert!(validate_zip_cd_entry_security(&ok_macos_deflate).is_ok());
+
+        // 3. [P1-1 / P1-3 / P1-4] Unix symlink defense-in-depth regressions
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            // (a) `collect_regular_files_for_zip` rejects symlinked base_dir
+            let real_dir = home.join("real_saves");
+            std::fs::create_dir_all(&real_dir).unwrap();
+            std::fs::write(real_dir.join("DATA.BIN"), b"abc").unwrap();
+            let sym_base = home.join("sym_saves");
+            symlink(&real_dir, &sym_base).unwrap();
+            let mut collected = Vec::new();
+            assert!(matches!(
+                collect_regular_files_for_zip(&sym_base, "PSP/SAVEDATA", &mut collected),
+                Err(CoreError::SecurityViolation(_))
+            ));
+
+            // (b) `resolve_non_symlink_dir_under_roots` catches intermediate symlink INSIDE `$HOME`
+            let real_inner = home.join("real_inner");
+            std::fs::create_dir_all(real_inner.join("sub")).unwrap();
+            let sym_mid = home.join("sym_mid");
+            symlink(&real_inner, &sym_mid).unwrap();
+            assert!(matches!(
+                resolve_non_symlink_dir_under_roots(
+                    &sym_mid.join("sub").to_string_lossy(),
+                    &home,
+                    &[],
+                    true
+                ),
+                Err(CoreError::SecurityViolation(_))
+            ));
+
+            // (c) `build_psp_rom_libraries_with_roots` marks symlinked custom dir unmounted/non-existent
+            let db = temp_test_db(&root);
+            let outside_dir = root.join("outside_roms");
+            std::fs::create_dir_all(&outside_dir).unwrap();
+            std::fs::write(outside_dir.join("Secret.iso"), b"iso").unwrap();
+            let evil_custom = home.join("EvilCustomLink");
+            symlink(&outside_dir, &evil_custom).unwrap();
+            db.set_kv(
+                PSP_LIBRARIES_KV_KEY,
+                &PspRomLibrariesConfig {
+                    active_import_dir: Some(evil_custom.to_string_lossy().into_owned()),
+                    custom_dirs: vec![evil_custom.to_string_lossy().into_owned()],
+                },
+            )
+            .unwrap();
+            let (mut libs, active_dir, fallback_warn) =
+                build_psp_rom_libraries_with_roots(&db, &home, &[]).unwrap();
+            let custom_lib = libs.iter().find(|l| l.kind == "custom").expect("custom entry");
+            assert!(!custom_lib.exists);
+            assert!(!custom_lib.mounted);
+            assert!(fallback_warn.is_some());
+            assert_eq!(
+                canonical_or_self(Path::new(&active_dir)),
+                canonical_or_self(&psp_roms_dir_with_home(&home))
+            );
+            let scanned = scan_psp_games_across_libraries(&mut libs, &HashMap::new());
+            assert!(scanned.is_empty(), "symlinked custom library must never be scanned");
+
+            // (d) `restore_psp_saves_backup_with_home` rejects symlinked intermediate slot dir
+            let valid_zip = root.join("valid_restore.zip");
+            std::fs::write(
+                &valid_zip,
+                build_synthetic_raw_zip(&[(
+                    "PSP/SAVEDATA/ULUS999990000/DATA.BIN",
+                    b"restored",
+                    0x0314,
+                    0o100644 << 16,
+                )]),
+            )
+            .unwrap();
+            let escape_target = root.join("escape_slot");
+            std::fs::create_dir_all(&escape_target).unwrap();
+            symlink(
+                &escape_target,
+                psp_savedata_dir_with_home(&home).join("ULUS999990000"),
+            )
+            .unwrap();
+            assert!(matches!(
+                restore_psp_saves_backup_with_home(&home, &valid_zip.to_string_lossy(), true),
+                Err(CoreError::SecurityViolation(_))
+            ));
+            assert!(!escape_target.join("DATA.BIN").exists());
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
