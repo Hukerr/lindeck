@@ -191,7 +191,7 @@ jobs:
             bbport-lindeck-arch bash -c '
               set -euo pipefail
               unset DLSS_SDK_ROOT BB_RCA_GAME_KEY_FILE
-              git config --global --add safe.directory '*'
+              git config --global --add safe.directory "*"
               bash build.sh
               bash packaging/appimage-sharun.sh
             '
