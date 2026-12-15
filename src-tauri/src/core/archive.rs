@@ -13,7 +13,6 @@ use crate::core::host_cmd::run_command_with_timeout;
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
 const MAX_LISTED_ENTRIES: usize = 500;
 pub const MAX_ARCHIVE_TOTAL_UNCOMPRESSED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const MAX_ARCHIVE_TOTAL_ENTRIES: usize = 100_000;
@@ -1299,17 +1298,19 @@ fn list_archive_entries_linux(
 
     match format {
         ArchiveFormat::Zip => {
+            // Prefer bsdtar -> 7z/7za/7zz -> unzip so tools with full symlink/device
+            // metadata inspection are always chosen before unzip whenever installed.
             if tool_exists("bsdtar") {
                 try_propagate_security!(run_bsdtar());
             }
-            if tool_exists("unzip") {
-                try_propagate_security!(run_unzip());
-            }
             if let Some(bin) = pick_7z_bin() {
-                return run_7z(bin);
+                try_propagate_security!(run_7z(bin));
+            }
+            if tool_exists("unzip") {
+                return run_unzip();
             }
             Err(CoreError::CommandFailed(
-                "系统未找到 bsdtar / unzip / 7z 解压工具".into(),
+                "系统未找到 bsdtar / 7z / unzip 解压工具".into(),
             ))
         }
         ArchiveFormat::Tar
@@ -1478,8 +1479,12 @@ fn run_extract_linux(
     }
 }
 
-/// Inspect an archive's contents, validate Zip-Slip safety, and compute Smart Extract recommendation.
-pub fn inspect_archive(archive_path: &str) -> CoreResult<ArchiveInspection> {
+/// Inspect an archive's contents, validate Zip-Slip safety, and compute Smart Extract recommendation
+/// with an explicit cap on the returned `entries` slice (`max_listed_entries`).
+pub fn inspect_archive_with_entry_limit(
+    archive_path: &str,
+    max_listed_entries: usize,
+) -> CoreResult<ArchiveInspection> {
     let trimmed = archive_path.trim();
     if trimmed.is_empty() {
         return Err(CoreError::InvalidInput("压缩包路径不能为空".into()));
@@ -1515,9 +1520,10 @@ pub fn inspect_archive(archive_path: &str) -> CoreResult<ArchiveInspection> {
                 let (single_root_dir, smart_will_create_folder, smart_hint) =
                     analyze_archive_layout(&all_entries, &suggested_folder_name);
 
-                let truncated = total_entries > MAX_LISTED_ENTRIES;
+                let effective_limit = max_listed_entries.clamp(1, MAX_ARCHIVE_TOTAL_ENTRIES);
+                let truncated = total_entries > effective_limit;
                 let entries = if truncated {
-                    all_entries.into_iter().take(MAX_LISTED_ENTRIES).collect()
+                    all_entries.into_iter().take(effective_limit).collect()
                 } else {
                     all_entries
                 };
@@ -1559,6 +1565,7 @@ pub fn inspect_archive(archive_path: &str) -> CoreResult<ArchiveInspection> {
 
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = max_listed_entries;
         Ok(ArchiveInspection {
             archive_path: path.to_string_lossy().into_owned(),
             archive_name,
@@ -1570,6 +1577,11 @@ pub fn inspect_archive(archive_path: &str) -> CoreResult<ArchiveInspection> {
             ..ArchiveInspection::default()
         })
     }
+}
+
+/// Inspect an archive's contents, validate Zip-Slip safety, and compute Smart Extract recommendation.
+pub fn inspect_archive(archive_path: &str) -> CoreResult<ArchiveInspection> {
+    inspect_archive_with_entry_limit(archive_path, MAX_LISTED_ENTRIES)
 }
 
 /// Extract an archive using Windows-style modes:

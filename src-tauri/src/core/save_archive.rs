@@ -12,7 +12,7 @@
 //!   atomic sibling `.tmp` rename via [`safe_install_staged_file`].
 
 #[cfg(target_os = "linux")]
-use crate::core::archive::{extract_archive_windows_style, inspect_archive};
+use crate::core::archive::{extract_archive_windows_style, inspect_archive_with_entry_limit};
 use crate::core::error::{CoreError, CoreResult};
 use chrono::{Datelike, Timelike, Utc};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -265,16 +265,24 @@ pub fn validate_zip_cd_entry_security(
     let host_os = entry.version_made_by >> 8;
     let unix_mode = entry.external_attrs >> 16;
     let unix_ftype = unix_mode & 0o170000;
-    // Enforce Unix file-type allowlist for both Unix (3) and macOS/Darwin (19) ZIP creators.
-    if matches!(host_os, 3 | 19) && unix_ftype != 0 && !matches!(unix_ftype, 0o100000 | 0o040000) {
+    // Reject Windows/DOS/NTFS/VFAT reparse points (symlinks / junctions, FILE_ATTRIBUTE_REPARSE_POINT = 0x0400).
+    if matches!(host_os, 0 | 10 | 11 | 14) && (entry.external_attrs & 0x0400) != 0 {
+        return Err(CoreError::SecurityViolation(format!(
+            "安全策略已拦截：备份包包含 Windows 重解析点/符号链接条目 '{}' (host_os={}, attrs=0x{:08x})，已拒绝恢复",
+            entry.name, host_os, entry.external_attrs
+        )));
+    }
+    // Enforce POSIX file-type allowlist (`0o100000` regular / `0o040000` dir) whenever any non-zero
+    // POSIX file-type bits are set in `external_attrs >> 16`, even if `host_os` is spoofed outside {3, 19}.
+    if unix_ftype != 0 && !matches!(unix_ftype, 0o100000 | 0o040000) {
         return Err(CoreError::SecurityViolation(format!(
             "安全策略已拦截：备份包包含符号链接或特殊文件条目 '{}' (host_os={}, mode=0o{:o})，已拒绝恢复",
             entry.name, host_os, unix_mode
         )));
     }
 
-    let is_dir_hint = (matches!(host_os, 3 | 19) && unix_ftype == 0o040000)
-        || (host_os == 0 && (entry.external_attrs & 0x10) != 0);
+    let is_dir_hint = (unix_ftype == 0o040000)
+        || (matches!(host_os, 0 | 10 | 11 | 14) && (entry.external_attrs & 0x10) != 0);
 
     let (clean_rel, is_dir) = normalize_and_validate_zip_rel_path(&entry.name, is_dir_hint)?;
 
@@ -887,7 +895,7 @@ pub fn extract_deflate_zip_to_staging_linux(
         }
 
         let archive_str = zip_path.to_string_lossy().into_owned();
-        let inspection = inspect_archive(&archive_str)?;
+        let inspection = inspect_archive_with_entry_limit(&archive_str, policy.max_entries)?;
         if !inspection.can_extract {
             return Err(CoreError::CommandFailed(
                 inspection
@@ -1312,6 +1320,42 @@ mod tests {
             validate_zip_cd_entry_security(&dir_entry, &stored_only).unwrap(),
             ("save/slot0".into(), true)
         );
+
+        // 8. Windows/DOS/NTFS/VFAT reparse points (0x0400) MUST be rejected
+        for win_host_os in [0u16, 10u16, 11u16, 14u16] {
+            let reparse = ZipCdEntry {
+                name: "save/junction_link".into(),
+                compression_method: 0,
+                flags: 0,
+                crc32: 0,
+                compressed_size: 0,
+                uncompressed_size: 0,
+                local_header_offset: 0,
+                version_made_by: (win_host_os << 8) | 20,
+                external_attrs: 0x0410, // REPARSE_POINT | DIRECTORY
+            };
+            assert!(
+                matches!(
+                    validate_zip_cd_entry_security(&reparse, &stored_or_deflate),
+                    Err(CoreError::SecurityViolation(_))
+                ),
+                "Windows reparse point with host_os={} must be rejected",
+                win_host_os
+            );
+        }
+
+        // 9. Spoofed host_os outside {3, 19} carrying POSIX symlink / device bits MUST still be rejected
+        for spoofed_os in [0u16, 2u16, 10u16, 255u16] {
+            let spoofed_symlink = make_entry("save/spoofed_link", 0, 0, 8, spoofed_os, 0o120777);
+            assert!(
+                matches!(
+                    validate_zip_cd_entry_security(&spoofed_symlink, &stored_or_deflate),
+                    Err(CoreError::SecurityViolation(_))
+                ),
+                "spoofed host_os={} POSIX symlink must be rejected",
+                spoofed_os
+            );
+        }
     }
 
     #[test]

@@ -1520,7 +1520,7 @@ fn check_flatpak_cli_installed(_app_id: &str) -> bool {
     false
 }
 
-fn classify_shortcut_recipe(
+pub(crate) fn classify_shortcut_recipe(
     entry: &SteamShortcutEntry,
 ) -> (Option<String>, Option<String>, bool, bool) {
     let combined = format!(
@@ -1544,6 +1544,7 @@ fn classify_shortcut_recipe(
     let has_tag = |needle: &str| entry.tags.iter().any(|t| t.eq_ignore_ascii_case(needle));
     let has_emulator_tag = has_tag("Emulator");
     let has_psp_tag = has_tag("PSP");
+    let has_bloodborne_tag = has_tag("Bloodborne");
     let has_native_linux_tag = has_tag("NativeLinux");
 
     let exe_lower = entry.exe_unquoted.trim().to_ascii_lowercase();
@@ -1565,22 +1566,39 @@ fn classify_shortcut_recipe(
             || exe_lower.contains("launch-ppsspp.sh")
             || exe_lower.contains("ppsspp")
             || flatpak_targets_ppsspp);
+    let exe_targets_bloodborne = !exe_is_windows
+        && (exe_file_name == "launch-bloodborne.sh"
+            || exe_lower.contains("launch-bloodborne.sh")
+            || exe_lower.contains("bloodborne-bbport")
+            || exe_lower.contains("bbport"));
 
     let is_native_linux = !exe_is_windows
-        && (has_emulator_tag || has_psp_tag || has_native_linux_tag || exe_targets_ppsspp);
-    if is_native_linux {
-        let is_psp_target = has_psp_tag
+        && (has_emulator_tag
+            || has_psp_tag
+            || has_bloodborne_tag
+            || has_native_linux_tag
             || exe_targets_ppsspp
-            || combined.contains("ppsspp")
-            || entry.app_name.to_ascii_lowercase().contains("(psp)");
-        let recipe_id = if is_psp_target {
+            || exe_targets_bloodborne);
+    if is_native_linux {
+        let is_bloodborne_target = has_bloodborne_tag
+            || exe_targets_bloodborne
+            || combined.contains("bloodborne-bbport")
+            || combined.contains("launch-bloodborne.sh");
+        let is_psp_target = !is_bloodborne_target
+            && (has_psp_tag
+                || exe_targets_ppsspp
+                || combined.contains("ppsspp")
+                || entry.app_name.to_ascii_lowercase().contains("(psp)"));
+        let recipe_id = if is_bloodborne_target {
+            Some("bloodborne-linux".to_string())
+        } else if is_psp_target {
             Some("psp-ppsspp".to_string())
         } else if has_emulator_tag {
             Some("emulator".to_string())
         } else {
             None
         };
-        let edition_id = if is_psp_target {
+        let edition_id = if is_bloodborne_target || is_psp_target {
             Some("native-linux".to_string())
         } else {
             None

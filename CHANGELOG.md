@@ -4,6 +4,32 @@
 
 ---
 
+## [v0.9.9] - 2026-12-15
+
+### 新增「《血源诅咒》Steam Deck 原生专版（实验性 · 无 DLSS）」与 Ed25519 签名供应链基础设施
+
+在「游戏专区 → 非 Steam 游戏」中与《原神》并列新增 **《血源诅咒》原生 Linux 掌机优化版（基于 `ayozetr/bloodborne_linux`）** 独立工作台，围绕国内直连、开源合规、存档防泄露、版本离线回滚与 Steam Deck OLED 16:10 掌机体验完成了从云端构建供应链到本地核心引擎的全链路建设：
+
+- **4 阶段特权隔离的无 DLSS 纯开源云端自构建与 Ed25519 签名镜像（`sync-bloodborne-runtime.yml`）**：
+  - **严格合规自构建**：锁定上游 `ayozetr/bloodborne_linux@0.70-linux.12`（commit `d9778b8d`）及子模块，在独立 Arch Linux 容器中跳过并清除全部 NVIDIA DLSS 闭源二进制与桥接库，同步移除附带非商用限制的 Dommo Xbox/Switch 手柄素材（改用上游内置字母提示回退），保留 AMD MIT 协议 FSR 3.1 / FSR 4 与开源组件，并在 `AppImage` 入口内置 `RECOMPLAUNCHER=1` 由 LinDeck 统一托管更新；同步发布 GPLv3 第 5/6 条要求的完整对应源码包、修改补丁、`LICENSE`、`NOTICE`、`ATTRIBUTION.md` 与 `BUILD.md`。
+  - **特权隔离与零降级 Ed25519 验签**：拆分 `build`（只读）→ `audit`（解包扫描拦截一切闭源/违禁文件并核验修改声明）→ `sign`（独立 `runtime-signing` 环境私钥签发 64 字节 Ed25519 签名）→ `publish`（双端同步 GitCode 与 GitHub 预发布标签 `bloodborne-runtime`，严格守护 `/releases/latest` 指向正式版，且远端至少保留 2 个历史版本分片防止续传断链）。
+  - **客户端强制防篡改与防重放**：内置 32 字节 Ed25519 公钥（支持 `key_id` 轮换），对清单原始 UTF-8 字节执行 `verify_strict` 严格验签、拒绝 UTF-8 BOM 与无签名降级，配合单调递增 `release_sequence` 与 180 天有效期校验彻底拦截旧清单重放；采用单 `.part` 顺序追加 70 MiB 分片续传（切换镜像源自动清理异常分片缓存）+ 整包常量时间 SHA-256 与 ELF64 校验。
+
+- **三阶段《血源诅咒》掌机部署与运行工作台（`core/bloodborne.rs` + `BloodborneSection.svelte`）**：
+  - **阶段 ① · 本机环境、动态路径总览与离线回滚**：自动检测 Vulkan 1.3 显卡、可用内存（~6 GB 提醒线）、宿主机中文字体与内置 SSD / TF 卡挂载空间；顶部 4 格总览实时展示游戏目录、运行器、存档目录与 Steam 入口位置；升级运行器前自动校验游戏与上游启动器已退出、自动生成 `pre-upgrade` 存档快照并保留 `Bloodborne-bbport.previous.AppImage`，支持 **一键离线回滚上一可用版本**（不回退存档、不降低安全序号）与 **FUSE 免挂载兜底开关（`APPIMAGE_EXTRACT_AND_RUN=1`）**。
+  - **阶段 ② · v1.09 解包目录体检、Steam Deck 均衡预设与原生游戏模式入口**：
+    - 支持内置 SSD 与 TF 卡上的已解包游戏目录，纯 Rust 一次核验 `eboot.bin`、`sce_module/libc.prx`、`sce_module/libSceFios2.prx`、`sce_sys/param.sfo`（识别 `01.09` 版本、地区、老猎人版/本体+DLC，区分「已验证 1.09 基准版」与「支持的零售版」）及 `dvdroot_ps4/shader/`，对误选 `.pkg` 给出清晰中文引导。
+    - 仅在用户主动设置或清空目录时以 `0600` 原子同步 `settings.json`（取消 DLC 时显式清空 `dlc_dir`），日常 Steam 快捷方式 **`血源诅咒 · LinDeck`** 仅传 `--play` 直启并强制剥离残留 Proton 映射，绝不覆盖用户通过上游自带 `Add to Steam` 创建的外部入口；「已托管快捷方式」同步识别为 **`原生 Linux`**。
+    - 提供 **Steam Deck 均衡预设**（`output_res=auto` 16:10 自适应、`aspect_ratio=auto`、`FSR 3.1 Quality`、`40 FPS` 上限、关闭帧生成、全屏 + 简体中文），支持 **字段级差值预览**、**一键应用（绝不触碰联机凭据与其余配置）** 与 **一键恢复原配置**。
+  - **阶段 ③ · 双入口启动、2 秒中文诊断与安全双格式存档备份**：
+    - 提供「直接开始游戏（`--play`）」与「打开中文设置启动器（调画质/联机/Mod）」双入口及 `L3 + R3` 悬浮菜单提示，桌面启动持续观察 2 秒并自动将旧版 60 FPS 硬改补丁、损坏 `.dcx`、缺少 `.prx`、FUSE 挂载失败、权限不足与驱动异常翻译为中文病因诊断，同时支持一键读取并诊断最近一次运行日志。
+    - **凭据零泄露的安全双格式存档备份**：动态解析真实 `user_dir`（位于 TF 卡等外置介质时醒目告警并提供 SHA-256 校验一键迁回内置 SSD）；提供 **「LinDeck 完整安全快照」**（存档 + 奖杯 + 可选 `bbport.ini`）与 **「上游兼容存档导出」**（`<存档ID>_SPRJ0005/userdata*`），**严格排除 `settings.json` 中的联机密码/账户/Token、`recompachievements`、日志与着色器缓存**；恢复同时兼容 LinDeck 快照与上游 `DEFLATED` 导出包（强制先检游戏与启动器已关闭并先生成 `pre-restore` 快照）。
+
+- **底层公共核心模块抽取与跨模块安全加固**：
+  - 最小安全抽离 `core/param_sfo.rs`（PSP/PS4 通用 PSF 解析）、`core/save_archive.rs`（`Stored` + 受限 `DEFLATED` 通用安全 ZIP 引擎，新增 Windows Reparse Point 与伪造 `host_os` 符号链接拦截）与 `core/runtime_download.rs`（Ed25519 签名清单与分片续传引擎），`core/archive.rs` 同步优化 ZIP 工具探测优先级为 `bsdtar → 7z → unzip` 并支持按策略上限无截断检视条目。
+
+---
+
 ## [v0.9.8] - 2026-12-15
 
 ### 经典模拟器 · PSP（PPSSPP）稳定性全面加固、存档备份恢复与 TF 卡多游戏库

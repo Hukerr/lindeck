@@ -57,7 +57,7 @@ jobs:
       - name: Run Python pipeline syntax check & unit tests
         run: |
           set -euo pipefail
-          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet --break-system-packages cryptography
+          python3 -c "import cryptography" 2>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-cryptography)
           python3 -m py_compile scripts/sync_bloodborne_runtime.py
           python3 -m unittest scripts/test_sync_bloodborne_runtime.py -v
 
@@ -238,12 +238,26 @@ jobs:
             if ! APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGE_PATH}" --appimage-extract; then
               echo "Falling back to squashfs offset extraction via unsquashfs..."
               OFFSET="$(python3 - "${APPIMAGE_PATH}" <<'PY'
-          import sys
+          import struct, sys
           with open(sys.argv[1], "rb") as fh:
               data = fh.read()
-          idx = data.find(b"hsqs")
+          if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+              raise SystemExit("AppImage is not a valid little-endian ELF64 binary")
+          e_phoff, e_shoff = struct.unpack_from("<QQ", data, 32)
+          e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from("<HHHH", data, 54)
+          elf_end = 64
+          if e_shoff and e_shnum and e_shentsize:
+              elf_end = max(elf_end, e_shoff + e_shentsize * e_shnum)
+          if e_phoff and e_phnum and e_phentsize >= 40:
+              for i in range(e_phnum):
+                  ph = e_phoff + i * e_phentsize
+                  if ph + 40 <= len(data):
+                      p_offset = struct.unpack_from("<Q", data, ph + 8)[0]
+                      p_filesz = struct.unpack_from("<Q", data, ph + 32)[0]
+                      elf_end = max(elf_end, p_offset + p_filesz)
+          idx = data.find(b"hsqs", elf_end)
           if idx < 0:
-              raise SystemExit("Unable to locate squashfs magic (hsqs) inside AppImage")
+              raise SystemExit(f"Unable to locate squashfs magic (hsqs) after ELF64 end ({elf_end})")
           print(idx)
           PY
           )"
@@ -281,7 +295,7 @@ jobs:
       - name: Ensure Python cryptography is installed
         run: |
           set -euo pipefail
-          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet --break-system-packages cryptography
+          python3 -c "import cryptography" 2>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-cryptography)
           python3 -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey"
 
       - name: Download audited build artifact
@@ -337,7 +351,7 @@ jobs:
       - name: Ensure Python cryptography is installed
         run: |
           set -euo pipefail
-          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet --break-system-packages cryptography
+          python3 -c "import cryptography" 2>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-cryptography)
 
       - name: Download signed release bundle
         uses: actions/download-artifact@v4

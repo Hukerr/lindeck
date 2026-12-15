@@ -446,11 +446,12 @@ pub fn verify_signed_manifest_bytes(
         )));
     }
 
-    // Anti-replay monotonicity check
-    if manifest.release_sequence < min_release_sequence {
+    // Anti-replay monotonicity check (sequence numbers are strictly >= 1 even on fresh installs)
+    let effective_min_seq = min_release_sequence.max(1);
+    if manifest.release_sequence < effective_min_seq {
         return Err(CoreError::SecurityViolation(format!(
             "安全策略已拦截：清单发布序号 release_sequence={} 低于最低安全基线 {}（疑似回放或降级攻击）",
-            manifest.release_sequence, min_release_sequence
+            manifest.release_sequence, effective_min_seq
         )));
     }
 
@@ -1095,7 +1096,9 @@ pub fn fetch_verified_signed_manifest_dual_source(
     let safe_manifest = validate_single_entry_name(manifest_filename)?;
     let safe_sig = format!("{}.sig", safe_manifest);
 
-    let staging = StagingDirGuard::create_with_prefix(&std::env::temp_dir(), ".lindeck-manifest-")?;
+    let tmp_root =
+        std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    let staging = StagingDirGuard::create_with_prefix(&tmp_root, ".lindeck-manifest-")?;
     let sources = [("gitcode", gc_repo.as_str()), ("github", gh_repo.as_str())];
 
     let mut errors: Vec<String> = Vec::new();
@@ -1388,6 +1391,9 @@ where
                 if let Some(mut se) = child.stderr.take() {
                     let _ = se.read_to_string(&mut err_s);
                 }
+                // Purge any partial/poisoned chunk prefix before switching to the alternate mirror
+                // so the next mirror never appends via `--continue-at -` onto corrupt bytes.
+                let _ = std::fs::remove_file(&chunk_tmp);
                 last_err = concise_curl_stderr(&err_s);
                 if last_err.is_empty() {
                     last_err = format!("curl 退出状态 {}", st);
@@ -1675,6 +1681,24 @@ mod tests {
                 "shadps4",
                 "shadps4-emu",
                 11,
+                now,
+                Some(("test-key-2026", pk)),
+            ),
+            Err(CoreError::SecurityViolation(_))
+        ));
+
+        // 6b. Anti-replay fresh-install baseline: `release_sequence == 0` MUST be rejected even when `min_release_sequence == 0`
+        let mut zero_seq = manifest.clone();
+        zero_seq.release_sequence = 0;
+        let zero_seq_json = serde_json::to_vec(&zero_seq).unwrap();
+        let zero_seq_sig = sk.sign(&zero_seq_json).to_bytes();
+        assert!(matches!(
+            verify_signed_manifest_bytes(
+                &zero_seq_json,
+                &zero_seq_sig,
+                "shadps4",
+                "shadps4-emu",
+                0,
                 now,
                 Some(("test-key-2026", pk)),
             ),

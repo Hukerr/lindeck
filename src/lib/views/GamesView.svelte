@@ -24,10 +24,16 @@
     Wrench,
     X,
   } from "lucide-svelte";
+  import bloodborneCover from "../../assets/games/bloodborne-cover.svg";
   import genshinCover from "../../assets/games/genshin-cover.webp";
   import pspCover from "../../assets/games/psp-cover.svg";
   import wuwaCover from "../../assets/games/wuwa-cover.webp";
   import zzzCover from "../../assets/games/zzz-cover.webp";
+  import {
+    inspectBloodborneHub,
+    type BloodborneHubOverview,
+  } from "../bloodborne_api";
+  import BloodborneSection from "../components/BloodborneSection.svelte";
   import GenshinSection from "../components/GenshinSection.svelte";
   import PspSection from "../components/PspSection.svelte";
   import { inspectPspHub, type PspHubOverview } from "../emulators_api";
@@ -56,13 +62,14 @@
   import { toast } from "../toast.svelte";
 
   type GameHubSectionId = "non-steam" | "emulators" | "shortcuts" | "generic";
-  type InteractiveGameId = "genshin-impact";
+  type InteractiveGameId = "genshin-impact" | "bloodborne";
   type InteractiveEmulatorId = "psp";
 
   // ==================== Static Cover Art Registry (Bundled Local WebP · Zero External CSP) ====================
 
   const GAME_COVER_ART: Record<string, string> = {
     "genshin-impact": genshinCover,
+    bloodborne: bloodborneCover,
     zzz: zzzCover,
     "wuthering-waves": wuwaCover,
   };
@@ -89,6 +96,17 @@
         "内置「① 前提检查 → ② 标准 4 步安装 → ③ 运行与大版本更新」三阶段向导，配套开源 DW-Proton 国内直连镜像与 60 帧原生手柄参数。",
       chips: ["三阶段清晰引导", "DW-Proton 国内镜像", "大版本无损更新"],
       diskGb: 140,
+    },
+    {
+      id: "bloodborne",
+      title: "《血源诅咒》",
+      englishTitle: "Bloodborne · 原生 Linux 掌机优化版 (无 DLSS)",
+      cover: bloodborneCover,
+      badgeLabel: "实验性 · 掌机无 DLSS",
+      summary:
+        "基于 ayozetr/bloodborne_linux 纯开源自构建 · 原生 x86-64 与 Vulkan 1.3、AMD FSR 3.1 掌机 16:10 适配、Ed25519 验签国内镜像、支持 TF 卡存放与安全存档备份。",
+      chips: ["原生 x86-64 · Vulkan 1.3", "FSR 3.1 · Ed25519 镜像", "TF 卡 + 存档备份"],
+      diskGb: 35,
     },
   ];
 
@@ -132,11 +150,14 @@
   let selectedEmulatorId = $state<InteractiveEmulatorId | null>(null);
   let overview = $state<GameHubOverview | null>(null);
   let pspOverview = $state<PspHubOverview | null>(null);
+  let bloodborneOverview = $state<BloodborneHubOverview | null>(null);
   let loading = $state<boolean>(true);
   let loadingPspOverview = $state<boolean>(false);
+  let loadingBloodborneOverview = $state<boolean>(false);
   let selectedAccountId = $state<string>("");
   let hubReqSeq = 0;
   let pspReqSeq = 0;
+  let bbReqSeq = 0;
 
   // Generic Windows Game importer state
   let customAppName = $state<string>("");
@@ -265,14 +286,32 @@
     }
   }
 
+  async function refreshBloodborneOverview() {
+    const seq = ++bbReqSeq;
+    loadingBloodborneOverview = true;
+    try {
+      const data = await inspectBloodborneHub({ checkRemote: false });
+      if (seq !== bbReqSeq) return;
+      bloodborneOverview = data;
+    } catch {
+      if (seq !== bbReqSeq) return;
+    } finally {
+      if (seq === bbReqSeq) {
+        loadingBloodborneOverview = false;
+      }
+    }
+  }
+
   onMount(() => {
     refreshHub(false);
     refreshPspOverview();
+    refreshBloodborneOverview();
   });
 
   function openNonSteamGallery() {
     activeSection = "non-steam";
     selectedGameId = null;
+    refreshBloodborneOverview();
   }
 
   function openGameCardDetail(id: InteractiveGameId) {
@@ -364,12 +403,103 @@
     };
   }
 
+  function getBloodborneCardLiveStatus(): {
+    pillText: string;
+    pillClass: string;
+    footerText: string;
+    footerOk: boolean;
+  } {
+    const bb = bloodborneOverview;
+    if (!bb) {
+      return {
+        pillText: "原生 Linux · 实验性",
+        pillClass: "bg-black/60 text-white/90 border-white/20",
+        footerText: loadingBloodborneOverview
+          ? "正在读取血源环境…"
+          : "需自备干净 v1.09 解包目录",
+        footerOk: false,
+      };
+    }
+
+    if (
+      bb.runtime_health === "corrupted" ||
+      bb.runtime_health === "missing_exec_perm" ||
+      bb.runtime_health === "missing_wrapper"
+    ) {
+      const label =
+        bb.runtime_health === "corrupted"
+          ? "运行器异常 · 需重装"
+          : bb.runtime_health === "missing_exec_perm"
+            ? "缺执行权限 · 可一键修复"
+            : "缺启动脚本 · 可一键修复";
+      return {
+        pillText: label,
+        pillClass: "bg-amber-500/85 text-black border-amber-300/60",
+        footerText: bb.runtime_health_detail ?? label,
+        footerOk: false,
+      };
+    }
+
+    if (bb.runtime_installed) {
+      const ver = bb.runtime_version ?? "已安装";
+      if (bb.saves_on_removable_warning) {
+        return {
+          pillText: `${ver} · 存档在外置盘`,
+          pillClass: "bg-amber-500/85 text-black border-amber-300/60",
+          footerText: "建议一键将存档迁回内置 SSD",
+          footerOk: false,
+        };
+      }
+      if (bb.managed_shortcut_has_stale_proton) {
+        return {
+          pillText: `${ver} · 待清除残留 Proton`,
+          pillClass: "bg-amber-500/85 text-black border-amber-300/60",
+          footerText: `${ver} · 建议一键清除残留 Proton`,
+          footerOk: false,
+        };
+      }
+      if (bb.game_check?.ready_to_play && bb.managed_shortcut_present) {
+        return {
+          pillText: `就绪 · ${ver}`,
+          pillClass: "bg-emerald-500/85 text-black border-emerald-300/60",
+          footerText: `${bb.game_check.title_id ?? "v1.09"} · 游戏模式直启就绪`,
+          footerOk: true,
+        };
+      }
+      if (bb.game_check?.ready_to_play) {
+        return {
+          pillText: `已装 ${ver} · 目录就绪`,
+          pillClass: "bg-sky-500/80 text-white border-sky-300/50",
+          footerText: `${bb.game_check.title_id ?? "v1.09"} · 待加入游戏模式`,
+          footerOk: true,
+        };
+      }
+      return {
+        pillText: `已装 ${ver} · 待指定目录`,
+        pillClass: "bg-sky-500/80 text-white border-sky-300/50",
+        footerText: `${ver} · 点击指定 v1.09 解包目录`,
+        footerOk: true,
+      };
+    }
+
+    return {
+      pillText: "待安装运行器",
+      pillClass: "bg-black/60 text-white/90 border-white/20",
+      footerText: "国内 Ed25519 镜像一键装 · 支持离线回滚",
+      footerOk: false,
+    };
+  }
+
   function getCardLiveStatus(id: InteractiveGameId): {
     pillText: string;
     pillClass: string;
     footerText: string;
     footerOk: boolean;
   } {
+    if (id === "bloodborne") {
+      return getBloodborneCardLiveStatus();
+    }
+
     const shortcuts = (overview?.managed_shortcuts ?? []).filter((s) => s.recipe_id === id);
     const localSc = shortcuts.find((s) => !s.is_cloud_shortcut) ?? null;
     const cloudSc = shortcuts.find((s) => s.is_cloud_shortcut) ?? null;
@@ -558,6 +688,7 @@
       await refreshHub(false);
       if (sc.is_native_linux) {
         refreshPspOverview();
+        refreshBloodborneOverview();
       }
     } catch (e) {
       toast.error(`自动修复失败：${String(e)}`);
@@ -772,6 +903,7 @@
             onchange={() => {
               refreshHub(false);
               refreshPspOverview();
+              refreshBloodborneOverview();
             }}
             aria-label="选择 Steam 账号"
             class="rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
@@ -790,6 +922,7 @@
         onclick={() => {
           refreshHub(true);
           refreshPspOverview();
+          refreshBloodborneOverview();
         }}
         disabled={loading}
         class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
@@ -910,6 +1043,27 @@
                 <span>已检测到米哈游启动器</span>
               </span>
             {/if}
+
+            {#if bloodborneOverview}
+              <span class="text-border hidden sm:inline">|</span>
+              <span class="inline-flex items-center gap-1.5">
+                <Gamepad2
+                  class="h-3.5 w-3.5 {bloodborneOverview.runtime_health === 'ready'
+                    ? 'text-ok'
+                    : 'text-ink-muted'}"
+                />
+                <span class="text-ink-muted">血源运行器：</span>
+                <span
+                  class="font-medium {bloodborneOverview.runtime_health === 'ready'
+                    ? 'text-ok'
+                    : 'text-ink'}"
+                >
+                  {bloodborneOverview.runtime_health === "ready"
+                    ? bloodborneOverview.runtime_version ?? "已就绪"
+                    : "待安装"}
+                </span>
+              </span>
+            {/if}
           </div>
 
           {#if maxAvailableBytes > 0}
@@ -958,7 +1112,11 @@
                   <span
                     class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
                   >
-                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+                    <span
+                      class="h-1.5 w-1.5 rounded-full {card.id === 'bloodborne'
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'}"
+                    ></span>
                     <span>{card.badgeLabel}</span>
                   </span>
 
@@ -1014,52 +1172,61 @@
             </button>
           {/each}
 
-          <!-- Balanced Companion Card: Custom Windows Game Importer -->
+          <!-- Balanced Companion Card: Custom Windows Game Importer (Spans Full Row when Card Count is Even) -->
           <button
             type="button"
             onclick={() => (activeSection = "generic")}
-            class="group text-left ld-glass-card overflow-hidden flex flex-col justify-between min-w-0 border-dashed hover:border-accent/55 hover:-translate-y-0.5 transition-all duration-200 cursor-pointer"
+            class="group text-left ld-glass-card overflow-hidden flex flex-col justify-between min-w-0 border-dashed hover:border-accent/55 hover:-translate-y-0.5 transition-all duration-200 cursor-pointer {FEATURED_GAME_CARDS.length % 2 === 0
+              ? 'md:col-span-2'
+              : ''}"
           >
-            <div class="p-5 space-y-4 flex-1 flex flex-col justify-center">
-              <div class="flex items-center justify-between gap-2">
+            <div
+              class="p-4 sm:p-5 flex-1 flex flex-col justify-center gap-3.5 {FEATURED_GAME_CARDS.length % 2 === 0
+                ? 'lg:flex-row lg:items-center lg:justify-between'
+                : ''}"
+            >
+              <div class="flex items-start gap-3.5 min-w-0 flex-1">
                 <div
-                  class="h-12 w-12 rounded-2xl bg-accent-soft border border-accent/25 text-accent flex items-center justify-center group-hover:scale-105 transition-transform"
+                  class="h-11 w-11 rounded-2xl bg-accent-soft border border-accent/25 text-accent flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
                 >
-                  <Plus class="h-6 w-6" />
+                  <Plus class="h-5 w-5" />
                 </div>
-                <span class="rounded-full border border-border bg-panel-alt px-2.5 py-0.5 text-[10px] font-medium text-ink-muted">
-                  通用非 Steam 自动化
-                </span>
+                <div class="space-y-1 min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-sm sm:text-base font-semibold tracking-tight text-ink">
+                      自定义导入其他 Windows 游戏
+                    </h3>
+                    <span class="rounded-full border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                      通用非 Steam 自动化
+                    </span>
+                  </div>
+                  <p class="text-xs text-ink-muted leading-relaxed">
+                    有其他不在卡片库里的正版 Windows <code class="font-mono text-ink">.exe</code> 游戏或第三方平台启动器（Epic、GOG、战网、单机安装包等）？一键写入 Steam 并自动完成兼容层与手柄配置。
+                  </p>
+                </div>
               </div>
 
-              <div class="space-y-1.5">
-                <h3 class="text-base font-semibold tracking-tight text-ink">自定义导入其他 Windows 游戏</h3>
-                <p class="text-xs text-ink-muted leading-relaxed">
-                  有其他不在卡片库里的正版 Windows <code class="font-mono text-ink">.exe</code> 游戏或第三方平台启动器（Epic、GOG、战网、单机安装包等）？一键写入 Steam 并自动完成兼容层与手柄配置。
-                </p>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2 pt-1 text-[11px] text-ink-muted">
-                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+              <div class="grid grid-cols-2 gap-2 text-[11px] text-ink-muted shrink-0 lg:w-[340px]">
+                <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
                   <span class="truncate">自动绑定已装 Proton</span>
                 </div>
-                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
                   <span class="truncate">无 TF 卡防死挂载</span>
                 </div>
-                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
                   <span class="truncate">Steam Input 原生手柄</span>
                 </div>
-                <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
+                <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
                   <span class="truncate">两阶段无损切本体 EXE</span>
                 </div>
               </div>
             </div>
 
-            <div class="px-5 py-3.5 border-t border-border flex items-center justify-between text-[11px]">
+            <div class="px-4 sm:px-5 py-3 border-t border-border flex items-center justify-between text-[11px]">
               <span class="text-ink-subtle">支持任意正版 .exe · 自动备份 VDF</span>
               <span
                 class="inline-flex items-center gap-1 font-medium text-accent group-hover:translate-x-0.5 transition-transform"
@@ -1129,6 +1296,19 @@
           </div>
         </div>
       {/if}
+    {:else if selectedGameId === "bloodborne"}
+      <BloodborneSection
+        {selectedAccountId}
+        onBack={() => {
+          selectedGameId = null;
+          refreshBloodborneOverview();
+        }}
+        onHubChanged={() => {
+          refreshHub(false);
+          refreshBloodborneOverview();
+        }}
+        onOpenShortcutsTab={() => (activeSection = "shortcuts")}
+      />
     {:else}
       <!-- ==================== Game Detail View with Clean Back Breadcrumb ==================== -->
       <div class="ld-glass-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1451,10 +1631,19 @@
                 <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="text-xs font-semibold text-ink">{sc.app_name}</span>
-                    {#if sc.is_native_linux}
+                    {#if sc.is_native_linux || sc.recipe_id === "bloodborne-linux"}
                       <span class="rounded bg-emerald-500/12 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-ok">
                         原生 Linux
                       </span>
+                    {/if}
+                    {#if sc.recipe_id === "bloodborne-linux"}
+                      <button
+                        type="button"
+                        onclick={() => openGameCardDetail("bloodborne")}
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                      >
+                        血源诅咒 · 掌机无 DLSS
+                      </button>
                     {/if}
                     {#if sc.recipe_id === "genshin-impact"}
                       <button
@@ -1519,6 +1708,17 @@
                     >
                       <Disc3 class="h-3 w-3" />
                       <span>打开 PSP 专区</span>
+                    </button>
+                  {/if}
+
+                  {#if sc.recipe_id === "bloodborne-linux"}
+                    <button
+                      type="button"
+                      onclick={() => openGameCardDetail("bloodborne")}
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-accent cursor-pointer"
+                    >
+                      <Gamepad2 class="h-3 w-3" />
+                      <span>打开血源专区</span>
                     </button>
                   {/if}
 

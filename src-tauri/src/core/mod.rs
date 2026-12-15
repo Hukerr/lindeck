@@ -3,6 +3,7 @@
 //! Architecture invariant: NO module under `core/` may depend on the Tauri runtime crate.
 
 pub mod archive;
+pub mod bloodborne;
 pub mod daemon;
 pub mod db;
 pub mod decky_i18n;

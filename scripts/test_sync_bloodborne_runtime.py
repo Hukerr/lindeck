@@ -130,7 +130,10 @@ def _create_clean_extracted_appdir(extracted_dir: Path) -> None:
         encoding="utf-8",
     )
     (extracted_dir / "share" / "bbport" / "LICENSE").write_text("GPL-3.0-or-later\n", encoding="utf-8")
-    (extracted_dir / "share" / "bbport" / "NOTICE").write_text("LinDeck NOTICE\n", encoding="utf-8")
+    (extracted_dir / "share" / "bbport" / "NOTICE").write_text(
+        f"Upstream NOTICE\n\n{sbr.LINDECK_NOTICE_MARKER} §5(a)) ===\nModified by LinDeck.\n",
+        encoding="utf-8",
+    )
     (extracted_dir / "share" / "bbport" / "fsr4_shaders" / "LICENSE-FSR4-v07.txt").write_text(
         "MIT License (FSR4 v07)\n", encoding="utf-8"
     )
@@ -335,10 +338,14 @@ class SyncBloodborneRuntimeTest(unittest.TestCase):
             forbidden_cases = [
                 "share/bbport/dlss/libnvidia-ngx-dlss.so.310.9.1",
                 "share/bbport/dlss/libnvidia-ngx-dlssg.so.310.9.1",
+                "share/bbport/dlss/libnvidia-ngx.so.1",
                 "share/bbport/dlss/libbbport_dlss.so",
                 "lib/libnvsdk_ngx.a",
                 "share/bbport/nvngx_dlss.dll",
+                "share/bbport/nvngx_dlssd.dll",
+                "share/bbport/_nvngx.dll",
                 "share/bbport/dlss/NVIDIA-DLSS-LICENSE.txt",
+                "share/bbport/dlss/custom-dlss-license.txt",
                 "share/bbport/assets/menu_prompts/xbox/a.png",
                 "share/bbport/assets/menu_prompts/switch/a.png",
                 "share/bbport/assets/menu_prompts/gesturetop.json",
@@ -401,6 +408,36 @@ class SyncBloodborneRuntimeTest(unittest.TestCase):
                 rep = sbr.audit_appimage(appimage, m_dir, min_bytes=64, max_bytes=16384)
                 self.assertFalse(rep["passed"], f"Expected failure when missing {missing_rel}")
                 self.assertFalse(rep["required_checks"][missing_rel]["ok"])
+
+            # Unmodified NOTICE missing LINDECK_NOTICE_MARKER (GPLv3 §5(a)) must fail
+            unmodified_notice_dir = root / "unmodified_notice"
+            _create_clean_extracted_appdir(unmodified_notice_dir)
+            (unmodified_notice_dir / "share" / "bbport" / "NOTICE").write_text(
+                "Plain upstream NOTICE without LinDeck modification notice.\n",
+                encoding="utf-8",
+            )
+            rep_notice = sbr.audit_appimage(
+                appimage, unmodified_notice_dir, min_bytes=64, max_bytes=16384
+            )
+            self.assertFalse(rep_notice["passed"])
+            self.assertFalse(
+                rep_notice["required_checks"]["share/bbport/NOTICE:LINDECK_NOTICE_MARKER"]["ok"]
+            )
+            with mock.patch.object(sys, "stdout", io.StringIO()), mock.patch.object(
+                sys, "stderr", io.StringIO()
+            ):
+                notice_rc = sbr.main(
+                    [
+                        "audit",
+                        "--appimage",
+                        str(appimage),
+                        "--extracted-dir",
+                        str(unmodified_notice_dir),
+                        "--min-bytes",
+                        "64",
+                    ]
+                )
+            self.assertEqual(notice_rc, 1)
 
             # Invalid ELF header (ARM64 e_machine=183) must raise ValueError
             bad_elf = root / "arm64.AppImage"
@@ -845,6 +882,11 @@ class SyncBloodborneRuntimeTest(unittest.TestCase):
         self.assertEqual(text.count("secrets.LINDECK_RUNTIME_SIGNING_KEY"), 1)
         self.assertIn("environment: runtime-signing", text)
         self.assertNotIn("build_dlss.sh", text)
+
+        # Supply-chain hardening (P2-7): distro-signed python3-cryptography & ELF64-bounded hsqs search
+        self.assertIn("python3-cryptography", text)
+        self.assertNotIn("pip install", text)
+        self.assertIn('data.find(b"hsqs", elf_end)', text)
 
 
 if __name__ == "__main__":

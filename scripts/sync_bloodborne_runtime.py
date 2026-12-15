@@ -113,10 +113,14 @@ SOURCE_ARCHIVE_RE = re.compile(
 FORBIDDEN_BASENAME_GLOBS = (
     "libnvidia-ngx-dlss*",
     "libnvidia-ngx-dlssg*",
+    "libnvidia-ngx*",
     "libbbport_dlss.so*",
     "libnvsdk_ngx.a",
     "nvngx_dlss*",
+    "nvngx_*",
+    "_nvngx*",
     "nvidia-dlss-license.txt",
+    "*dlss*license*",
     "gesturetop.json",
     "amdxcffx64.dll",
 )
@@ -1163,6 +1167,24 @@ def audit_appimage(
             "ok": exists_nonempty,
             "detail": f"{p.stat().st_size} bytes" if exists_nonempty else f"missing or empty {rel_req}",
         }
+
+    notice_path = extracted_dir / "share" / "bbport" / "NOTICE"
+    notice_marker_ok = False
+    if not notice_path.is_file():
+        notice_marker_detail = "missing share/bbport/NOTICE"
+    else:
+        notice_text = notice_path.read_text(encoding="utf-8", errors="replace")
+        if LINDECK_NOTICE_MARKER in notice_text:
+            notice_marker_ok = True
+            notice_marker_detail = "found LinDeck GPLv3 §5(a) modification notice"
+        else:
+            notice_marker_detail = (
+                f"share/bbport/NOTICE missing required marker {LINDECK_NOTICE_MARKER!r}"
+            )
+    required_checks["share/bbport/NOTICE:LINDECK_NOTICE_MARKER"] = {
+        "ok": notice_marker_ok,
+        "detail": notice_marker_detail,
+    }
 
     license_files.sort(key=lambda item: str(item["path"]))
     if out_licenses_summary is not None:

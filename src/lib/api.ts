@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.8",
+    app_version: "0.9.9",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.8";
+  const latest = "0.9.9";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} PSP 专区稳定性加固、存档备份与 TF 卡多游戏库支持`,
-    "• 修复 PPSSPP v2.0 UTF-8 BOM 配置解析、Steam 快捷方式归属隔离、独立分辨率切换（新增 3× 1440×816 掌机均衡档）与 2 秒启动异常捕获。",
-    "• 新增 PSP 存档与即时存档一键 ZIP 备份/恢复（重装模拟器与恢复前自动安全快照），存档始终留内置 SSD，拔 TF 卡不丢档。",
-    "• 新增 MicroSD（TF 卡）与自定义多游戏库自动扫描、无损 SHA-256 校验跨盘迁移及 Steam 快捷方式自动更新，同步收录哔哩哔哩专区启动器/字体/续传加固。",
+    `### LinDeck v${latest} 新增《血源诅咒》Steam Deck 原生专版（实验性 · 无 DLSS）`,
+    "• 上线纯开源自构建无 DLSS 血源运行器国内镜像（GitCode 优先 / GitHub 兜底），采用 4 阶段特权隔离构建与 Ed25519 强制清单验签，支持单文件续传与一键离线回滚上一版本。",
+    "• 新增三阶段部署工作台：v1.09 解包目录体检（含 libc.prx / libSceFios2.prx 与版本区分）、Steam Deck 16:10 均衡预设（含差值预览与一键还原）、原生 Linux `--play` 游戏模式直启与 2 秒中文病因诊断。",
+    "• 新增安全双格式存档与奖杯备份恢复（严格排除联机密码与 Token，支持 TF 卡导出与上游 DEFLATED 互通），并抽离 PSF、ZIP 与签名下载三大公共核心模块。",
   ].join("\n");
 
   return {
-    current_version: "0.9.8",
+    current_version: "0.9.9",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

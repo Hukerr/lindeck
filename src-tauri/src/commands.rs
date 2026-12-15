@@ -2,6 +2,35 @@ use crate::core::archive::{
     compress_entries_windows_style, extract_archive_windows_style, inspect_archive,
     ArchiveInspection, CompressArchiveResult, ExtractArchiveResult,
 };
+use crate::core::bloodborne::{
+    apply_bloodborne_steamdeck_preset as core_apply_bloodborne_steamdeck_preset,
+    backup_bloodborne_saves as core_backup_bloodborne_saves,
+    cancel_bloodborne_runtime_install as core_cancel_bloodborne_runtime_install,
+    get_bloodborne_install_progress as core_get_bloodborne_install_progress,
+    inspect_bloodborne_game_dir as core_inspect_bloodborne_game_dir,
+    inspect_bloodborne_hub as core_inspect_bloodborne_hub,
+    inspect_bloodborne_saves as core_inspect_bloodborne_saves,
+    launch_bloodborne as core_launch_bloodborne,
+    migrate_bloodborne_saves_to_ssd as core_migrate_bloodborne_saves_to_ssd,
+    open_bloodborne_folder as core_open_bloodborne_folder,
+    pick_bloodborne_folder as core_pick_bloodborne_folder,
+    preview_bloodborne_preset_diff as core_preview_bloodborne_preset_diff,
+    read_bloodborne_recent_log as core_read_bloodborne_recent_log,
+    remove_bloodborne_steam_shortcut as core_remove_bloodborne_steam_shortcut,
+    repair_bloodborne_runtime_permissions as core_repair_bloodborne_runtime_permissions,
+    restore_bloodborne_saves_backup as core_restore_bloodborne_saves_backup,
+    revert_bloodborne_preset as core_revert_bloodborne_preset,
+    rollback_bloodborne_runtime as core_rollback_bloodborne_runtime,
+    set_bloodborne_game_paths as core_set_bloodborne_game_paths,
+    skip_bloodborne_remote_version as core_skip_bloodborne_remote_version,
+    start_bloodborne_runtime_install as core_start_bloodborne_runtime_install,
+    sync_bloodborne_steam_shortcut as core_sync_bloodborne_steam_shortcut,
+    BloodborneGameDirCheck, BloodborneGamePathsResult, BloodborneHubOverview,
+    BloodborneInstallProgress, BloodborneLaunchResult, BloodborneMigrateSavesResult,
+    BloodbornePresetApplyResult, BloodbornePresetDiff, BloodborneRecentLog,
+    BloodborneRepairResult, BloodborneRollbackResult, BloodborneSaveBackupResult,
+    BloodborneSaveRestoreResult, BloodborneSavesOverview, BloodborneShortcutSyncResult,
+};
 use crate::core::db::{AppSettings, AuditEntry, BentoShortcut, ConfigExport, Database, DbStats};
 use crate::core::desktop_shortcut::{
     create_app_desktop_shortcut as core_create_app_desktop_shortcut,
@@ -4561,6 +4590,624 @@ pub async fn open_software_folder(
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
         core_open_software_folder(&db, &app_id, &kind).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Bloodborne (ayozetr/bloodborne_linux LinDeck No-DLSS Hub) ====================
+
+#[tauri::command]
+pub async fn inspect_bloodborne_hub(
+    state: State<'_, AppState>,
+    check_remote: Option<bool>,
+) -> Result<BloodborneHubOverview, String> {
+    let db = Arc::clone(&state.db);
+    let do_remote = check_remote.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_bloodborne_hub(&db, do_remote).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn inspect_bloodborne_game_dir(
+    game_dir: String,
+    dlc_dir: Option<String>,
+) -> Result<BloodborneGameDirCheck, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_bloodborne_game_dir(&game_dir, dlc_dir.as_deref()).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn pick_bloodborne_folder(kind: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_pick_bloodborne_folder(&kind).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn set_bloodborne_game_paths(
+    state: State<'_, AppState>,
+    game_dir: String,
+    dlc_dir: Option<String>,
+) -> Result<BloodborneGamePathsResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_set_bloodborne_game_paths(&db, &game_dir, dlc_dir.as_deref());
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_set_game_paths",
+                    &done.game_dir,
+                    &format!(
+                        "ready={} title_id={} ver={} dlc_set={}",
+                        done.game_check.ready_to_play,
+                        done.game_check.title_id.as_deref().unwrap_or("unknown"),
+                        done.game_check.app_version.as_deref().unwrap_or("unknown"),
+                        done.dlc_dir.is_some()
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_set_game_paths",
+                    &game_dir,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_bloodborne_runtime_install(
+    state: State<'_, AppState>,
+) -> Result<BloodborneInstallProgress, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_start_bloodborne_runtime_install(Arc::clone(&db));
+        match &res {
+            Ok(prog) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_install_start",
+                    "Bloodborne-bbport.AppImage",
+                    &format!("stage={} active={}", prog.stage, prog.active),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_install_start",
+                    "Bloodborne-bbport.AppImage",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub fn get_bloodborne_install_progress() -> BloodborneInstallProgress {
+    core_get_bloodborne_install_progress()
+}
+
+#[tauri::command]
+pub async fn cancel_bloodborne_runtime_install(
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let was_active = core_cancel_bloodborne_runtime_install();
+        let _ = db.record_audit(
+            "games",
+            "bloodborne_install_cancel",
+            "Bloodborne-bbport.AppImage",
+            &format!("requested_cancel was_active={}", was_active),
+            0,
+            "ok",
+        );
+        Ok(was_active)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn rollback_bloodborne_runtime(
+    state: State<'_, AppState>,
+) -> Result<BloodborneRollbackResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_rollback_bloodborne_runtime(&db);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_rollback_runtime",
+                    &done.active_version,
+                    &format!(
+                        "seq={} max_seen={} prev={}",
+                        done.release_sequence,
+                        done.max_seen_release_sequence,
+                        done.previous_version.as_deref().unwrap_or("none")
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_rollback_runtime",
+                    "Bloodborne-bbport.previous.AppImage",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn repair_bloodborne_runtime_permissions(
+    state: State<'_, AppState>,
+    use_extract_and_run: Option<bool>,
+) -> Result<BloodborneRepairResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_repair_bloodborne_runtime_permissions(&db, use_extract_and_run);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_repair_permissions",
+                    "Bloodborne-bbport.AppImage",
+                    &format!(
+                        "health={} extract_and_run={}",
+                        done.runtime_health, done.use_extract_and_run
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_repair_permissions",
+                    "Bloodborne-bbport.AppImage",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn skip_bloodborne_remote_version(
+    state: State<'_, AppState>,
+    version: Option<String>,
+) -> Result<Option<String>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_skip_bloodborne_remote_version(&db, version.clone());
+        match &res {
+            Ok(stored) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_skip_version",
+                    stored.as_deref().unwrap_or("cleared"),
+                    "Updated Bloodborne skipped remote build version",
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_skip_version",
+                    version.as_deref().unwrap_or("cleared"),
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn preview_bloodborne_preset_diff(
+    state: State<'_, AppState>,
+) -> Result<BloodbornePresetDiff, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_preview_bloodborne_preset_diff(&db).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn apply_bloodborne_steamdeck_preset(
+    state: State<'_, AppState>,
+) -> Result<BloodbornePresetApplyResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_apply_bloodborne_steamdeck_preset(&db);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_apply_preset",
+                    "Steam Deck OLED 40Hz 均衡预设",
+                    &format!(
+                        "changed={} snapshot_saved={} can_revert={}",
+                        done.changed_count, done.snapshot_saved, done.can_revert
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_apply_preset",
+                    "Steam Deck OLED 40Hz 均衡预设",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn revert_bloodborne_preset(
+    state: State<'_, AppState>,
+) -> Result<BloodbornePresetApplyResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_revert_bloodborne_preset(&db);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_revert_preset",
+                    "bbport.ini + settings.json",
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_revert_preset",
+                    "bbport.ini + settings.json",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_bloodborne(
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<BloodborneLaunchResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_bloodborne(&db, &mode);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_launch",
+                    &done.mode,
+                    &done.message,
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_launch",
+                    &mode,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_bloodborne_steam_shortcut(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    restart_steam: Option<bool>,
+) -> Result<BloodborneShortcutSyncResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_sync_bloodborne_steam_shortcut(&db, account_id.as_deref(), restart_steam);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_sync_steam_shortcut",
+                    &done.app_name,
+                    &format!(
+                        "appid={} acct={} restarted={} cleared_proton={}",
+                        done.appid_u32,
+                        done.account_id,
+                        done.steam_restarted,
+                        done.cleared_stale_proton
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_sync_steam_shortcut",
+                    "血源诅咒 · LinDeck",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn remove_bloodborne_steam_shortcut(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    restart_steam: Option<bool>,
+) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_remove_bloodborne_steam_shortcut(&db, account_id.as_deref(), restart_steam);
+        match &res {
+            Ok(removed) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_remove_steam_shortcut",
+                    "血源诅咒 · LinDeck",
+                    &format!("removed={} restart_steam={}", removed, restart_steam.unwrap_or(true)),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_remove_steam_shortcut",
+                    "血源诅咒 · LinDeck",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn inspect_bloodborne_saves(
+    state: State<'_, AppState>,
+) -> Result<BloodborneSavesOverview, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_bloodborne_saves(&db).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn backup_bloodborne_saves(
+    state: State<'_, AppState>,
+    format: String,
+    include_bbport_ini: bool,
+    export_dir: Option<String>,
+) -> Result<BloodborneSaveBackupResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_backup_bloodborne_saves(
+            &db,
+            &format,
+            include_bbport_ini,
+            export_dir.as_deref(),
+        );
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_backup_saves",
+                    &done.file_name,
+                    &format!(
+                        "format={} entries={} ini={} bytes={}",
+                        done.format, done.included_entries, done.included_bbport_ini, done.size_bytes
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_backup_saves",
+                    &format,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn restore_bloodborne_saves_backup(
+    state: State<'_, AppState>,
+    zip_path: String,
+    restore_bbport_ini: bool,
+) -> Result<BloodborneSaveRestoreResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_restore_bloodborne_saves_backup(&db, &zip_path, restore_bbport_ini);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_restore_saves",
+                    &zip_path,
+                    &format!(
+                        "format={} entries={} ini={} pre_backup={}",
+                        done.detected_format,
+                        done.restored_entries,
+                        done.restored_bbport_ini,
+                        done.pre_restore_backup_path.is_some()
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_restore_saves",
+                    &zip_path,
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn migrate_bloodborne_saves_to_ssd(
+    state: State<'_, AppState>,
+) -> Result<BloodborneMigrateSavesResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_migrate_bloodborne_saves_to_ssd(&db);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_migrate_saves_to_ssd",
+                    &done.target_user_dir,
+                    &format!("files={} bytes={}", done.migrated_files, done.migrated_bytes),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "games",
+                    "bloodborne_migrate_saves_to_ssd",
+                    "bbport/user",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn read_bloodborne_recent_log(
+    state: State<'_, AppState>,
+) -> Result<BloodborneRecentLog, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_read_bloodborne_recent_log(&db).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_bloodborne_folder(
+    state: State<'_, AppState>,
+    kind: String,
+) -> Result<String, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_open_bloodborne_folder(&db, &kind).map_err(map_err)
     })
     .await
     .map_err(map_err)?
