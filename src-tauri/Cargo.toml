@@ -26,6 +26,7 @@ subtle = "2"
 sha2 = "0.10"
 parking_lot = "0.12"
 qrcodegen = "1.8"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

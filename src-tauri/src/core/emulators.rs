@@ -17,6 +17,12 @@ use crate::core::files::{trash_entries_with_roots, validate_single_entry_name};
 #[cfg(any(target_os = "linux", test))]
 use crate::core::host_cmd::host_command;
 use crate::core::lan_drop::LanDropStartConfig;
+use crate::core::param_sfo::ParamSfoData;
+use crate::core::save_archive::{
+    current_dos_date_time, parse_zip_central_directory_with_limit, read_stored_zip_entry_bytes,
+    safe_install_staged_file, stream_extract_stored_zip_entry, Crc32Hasher, StagingDirGuard,
+    ZipCdEntry, ZipCompressionPolicy, ZipSecurityPolicy,
+};
 use crate::core::steam_vdf::{
     atomic_write_with_backup, discover_steam_accounts, find_primary_steam_root, is_steam_running,
     read_compat_tool_mapping_file, read_shortcuts_file, relaunch_steam_silent,
@@ -29,7 +35,7 @@ use crate::core::steam_vdf::reap_child_process;
 use crate::core::updater::{
     concise_curl_stderr, parse_http_redirect_header, split_curl_body_and_http_code,
 };
-use chrono::{DateTime, Datelike, Timelike, Utc};
+use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -2520,122 +2526,13 @@ fn sanitize_sfo_disc_id(raw: &str) -> Option<String> {
 pub fn parse_param_sfo_save_fields(
     bytes: &[u8],
 ) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    if bytes.len() < 20 || bytes.len() > MAX_SFO_READ_BYTES {
+    let Some(sfo) = ParamSfoData::parse_bytes(bytes) else {
         return (None, None, None, None);
-    }
-    if &bytes[0..4] != b"\x00PSF" {
-        return (None, None, None, None);
-    }
-
-    let key_table_start = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    let data_table_start =
-        u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
-    let entry_count =
-        (u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize).min(256);
-
-    if key_table_start > bytes.len() || data_table_start > bytes.len() {
-        return (None, None, None, None);
-    }
-
-    let mut title: Option<String> = None;
-    let mut savedata_title: Option<String> = None;
-    let mut savedata_detail: Option<String> = None;
-    let mut disc_id: Option<String> = None;
-
-    for i in 0..entry_count {
-        let Some(idx_off) = 20usize.checked_add(i.saturating_mul(16)) else {
-            break;
-        };
-        let Some(entry_slice) = bytes.get(idx_off..idx_off + 16) else {
-            break;
-        };
-
-        let key_off = u16::from_le_bytes([entry_slice[0], entry_slice[1]]) as usize;
-        let data_fmt = u16::from_le_bytes([entry_slice[2], entry_slice[3]]);
-        let data_len = u32::from_le_bytes([
-            entry_slice[4],
-            entry_slice[5],
-            entry_slice[6],
-            entry_slice[7],
-        ]) as usize;
-        let data_max_len = u32::from_le_bytes([
-            entry_slice[8],
-            entry_slice[9],
-            entry_slice[10],
-            entry_slice[11],
-        ]) as usize;
-        let data_off = u32::from_le_bytes([
-            entry_slice[12],
-            entry_slice[13],
-            entry_slice[14],
-            entry_slice[15],
-        ]) as usize;
-
-        // Only UTF-8 string entries (`0x0204` NUL-terminated, `0x0004` special UTF-8)
-        if data_fmt != 0x0204 && data_fmt != 0x0004 {
-            continue;
-        }
-
-        let Some(key_start) = key_table_start.checked_add(key_off) else {
-            continue;
-        };
-        if key_start >= bytes.len() {
-            continue;
-        }
-        let key_limit = data_table_start.max(key_start).min(bytes.len());
-        let key_region = &bytes[key_start..key_limit];
-        let key_end = key_region
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(key_region.len());
-        let key_str = String::from_utf8_lossy(&key_region[..key_end]);
-
-        if !matches!(
-            key_str.as_ref(),
-            "TITLE" | "SAVEDATA_TITLE" | "SAVEDATA_DETAIL" | "DISC_ID"
-        ) {
-            continue;
-        }
-
-        let Some(val_start) = data_table_start.checked_add(data_off) else {
-            continue;
-        };
-        if val_start >= bytes.len() {
-            continue;
-        }
-        let effective_len = if data_max_len > 0 {
-            data_len.min(data_max_len)
-        } else {
-            data_len
-        };
-        let val_end = val_start
-            .saturating_add(effective_len)
-            .min(bytes.len());
-        let val_raw = &bytes[val_start..val_end];
-        let nul_pos = val_raw.iter().position(|&b| b == 0).unwrap_or(val_raw.len());
-        let decoded = String::from_utf8_lossy(&val_raw[..nul_pos]);
-
-        match key_str.as_ref() {
-            "TITLE" if title.is_none() => title = sanitize_sfo_title(&decoded),
-            "SAVEDATA_TITLE" if savedata_title.is_none() => {
-                savedata_title = sanitize_sfo_title(&decoded);
-            }
-            "SAVEDATA_DETAIL" if savedata_detail.is_none() => {
-                savedata_detail = sanitize_sfo_title(&decoded);
-            }
-            "DISC_ID" if disc_id.is_none() => disc_id = sanitize_sfo_disc_id(&decoded),
-            _ => {}
-        }
-
-        if title.is_some()
-            && savedata_title.is_some()
-            && savedata_detail.is_some()
-            && disc_id.is_some()
-        {
-            break;
-        }
-    }
-
+    };
+    let title = sfo.get_str("TITLE").and_then(sanitize_sfo_title);
+    let savedata_title = sfo.get_str("SAVEDATA_TITLE").and_then(sanitize_sfo_title);
+    let savedata_detail = sfo.get_str("SAVEDATA_DETAIL").and_then(sanitize_sfo_title);
+    let disc_id = sfo.get_str("DISC_ID").and_then(sanitize_sfo_disc_id);
     (title, savedata_title, savedata_detail, disc_id)
 }
 
@@ -2862,65 +2759,6 @@ struct PspBackupManifest {
     entry_count: usize,
 }
 
-const fn build_crc32_ieee_table() -> [u32; 256] {
-    let mut table = [0u32; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        let mut c = i as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            if (c & 1) != 0 {
-                c = 0xEDB8_8320 ^ (c >> 1);
-            } else {
-                c >>= 1;
-            }
-            bit += 1;
-        }
-        table[i] = c;
-        i += 1;
-    }
-    table
-}
-
-const CRC32_IEEE_TABLE: [u32; 256] = build_crc32_ieee_table();
-
-struct Crc32Hasher {
-    state: u32,
-}
-
-impl Crc32Hasher {
-    fn new() -> Self {
-        Self { state: 0xFFFF_FFFF }
-    }
-
-    fn update(&mut self, bytes: &[u8]) {
-        let mut crc = self.state;
-        for &b in bytes {
-            let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
-            crc = (crc >> 8) ^ CRC32_IEEE_TABLE[idx];
-        }
-        self.state = crc;
-    }
-
-    fn finalize(self) -> u32 {
-        !self.state
-    }
-}
-
-fn current_dos_date_time() -> (u16, u16) {
-    let now = Utc::now();
-    let year = now.year().clamp(1980, 2107) as u16;
-    let month = now.month().clamp(1, 12) as u16;
-    let day = now.day().clamp(1, 31) as u16;
-    let hour = now.hour().min(23) as u16;
-    let min = now.minute().min(59) as u16;
-    let sec_half = (now.second().min(59) / 2) as u16;
-
-    let dos_time = (hour << 11) | (min << 5) | sec_half;
-    let dos_date = ((year - 1980) << 9) | (month << 5) | day;
-    (dos_time, dos_date)
-}
-
 fn format_system_time_rfc3339(st: SystemTime) -> String {
     DateTime::<Utc>::from(st).to_rfc3339()
 }
@@ -3041,274 +2879,25 @@ fn validate_psp_backup_entry_rel(raw_name: &str, is_dir_hint: bool) -> CoreResul
     Ok((clean, false))
 }
 
-#[derive(Debug, Clone)]
-struct ZipCdEntry {
-    name: String,
-    compression_method: u16,
-    flags: u16,
-    crc32: u32,
-    compressed_size: u32,
-    uncompressed_size: u32,
-    local_header_offset: u32,
-    version_made_by: u16,
-    external_attrs: u32,
-}
+const PSP_ZIP_SECURITY_POLICY: ZipSecurityPolicy = ZipSecurityPolicy {
+    max_entries: MAX_PSP_BACKUP_ENTRIES,
+    max_total_uncompressed_bytes: MAX_PSP_BACKUP_TOTAL_BYTES,
+    max_single_file_bytes: MAX_PSP_BACKUP_TOTAL_BYTES,
+    compression: ZipCompressionPolicy::StoredOrDeflate,
+};
 
 fn read_zip_central_directory(
     file: &mut std::fs::File,
-    file_len: u64,
+    _file_len: u64,
 ) -> CoreResult<Vec<ZipCdEntry>> {
-    if file_len < 22 {
-        return Err(CoreError::InvalidInput("不是有效的 ZIP 备份文件（文件过小）".into()));
-    }
-    let search_len = file_len.min(65_535 + 22) as usize;
-    let search_start = file_len - (search_len as u64);
-    file.seek(SeekFrom::Start(search_start))?;
-    let mut tail = vec![0u8; search_len];
-    file.read_exact(&mut tail)?;
-
-    let mut eocd_off_in_tail: Option<usize> = None;
-    let mut pos = search_len.saturating_sub(22);
-    loop {
-        if tail[pos..pos + 4] == [0x50, 0x4B, 0x05, 0x06] {
-            let comment_len = u16::from_le_bytes([tail[pos + 20], tail[pos + 21]]) as usize;
-            if pos + 22 + comment_len == search_len {
-                eocd_off_in_tail = Some(pos);
-                break;
-            }
-        }
-        if pos == 0 {
-            break;
-        }
-        pos -= 1;
-    }
-
-    let Some(eocd_pos) = eocd_off_in_tail else {
-        return Err(CoreError::InvalidInput(
-            "无法解析 ZIP 中央目录结束标记（EOCD），文件可能已损坏".into(),
-        ));
-    };
-    let eocd = &tail[eocd_pos..eocd_pos + 22];
-    let disk_num = u16::from_le_bytes([eocd[4], eocd[5]]);
-    let cd_disk = u16::from_le_bytes([eocd[6], eocd[7]]);
-    let total_entries = u16::from_le_bytes([eocd[10], eocd[11]]);
-    let cd_size = u32::from_le_bytes([eocd[12], eocd[13], eocd[14], eocd[15]]);
-    let cd_offset = u32::from_le_bytes([eocd[16], eocd[17], eocd[18], eocd[19]]);
-
-    if disk_num != 0 || cd_disk != 0 {
-        return Err(CoreError::InvalidInput("不支持分卷 ZIP 存档备份包".into()));
-    }
-    if total_entries == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF {
-        return Err(CoreError::InvalidInput(
-            "不支持 ZIP64 超大存档备份包（上限 2 GB）".into(),
-        ));
-    }
-    if (total_entries as usize) > MAX_PSP_BACKUP_ENTRIES {
-        return Err(CoreError::SecurityViolation(format!(
-            "备份包条目数 ({}) 超过安全上限 ({})",
-            total_entries, MAX_PSP_BACKUP_ENTRIES
-        )));
-    }
-    let cd_end = (cd_offset as u64)
-        .checked_add(cd_size as u64)
-        .ok_or_else(|| CoreError::SecurityViolation("ZIP 中央目录偏移溢出".into()))?;
-    if cd_end > file_len || cd_size > 32 * 1024 * 1024 {
-        return Err(CoreError::InvalidInput("ZIP 中央目录区域越界或损坏".into()));
-    }
-
-    file.seek(SeekFrom::Start(cd_offset as u64))?;
-    let mut cd_buf = vec![0u8; cd_size as usize];
-    file.read_exact(&mut cd_buf)?;
-
-    let mut entries = Vec::with_capacity(total_entries as usize);
-    let mut cursor = 0usize;
-    for _ in 0..total_entries {
-        if cursor + 46 > cd_buf.len() {
-            return Err(CoreError::InvalidInput("ZIP 中央目录条目截断".into()));
-        }
-        let hdr = &cd_buf[cursor..cursor + 46];
-        if hdr[0..4] != [0x50, 0x4B, 0x01, 0x02] {
-            return Err(CoreError::InvalidInput("ZIP 中央目录条目签名无效".into()));
-        }
-        let version_made_by = u16::from_le_bytes([hdr[4], hdr[5]]);
-        let flags = u16::from_le_bytes([hdr[8], hdr[9]]);
-        let compression_method = u16::from_le_bytes([hdr[10], hdr[11]]);
-        let crc32 = u32::from_le_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
-        let compressed_size = u32::from_le_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
-        let uncompressed_size = u32::from_le_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]);
-        let name_len = u16::from_le_bytes([hdr[28], hdr[29]]) as usize;
-        let extra_len = u16::from_le_bytes([hdr[30], hdr[31]]) as usize;
-        let comment_len = u16::from_le_bytes([hdr[32], hdr[33]]) as usize;
-        let external_attrs = u32::from_le_bytes([hdr[38], hdr[39], hdr[40], hdr[41]]);
-        let local_header_offset = u32::from_le_bytes([hdr[42], hdr[43], hdr[44], hdr[45]]);
-
-        let name_start = cursor + 46;
-        let next_cursor = name_start
-            .checked_add(name_len)
-            .and_then(|v| v.checked_add(extra_len))
-            .and_then(|v| v.checked_add(comment_len))
-            .ok_or_else(|| CoreError::InvalidInput("ZIP 条目长度溢出".into()))?;
-        if next_cursor > cd_buf.len() {
-            return Err(CoreError::InvalidInput("ZIP 中央目录文件名区域越界".into()));
-        }
-        let name = String::from_utf8_lossy(&cd_buf[name_start..name_start + name_len]).into_owned();
-        entries.push(ZipCdEntry {
-            name,
-            compression_method,
-            flags,
-            crc32,
-            compressed_size,
-            uncompressed_size,
-            local_header_offset,
-            version_made_by,
-            external_attrs,
-        });
-        cursor = next_cursor;
-    }
-
-    Ok(entries)
+    parse_zip_central_directory_with_limit(file, MAX_PSP_BACKUP_ENTRIES)
+        .map(|(_, entries)| entries)
 }
 
 fn validate_zip_cd_entry_security(entry: &ZipCdEntry) -> CoreResult<(String, bool)> {
-    if (entry.flags & 0x0001) != 0 {
-        return Err(CoreError::InvalidInput(
-            "暂不支持恢复加密的 ZIP 存档备份包".into(),
-        ));
-    }
-    if !matches!(entry.compression_method, 0 | 8) {
-        return Err(CoreError::InvalidInput(format!(
-            "暂不支持的 ZIP 压缩方式 (method={})：{}",
-            entry.compression_method, entry.name
-        )));
-    }
-    let host_os = entry.version_made_by >> 8;
-    let unix_mode = entry.external_attrs >> 16;
-    let unix_ftype = unix_mode & 0o170000;
-    // Enforce Unix file-type allowlist for both Unix (3) and macOS/Darwin (19) ZIP creators.
-    if matches!(host_os, 3 | 19) && unix_ftype != 0 && !matches!(unix_ftype, 0o100000 | 0o040000) {
-        return Err(CoreError::SecurityViolation(format!(
-            "安全策略已拦截：备份包包含符号链接或特殊文件条目 '{}' (host_os={}, mode=0o{:o})，已拒绝恢复",
-            entry.name, host_os, unix_mode
-        )));
-    }
-    let is_dir_hint = (matches!(host_os, 3 | 19) && unix_ftype == 0o040000)
-        || (host_os == 0 && (entry.external_attrs & 0x10) != 0);
-    validate_psp_backup_entry_rel(&entry.name, is_dir_hint)
-}
-
-fn read_stored_zip_entry_bytes(
-    file: &mut std::fs::File,
-    file_len: u64,
-    entry: &ZipCdEntry,
-    max_bytes: usize,
-) -> CoreResult<Vec<u8>> {
-    if entry.compression_method != 0 {
-        return Err(CoreError::InvalidInput("条目非 Stored 压缩方式".into()));
-    }
-    let size = entry.uncompressed_size as usize;
-    if size > max_bytes || entry.compressed_size != entry.uncompressed_size {
-        return Err(CoreError::InvalidInput("条目体积超出限制或压缩大小不一致".into()));
-    }
-    let lfh_off = entry.local_header_offset as u64;
-    if lfh_off.saturating_add(30) > file_len {
-        return Err(CoreError::InvalidInput("ZIP 本地文件头越界".into()));
-    }
-    file.seek(SeekFrom::Start(lfh_off))?;
-    let mut lfh = [0u8; 30];
-    file.read_exact(&mut lfh)?;
-    if lfh[0..4] != [0x50, 0x4B, 0x03, 0x04] {
-        return Err(CoreError::InvalidInput("ZIP 本地文件头签名无效".into()));
-    }
-    let lfh_name_len = u16::from_le_bytes([lfh[26], lfh[27]]) as u64;
-    let lfh_extra_len = u16::from_le_bytes([lfh[28], lfh[29]]) as u64;
-    let data_start = lfh_off
-        .checked_add(30)
-        .and_then(|v| v.checked_add(lfh_name_len))
-        .and_then(|v| v.checked_add(lfh_extra_len))
-        .ok_or_else(|| CoreError::InvalidInput("ZIP 数据偏移溢出".into()))?;
-    if data_start.saturating_add(size as u64) > file_len {
-        return Err(CoreError::InvalidInput("ZIP 数据区越界".into()));
-    }
-    file.seek(SeekFrom::Start(data_start))?;
-    let mut data = vec![0u8; size];
-    file.read_exact(&mut data)?;
-
-    let mut crc = Crc32Hasher::new();
-    crc.update(&data);
-    if crc.finalize() != entry.crc32 {
-        return Err(CoreError::SecurityViolation(format!(
-            "备份包内文件 '{}' CRC32 校验失败，文件可能已损坏",
-            entry.name
-        )));
-    }
-    Ok(data)
-}
-
-fn stream_extract_stored_zip_entry(
-    file: &mut std::fs::File,
-    file_len: u64,
-    entry: &ZipCdEntry,
-    dest_file: &Path,
-) -> CoreResult<()> {
-    if entry.compression_method != 0 {
-        return Err(CoreError::InvalidInput("条目非 Stored 压缩方式".into()));
-    }
-    if entry.compressed_size != entry.uncompressed_size {
-        return Err(CoreError::InvalidInput("ZIP Stored 条目大小不一致".into()));
-    }
-    let lfh_off = entry.local_header_offset as u64;
-    if lfh_off.saturating_add(30) > file_len {
-        return Err(CoreError::InvalidInput("ZIP 本地文件头越界".into()));
-    }
-    file.seek(SeekFrom::Start(lfh_off))?;
-    let mut lfh = [0u8; 30];
-    file.read_exact(&mut lfh)?;
-    if lfh[0..4] != [0x50, 0x4B, 0x03, 0x04] {
-        return Err(CoreError::InvalidInput("ZIP 本地文件头签名无效".into()));
-    }
-    let lfh_name_len = u16::from_le_bytes([lfh[26], lfh[27]]) as u64;
-    let lfh_extra_len = u16::from_le_bytes([lfh[28], lfh[29]]) as u64;
-    let data_start = lfh_off
-        .checked_add(30)
-        .and_then(|v| v.checked_add(lfh_name_len))
-        .and_then(|v| v.checked_add(lfh_extra_len))
-        .ok_or_else(|| CoreError::InvalidInput("ZIP 数据偏移溢出".into()))?;
-    let data_len = entry.uncompressed_size as u64;
-    if data_start.saturating_add(data_len) > file_len {
-        return Err(CoreError::InvalidInput("ZIP 条目数据区越界".into()));
-    }
-
-    if let Some(parent) = dest_file.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    ensure_not_symlink(dest_file)?;
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dest_file)?;
-
-    file.seek(SeekFrom::Start(data_start))?;
-    let mut remaining = data_len;
-    let mut crc = Crc32Hasher::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    while remaining > 0 {
-        let to_read = (remaining as usize).min(buf.len());
-        file.read_exact(&mut buf[..to_read])?;
-        crc.update(&buf[..to_read]);
-        out.write_all(&buf[..to_read])?;
-        remaining -= to_read as u64;
-    }
-    out.flush()?;
-    drop(out);
-
-    if crc.finalize() != entry.crc32 {
-        let _ = std::fs::remove_file(dest_file);
-        return Err(CoreError::SecurityViolation(format!(
-            "备份包内文件 '{}' CRC32 校验失败，已中止恢复",
-            entry.name
-        )));
-    }
-    Ok(())
+    let (clean_rel, is_dir) =
+        crate::core::save_archive::validate_zip_cd_entry_security(entry, &PSP_ZIP_SECURITY_POLICY)?;
+    validate_psp_backup_entry_rel(&clean_rel, is_dir)
 }
 
 /// Write a standard PKWARE 2.0 Stored `.zip` archive atomically using pure Rust (zero external
@@ -4257,65 +3846,7 @@ pub fn restore_psp_saves_backup_with_home(
                 rel_path
             )));
         }
-        // Incrementally walk and verify EVERY parent component below `memstick_dir` is a real non-symlink dir!
-        let mut parent_cursor = memstick_dir.clone();
-        for dir_seg in &segs[..segs.len() - 1] {
-            parent_cursor.push(dir_seg);
-            match std::fs::symlink_metadata(&parent_cursor) {
-                Ok(m) => {
-                    if m.file_type().is_symlink() {
-                        return Err(CoreError::SecurityViolation(format!(
-                            "安全策略已拦截：恢复目标父目录 '{}' 为符号链接，已中止恢复",
-                            parent_cursor.display()
-                        )));
-                    }
-                    if !m.is_dir() {
-                        return Err(CoreError::SecurityViolation(format!(
-                            "安全策略已拦截：恢复目标父路径 '{}' 不是目录",
-                            parent_cursor.display()
-                        )));
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::create_dir(&parent_cursor)?;
-                }
-                Err(e) => return Err(CoreError::Io(e)),
-            }
-        }
-        let canon_parent = std::fs::canonicalize(&parent_cursor)?;
-        if !canon_parent.starts_with(&canon_memstick) {
-            return Err(CoreError::SecurityViolation(format!(
-                "安全策略已拦截：恢复目标目录 '{}' 超出受管 memstick 范围",
-                canon_parent.display()
-            )));
-        }
-
-        let target = parent_cursor.join(segs[segs.len() - 1]);
-        ensure_not_symlink(&target)?;
-        let tmp_dest = parent_cursor.join(format!(".restore-{}.tmp", uuid::Uuid::new_v4()));
-        let copy_res = (|| -> CoreResult<()> {
-            let mut reader = std::fs::File::open(&src_file)?;
-            let mut writer = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_dest)?;
-            let mut buf = vec![0u8; 256 * 1024];
-            loop {
-                let n = reader.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                writer.write_all(&buf[..n])?;
-            }
-            writer.flush()?;
-            drop(writer);
-            std::fs::rename(&tmp_dest, &target)?;
-            Ok(())
-        })();
-        if let Err(e) = copy_res {
-            let _ = std::fs::remove_file(&tmp_dest);
-            return Err(e);
-        }
+        safe_install_staged_file(&src_file, &memstick_dir, &canon_memstick, &rel_path)?;
         restored_entries += 1;
     }
 
@@ -5496,29 +5027,6 @@ fn scan_psp_games_across_libraries(
 }
 
 // ==================== Hardened Archive Extraction, Local Picker & Importer ====================
-
-struct StagingDirGuard {
-    path: PathBuf,
-}
-
-impl StagingDirGuard {
-    fn create_in(parent: &Path) -> CoreResult<Self> {
-        Self::create_with_prefix(parent, ".extract-")
-    }
-
-    fn create_with_prefix(parent: &Path, prefix: &str) -> CoreResult<Self> {
-        std::fs::create_dir_all(parent)?;
-        let path = parent.join(format!("{}{}", prefix, uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path)?;
-        Ok(Self { path })
-    }
-}
-
-impl Drop for StagingDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 fn detect_psp_archive_ext_by_name_or_magic(path: &Path) -> CoreResult<&'static str> {
     let ext = path
