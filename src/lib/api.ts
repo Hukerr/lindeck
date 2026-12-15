@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.6",
+    app_version: "0.9.7",
   };
 }
 
@@ -1239,22 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.6";
+  const latest = "0.9.7";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    "### LinDeck v0.8.0 重磅更新",
-    "• 游戏模式 Decky 插件生态全面升级：全量分片国内镜像（含红酒杯别名检索与热榜排序）、安装英文插件自动汉化与一键还原、SteamOS / Steam 更新后 Decky 7 项深度体检与国内镜像无损恢复",
-    "• 自研官方插件「LinDeck 助手」：在游戏模式侧边栏直接一键切换直连 Wi-Fi 优化与管理各游戏 Mod 开关",
-    "• 新增「游戏专区」：支持《原神》（国服官服首选）官方 Proton / 手柄映射一键配置与通用 Windows 非 Steam 游戏导入",
-    "• 新增傻瓜式「模组管理」：自动识别本地 Steam 游戏与下载区压缩包、无损开关、原版备份还原与 WINEDLLOVERRIDES 启动项指引",
+    `### LinDeck v${latest} 软件专区更新`,
+    "• 修复哔哩哔哩中文安装路径导致的异常退出，复用或运行安装包前核对本地 SHA-256。",
+    "• 关闭沙盒仅用于单次诊断，调整浏览器或渲染设置后同步已有快捷方式。",
+    "• 改进 Proton、中文字体和前缀备份检查，清理网页数据前核对浏览器隔离目录。",
   ].join("\n");
 
   return {
-    current_version: "0.9.6",
+    current_version: "0.9.7",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

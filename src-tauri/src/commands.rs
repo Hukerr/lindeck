@@ -3821,10 +3821,12 @@ pub async fn pick_software_exe_path(
 pub async fn launch_software_windows(
     state: State<'_, AppState>,
     app_id: String,
+    diagnostic_no_sandbox: Option<bool>,
 ) -> Result<SoftwareLaunchResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_launch_software_windows(&db, &app_id);
+        let res =
+            core_launch_software_windows(&db, &app_id, diagnostic_no_sandbox.unwrap_or(false));
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(
@@ -4008,10 +4010,11 @@ pub async fn clear_software_cache(
     state: State<'_, AppState>,
     app_id: String,
     target: String,
+    expected_profile_dir: Option<String>,
 ) -> Result<SoftwareActionResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_clear_software_cache(&db, &app_id, &target);
+        let res = core_clear_software_cache(&db, &app_id, &target, expected_profile_dir.as_deref());
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(
@@ -4119,10 +4122,17 @@ pub async fn uninstall_software_mode(
     app_id: String,
     mode: String,
     confirmed: bool,
+    expected_profile_dir: Option<String>,
 ) -> Result<SoftwareActionResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_uninstall_software_mode(&db, &app_id, &mode, confirmed);
+        let res = core_uninstall_software_mode(
+            &db,
+            &app_id,
+            &mode,
+            confirmed,
+            expected_profile_dir.as_deref(),
+        );
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(

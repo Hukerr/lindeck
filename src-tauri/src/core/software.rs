@@ -210,7 +210,6 @@ pub struct SoftwareProfile {
     pub proton_tool_id: Option<String>,
     pub render_mode: RenderMode,
     pub enable_in_process_gpu: bool,
-    pub enable_no_sandbox: bool,
     pub enable_proton_log: bool,
     pub enable_fcitx_xim: bool,
     pub preferred_browser_id: Option<String>,
@@ -232,7 +231,6 @@ impl Default for SoftwareProfile {
             proton_tool_id: None,
             render_mode: RenderMode::Auto,
             enable_in_process_gpu: false,
-            enable_no_sandbox: false,
             enable_proton_log: false,
             enable_fcitx_xim: true,
             preferred_browser_id: None,
@@ -276,6 +274,7 @@ pub struct SoftwareWindowsModeState {
     pub installer_sha256: Option<String>,
     pub installer_size_bytes: u64,
     pub prefix_exists: bool,
+    pub prefix_initialized: bool,
     pub prefix_dir: String,
     pub fonts_configured: bool,
     pub installed: bool,
@@ -360,7 +359,6 @@ pub struct SoftwareProfileUpdateReq {
     pub proton_tool_id: Option<String>,
     pub render_mode: Option<RenderMode>,
     pub enable_in_process_gpu: Option<bool>,
-    pub enable_no_sandbox: Option<bool>,
     pub enable_proton_log: Option<bool>,
     pub enable_fcitx_xim: Option<bool>,
     pub preferred_browser_id: Option<String>,
@@ -550,6 +548,32 @@ impl Drop for DownloadProgressActiveGuard {
     }
 }
 
+/// Prevent two tasks in this process from mutating the same managed directory. The
+/// progress mutex is for snapshots only and must remain readable throughout a transfer.
+struct SoftwareOperation(PathBuf);
+
+impl SoftwareOperation {
+    fn active() -> &'static Mutex<HashSet<PathBuf>> {
+        static ACTIVE: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+        ACTIVE.get_or_init(Mutex::default)
+    }
+
+    fn begin(path: PathBuf) -> CoreResult<Self> {
+        if !Self::active().lock().insert(path.clone()) {
+            return Err(CoreError::InvalidInput(
+                "该目录正在下载、启动或维护中，请等待当前操作完成".into(),
+            ));
+        }
+        Ok(Self(path))
+    }
+}
+
+impl Drop for SoftwareOperation {
+    fn drop(&mut self) {
+        Self::active().lock().remove(&self.0);
+    }
+}
+
 // ==================== Managed Paths & Filesystem Primitives ====================
 
 pub fn software_root_dir_with_data(data_dir: &Path) -> PathBuf {
@@ -634,10 +658,12 @@ pub fn parse_xdg_desktop_dir_from_user_dirs(content: &str, home_dir: &Path) -> O
             .or_else(|| val.strip_prefix("${HOME}/"))
         {
             let rel_path = Path::new(rel);
-            if rel_path
-                .components()
-                .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
-            {
+            if rel_path.components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            }) {
                 continue;
             }
             home_dir.join(rel_path)
@@ -717,10 +743,7 @@ fn ensure_contained_non_symlink_dir(target: &Path, boundary_root: &Path) -> Core
         ensure_no_symlink_components_under(boundary_root, target)?;
     }
     let canon_root = std::fs::canonicalize(boundary_root).map_err(|_| {
-        CoreError::SecurityViolation(format!(
-            "无法解析受管边界目录：{}",
-            boundary_root.display()
-        ))
+        CoreError::SecurityViolation(format!("无法解析受管边界目录：{}", boundary_root.display()))
     })?;
     let canon_target = std::fs::canonicalize(target)?;
     if !canon_target.starts_with(&canon_root) {
@@ -996,10 +1019,6 @@ fn load_state_store(db: &Database) -> CoreResult<SoftwareStateStore> {
     db.get_kv::<SoftwareStateStore>(SOFTWARE_STATE_KV_KEY)
 }
 
-fn save_state_store(db: &Database, store: &SoftwareStateStore) -> CoreResult<()> {
-    db.set_kv(SOFTWARE_STATE_KV_KEY, store)
-}
-
 fn load_profile_for_app(db: &Database, app_id: &str) -> CoreResult<SoftwareProfile> {
     let store = load_state_store(db)?;
     Ok(store
@@ -1022,18 +1041,15 @@ fn mutate_profile_for_app<F>(db: &Database, app_id: &str, f: F) -> CoreResult<So
 where
     F: FnOnce(&mut SoftwareProfile) -> CoreResult<()>,
 {
-    let mut store = load_state_store(db)?;
-    let entry = store
-        .profiles
-        .entry(app_id.to_string())
-        .or_insert_with(|| default_profile_for_app(app_id));
-    if entry.app_id.trim().is_empty() {
+    db.update_kv(SOFTWARE_STATE_KV_KEY, |store: &mut SoftwareStateStore| {
+        let entry = store
+            .profiles
+            .entry(app_id.to_string())
+            .or_insert_with(|| default_profile_for_app(app_id));
         entry.app_id = app_id.to_string();
-    }
-    f(entry)?;
-    let updated = entry.clone();
-    save_state_store(db, &store)?;
-    Ok(updated)
+        f(entry)?;
+        Ok(entry.clone())
+    })
 }
 
 // ==================== HTTPS-443 Validation, Version API, PE & SHA-256 ====================
@@ -1197,9 +1213,7 @@ pub fn parse_bilibili_version_api_json(body: &str) -> CoreResult<(String, Option
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            CoreError::InvalidInput("Bilibili 版本接口缺少 data.sole_cdn_url".into())
-        })?;
+        .ok_or_else(|| CoreError::InvalidInput("Bilibili 版本接口缺少 data.sole_cdn_url".into()))?;
 
     validate_bilibili_cdn_url(sole_url)?;
 
@@ -1265,9 +1279,8 @@ pub fn validate_windows_pe_binary(path: &Path, min_bytes: u64, max_bytes: u64) -
 
     let mut f = std::fs::File::open(path)?;
     let mut dos_hdr = [0u8; 64];
-    f.read_exact(&mut dos_hdr).map_err(|_| {
-        CoreError::SecurityViolation("文件头部截断，无法读取 DOS MZ 头".into())
-    })?;
+    f.read_exact(&mut dos_hdr)
+        .map_err(|_| CoreError::SecurityViolation("文件头部截断，无法读取 DOS MZ 头".into()))?;
     if &dos_hdr[0..2] != b"MZ" {
         return Err(CoreError::SecurityViolation(
             "文件不是有效的 Windows PE 可执行程序（缺少 MZ 文件头）".into(),
@@ -1277,7 +1290,10 @@ pub fn validate_windows_pe_binary(path: &Path, min_bytes: u64, max_bytes: u64) -
     let e_lfanew = u32::from_le_bytes([dos_hdr[60], dos_hdr[61], dos_hdr[62], dos_hdr[63]]) as u64;
     if e_lfanew < 64
         || e_lfanew > 16 * 1024 * 1024
-        || e_lfanew.checked_add(4).map(|end| end > size).unwrap_or(true)
+        || e_lfanew
+            .checked_add(4)
+            .map(|end| end > size)
+            .unwrap_or(true)
     {
         return Err(CoreError::SecurityViolation(format!(
             "Windows PE 头偏移 e_lfanew=0x{:X} 越界或无效",
@@ -1287,9 +1303,8 @@ pub fn validate_windows_pe_binary(path: &Path, min_bytes: u64, max_bytes: u64) -
 
     f.seek(SeekFrom::Start(e_lfanew))?;
     let mut pe_sig = [0u8; 4];
-    f.read_exact(&mut pe_sig).map_err(|_| {
-        CoreError::SecurityViolation("文件在 PE 签名偏移处截断".into())
-    })?;
+    f.read_exact(&mut pe_sig)
+        .map_err(|_| CoreError::SecurityViolation("文件在 PE 签名偏移处截断".into()))?;
     if &pe_sig != b"PE\0\0" {
         return Err(CoreError::SecurityViolation(
             "文件不是有效的 Windows PE 可执行程序（缺少 PE\\0\\0 签名）".into(),
@@ -1321,6 +1336,58 @@ pub fn compute_file_sha256_hex(path: &Path) -> CoreResult<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// SHA-256 here is a local baseline from the HTTPS download, not a publisher signature.
+/// Never learn a new digest from a file that was already in the cache.
+fn verify_cached_installer(path: &Path, profile: &SoftwareProfile) -> CoreResult<(u64, String)> {
+    let expected = profile
+        .installer_sha256
+        .as_deref()
+        .ok_or_else(|| CoreError::SecurityViolation("缺少安装包下载记录，请重新下载".into()))?;
+    let size = validate_windows_pe_binary(
+        path,
+        MIN_BILIBILI_INSTALLER_BYTES,
+        MAX_BILIBILI_INSTALLER_BYTES,
+    )?;
+    let actual = compute_file_sha256_hex(path)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(CoreError::SecurityViolation(
+            "安装包 SHA-256 与下载记录不一致，已阻止运行，请重新下载".into(),
+        ));
+    }
+    Ok((size, actual))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn strong_etag(headers: &str) -> Option<&str> {
+    let value = headers.lines().rev().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("etag")
+            .then(|| value.trim())
+    })?;
+    let tag = value.strip_prefix('"')?.strip_suffix('"')?;
+    (!tag.is_empty() && tag.len() <= 256 && tag.bytes().all(|b| b.is_ascii_graphic() && b != b'"'))
+        .then_some(value)
+}
+
+/// A failed download can be resumed only for the identical representation and
+/// unmodified partial file. Legacy version-only sidecars cannot establish that.
+#[cfg(any(target_os = "linux", test))]
+fn partial_identity(
+    part: &Path,
+    version: Option<&str>,
+    total: u64,
+    etag: Option<&str>,
+) -> Option<String> {
+    let (version, etag) = (version?, etag?);
+    let size = std::fs::symlink_metadata(part).ok()?.len();
+    if version.is_empty() || size == 0 || size >= total || total > MAX_BILIBILI_INSTALLER_BYTES {
+        return None;
+    }
+    let sha = compute_file_sha256_hex(part).ok()?;
+    serde_json::to_string(&(version, total, etag, size, sha)).ok()
+}
+
 #[cfg(target_os = "linux")]
 fn fetch_bilibili_installer_metadata() -> (String, Option<String>) {
     if validate_bilibili_version_api_url(BILIBILI_VERSION_API_URL).is_err() {
@@ -1329,6 +1396,8 @@ fn fetch_bilibili_installer_metadata() -> (String, Option<String>) {
 
     let mut cmd = host_command("curl");
     cmd.args([
+        "--disable",
+        "--globoff",
         "--noproxy",
         "*",
         "--silent",
@@ -1368,12 +1437,16 @@ fn fetch_bilibili_installer_metadata() -> (String, Option<String>) {
 }
 
 #[cfg(target_os = "linux")]
-fn resolve_bilibili_cdn_redirect_chain(initial_url: &str) -> CoreResult<(String, u64)> {
+fn resolve_bilibili_cdn_redirect_chain(
+    initial_url: &str,
+) -> CoreResult<(String, u64, Option<String>)> {
     let mut current = initial_url.trim().to_string();
     for _hop in 0..=5 {
         validate_bilibili_cdn_url(&current)?;
         let mut cmd = host_command("curl");
         cmd.args([
+            "--disable",
+            "--globoff",
             "--noproxy",
             "*",
             "-sS",
@@ -1397,9 +1470,10 @@ fn resolve_bilibili_cdn_redirect_chain(initial_url: &str) -> CoreResult<(String,
             "Mozilla/5.0 (X11; Linux x86_64) LinDeck/0.9",
             &current,
         ]);
-        let out = run_command_with_timeout(cmd, std::time::Duration::from_secs(30)).map_err(
-            |e| CoreError::CommandFailed(format!("解析 Bilibili 官方 CDN 重定向失败：{}", e)),
-        )?;
+        let out =
+            run_command_with_timeout(cmd, std::time::Duration::from_secs(30)).map_err(|e| {
+                CoreError::CommandFailed(format!("解析 Bilibili 官方 CDN 重定向失败：{}", e))
+            })?;
 
         let stderr_str = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
         if !out.status.success() {
@@ -1426,7 +1500,11 @@ fn resolve_bilibili_cdn_redirect_chain(initial_url: &str) -> CoreResult<(String,
         }
         if matches!(status, 200 | 206) {
             let total_bytes = parse_total_size_from_headers(&headers);
-            return Ok((current, total_bytes));
+            return Ok((
+                current,
+                total_bytes,
+                strong_etag(&headers).map(str::to_owned),
+            ));
         }
         return Err(CoreError::CommandFailed(if stderr_str.is_empty() {
             format!("Bilibili 官方 CDN 返回异常 HTTP 状态码 {}", status)
@@ -1487,9 +1565,13 @@ fn software_proton_baseline_rank(opt: &ProtonToolOption) -> u32 {
 pub fn select_proton_tool_for_software(
     tools: &[ProtonToolOption],
     pinned_tool_id: Option<&str>,
+    steam_libraries: &[PathBuf],
 ) -> Option<ProtonToolOption> {
     if let Some(pinned) = pinned_tool_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(found) = tools.iter().find(|t| t.tool_id.eq_ignore_ascii_case(pinned)) {
+        if let Some(found) = tools
+            .iter()
+            .find(|t| t.tool_id.eq_ignore_ascii_case(pinned))
+        {
             return Some(found.clone());
         }
         // User pinned a specific Proton that is currently missing: preserve pin, never auto-rotate!
@@ -1506,18 +1588,29 @@ pub fn select_proton_tool_for_software(
     }
 
     let mut installed: Vec<&ProtonToolOption> = tools.iter().filter(|t| t.installed).collect();
-    if installed.is_empty() {
-        return tools.first().cloned();
-    }
-
     installed.sort_by(|a, b| {
         software_proton_baseline_rank(a)
             .cmp(&software_proton_baseline_rank(b))
-            .then_with(|| extract_version_numbers(&b.tool_id).cmp(&extract_version_numbers(&a.tool_id)))
+            .then_with(|| {
+                extract_version_numbers(&b.tool_id).cmp(&extract_version_numbers(&a.tool_id))
+            })
             .then_with(|| a.tool_id.cmp(&b.tool_id))
     });
 
-    installed.first().map(|t| (*t).clone())
+    // Keep the best unavailable candidate only to explain the missing dependency.
+    let preferred = installed.first().copied();
+    installed
+        .into_iter()
+        .find(|tool| {
+            tool.install_path.as_deref().is_some_and(|dir| {
+                let dir = Path::new(dir);
+                let runtime = resolve_proton_runtime(dir, steam_libraries);
+                dir.join("proton").is_file()
+                    && (runtime.installed || runtime.required_appid.is_none())
+            })
+        })
+        .or(preferred)
+        .cloned()
 }
 
 /// Tokenize simple VDF text into string/brace tokens while ignoring `//` line comments.
@@ -1731,12 +1824,7 @@ pub fn resolve_proton_runtime(
             installed: true,
         }
     } else {
-        ResolvedSteamRuntime {
-            required_appid: None,
-            runtime_name: None,
-            entry_point: None,
-            installed: true,
-        }
+        ResolvedSteamRuntime::default()
     }
 }
 
@@ -1789,124 +1877,36 @@ pub fn parse_available_locales(output: &str) -> (Option<String>, String) {
     (zh_utf8, effective)
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn parse_cjk_match(line: &str) -> Option<(String, String)> {
+    let mut fields = line.trim().split('\t');
+    let family = fields.next()?.split(',').next()?.trim();
+    let path = Path::new(fields.next()?.trim());
+    // fc-match returns an unrelated fallback even if Noto is not installed.
+    let supports_zh = fields
+        .next()?
+        .split('|')
+        .any(|lang| matches!(lang, "zh-cn" | "zh-sg" | "zh"));
+    (supports_zh
+        && !family.is_empty()
+        && path.is_absolute()
+        && path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+    .then(|| (family.to_string(), path.to_string_lossy().into_owned()))
+}
+
 #[cfg(target_os = "linux")]
-fn query_fc_match_family_and_file(pattern: &str) -> Option<(String, Option<String>)> {
+fn query_fc_match_family_and_file(pattern: &str) -> Option<(String, String)> {
     let mut cmd = host_command("fc-match");
-    cmd.args(["-f", "%{family}\t%{file}\n", pattern]);
+    cmd.args(["-f", "%{family}\t%{file}\t%{lang}\n", pattern]);
     let out = run_command_with_timeout(cmd, std::time::Duration::from_secs(3)).ok()?;
     if !out.status.success() {
         return None;
     }
-    let line = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if line.is_empty() {
-        return None;
-    }
-    let (fam_raw, file_raw) = line.split_once('\t').unwrap_or((line.as_str(), ""));
-    let family = fam_raw
-        .split(',')
-        .next()
-        .unwrap_or(fam_raw)
-        .trim()
-        .to_string();
-    if family.is_empty() {
-        return None;
-    }
-    let trimmed_file = file_raw.trim();
-    let file = (!trimmed_file.is_empty()).then(|| trimmed_file.to_string());
-    Some((family, file))
-}
-
-#[cfg(target_os = "linux")]
-fn discover_host_cjk_font_files(home_dir: &Path, seed_files: &[Option<String>]) -> Vec<String> {
-    fn push_if_valid(files: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
-        let p = Path::new(raw.trim());
-        if !p.is_file() {
-            return;
-        }
-        let ext = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !matches!(ext.as_str(), "ttf" | "ttc" | "otf" | "otc") {
-            return;
-        }
-        let s = p.to_string_lossy().into_owned();
-        if seen.insert(s.clone()) {
-            files.push(s);
-        }
-    }
-
-    let mut files: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-
-    for seed in seed_files.iter().flatten() {
-        push_if_valid(&mut files, &mut seen, seed);
-    }
-
-    let mut cmd = host_command("fc-list");
-    cmd.args([":lang=zh", "file"]);
-    if let Ok(out) = run_command_with_timeout(cmd, std::time::Duration::from_secs(3)) {
-        if out.status.success() {
-            let mut candidates: Vec<String> = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter_map(|line| line.split(':').next())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect();
-            candidates.sort_by_key(|p| {
-                let lower = p.to_ascii_lowercase();
-                if lower.contains("notosanscjk") {
-                    0u8
-                } else if lower.contains("notoserifcjk") {
-                    1
-                } else if lower.contains("sourcehansans") || lower.contains("wqy") {
-                    2
-                } else {
-                    3
-                }
-            });
-            for c in candidates {
-                push_if_valid(&mut files, &mut seen, &c);
-                if files.len() >= 16 {
-                    break;
-                }
-            }
-        }
-    }
-
-    if files.is_empty() {
-        let fallback_dirs = [
-            PathBuf::from("/usr/share/fonts/noto-cjk"),
-            PathBuf::from("/usr/share/fonts/opentype/noto"),
-            home_dir.join(".local/share/fonts"),
-        ];
-        for dir in &fallback_dirs {
-            if let Ok(rd) = std::fs::read_dir(dir) {
-                for entry in rd.flatten() {
-                    let p = entry.path();
-                    if p.is_file() {
-                        push_if_valid(&mut files, &mut seen, &p.to_string_lossy());
-                        if files.len() >= 16 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    files
+    parse_cjk_match(String::from_utf8_lossy(&out.stdout).lines().next()?)
 }
 
 /// Collect host session, Fcitx5, UTF-8 locale, CJK font, and SteamOS immutability diagnostics.
-pub fn collect_host_diagnostics(home_dir: &Path) -> SoftwareHostDiagnostics {
+pub fn collect_host_diagnostics(_home_dir: &Path) -> SoftwareHostDiagnostics {
     let session_type = std::env::var("XDG_SESSION_TYPE")
         .ok()
         .map(|s| s.trim().to_ascii_lowercase())
@@ -1964,19 +1964,20 @@ pub fn collect_host_diagnostics(home_dir: &Path) -> SoftwareHostDiagnostics {
         };
 
         let sans_match = query_fc_match_family_and_file("Noto Sans CJK SC")
-            .or_else(|| query_fc_match_family_and_file(":lang=zh:sans-serif"));
+            .or_else(|| query_fc_match_family_and_file("sans-serif:lang=zh-cn"));
         let serif_match = query_fc_match_family_and_file("Noto Serif CJK SC")
-            .or_else(|| query_fc_match_family_and_file(":lang=zh:serif"));
-
-        let cjk_sans_font = sans_match.as_ref().map(|(f, _)| f.clone());
+            .or_else(|| query_fc_match_family_and_file("serif:lang=zh-cn"));
+        let cjk_sans_font = sans_match
+            .as_ref()
+            .or(serif_match.as_ref())
+            .map(|(f, _)| f.clone());
         let cjk_serif_font = serif_match.as_ref().map(|(f, _)| f.clone());
-        let cjk_font_files = discover_host_cjk_font_files(
-            home_dir,
-            &[
-                sans_match.and_then(|(_, p)| p),
-                serif_match.and_then(|(_, p)| p),
-            ],
-        );
+        let mut cjk_font_files: Vec<_> = sans_match
+            .into_iter()
+            .chain(serif_match)
+            .map(|(_, p)| p)
+            .collect();
+        cjk_font_files.dedup();
 
         if steamos_immutable {
             notes.push(
@@ -2019,7 +2020,6 @@ pub fn collect_host_diagnostics(home_dir: &Path) -> SoftwareHostDiagnostics {
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = home_dir;
         SoftwareHostDiagnostics {
             session_type,
             fcitx5_running: false,
@@ -2199,34 +2199,62 @@ fn build_cjk_font_replacement_pairs<'a>(
 }
 
 /// Check whether `[Software\\Wine\\Fonts\\Replacements]` in `user.reg` already maps core CJK fonts.
-pub fn is_wine_cjk_fonts_configured(raw_bytes: &[u8]) -> bool {
+pub fn is_wine_cjk_fonts_configured(raw_bytes: &[u8], sans: &str, serif: &str) -> bool {
+    let mut expected = build_cjk_font_replacement_pairs(sans, serif);
     let mut in_section = false;
-    let mut has_yahei = false;
-    let mut has_simsun = false;
-    let mut has_zh_yahei = false;
-
-    for raw_line in raw_bytes.split(|&b| b == b'\n') {
-        let line_no_cr = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
-        let s = String::from_utf8_lossy(line_no_cr);
+    for line in raw_bytes.split(|&b| b == b'\n') {
+        let s = String::from_utf8_lossy(line);
         let trimmed = s.trim();
         if trimmed.starts_with('[') {
             in_section = is_wine_font_replacements_header(trimmed);
-            continue;
-        }
-        if in_section {
-            if let Some(key) = parse_wine_reg_key_name(line_no_cr) {
-                if key.eq_ignore_ascii_case("Microsoft YaHei") {
-                    has_yahei = true;
-                } else if key.eq_ignore_ascii_case("SimSun") {
-                    has_simsun = true;
-                } else if key == "微软雅黑" {
-                    has_zh_yahei = true;
+        } else if in_section {
+            if let Some(key) = parse_wine_reg_key_name(line) {
+                if let Some((_, value)) = trimmed.split_once('=') {
+                    let actual = unescape_wine_reg_value(value);
+                    expected
+                        .retain(|(name, font)| !name.eq_ignore_ascii_case(&key) || *font != actual);
                 }
             }
         }
     }
+    expected.is_empty()
+}
 
-    has_yahei && has_simsun && has_zh_yahei
+fn host_fonts(diag: &SoftwareHostDiagnostics) -> CoreResult<(&str, &str, Vec<PathBuf>)> {
+    let sans = diag
+        .cjk_sans_font
+        .as_deref()
+        .filter(|_| !diag.cjk_font_files.is_empty())
+        .ok_or_else(|| {
+            CoreError::NotFound("未检测到可用的简体中文字体，请检查 Noto CJK 和字体配置".into())
+        })?;
+    let serif = diag.cjk_serif_font.as_deref().unwrap_or(sans);
+    Ok((
+        sans,
+        serif,
+        diag.cjk_font_files.iter().map(PathBuf::from).collect(),
+    ))
+}
+
+fn font_matches(src: &Path, dest: &Path) -> bool {
+    src.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+        && src
+            .canonicalize()
+            .is_ok_and(|real| dest.canonicalize().is_ok_and(|path| real == path))
+}
+
+fn prefix_fonts_ready(prefix: &Path, diag: &SoftwareHostDiagnostics) -> bool {
+    let Ok((sans, serif, files)) = host_fonts(diag) else {
+        return false;
+    };
+    let fonts = prefix.join("pfx/drive_c/windows/Fonts");
+    ensure_no_symlink_components_under(prefix, &fonts).is_ok()
+        && files.iter().all(|src| {
+            src.file_name()
+                .is_some_and(|leaf| font_matches(src, &fonts.join(leaf)))
+        })
+        && std::fs::read(prefix.join("pfx/user.reg"))
+            .is_ok_and(|bytes| is_wine_cjk_fonts_configured(&bytes, sans, serif))
 }
 
 /// Idempotently patch `[Software\\Wine\\Fonts\\Replacements]` in Wine `user.reg` raw bytes,
@@ -2352,17 +2380,34 @@ pub fn patch_wine_font_replacements_reg_bytes(
     out
 }
 
-/// Returns `true` only when Proton has already initialized `prefix/pfx/` with real
-/// non-symlink `system.reg` and `user.reg` files (indicating `copy_pfx()` completed).
+fn wine_registry_ready(path: &Path) -> bool {
+    use std::io::BufRead;
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut lines = std::io::BufReader::new(file.take(64 * 1024)).split(b'\n');
+    matches!(lines.next(), Some(Ok(header)) if header.trim_ascii() == b"WINE REGISTRY Version 2")
+        && lines
+            .map_while(Result::ok)
+            .any(|line| line.starts_with(b"[") && line.contains(&b']'))
+}
+
+fn prefix_registry_ready(prefix_dir: &Path) -> bool {
+    let pfx = prefix_dir.join("pfx");
+    ensure_not_symlink(prefix_dir).is_ok()
+        && ensure_not_symlink(&pfx).is_ok()
+        && ["system.reg", "user.reg"]
+            .iter()
+            .all(|name| wine_registry_ready(&pfx.join(name)))
+}
+
+const WINEBOOT_PENDING: &str = ".lindeck-wineboot-pending";
+
 pub fn is_proton_prefix_initialized(prefix_dir: &Path) -> bool {
-    let pfx_dir = prefix_dir.join("pfx");
-    let sys_ok = std::fs::symlink_metadata(pfx_dir.join("system.reg"))
-        .map(|m| !m.file_type().is_symlink() && m.is_file())
-        .unwrap_or(false);
-    let usr_ok = std::fs::symlink_metadata(pfx_dir.join("user.reg"))
-        .map(|m| !m.file_type().is_symlink() && m.is_file())
-        .unwrap_or(false);
-    sys_ok && usr_ok
+    !prefix_dir.join(WINEBOOT_PENDING).exists() && prefix_registry_ready(prefix_dir)
 }
 
 /// Ensure a Proton prefix has been legitimately initialized by Valve Proton (`copy_pfx()` ->
@@ -2380,6 +2425,12 @@ fn ensure_proton_prefix_initialized(
     #[cfg(target_os = "linux")]
     {
         std::fs::create_dir_all(prefix_dir)?;
+        // A failed or interrupted wineboot can leave plausible registry files behind.
+        let pending = prefix_dir.join(WINEBOOT_PENDING);
+        ensure_not_symlink(&pending)?;
+        if !pending.exists() {
+            std::fs::File::create_new(&pending)?;
+        }
         let mut cmd = if let Some(rt_ep) = &env.runtime.entry_point {
             let mut c = host_command(rt_ep);
             c.arg("--verb=waitforexitandrun")
@@ -2398,29 +2449,22 @@ fn ensure_proton_prefix_initialized(
             .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", &env.steam_root)
             .env("STEAM_COMPAT_APP_ID", "0");
 
-        let out = run_command_with_timeout(cmd, std::time::Duration::from_secs(90)).map_err(
-            |e| {
+        let out =
+            run_command_with_timeout(cmd, std::time::Duration::from_secs(90)).map_err(|e| {
                 CoreError::CommandFailed(format!(
                     "首次初始化 Proton 兼容前缀失败（wineboot）：{}",
                     e
                 ))
-            },
-        )?;
+            })?;
 
-        if !is_proton_prefix_initialized(prefix_dir) {
-            let stderr_msg = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
-            return Err(CoreError::CommandFailed(if stderr_msg.is_empty() {
-                format!(
-                    "Proton 首次初始化前缀后仍缺少 system.reg / user.reg（退出状态 {}），请检查 Steam Proton 与运行时完整性",
-                    out.status
-                )
-            } else {
-                format!(
-                    "Proton 首次初始化前缀未生成 system.reg / user.reg：{}",
-                    stderr_msg
-                )
-            }));
+        if !out.status.success() || !prefix_registry_ready(prefix_dir) {
+            let stderr = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+            return Err(CoreError::CommandFailed(format!(
+                "Proton 初始化失败（wineboot {}），请检查运行时与前缀注册表。{}",
+                out.status, stderr
+            )));
         }
+        std::fs::remove_file(pending)?;
         Ok(())
     }
 
@@ -2459,40 +2503,28 @@ pub fn apply_cjk_fonts_to_prefix(
     ensure_no_symlink_components_under(&pfx_dir, &fonts_dir)?;
     std::fs::create_dir_all(&fonts_dir)?;
 
+    if host_font_files.is_empty() {
+        return Err(CoreError::NotFound("未找到可映射的中文字体文件".into()));
+    }
+    #[cfg(unix)]
     let mut linked_count = 0usize;
+    #[cfg(not(unix))]
+    let linked_count = 0usize;
     for src in host_font_files {
-        let Ok(src_meta) = std::fs::metadata(src) else {
-            continue;
-        };
-        if !src_meta.is_file() || src_meta.len() == 0 {
-            continue;
-        }
-        let Some(leaf) = src.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if leaf.is_empty()
-            || leaf.contains('/')
-            || leaf.contains('\\')
-            || leaf.contains('\0')
-            || leaf == "."
-            || leaf == ".."
-        {
-            continue;
-        }
+        let leaf = src
+            .file_name()
+            .ok_or_else(|| CoreError::InvalidInput("字体文件名无效".into()))?;
         let dest = fonts_dir.join(leaf);
-        // Strictly non-destructive: never overwrite an existing file or symlink.
-        if std::fs::symlink_metadata(&dest).is_ok() {
-            continue;
-        }
         #[cfg(unix)]
-        {
-            if std::os::unix::fs::symlink(src, &dest).is_ok() {
-                linked_count += 1;
-            }
+        if std::fs::symlink_metadata(&dest).is_err() && src.is_file() {
+            std::os::unix::fs::symlink(src, &dest)?;
+            linked_count += 1;
         }
-        #[cfg(not(unix))]
-        {
-            let _ = (&dest, &mut linked_count);
+        if !font_matches(src, &dest) {
+            return Err(CoreError::InvalidInput(format!(
+                "字体文件缺失、链接损坏或存在同名文件，保留原文件：{}",
+                dest.display()
+            )));
         }
     }
 
@@ -2501,7 +2533,9 @@ pub fn apply_cjk_fonts_to_prefix(
     let existing_bytes = std::fs::read(&user_reg_path)?;
     let updated_bytes =
         patch_wine_font_replacements_reg_bytes(&existing_bytes, sans_font, serif_font);
-    atomic_write_with_backup(&user_reg_path, &updated_bytes)?;
+    if existing_bytes != updated_bytes {
+        atomic_write_with_backup(&user_reg_path, &updated_bytes)?;
+    }
 
     Ok((linked_count, user_reg_path))
 }
@@ -2528,7 +2562,16 @@ pub fn is_excluded_windows_exe(file_name: &str) -> bool {
     ) || lower.starts_with("unins")
         || lower.starts_with("uninstall")
         || lower.contains("uninstall")
-        || lower.contains("crashpad")
+        || [
+            "crashpad",
+            "helper",
+            "setup",
+            "update",
+            "installer",
+            "crashreport",
+        ]
+        .iter()
+        .any(|part| lower.contains(part))
         || lower.starts_with("bili_win-install")
 }
 
@@ -2567,7 +2610,9 @@ pub fn validate_exe_path_inside_prefix(
         .ok_or_else(|| CoreError::InvalidInput("可执行文件名编码无效".into()))?
         .to_string();
     if !file_name.to_ascii_lowercase().ends_with(".exe") {
-        return Err(CoreError::InvalidInput("主程序路径必须指向 Windows .exe 文件".into()));
+        return Err(CoreError::InvalidInput(
+            "主程序路径必须指向 Windows .exe 文件".into(),
+        ));
     }
     if is_excluded_windows_exe(&file_name) {
         return Err(CoreError::SecurityViolation(format!(
@@ -2577,7 +2622,10 @@ pub fn validate_exe_path_inside_prefix(
     }
 
     let canon_prefix = std::fs::canonicalize(prefix_dir).map_err(|_| {
-        CoreError::NotFound(format!("独立 Proton 前缀目录不存在：{}", prefix_dir.display()))
+        CoreError::NotFound(format!(
+            "独立 Proton 前缀目录不存在：{}",
+            prefix_dir.display()
+        ))
     })?;
     let canon_exe = std::fs::canonicalize(candidate)?;
     if !canon_exe.starts_with(&canon_prefix) || canon_exe == canon_prefix {
@@ -2588,10 +2636,14 @@ pub fn validate_exe_path_inside_prefix(
         )));
     }
 
+    validate_windows_pe_binary(&canon_exe, 68, u64::MAX)?;
     Ok((canon_exe, file_name, meta.len()))
 }
 
-fn validate_exe_inside_prefix(candidate: &Path, prefix_dir: &Path) -> Option<(PathBuf, String, u64)> {
+fn validate_exe_inside_prefix(
+    candidate: &Path,
+    prefix_dir: &Path,
+) -> Option<(PathBuf, String, u64)> {
     let raw = candidate.to_str()?;
     validate_exe_path_inside_prefix(raw, prefix_dir).ok()
 }
@@ -2630,7 +2682,10 @@ fn resolve_case_insensitive_in_dir(base: &Path, parts: &[&str]) -> Option<PathBu
 
 fn unescape_wine_reg_value(raw: &str) -> String {
     let mut trimmed = raw.trim();
-    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("str(2):") {
+    if trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("str(2):"))
+    {
         trimmed = trimmed[7..].trim();
     }
     let inner = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
@@ -2710,7 +2765,11 @@ fn collect_top_level_exes_in_dir(
             found.push((rank, size, canon, fname));
         }
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.3.cmp(&b.3)));
+    found.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.3.cmp(&b.3))
+    });
     for (_, size, canon, fname) in found {
         if seen.insert(canon.clone()) {
             out.push(SoftwareWindowsCandidate {
@@ -2815,8 +2874,8 @@ fn scan_wine_reg_uninstall_for_bilibili(
             }
             cur_header = line.to_string();
             let lower = line.to_ascii_lowercase();
-            in_uninstall =
-                lower.contains("\\currentversion\\uninstall\\") || lower.contains("\\\\currentversion\\\\uninstall\\\\");
+            in_uninstall = lower.contains("\\currentversion\\uninstall\\")
+                || lower.contains("\\\\currentversion\\\\uninstall\\\\");
             display_name.clear();
             install_location.clear();
             display_icon.clear();
@@ -3008,7 +3067,9 @@ fn scan_lnk_shortcuts_for_bilibili(
         let Ok(meta) = std::fs::symlink_metadata(&lnk) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_LNK_READ_BYTES as u64
+        if meta.file_type().is_symlink()
+            || !meta.is_file()
+            || meta.len() > MAX_LNK_READ_BYTES as u64
         {
             continue;
         }
@@ -3032,7 +3093,8 @@ fn scan_lnk_shortcuts_for_bilibili(
                 continue;
             }
             if let Some(resolved) = resolve_windows_c_path(&raw_target, drive_c) {
-                if let Some((canon, fname, size)) = validate_exe_inside_prefix(&resolved, prefix_dir)
+                if let Some((canon, fname, size)) =
+                    validate_exe_inside_prefix(&resolved, prefix_dir)
                 {
                     if seen.insert(canon.clone()) {
                         out.push(SoftwareWindowsCandidate {
@@ -3108,7 +3170,11 @@ fn scan_standard_dirs_for_bilibili(
         }
     }
 
-    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.3.cmp(&b.3)));
+    found.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.3.cmp(&b.3))
+    });
     for (_, size, canon, fname) in found {
         if seen.insert(canon.clone()) {
             out.push(SoftwareWindowsCandidate {
@@ -3209,7 +3275,6 @@ pub fn posix_shell_single_quote(raw: &str) -> CoreResult<String> {
 pub fn build_windows_render_flags(
     render_mode: RenderMode,
     enable_in_process_gpu: bool,
-    enable_no_sandbox: bool,
 ) -> Vec<&'static str> {
     let mut flags: Vec<&'static str> = Vec::new();
     match render_mode {
@@ -3220,9 +3285,6 @@ pub fn build_windows_render_flags(
     }
     if enable_in_process_gpu {
         flags.push("--in-process-gpu");
-    }
-    if enable_no_sandbox {
-        flags.push("--no-sandbox");
     }
     flags
 }
@@ -3237,7 +3299,6 @@ pub struct WindowsWrapperSpec {
     pub logs_dir: PathBuf,
     pub render_mode: RenderMode,
     pub enable_in_process_gpu: bool,
-    pub enable_no_sandbox: bool,
     pub enable_proton_log: bool,
     pub enable_fcitx_xim: bool,
     pub effective_utf8_locale: String,
@@ -3253,11 +3314,16 @@ pub fn generate_windows_wrapper_script(spec: &WindowsWrapperSpec) -> CoreResult<
 
     let mut script = String::with_capacity(1024);
     script.push_str("#!/usr/bin/env bash\n");
-    script.push_str("# Managed by LinDeck Software Hub (standalone wrapper, safe to invoke from Desktop)\n");
+    script.push_str(
+        "# Managed by LinDeck Software Hub (standalone wrapper, safe to invoke from Desktop)\n",
+    );
     script.push_str("set -euo pipefail\n");
     script.push_str(&format!("export STEAM_COMPAT_DATA_PATH={}\n", q_compat));
-    script.push_str(&format!("export STEAM_COMPAT_CLIENT_INSTALL_PATH={}\n", q_steam));
-    script.push_str("export STEAM_COMPAT_APP_ID='0'\n");
+    script.push_str(&format!(
+        "export STEAM_COMPAT_CLIENT_INSTALL_PATH={}\n",
+        q_steam
+    ));
+    script.push_str("export STEAM_COMPAT_APP_ID='0'\nexport SteamAppId='0'\n");
 
     if spec.render_mode == RenderMode::WineD3d {
         script.push_str("export PROTON_USE_WINED3D='1'\n");
@@ -3281,11 +3347,7 @@ pub fn generate_windows_wrapper_script(spec: &WindowsWrapperSpec) -> CoreResult<
         script.push_str(&format!("export LC_CTYPE={}\n", q_locale));
     }
 
-    let flags = build_windows_render_flags(
-        spec.render_mode,
-        spec.enable_in_process_gpu,
-        spec.enable_no_sandbox,
-    );
+    let flags = build_windows_render_flags(spec.render_mode, spec.enable_in_process_gpu);
     let mut quoted_flags = String::new();
     for flag in flags {
         quoted_flags.push(' ');
@@ -3306,6 +3368,36 @@ pub fn generate_windows_wrapper_script(spec: &WindowsWrapperSpec) -> CoreResult<
     }
 
     Ok(script)
+}
+
+/// Remove the diagnostic argument written by v0.9.6 even if its saved setting is already off.
+/// Only rewrite our generated exec lines, never arbitrary paths or user scripts.
+pub(crate) fn migrate_legacy_windows_wrapper(data_dir: &Path) -> CoreResult<()> {
+    let path = software_wrapper_path(&software_app_dir_with_data(data_dir, BILIBILI_APP_ID));
+    ensure_no_symlink_components_under(data_dir, &path)?;
+    if !path.is_file() {
+        return Ok(());
+    }
+    let script = std::fs::read_to_string(&path)?;
+    if script.starts_with("#!/usr/bin/env bash\n# Managed by LinDeck Software Hub ") {
+        let mut safe = String::new();
+        for line in script.lines() {
+            if let Some(exec) = line
+                .strip_suffix(" '--no-sandbox' \"$@\"")
+                .filter(|s| s.starts_with("exec "))
+            {
+                safe.push_str(exec);
+                safe.push_str(" \"$@\"");
+            } else {
+                safe.push_str(line);
+            }
+            safe.push('\n');
+        }
+        if safe != script {
+            atomic_write_file_no_backup(&path, safe.as_bytes(), 0o755)?;
+        }
+    }
+    Ok(())
 }
 
 // ==================== Browser Detection & WebApp Command Builder ====================
@@ -3460,14 +3552,19 @@ pub fn select_software_browser(
     preferred_id: Option<&str>,
 ) -> Option<SoftwareBrowserOption> {
     if let Some(pref) = preferred_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(found) = browsers
+        return browsers
             .iter()
             .find(|b| b.installed && b.id.eq_ignore_ascii_case(pref))
-        {
-            return Some(found.clone());
-        }
+            .cloned();
     }
     browsers.iter().find(|b| b.installed).cloned()
+}
+
+fn browser_unavailable_message(preferred_id: Option<&str>) -> String {
+    if let Some(id) = preferred_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("指定的浏览器「{id}」不可用。请重新安装该浏览器或在网页独立窗口中选择其他浏览器。原有配置会保留。");
+    }
+    "未检测到可用的 Edge、Chrome 或 Chromium。可在 Discover 中安装 Microsoft Edge Flatpak。".into()
 }
 
 pub fn webapp_diagnostics_url_for_browser(browser_id: Option<&str>) -> String {
@@ -3508,11 +3605,18 @@ pub fn build_webapp_launch_args(
             profile_dir
         )));
     }
-    if target_url.trim().is_empty() || target_url.chars().any(|c| c.is_control() || c.is_whitespace())
+    if target_url.trim().is_empty()
+        || target_url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
     {
         return Err(CoreError::SecurityViolation("WebApp 目标 URL 非法".into()));
     }
-    if wm_class.trim().is_empty() || wm_class.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if wm_class.trim().is_empty()
+        || wm_class
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err(CoreError::SecurityViolation("WebApp WM Class 非法".into()));
     }
 
@@ -3529,7 +3633,9 @@ pub fn build_webapp_launch_args(
         if browser.exec_hint.trim().is_empty()
             || contains_unexpanded_home_placeholder(&browser.exec_hint)
         {
-            return Err(CoreError::InvalidInput("浏览器可执行文件路径非法或为空".into()));
+            return Err(CoreError::InvalidInput(
+                "浏览器可执行文件路径非法或为空".into(),
+            ));
         }
         browser.exec_hint.clone()
     };
@@ -3706,7 +3812,11 @@ fn is_proc_pid_alive(proc_dir: &Path) -> bool {
 /// Detect whether the specified software mode (`"windows"` or `"webapp"`) currently has a live
 /// process referencing its isolated prefix or WebApp profile directory.
 #[cfg(target_os = "linux")]
-pub fn is_software_mode_running(app_dir: &Path, webapp_profile_dir: Option<&Path>, mode: &str) -> bool {
+pub fn is_software_mode_running(
+    app_dir: &Path,
+    webapp_profile_dir: Option<&Path>,
+    mode: &str,
+) -> bool {
     let my_pid = std::process::id().to_string();
     let mut markers: Vec<String> = Vec::new();
     match mode {
@@ -3720,7 +3830,11 @@ pub fn is_software_mode_running(app_dir: &Path, webapp_profile_dir: Option<&Path
                     markers.push(s);
                 }
             }
-            markers.push(software_wrapper_path(app_dir).to_string_lossy().into_owned());
+            markers.push(
+                software_wrapper_path(app_dir)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
         "webapp" => {
             markers.push(BILIBILI_WEBAPP_PROFILE_LEAF.into());
@@ -3750,13 +3864,19 @@ pub fn is_software_mode_running(app_dir: &Path, webapp_profile_dir: Option<&Path
             continue;
         }
         if let Ok(cmdline) = std::fs::read(pdir.join("cmdline")) {
-            if markers.iter().any(|m| proc_bytes_contain_marker(&cmdline, m)) {
+            if markers
+                .iter()
+                .any(|m| proc_bytes_contain_marker(&cmdline, m))
+            {
                 return true;
             }
         }
         if mode == "windows" {
             if let Ok(environ) = std::fs::read(pdir.join("environ")) {
-                if markers.iter().any(|m| proc_bytes_contain_marker(&environ, m)) {
+                if markers
+                    .iter()
+                    .any(|m| proc_bytes_contain_marker(&environ, m))
+                {
                     return true;
                 }
             }
@@ -3803,7 +3923,11 @@ fn find_latest_log_file(logs_dir: &Path) -> Option<String> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        if best.as_ref().map(|(prev_t, _)| mtime >= *prev_t).unwrap_or(true) {
+        if best
+            .as_ref()
+            .map(|(prev_t, _)| mtime >= *prev_t)
+            .unwrap_or(true)
+        {
             best = Some((mtime, p));
         }
     }
@@ -3825,9 +3949,9 @@ pub fn validate_isolated_webapp_profile_dir(
             profile_dir.display()
         )));
     }
-    let parent = profile_dir.parent().ok_or_else(|| {
-        CoreError::SecurityViolation("无效的 WebApp 目录父路径".into())
-    })?;
+    let parent = profile_dir
+        .parent()
+        .ok_or_else(|| CoreError::SecurityViolation("无效的 WebApp 目录父路径".into()))?;
 
     let mut allowed_parents: Vec<(PathBuf, &Path)> = FLATPAK_BROWSER_SPECS
         .iter()
@@ -3877,9 +4001,6 @@ fn resolve_active_webapp_profile_path(
     browsers: &[SoftwareBrowserOption],
     home_dir: &Path,
 ) -> PathBuf {
-    if let Some(sel) = select_software_browser(browsers, profile.preferred_browser_id.as_deref()) {
-        return PathBuf::from(sel.profile_dir);
-    }
     if let Some(pref) = profile
         .preferred_browser_id
         .as_deref()
@@ -3889,9 +4010,13 @@ fn resolve_active_webapp_profile_path(
         if let Some(found) = browsers.iter().find(|b| b.id.eq_ignore_ascii_case(pref)) {
             return PathBuf::from(&found.profile_dir);
         }
+        // Never operate on another browser when the pinned ID is unknown.
+        return PathBuf::new();
     }
     browsers
-        .first()
+        .iter()
+        .find(|b| b.installed)
+        .or_else(|| browsers.first())
         .map(|b| PathBuf::from(&b.profile_dir))
         .unwrap_or_else(|| flatpak_webapp_profile_dir(home_dir, "com.microsoft.Edge"))
 }
@@ -3921,6 +4046,7 @@ fn resolve_windows_launch_env_with_roots(
     let selected = select_proton_tool_for_software(
         &proton_tools,
         profile.proton_tool_id.as_deref(),
+        &steam_libs,
     )
     .ok_or_else(|| {
         CoreError::NotFound(
@@ -3977,6 +4103,24 @@ fn resolve_windows_launch_env_with_roots(
     })
 }
 
+fn resolve_client_exe(prefix_dir: &Path, profile: &SoftwareProfile) -> CoreResult<PathBuf> {
+    profile
+        .detected_exe_path
+        .as_deref()
+        .and_then(|s| validate_exe_path_inside_prefix(s, prefix_dir).ok())
+        .map(|(path, _, _)| path)
+        .or_else(|| {
+            discover_bilibili_windows_candidates(prefix_dir, None)
+                .first()
+                .map(|c| PathBuf::from(&c.path))
+        })
+        .ok_or_else(|| {
+            CoreError::NotFound(
+                "尚未找到哔哩哔哩 Windows 主程序，请先完成安装或手动指定 .exe".into(),
+            )
+        })
+}
+
 fn ensure_windows_wrapper_written(
     app_dir: &Path,
     profile: &SoftwareProfile,
@@ -3997,7 +4141,6 @@ fn ensure_windows_wrapper_written(
         logs_dir,
         render_mode: profile.render_mode,
         enable_in_process_gpu: profile.enable_in_process_gpu,
-        enable_no_sandbox: profile.enable_no_sandbox,
         enable_proton_log: profile.enable_proton_log,
         enable_fcitx_xim: profile.enable_fcitx_xim,
         effective_utf8_locale: env.diagnostics.effective_utf8_locale.clone(),
@@ -4030,9 +4173,9 @@ fn validate_shortcut_parent_dirs_no_symlinks(
     }
 
     if check_desktop {
-        let desktop_dir = desktop_path.parent().ok_or_else(|| {
-            CoreError::SecurityViolation("无效的桌面快捷方式目录".into())
-        })?;
+        let desktop_dir = desktop_path
+            .parent()
+            .ok_or_else(|| CoreError::SecurityViolation("无效的桌面快捷方式目录".into()))?;
         ensure_no_symlink_components_under(home_dir, desktop_dir)?;
         if std::fs::symlink_metadata(desktop_dir).is_ok() {
             ensure_contained_non_symlink_dir(desktop_dir, home_dir)?;
@@ -4064,8 +4207,25 @@ fn remove_shortcut_files_for_wm_class(
     let mut freed: u64 = 0;
     let mut removed_menu = false;
     let mut removed_any = false;
+    // Validate the entire set before removing any shortcut or associated app data.
+    for path in [&desktop_path, &menu_path, &icon_path] {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if !m.is_file() => {
+                return Err(CoreError::SecurityViolation(format!(
+                    "快捷方式路径不是普通文件，已停止操作：{}",
+                    path.display()
+                )))
+            }
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
+            _ => {}
+        }
+    }
 
-    for (path, is_menu) in [(&desktop_path, false), (&menu_path, true), (&icon_path, false)] {
+    for (path, is_menu) in [
+        (&desktop_path, false),
+        (&menu_path, true),
+        (&icon_path, false),
+    ] {
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
                 return Err(CoreError::SecurityViolation(format!(
@@ -4093,6 +4253,25 @@ fn remove_shortcut_files_for_wm_class(
     Ok((freed, removed_any))
 }
 
+fn check_webapp_target(actual: &Path, expected: Option<&str>) -> CoreResult<()> {
+    if actual.as_os_str().is_empty() || expected.map(Path::new) != Some(actual) {
+        return Err(CoreError::InvalidInput(
+            "浏览器配置目录已变更，请刷新软件专区，核对目标目录后再操作".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_browser_profile(
+    browser: &SoftwareBrowserOption,
+    home: &Path,
+    data: &Path,
+) -> CoreResult<()> {
+    let (path, _) =
+        validate_isolated_webapp_profile_dir(Path::new(&browser.profile_dir), home, data)?;
+    ensure_not_symlink(&path)
+}
+
 // ==================== Testable `_with_roots` Core Operations ====================
 
 pub fn clear_software_cache_with_roots(
@@ -4103,21 +4282,20 @@ pub fn clear_software_cache_with_roots(
     data_dir: &Path,
     sys_flatpak_root: &Path,
     probe_host_cli: bool,
+    expected_profile_dir: Option<&str>,
 ) -> CoreResult<SoftwareActionResult> {
     let spec = ensure_active_catalog_spec(app_id)?;
     let software_root = software_root_dir_with_data(data_dir);
     let app_dir = software_app_dir_with_data(data_dir, spec.id);
+    let _operation = SoftwareOperation::begin(app_dir.clone())?;
     let profile = load_profile_for_app(db, spec.id)?;
-    let browsers = detect_software_browsers_with_roots(
-        home_dir,
-        data_dir,
-        sys_flatpak_root,
-        probe_host_cli,
-    );
+    let browsers =
+        detect_software_browsers_with_roots(home_dir, data_dir, sys_flatpak_root, probe_host_cli);
     let webapp_profile = resolve_active_webapp_profile_path(&profile, &browsers, home_dir);
 
     match target.trim() {
         "installer" => {
+            let _operation = SoftwareOperation::begin(software_downloads_dir(&app_dir))?;
             if is_software_mode_running(&app_dir, Some(&webapp_profile), "windows") {
                 return Err(CoreError::InvalidInput(
                     "检测到哔哩哔哩 Windows 客户端正在运行，请先退出后再清理安装包缓存".into(),
@@ -4152,6 +4330,7 @@ pub fn clear_software_cache_with_roots(
             })
         }
         "webapp" => {
+            check_webapp_target(&webapp_profile, expected_profile_dir)?;
             if is_software_mode_running(&app_dir, Some(&webapp_profile), "webapp") {
                 return Err(CoreError::InvalidInput(
                     "检测到哔哩哔哩 WebApp 窗口正在运行，请先关闭后再清理网页缓存".into(),
@@ -4210,6 +4389,7 @@ pub fn reset_software_windows_prefix_with_roots(
 
     let software_root = software_root_dir_with_data(data_dir);
     let app_dir = software_app_dir_with_data(data_dir, spec.id);
+    let _operation = SoftwareOperation::begin(app_dir.clone())?;
     if is_software_mode_running(&app_dir, None, "windows") {
         return Err(CoreError::InvalidInput(
             "检测到哔哩哔哩 Windows 客户端正在运行，请先退出后再重置前缀".into(),
@@ -4218,7 +4398,18 @@ pub fn reset_software_windows_prefix_with_roots(
 
     let prefix_dir = software_prefix_dir(&app_dir);
     let wrapper_path = software_wrapper_path(&app_dir);
-    let mut freed: u64 = 0;
+    let xdg_config = if home_dir == resolve_home_dir() {
+        read_xdg_config_home_env()
+    } else {
+        None
+    };
+    let (mut freed, _) = remove_shortcut_files_for_wm_class(
+        home_dir,
+        data_dir.parent(),
+        xdg_config.as_deref(),
+        BILIBILI_WIN_WM_CLASS,
+        cfg!(target_os = "linux") && home_dir == resolve_home_dir(),
+    )?;
 
     if ensure_contained_non_symlink_dir(&app_dir, &software_root)? {
         if std::fs::symlink_metadata(&prefix_dir).is_ok() {
@@ -4235,14 +4426,12 @@ pub fn reset_software_windows_prefix_with_roots(
         Ok(())
     })?;
 
-    let _ = home_dir;
-
     Ok(SoftwareActionResult {
         app_id: spec.id.into(),
         freed_bytes: freed,
         affected_path: prefix_dir.to_string_lossy().into_owned(),
         message: format!(
-            "已重置哔哩哔哩 Windows 独立前缀与启动脚本（WebApp 模式未受影响），释放 {:.1} MB",
+            "已重置哔哩哔哩 Windows 独立前缀并移除启动脚本与快捷方式（WebApp 模式未受影响），释放 {:.1} MB",
             freed as f64 / (1024.0 * 1024.0)
         ),
     })
@@ -4260,6 +4449,7 @@ pub fn uninstall_software_mode_with_roots(
     sys_flatpak_root: &Path,
     probe_host_cli: bool,
     run_desktop_tools: bool,
+    expected_profile_dir: Option<&str>,
 ) -> CoreResult<SoftwareActionResult> {
     let spec = ensure_active_catalog_spec(app_id)?;
     if !confirmed {
@@ -4270,24 +4460,28 @@ pub fn uninstall_software_mode_with_roots(
 
     let software_root = software_root_dir_with_data(data_dir);
     let app_dir = software_app_dir_with_data(data_dir, spec.id);
+    let _operation = SoftwareOperation::begin(app_dir.clone())?;
     let profile = load_profile_for_app(db, spec.id)?;
-    let browsers = detect_software_browsers_with_roots(
-        home_dir,
-        data_dir,
-        sys_flatpak_root,
-        probe_host_cli,
-    );
+    let browsers =
+        detect_software_browsers_with_roots(home_dir, data_dir, sys_flatpak_root, probe_host_cli);
     let webapp_profile = resolve_active_webapp_profile_path(&profile, &browsers, home_dir);
 
     match mode.trim() {
         "windows" => {
+            let _downloads = SoftwareOperation::begin(software_downloads_dir(&app_dir))?;
             if is_software_mode_running(&app_dir, Some(&webapp_profile), "windows") {
                 return Err(CoreError::InvalidInput(
                     "检测到哔哩哔哩 Windows 客户端正在运行，请先退出后再卸载".into(),
                 ));
             }
 
-            let mut freed: u64 = 0;
+            let (mut freed, _) = remove_shortcut_files_for_wm_class(
+                home_dir,
+                xdg_data_home,
+                xdg_config_home,
+                BILIBILI_WIN_WM_CLASS,
+                run_desktop_tools,
+            )?;
             if ensure_contained_non_symlink_dir(&app_dir, &software_root)? {
                 for target in [
                     software_prefix_dir(&app_dir),
@@ -4302,16 +4496,8 @@ pub fn uninstall_software_mode_with_roots(
                 }
             }
 
-            let (sc_freed, _) = remove_shortcut_files_for_wm_class(
-                home_dir,
-                xdg_data_home,
-                xdg_config_home,
-                BILIBILI_WIN_WM_CLASS,
-                run_desktop_tools,
-            )?;
-            freed = freed.saturating_add(sc_freed);
-
             let _ = mutate_profile_for_app(db, spec.id, |p| {
+                p.default_mode = "webapp".into();
                 p.detected_exe_path = None;
                 p.installer_version = None;
                 p.installer_sha256 = None;
@@ -4331,6 +4517,7 @@ pub fn uninstall_software_mode_with_roots(
             })
         }
         "webapp" => {
+            check_webapp_target(&webapp_profile, expected_profile_dir)?;
             if is_software_mode_running(&app_dir, Some(&webapp_profile), "webapp") {
                 return Err(CoreError::InvalidInput(
                     "检测到哔哩哔哩 WebApp 窗口正在运行，请先关闭后再卸载".into(),
@@ -4339,7 +4526,13 @@ pub fn uninstall_software_mode_with_roots(
 
             let (validated_profile, allowed_parent) =
                 validate_isolated_webapp_profile_dir(&webapp_profile, home_dir, data_dir)?;
-            let mut freed: u64 = 0;
+            let (mut freed, _) = remove_shortcut_files_for_wm_class(
+                home_dir,
+                xdg_data_home,
+                xdg_config_home,
+                BILIBILI_WEB_WM_CLASS,
+                run_desktop_tools,
+            )?;
             if std::fs::symlink_metadata(&validated_profile).is_ok() {
                 // Unlinks `lindeck-bilibili` itself safely even if symlinked (never follows into external target).
                 freed = freed.saturating_add(remove_path_no_follow_symlinks(
@@ -4347,15 +4540,6 @@ pub fn uninstall_software_mode_with_roots(
                     &allowed_parent,
                 )?);
             }
-
-            let (sc_freed, _) = remove_shortcut_files_for_wm_class(
-                home_dir,
-                xdg_data_home,
-                xdg_config_home,
-                BILIBILI_WEB_WM_CLASS,
-                run_desktop_tools,
-            )?;
-            freed = freed.saturating_add(sc_freed);
 
             Ok(SoftwareActionResult {
                 app_id: spec.id.into(),
@@ -4394,22 +4578,16 @@ pub fn sync_software_shortcut_with_roots(
     let (wm_class, name, comment, program, args, svg_bytes) = match mode.trim() {
         "windows" => {
             let prefix_dir = software_prefix_dir(&app_dir);
-            let candidates =
-                discover_bilibili_windows_candidates(&prefix_dir, profile.detected_exe_path.as_deref());
-            let exe_path = profile
-                .detected_exe_path
-                .as_deref()
-                .and_then(|s| validate_exe_path_inside_prefix(s, &prefix_dir).ok())
-                .map(|(canon, _, _)| canon)
-                .or_else(|| candidates.first().map(|c| PathBuf::from(&c.path)))
-                .ok_or_else(|| {
-                    CoreError::NotFound(
-                        "尚未检测到已安装的哔哩哔哩 Windows 主程序，请先运行官方安装包并完成安装"
-                            .into(),
-                    )
-                })?;
+            let exe_path = resolve_client_exe(&prefix_dir, &profile)?;
             let env = resolve_windows_launch_env_with_roots(home_dir, &profile)?;
             let wrapper_path = ensure_windows_wrapper_written(&app_dir, &profile, &env, &exe_path)?;
+            let exe = exe_path.to_string_lossy();
+            if profile.detected_exe_path.as_deref() != Some(exe.as_ref()) {
+                mutate_profile_for_app(db, spec.id, |p| {
+                    p.detected_exe_path = Some(exe.into_owned());
+                    Ok(())
+                })?;
+            }
             (
                 BILIBILI_WIN_WM_CLASS,
                 "哔哩哔哩 (Windows)",
@@ -4426,13 +4604,14 @@ pub fn sync_software_shortcut_with_roots(
                 sys_flatpak_root,
                 probe_host_cli,
             );
-            let browser = select_software_browser(&browsers, profile.preferred_browser_id.as_deref())
-                .ok_or_else(|| {
-                    CoreError::NotFound(
-                        "未检测到可用的 Edge / Chrome / Chromium 浏览器，请先在 Discover 安装 Microsoft Edge Flatpak"
-                            .into(),
-                    )
-                })?;
+            let browser =
+                select_software_browser(&browsers, profile.preferred_browser_id.as_deref())
+                    .ok_or_else(|| {
+                        CoreError::NotFound(browser_unavailable_message(
+                            profile.preferred_browser_id.as_deref(),
+                        ))
+                    })?;
+            validate_browser_profile(&browser, home_dir, data_dir)?;
             let (prog, argv) = build_webapp_launch_args(
                 &browser,
                 BILIBILI_WEB_TARGET_URL,
@@ -4536,7 +4715,11 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
                 summary: spec.summary.into(),
                 official_source_label: spec.official_source_label.into(),
                 roadmap_only: true,
-                planned_modes: spec.planned_modes.iter().map(|s| (*s).to_string()).collect(),
+                planned_modes: spec
+                    .planned_modes
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect(),
                 profile: default_profile_for_app(spec.id),
                 windows: SoftwareWindowsModeState::default(),
                 webapp: SoftwareWebAppModeState::default(),
@@ -4560,13 +4743,14 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             .filter(|m| !m.file_type().is_symlink() && m.is_file())
             .map(|m| m.len())
             .unwrap_or(0);
-        let installer_downloaded = installer_size_bytes >= MIN_BILIBILI_INSTALLER_BYTES;
+        let installer_downloaded = installer_size_bytes > 0
+            && ensure_no_symlink_components_under(&data_dir, &downloads_dir).is_ok()
+            && verify_cached_installer(&installer_path, &profile).is_ok();
 
-        let prefix_exists = prefix_dir.join("pfx").is_dir() || prefix_dir.is_dir();
-        let user_reg_path = prefix_dir.join("pfx").join("user.reg");
-        let fonts_configured = std::fs::read(&user_reg_path)
-            .map(|bytes| is_wine_cjk_fonts_configured(&bytes))
-            .unwrap_or(false);
+        let prefix_exists = prefix_dir.is_dir();
+        let prefix_initialized = ensure_no_symlink_components_under(&data_dir, &prefix_dir).is_ok()
+            && is_proton_prefix_initialized(&prefix_dir);
+        let fonts_configured = prefix_initialized && prefix_fonts_ready(&prefix_dir, &diagnostics);
 
         let candidates =
             discover_bilibili_windows_candidates(&prefix_dir, profile.detected_exe_path.as_deref());
@@ -4578,8 +4762,11 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             .or_else(|| candidates.first().map(|c| c.path.clone()));
         let installed = resolved_exe_path.is_some();
 
-        let selected_proton =
-            select_proton_tool_for_software(&proton_tools, profile.proton_tool_id.as_deref());
+        let selected_proton = select_proton_tool_for_software(
+            &proton_tools,
+            profile.proton_tool_id.as_deref(),
+            &steam_libs,
+        );
         let matched_runtime = selected_proton
             .as_ref()
             .and_then(|p| p.install_path.as_deref())
@@ -4613,6 +4800,7 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             installer_sha256: profile.installer_sha256.clone(),
             installer_size_bytes,
             prefix_exists,
+            prefix_initialized,
             prefix_dir: prefix_dir.to_string_lossy().into_owned(),
             fonts_configured,
             installed,
@@ -4620,8 +4808,13 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             candidates,
             selected_proton_id: selected_proton.as_ref().map(|p| p.tool_id.clone()),
             selected_proton_name: selected_proton.as_ref().map(|p| p.display_name.clone()),
-            matched_runtime_name: matched_runtime.as_ref().and_then(|r| r.runtime_name.clone()),
-            matched_runtime_installed: matched_runtime.as_ref().map(|r| r.installed).unwrap_or(false),
+            matched_runtime_name: matched_runtime
+                .as_ref()
+                .and_then(|r| r.runtime_name.clone()),
+            matched_runtime_installed: matched_runtime
+                .as_ref()
+                .map(|r| r.installed)
+                .unwrap_or(false),
             wrapper_path: wrapper_path.to_string_lossy().into_owned(),
             wrapper_exists: wrapper_path.is_file(),
             shortcut: win_shortcut,
@@ -4660,11 +4853,20 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
         };
 
         let mut warnings: Vec<String> = Vec::new();
-        if selected_proton.as_ref().map(|p| !p.installed).unwrap_or(true) {
-            warnings.push(
-                "尚未检测到可用的 Steam Proton 兼容层，请在 Steam 中安装 Proton 9/10 或 Proton Experimental 后再运行 Windows 版。"
-                    .into(),
-            );
+        if installer_size_bytes > 0 && !installer_downloaded {
+            warnings.push("安装包文件不完整或与本地下载记录不符，请重新下载后再安装。".into());
+        }
+        if selected_proton
+            .as_ref()
+            .map(|p| !p.installed)
+            .unwrap_or(true)
+        {
+            warnings.push(match profile.proton_tool_id.as_deref() {
+                Some(id) => format!(
+                    "已固定的 Proton「{id}」不可用，请安装该版本或在控制台重新选择兼容层。"
+                ),
+                None => "尚未检测到可用的 Proton，请先在 Steam 中安装 Proton 9/10 或 Proton Experimental。".into(),
+            });
         } else if matched_runtime
             .as_ref()
             .is_some_and(|r| r.required_appid.is_some() && !r.installed)
@@ -4680,15 +4882,14 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
         }
         if windows_state.installed && !windows_state.fonts_configured {
             warnings.push(
-                "Windows 前缀尚未写入中文字体替换规则，建议点击「配置中文字体」避免界面方块字。"
+                "尚未确认容器的中文字体文件和替换规则均可用，请检查系统字体并在控制台修复中文字体。"
                     .into(),
             );
         }
         if !webapp_state.available {
-            warnings.push(
-                "未检测到 Edge / Chrome / Chromium 浏览器，如需使用低耗电硬解 WebApp 模式，请先在 Discover 安装 Microsoft Edge Flatpak。"
-                    .into(),
-            );
+            warnings.push(browser_unavailable_message(
+                profile.preferred_browser_id.as_deref(),
+            ));
         }
         if free_bytes > 0 && free_bytes < 2 * 1024 * 1024 * 1024 {
             warnings.push("当前存储分区剩余空间不足 2 GB，可能影响安装包下载或前缀初始化。".into());
@@ -4703,7 +4904,11 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             summary: spec.summary.into(),
             official_source_label: spec.official_source_label.into(),
             roadmap_only: false,
-            planned_modes: spec.planned_modes.iter().map(|s| (*s).to_string()).collect(),
+            planned_modes: spec
+                .planned_modes
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
             profile,
             windows: windows_state,
             webapp: webapp_state,
@@ -4737,6 +4942,11 @@ pub fn download_software_installer(
     {
         use std::process::Stdio;
         use std::time::Duration;
+
+        let data_dir = resolve_data_dir();
+        let app_dir = software_app_dir_with_data(&data_dir, spec.id);
+        let downloads_dir = software_downloads_dir(&app_dir);
+        let _operation = SoftwareOperation::begin(downloads_dir.clone())?;
 
         {
             let mut p = download_progress_lock().lock();
@@ -4778,12 +4988,16 @@ pub fn download_software_installer(
             };
         }
 
-        let (final_url, total_bytes) =
+        let (final_url, total_bytes, etag) =
             resolve_bilibili_cdn_redirect_chain(&api_cdn_url).map_err(&finish_err)?;
-
-        let data_dir = resolve_data_dir();
-        let app_dir = software_app_dir_with_data(&data_dir, spec.id);
-        let downloads_dir = software_downloads_dir(&app_dir);
+        if total_bytes != 0
+            && !(MIN_BILIBILI_INSTALLER_BYTES..=MAX_BILIBILI_INSTALLER_BYTES).contains(&total_bytes)
+        {
+            return Err(finish_err(CoreError::SecurityViolation(
+                "官方 CDN 返回的安装包大小超出允许范围".into(),
+            )));
+        }
+        ensure_no_symlink_components_under(&data_dir, &downloads_dir).map_err(&finish_err)?;
         std::fs::create_dir_all(&downloads_dir).map_err(|e| finish_err(e.into()))?;
 
         let final_path = downloads_dir.join(BILIBILI_INSTALLER_FILENAME);
@@ -4795,33 +5009,17 @@ pub fn download_software_installer(
 
         let existing_profile = load_profile_for_app(db, spec.id).map_err(&finish_err)?;
 
-        // Reuse verified cached installer when version matches (or size matches when API version unavailable)
-        if !force_redownload && final_path.is_file() {
-            if let Ok(existing_size) = validate_windows_pe_binary(
-                &final_path,
-                MIN_BILIBILI_INSTALLER_BYTES,
-                MAX_BILIBILI_INSTALLER_BYTES,
-            ) {
-                let version_matches = match (&remote_version, &existing_profile.installer_version) {
-                    (Some(r), Some(l)) => r == l,
-                    (None, _) if total_bytes > 0 => existing_size == total_bytes,
-                    (None, _) => existing_profile.installer_sha256.is_some(),
-                    _ => false,
-                };
-                if version_matches {
-                    let sha256 = compute_file_sha256_hex(&final_path).map_err(&finish_err)?;
+        if !force_redownload
+            && remote_version.is_some()
+            && remote_version == existing_profile.installer_version
+        {
+            if let Ok((existing_size, sha256)) =
+                verify_cached_installer(&final_path, &existing_profile)
+            {
+                if total_bytes == 0 || existing_size == total_bytes {
                     let final_path_str = final_path.to_string_lossy().into_owned();
-                    let _ = mutate_profile_for_app(db, spec.id, |p| {
-                        p.installer_version = remote_version
-                            .clone()
-                            .or_else(|| p.installer_version.clone());
-                        p.installer_sha256 = Some(sha256.clone());
-                        p.installer_path = Some(final_path_str.clone());
-                        Ok(())
-                    })
-                    .map_err(&finish_err)?;
-
-                    let done_msg = "本地已存在校验通过的最新官方安装包，已直接复用！".to_string();
+                    let done_msg =
+                        "版本吻合且 SHA-256 与下载记录一致，已复用本地安装包。".to_string();
                     {
                         let mut p = download_progress_lock().lock();
                         p.active = false;
@@ -4848,43 +5046,40 @@ pub fn download_software_installer(
             }
         }
 
-        // Clean restart `.part` when forcing redownload, version changed, or existing `.part` >= remote size
-        let saved_part_ver = std::fs::read_to_string(&part_ver_path)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let version_changed = match (&remote_version, &saved_part_ver) {
-            (Some(r), Some(prev)) => r != prev,
-            (Some(_), None) => true,
-            _ => false,
+        let identity = || {
+            partial_identity(
+                &part_path,
+                remote_version.as_deref(),
+                total_bytes,
+                etag.as_deref(),
+            )
         };
-        let existing_part_len = std::fs::symlink_metadata(&part_path)
-            .ok()
-            .filter(|m| !m.file_type().is_symlink() && m.is_file())
-            .map(|m| m.len())
-            .unwrap_or(0);
-        let should_restart_clean = force_redownload
-            || version_changed
-            || (total_bytes > 0 && existing_part_len >= total_bytes);
-        if should_restart_clean && std::fs::symlink_metadata(&part_path).is_ok() {
-            let _ = std::fs::remove_file(&part_path);
+        let resume = !force_redownload
+            && identity().is_some_and(|current| {
+                std::fs::read_to_string(&part_ver_path).is_ok_and(|saved| saved == current)
+            });
+        if !resume && part_path.try_exists().map_err(|e| finish_err(e.into()))? {
+            std::fs::remove_file(&part_path).map_err(|e| finish_err(e.into()))?;
         }
-        if let Some(ref v) = remote_version {
-            let _ = atomic_write_file_no_backup(&part_ver_path, v.as_bytes(), 0o644);
-        } else {
-            let _ = std::fs::remove_file(&part_ver_path);
-        }
+        let _ = std::fs::remove_file(&part_ver_path);
 
         {
             let mut p = download_progress_lock().lock();
             p.stage = "downloading".into();
             p.total_bytes = total_bytes;
             p.percent = 8.0;
-            p.message = "正在直连 Bilibili 官方 CDN 下载客户端安装包（支持断点续传）…".into();
+            p.message = "正在直连 Bilibili 官方 CDN 下载客户端安装包…".into();
         }
 
         let max_filesize_str = MAX_BILIBILI_INSTALLER_BYTES.to_string();
         let mut cmd = host_command("curl");
+        cmd.args(["--disable", "--globoff", "--write-out", "%{http_code}"]);
+        if let Some(tag) = &etag {
+            cmd.arg("--header").arg(format!("If-Match: {}", tag));
+        }
+        if resume {
+            cmd.args(["--continue-at", "-"]);
+        }
         cmd.args([
             "--noproxy",
             "*",
@@ -4899,8 +5094,6 @@ pub fn download_software_installer(
             "=https",
             "--tlsv1.2",
             "--http1.1",
-            "--continue-at",
-            "-",
             "--connect-timeout",
             "20",
             "--speed-time",
@@ -4914,7 +5107,7 @@ pub fn download_software_installer(
         .arg(&part_path)
         .arg(&final_url)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
         let mut child = cmd.spawn().map_err(|e| {
@@ -4953,24 +5146,42 @@ pub fn download_software_installer(
             }
         };
 
-        if !exit_status.success() {
+        let mut http = String::new();
+        if let Some(mut stdout) = child.stdout.take() {
+            let _ = stdout.read_to_string(&mut http);
+        }
+        let expected_status = if resume { "206" } else { "200" };
+        if !exit_status.success() || http.trim() != expected_status {
             let mut err_s = String::new();
             if let Some(mut se) = child.stderr.take() {
                 let _ = se.read_to_string(&mut err_s);
             }
-            let detail = concise_curl_stderr(&err_s);
-            return Err(finish_err(CoreError::CommandFailed(if detail.is_empty() {
-                format!("官方安装包下载中断（退出状态 {}，再次点击可断点续传）", exit_status)
+            let can_resume = http.trim() == expected_status
+                && identity().is_some_and(|value| {
+                    atomic_write_file_no_backup(&part_ver_path, value.as_bytes(), 0o600).is_ok()
+                });
+            if !can_resume {
+                let _ = std::fs::remove_file(&part_path);
+            }
+            let hint = if can_resume {
+                "可重试续传"
             } else {
-                format!("官方安装包下载中断（再次点击可断点续传）：{}", detail)
-            })));
+                "请重新下载"
+            };
+            return Err(finish_err(CoreError::CommandFailed(format!(
+                "官方安装包下载中断（HTTP {}，{}，{}）{}",
+                http.trim(),
+                exit_status,
+                hint,
+                concise_curl_stderr(&err_s)
+            ))));
         }
 
         {
             let mut p = download_progress_lock().lock();
             p.stage = "verifying".into();
             p.percent = 95.0;
-            p.message = "下载完成，正在执行 Windows PE 头与 SHA-256 完整性校验…".into();
+            p.message = "下载完成，正在检查 PE 文件并计算本地 SHA-256…".into();
         }
 
         let verified_size = match validate_windows_pe_binary(
@@ -5011,7 +5222,7 @@ pub fn download_software_installer(
         .map_err(&finish_err)?;
 
         let done_msg = format!(
-            "已从 Bilibili 官方 CDN 下载并校验通过（{:.1} MB）！",
+            "已从 Bilibili 官方 CDN 下载（{:.1} MB），已记录本地 SHA-256。",
             verified_size as f64 / (1024.0 * 1024.0)
         );
         {
@@ -5058,6 +5269,15 @@ pub fn update_software_profile_with_roots(
     let app_dir = software_app_dir_with_data(data_dir, spec.id);
     let prefix_dir = software_prefix_dir(&app_dir);
 
+    let _operation = SoftwareOperation::begin(app_dir.clone())?;
+    let refresh_windows = req.proton_tool_id.is_some()
+        || req.render_mode.is_some()
+        || req.enable_in_process_gpu.is_some()
+        || req.enable_proton_log.is_some()
+        || req.enable_fcitx_xim.is_some()
+        || req.detected_exe_path.is_some();
+    let refresh_web = req.preferred_browser_id.is_some() || req.webapp_experimental_vaapi.is_some();
+
     let updated = mutate_profile_for_app(db, spec.id, |p| {
         if let Some(mode) = req.default_mode.as_deref() {
             let trimmed = mode.trim();
@@ -5084,9 +5304,6 @@ pub fn update_software_profile_with_roots(
         if let Some(v) = req.enable_in_process_gpu {
             p.enable_in_process_gpu = v;
         }
-        if let Some(v) = req.enable_no_sandbox {
-            p.enable_no_sandbox = v;
-        }
         if let Some(v) = req.enable_proton_log {
             p.enable_proton_log = v;
         }
@@ -5100,6 +5317,12 @@ pub fn update_software_profile_with_roots(
                 ));
             }
             let trimmed = browser_id.trim();
+            if !trimmed.is_empty()
+                && !FLATPAK_BROWSER_SPECS.iter().any(|(id, _)| *id == trimmed)
+                && !NATIVE_BROWSER_SPECS.iter().any(|(id, _, _)| *id == trimmed)
+            {
+                return Err(CoreError::InvalidInput("未知的浏览器，请重新选择".into()));
+            }
             p.preferred_browser_id = (!trimmed.is_empty()).then(|| trimmed.to_string());
         }
         if let Some(v) = req.webapp_experimental_vaapi {
@@ -5125,17 +5348,49 @@ pub fn update_software_profile_with_roots(
         Ok(())
     })?;
 
-    // Best-effort refresh of existing `launch-windows.sh` so Desktop shortcuts reflect new flags immediately.
-    if software_wrapper_path(&app_dir).is_file() {
-        if let Some(exe_str) = updated.detected_exe_path.as_deref() {
-            if let Ok((canon_exe, _, _)) = validate_exe_path_inside_prefix(exe_str, &prefix_dir) {
-                if let Ok(env) = resolve_windows_launch_env_with_roots(home_dir, &updated) {
-                    let _ = ensure_windows_wrapper_written(&app_dir, &updated, &env, &canon_exe);
-                }
+    let refresh = || -> CoreResult<()> {
+        if refresh_windows && software_wrapper_path(&app_dir).is_file() {
+            migrate_legacy_windows_wrapper(data_dir)?;
+            let exe = resolve_client_exe(&prefix_dir, &updated)?;
+            let env = resolve_windows_launch_env_with_roots(home_dir, &updated)?;
+            ensure_windows_wrapper_written(&app_dir, &updated, &env, &exe)?;
+        }
+        if refresh_web {
+            let real_home = home_dir == resolve_home_dir();
+            let config = if real_home {
+                read_xdg_config_home_env()
+            } else {
+                None
+            };
+            let current = inspect_shortcut_info_with_roots(
+                home_dir,
+                data_dir.parent(),
+                config.as_deref(),
+                BILIBILI_WEB_WM_CLASS,
+            );
+            if current.menu_exists || current.desktop_exists {
+                sync_software_shortcut_with_roots(
+                    db,
+                    spec.id,
+                    "webapp",
+                    current.desktop_exists,
+                    home_dir,
+                    data_dir,
+                    data_dir.parent(),
+                    config.as_deref(),
+                    Path::new("/var/lib/flatpak/app"),
+                    real_home,
+                    real_home && cfg!(target_os = "linux"),
+                )?;
             }
         }
-    }
-
+        Ok(())
+    };
+    refresh().map_err(|err| {
+        CoreError::CommandFailed(format!(
+            "设置已保存，但无法更新快捷方式。请修复后重新生成快捷方式。{err}"
+        ))
+    })?;
     Ok(updated)
 }
 
@@ -5159,6 +5414,13 @@ pub fn apply_software_cjk_fonts(db: &Database, app_id: &str) -> CoreResult<Softw
     let app_dir = software_app_dir_with_data(&data_dir, spec.id);
     let prefix_dir = software_prefix_dir(&app_dir);
 
+    let _operation = SoftwareOperation::begin(app_dir.clone())?;
+    ensure_no_symlink_components_under(&data_dir, &prefix_dir)?;
+    if is_software_mode_running(&app_dir, None, "windows") {
+        return Err(CoreError::InvalidInput(
+            "请先退出 Windows 客户端和安装程序再配置字体".into(),
+        ));
+    }
     if !is_proton_prefix_initialized(&prefix_dir) {
         let profile = load_profile_for_app(db, spec.id)?;
         let env = resolve_windows_launch_env_with_roots(&home, &profile)?;
@@ -5166,19 +5428,9 @@ pub fn apply_software_cjk_fonts(db: &Database, app_id: &str) -> CoreResult<Softw
     }
 
     let diag = collect_host_diagnostics(&home);
-    let sans = diag
-        .cjk_sans_font
-        .as_deref()
-        .unwrap_or("Noto Sans CJK SC");
-    let serif = diag
-        .cjk_serif_font
-        .as_deref()
-        .or(diag.cjk_sans_font.as_deref())
-        .unwrap_or("Noto Serif CJK SC");
-    let font_paths: Vec<PathBuf> = diag.cjk_font_files.iter().map(PathBuf::from).collect();
+    let (sans, serif, font_paths) = host_fonts(&diag)?;
 
-    let (linked, user_reg_path) =
-        apply_cjk_fonts_to_prefix(&prefix_dir, sans, serif, &font_paths)?;
+    let (linked, user_reg_path) = apply_cjk_fonts_to_prefix(&prefix_dir, sans, serif, &font_paths)?;
 
     Ok(SoftwareActionResult {
         app_id: spec.id.into(),
@@ -5189,6 +5441,54 @@ pub fn apply_software_cjk_fonts(db: &Database, app_id: &str) -> CoreResult<Softw
             linked, sans, serif
         ),
     })
+}
+
+/// Observe early failures without waiting for the user to exit. A zero exit may
+/// hand off to another process (in particular Chromium's single-instance launcher).
+#[cfg(any(target_os = "linux", test))]
+fn observe_launch(
+    mut child: std::process::Child,
+    label: &str,
+    installer_guard: Option<SoftwareOperation>,
+) -> CoreResult<()> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let status = match child.try_wait() {
+            Ok(Some(status)) => status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(80));
+                continue;
+            }
+            result => {
+                std::thread::spawn(move || {
+                    let _guard = installer_guard;
+                    let _ = child.wait();
+                });
+                return result.map(|_| ()).map_err(CoreError::from);
+            }
+        };
+        if !status.success() {
+            return Err(CoreError::CommandFailed(format!(
+                "{} 启动后立即退出（{}），请检查运行环境或查看日志",
+                label, status
+            )));
+        }
+        return Ok(());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn auto_configure_fonts(prefix: &Path, diag: &SoftwareHostDiagnostics) -> String {
+    if prefix_fonts_ready(prefix, diag) {
+        return String::new();
+    }
+    let result = host_fonts(diag)
+        .and_then(|(sans, serif, files)| apply_cjk_fonts_to_prefix(prefix, sans, serif, &files));
+    match result {
+        Ok(_) => String::new(),
+        Err(err) => format!("。中文字体未配置成功，{}", err),
+    }
 }
 
 /// Launch the downloaded official Bilibili Windows installer (`bili_win-install.exe`) inside
@@ -5203,22 +5503,27 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
         let home = resolve_home_dir();
         let data_dir = resolve_data_dir();
         let app_dir = software_app_dir_with_data(&data_dir, spec.id);
+        let _operation = SoftwareOperation::begin(app_dir.clone())?;
+        let _downloads = SoftwareOperation::begin(software_downloads_dir(&app_dir))?;
+        ensure_no_symlink_components_under(&data_dir, &software_downloads_dir(&app_dir))?;
         let installer_path = software_downloads_dir(&app_dir).join(BILIBILI_INSTALLER_FILENAME);
         if !installer_path.is_file() {
             return Err(CoreError::NotFound(
                 "尚未下载官方安装包，请先点击「一键下载官方 Windows 安装包」".into(),
             ));
         }
-        validate_windows_pe_binary(
-            &installer_path,
-            MIN_BILIBILI_INSTALLER_BYTES,
-            MAX_BILIBILI_INSTALLER_BYTES,
-        )?;
-
         let profile = load_profile_for_app(db, spec.id)?;
+        verify_cached_installer(&installer_path, &profile)?;
         let env = resolve_windows_launch_env_with_roots(&home, &profile)?;
         let prefix_dir = software_prefix_dir(&app_dir);
         let logs_dir = software_logs_dir(&app_dir);
+        if is_software_mode_running(&app_dir, None, "windows") {
+            return Err(CoreError::InvalidInput(
+                "请先退出 Windows 客户端和安装程序，再运行安装包".into(),
+            ));
+        }
+        ensure_no_symlink_components_under(&data_dir, &prefix_dir)?;
+        ensure_no_symlink_components_under(&data_dir, &logs_dir)?;
         std::fs::create_dir_all(&prefix_dir)?;
         std::fs::create_dir_all(&logs_dir)?;
 
@@ -5226,25 +5531,7 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
         // patching CJK font replacements so Proton never skips `copy_pfx()` on first boot!
         ensure_proton_prefix_initialized(&prefix_dir, &env)?;
 
-        // Best-effort CJK font mapping before installer UI renders so Chinese installer text is readable.
-        let sans = env
-            .diagnostics
-            .cjk_sans_font
-            .as_deref()
-            .unwrap_or("Noto Sans CJK SC");
-        let serif = env
-            .diagnostics
-            .cjk_serif_font
-            .as_deref()
-            .or(env.diagnostics.cjk_sans_font.as_deref())
-            .unwrap_or("Noto Serif CJK SC");
-        let font_files: Vec<PathBuf> = env
-            .diagnostics
-            .cjk_font_files
-            .iter()
-            .map(PathBuf::from)
-            .collect();
-        let _ = apply_cjk_fonts_to_prefix(&prefix_dir, sans, serif, &font_files);
+        let fonts_note = auto_configure_fonts(&prefix_dir, &env.diagnostics);
 
         let (mut cmd, summary) = if let Some(rt_ep) = &env.runtime.entry_point {
             let mut c = host_command(rt_ep);
@@ -5274,6 +5561,7 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
         cmd.env("STEAM_COMPAT_DATA_PATH", &prefix_dir)
             .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", &env.steam_root)
             .env("STEAM_COMPAT_APP_ID", "0")
+            .env("SteamAppId", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -5293,10 +5581,10 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
         let child = cmd
             .spawn()
             .map_err(|e| CoreError::CommandFailed(format!("启动官方安装包失败：{}", e)))?;
-        reap_child_process(child);
+        observe_launch(child, "官方安装程序", Some(_downloads))?;
 
         let _ = mutate_profile_for_app(db, spec.id, |p| {
-            p.last_launch_status = Some("installer_launched".into());
+            p.last_launch_status = Some("installer_requested".into());
             p.last_launch_at = Some(Utc::now().to_rfc3339());
             Ok(())
         });
@@ -5307,7 +5595,7 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
             command_summary: summary,
             fallback_suggested: false,
             message: format!(
-                "已通过 {} 启动哔哩哔哩官方安装程序，请按向导完成安装后点击「重新扫描主程序」",
+                "已向 {} 发送安装请求，请按向导完成安装后点击「重新扫描主程序」{fonts_note}",
                 env.proton_tool.display_name
             ),
         })
@@ -5345,10 +5633,16 @@ pub fn rescan_software_windows_exe(
 
     if !current_valid {
         let best = candidates.first().map(|c| c.path.clone());
-        let _ = mutate_profile_for_app(db, spec.id, |p| {
-            p.detected_exe_path = best;
-            Ok(())
-        });
+        if best != profile.detected_exe_path {
+            update_software_profile(
+                db,
+                SoftwareProfileUpdateReq {
+                    app_id: spec.id.to_string(),
+                    detected_exe_path: Some(best.unwrap_or_default()),
+                    ..Default::default()
+                },
+            )?;
+        }
     }
 
     Ok(candidates)
@@ -5427,10 +5721,14 @@ pub fn pick_software_exe_path(db: &Database, app_id: &str) -> CoreResult<Option<
         let (canon_exe, _, _) = validate_exe_path_inside_prefix(&chosen, &prefix_dir)?;
         let canon_str = canon_exe.to_string_lossy().into_owned();
 
-        let _ = mutate_profile_for_app(db, spec.id, |p| {
-            p.detected_exe_path = Some(canon_str.clone());
-            Ok(())
-        })?;
+        update_software_profile(
+            db,
+            SoftwareProfileUpdateReq {
+                app_id: spec.id.to_string(),
+                detected_exe_path: Some(canon_str.clone()),
+                ..Default::default()
+            },
+        )?;
 
         Ok(Some(canon_str))
     }
@@ -5446,7 +5744,11 @@ pub fn pick_software_exe_path(db: &Database, app_id: &str) -> CoreResult<Option<
 
 /// Regenerate `launch-windows.sh` with the latest profile settings and launch the installed
 /// Windows Bilibili client detached (with background child reaping).
-pub fn launch_software_windows(db: &Database, app_id: &str) -> CoreResult<SoftwareLaunchResult> {
+pub fn launch_software_windows(
+    db: &Database,
+    app_id: &str,
+    diagnostic_no_sandbox: bool,
+) -> CoreResult<SoftwareLaunchResult> {
     let spec = ensure_active_catalog_spec(app_id)?;
 
     #[cfg(target_os = "linux")]
@@ -5456,24 +5758,11 @@ pub fn launch_software_windows(db: &Database, app_id: &str) -> CoreResult<Softwa
         let home = resolve_home_dir();
         let data_dir = resolve_data_dir();
         let app_dir = software_app_dir_with_data(&data_dir, spec.id);
+        let _operation = SoftwareOperation::begin(app_dir.clone())?;
         let prefix_dir = software_prefix_dir(&app_dir);
 
         let mut profile = load_profile_for_app(db, spec.id)?;
-        let exe_path = profile
-            .detected_exe_path
-            .as_deref()
-            .and_then(|s| validate_exe_path_inside_prefix(s, &prefix_dir).ok())
-            .map(|(canon, _, _)| canon)
-            .or_else(|| {
-                let scanned = discover_bilibili_windows_candidates(&prefix_dir, None);
-                scanned.first().map(|c| PathBuf::from(&c.path))
-            })
-            .ok_or_else(|| {
-                CoreError::NotFound(
-                    "尚未找到已安装的哔哩哔哩 Windows 主程序，请先运行官方安装包或手动指定 .exe"
-                        .into(),
-                )
-            })?;
+        let exe_path = resolve_client_exe(&prefix_dir, &profile)?;
 
         let exe_str = exe_path.to_string_lossy().into_owned();
         if profile.detected_exe_path.as_deref() != Some(exe_str.as_str()) {
@@ -5485,37 +5774,28 @@ pub fn launch_software_windows(db: &Database, app_id: &str) -> CoreResult<Softwa
 
         let env = resolve_windows_launch_env_with_roots(&home, &profile)?;
 
-        // Auto-apply CJK fonts only on an already-initialized prefix (never synthesize stub user.reg)
-        if is_proton_prefix_initialized(&prefix_dir) {
-            let user_reg = prefix_dir.join("pfx").join("user.reg");
-            let fonts_ok = std::fs::read(&user_reg)
-                .map(|b| is_wine_cjk_fonts_configured(&b))
-                .unwrap_or(false);
-            if !fonts_ok {
-                let sans = env
-                    .diagnostics
-                    .cjk_sans_font
-                    .as_deref()
-                    .unwrap_or("Noto Sans CJK SC");
-                let serif = env
-                    .diagnostics
-                    .cjk_serif_font
-                    .as_deref()
-                    .or(env.diagnostics.cjk_sans_font.as_deref())
-                    .unwrap_or("Noto Serif CJK SC");
-                let font_files: Vec<PathBuf> = env
-                    .diagnostics
-                    .cjk_font_files
-                    .iter()
-                    .map(PathBuf::from)
-                    .collect();
-                let _ = apply_cjk_fonts_to_prefix(&prefix_dir, sans, serif, &font_files);
-            }
+        ensure_no_symlink_components_under(&data_dir, &prefix_dir)?;
+        let already_running = is_software_mode_running(&app_dir, None, "windows");
+        if already_running && diagnostic_no_sandbox {
+            return Err(CoreError::InvalidInput(
+                "请先退出正在运行的 Windows 客户端，再进行单次诊断".into(),
+            ));
         }
+        let fonts_note = if already_running {
+            String::new()
+        } else {
+            ensure_proton_prefix_initialized(&prefix_dir, &env)?;
+            auto_configure_fonts(&prefix_dir, &env.diagnostics)
+        };
 
         let wrapper_path = ensure_windows_wrapper_written(&app_dir, &profile, &env, &exe_path)?;
 
-        let child = host_command(&wrapper_path)
+        // The standalone desktop wrapper is always safe. Only this invocation receives the flag.
+        let mut command = host_command(&wrapper_path);
+        if diagnostic_no_sandbox {
+            command.arg("--no-sandbox");
+        }
+        let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -5527,24 +5807,27 @@ pub fn launch_software_windows(db: &Database, app_id: &str) -> CoreResult<Softwa
                     e
                 ))
             })?;
-        reap_child_process(child);
+        observe_launch(child, "Windows 客户端", None)?;
 
         let _ = mutate_profile_for_app(db, spec.id, |p| {
-            p.last_launch_status = Some("windows_launched".into());
+            p.last_launch_status = Some("windows_requested".into());
             p.last_launch_at = Some(Utc::now().to_rfc3339());
             Ok(())
         });
 
-        let fallback_suggested =
-            matches!(profile.render_mode, RenderMode::DisableGpu | RenderMode::WineD3d);
+        let diagnostic_note = if diagnostic_no_sandbox {
+            "（本次关闭沙盒，测试后请完全退出）"
+        } else {
+            ""
+        };
 
         Ok(SoftwareLaunchResult {
             app_id: spec.id.into(),
             mode: "windows".into(),
             command_summary: wrapper_path.to_string_lossy().into_owned(),
-            fallback_suggested,
+            fallback_suggested: false,
             message: format!(
-                "已通过 {} 启动哔哩哔哩 Windows 客户端",
+                "已向 {} 发送 Windows 客户端启动请求{diagnostic_note}，请在客户端确认播放{fonts_note}",
                 env.proton_tool.display_name
             ),
         })
@@ -5552,7 +5835,7 @@ pub fn launch_software_windows(db: &Database, app_id: &str) -> CoreResult<Softwa
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (db, spec);
+        let _ = (db, spec, diagnostic_no_sandbox);
         Err(CoreError::UnsupportedPlatform(
             "启动 Windows 客户端模式仅在 SteamOS / Linux 环境下可用".into(),
         ))
@@ -5569,6 +5852,7 @@ pub fn launch_software_webapp(db: &Database, app_id: &str) -> CoreResult<Softwar
 
         let home = resolve_home_dir();
         let data_dir = resolve_data_dir();
+        let _operation = SoftwareOperation::begin(software_app_dir_with_data(&data_dir, spec.id))?;
         let profile = load_profile_for_app(db, spec.id)?;
         let browsers = detect_software_browsers_with_roots(
             &home,
@@ -5578,12 +5862,12 @@ pub fn launch_software_webapp(db: &Database, app_id: &str) -> CoreResult<Softwar
         );
         let browser = select_software_browser(&browsers, profile.preferred_browser_id.as_deref())
             .ok_or_else(|| {
-                CoreError::NotFound(
-                    "未检测到可用的 Edge / Chrome / Chromium 浏览器，请先在 Discover 安装 Microsoft Edge Flatpak"
-                        .into(),
-                )
-            })?;
+            CoreError::NotFound(browser_unavailable_message(
+                profile.preferred_browser_id.as_deref(),
+            ))
+        })?;
 
+        validate_browser_profile(&browser, &home, &data_dir)?;
         std::fs::create_dir_all(&browser.profile_dir)?;
         let (program, args) = build_webapp_launch_args(
             &browser,
@@ -5600,10 +5884,10 @@ pub fn launch_software_webapp(db: &Database, app_id: &str) -> CoreResult<Softwar
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| CoreError::CommandFailed(format!("启动 WebApp 窗口失败：{}", e)))?;
-        reap_child_process(child);
+        observe_launch(child, "WebApp", None)?;
 
         let _ = mutate_profile_for_app(db, spec.id, |p| {
-            p.last_launch_status = Some("webapp_launched".into());
+            p.last_launch_status = Some("webapp_requested".into());
             p.last_launch_at = Some(Utc::now().to_rfc3339());
             Ok(())
         });
@@ -5614,7 +5898,7 @@ pub fn launch_software_webapp(db: &Database, app_id: &str) -> CoreResult<Softwar
             mode: "webapp".into(),
             command_summary: summary,
             fallback_suggested: false,
-            message: format!("已使用 {} 打开哔哩哔哩独立 WebApp 窗口", browser.label),
+            message: format!("已向 {} 发送哔哩哔哩独立窗口启动请求", browser.label),
         })
     }
 
@@ -5641,6 +5925,7 @@ pub fn launch_software_webapp_diagnostics(
 
         let home = resolve_home_dir();
         let data_dir = resolve_data_dir();
+        let _operation = SoftwareOperation::begin(software_app_dir_with_data(&data_dir, spec.id))?;
         let profile = load_profile_for_app(db, spec.id)?;
         let browsers = detect_software_browsers_with_roots(
             &home,
@@ -5650,11 +5935,12 @@ pub fn launch_software_webapp_diagnostics(
         );
         let browser = select_software_browser(&browsers, profile.preferred_browser_id.as_deref())
             .ok_or_else(|| {
-                CoreError::NotFound(
-                    "未检测到可用的 Edge / Chrome / Chromium 浏览器，无法打开硬解诊断页面".into(),
-                )
-            })?;
+            CoreError::NotFound(browser_unavailable_message(
+                profile.preferred_browser_id.as_deref(),
+            ))
+        })?;
 
+        validate_browser_profile(&browser, &home, &data_dir)?;
         std::fs::create_dir_all(&browser.profile_dir)?;
         let diag_url = webapp_diagnostics_url_for_browser(Some(&browser.id));
         let (program, args) = build_webapp_launch_args(
@@ -5672,7 +5958,7 @@ pub fn launch_software_webapp_diagnostics(
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| CoreError::CommandFailed(format!("启动硬解诊断窗口失败：{}", e)))?;
-        reap_child_process(child);
+        observe_launch(child, "硬解诊断窗口", None)?;
 
         let summary = format!("{} {}", program, args.join(" "));
         Ok(SoftwareLaunchResult {
@@ -5680,7 +5966,10 @@ pub fn launch_software_webapp_diagnostics(
             mode: "webapp_diagnostics".into(),
             command_summary: summary,
             fallback_suggested: false,
-            message: format!("已在 {} 隔离配置中打开硬解诊断页 {}", browser.label, diag_url),
+            message: format!(
+                "已请求 {} 在隔离配置中打开硬解诊断页 {}",
+                browser.label, diag_url
+            ),
         })
     }
 
@@ -5707,6 +5996,8 @@ pub fn sync_software_shortcut(
         let data_dir = resolve_data_dir();
         let xdg_data = read_xdg_data_home_env();
         let xdg_config = read_xdg_config_home_env();
+        let spec = ensure_active_catalog_spec(app_id)?;
+        let _operation = SoftwareOperation::begin(software_app_dir_with_data(&data_dir, spec.id))?;
         sync_software_shortcut_with_roots(
             db,
             app_id,
@@ -5751,14 +6042,12 @@ pub fn remove_software_shortcut(
     let home = resolve_home_dir();
     let xdg_data = read_xdg_data_home_env();
     let xdg_config = read_xdg_config_home_env();
-    let (menu_path, _, _) = shortcut_paths_for_wm_class(
-        &home,
-        xdg_data.as_deref(),
-        xdg_config.as_deref(),
-        wm_class,
-    );
+    let (menu_path, _, _) =
+        shortcut_paths_for_wm_class(&home, xdg_data.as_deref(), xdg_config.as_deref(), wm_class);
 
     let _ = db;
+    let _operation =
+        SoftwareOperation::begin(software_app_dir_with_data(&resolve_data_dir(), spec.id))?;
     let (freed, removed_any) = remove_shortcut_files_for_wm_class(
         &home,
         xdg_data.as_deref(),
@@ -5784,6 +6073,7 @@ pub fn clear_software_cache(
     db: &Database,
     app_id: &str,
     target: &str,
+    expected_profile_dir: Option<&str>,
 ) -> CoreResult<SoftwareActionResult> {
     let home = resolve_home_dir();
     let data_dir = resolve_data_dir();
@@ -5795,45 +6085,61 @@ pub fn clear_software_cache(
         &data_dir,
         Path::new("/var/lib/flatpak/app"),
         cfg!(target_os = "linux"),
+        expected_profile_dir,
     )
 }
 
 /// Backup `system.reg`, `user.reg`, and `profile.json` into `backups/prefix-<timestamp>/`.
 pub fn backup_software_prefix(db: &Database, app_id: &str) -> CoreResult<SoftwareActionResult> {
+    backup_software_prefix_with_data(db, app_id, &resolve_data_dir())
+}
+
+fn backup_software_prefix_with_data(
+    db: &Database,
+    app_id: &str,
+    data_dir: &Path,
+) -> CoreResult<SoftwareActionResult> {
     let spec = ensure_active_catalog_spec(app_id)?;
-    let data_dir = resolve_data_dir();
-    let app_dir = software_app_dir_with_data(&data_dir, spec.id);
-    let prefix_pfx = software_prefix_dir(&app_dir).join("pfx");
-    let backups_root = software_backups_dir(&app_dir);
-
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
-    let backup_dir = backups_root.join(format!("prefix-{}", stamp));
-    std::fs::create_dir_all(&backup_dir)?;
-
-    let mut copied_items: Vec<&str> = Vec::new();
-    for reg_name in ["system.reg", "user.reg"] {
-        let src = prefix_pfx.join(reg_name);
-        if let Ok(meta) = std::fs::symlink_metadata(&src) {
-            if !meta.file_type().is_symlink() && meta.is_file() {
-                let bytes = std::fs::read(&src)?;
-                atomic_write_file_no_backup(&backup_dir.join(reg_name), &bytes, 0o644)?;
-                copied_items.push(reg_name);
-            }
-        }
+    let app_dir = software_app_dir_with_data(data_dir, spec.id);
+    let _operation = SoftwareOperation::begin(app_dir.clone())?;
+    let prefix = software_prefix_dir(&app_dir);
+    ensure_no_symlink_components_under(data_dir, &prefix)?;
+    if !is_proton_prefix_initialized(&prefix) || is_software_mode_running(&app_dir, None, "windows")
+    {
+        return Err(CoreError::InvalidInput(
+            "备份需要已初始化且已退出的 Windows 前缀".into(),
+        ));
     }
-
+    let backups_root = software_backups_dir(&app_dir);
+    ensure_no_symlink_components_under(data_dir, &backups_root)?;
+    std::fs::create_dir_all(&backups_root)?;
     let profile = load_profile_for_app(db, spec.id)?;
     let profile_json = serde_json::to_vec_pretty(&profile)?;
-    atomic_write_file_no_backup(&backup_dir.join("profile.json"), &profile_json, 0o644)?;
-    copied_items.push("profile.json");
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f").to_string();
+    let backup_dir = backups_root.join(format!("prefix-{}", stamp));
+    let staging = backups_root.join(format!(".prefix-{}.tmp", stamp));
+    std::fs::create_dir(&staging)?;
+    let save = || -> CoreResult<()> {
+        for name in ["system.reg", "user.reg"] {
+            let source = prefix.join("pfx").join(name);
+            ensure_not_symlink(&source)?;
+            std::fs::copy(source, staging.join(name))?;
+        }
+        atomic_write_file_no_backup(&staging.join("profile.json"), &profile_json, 0o600)?;
+        std::fs::rename(&staging, &backup_dir)?;
+        Ok(())
+    };
+    if let Err(err) = save() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(err);
+    }
 
     Ok(SoftwareActionResult {
         app_id: spec.id.into(),
         freed_bytes: 0,
         affected_path: backup_dir.to_string_lossy().into_owned(),
         message: format!(
-            "已备份 {} 至 {}",
-            copied_items.join("、"),
+            "已备份 system.reg、user.reg 和 profile.json 至 {}",
             backup_dir
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -5860,6 +6166,7 @@ pub fn uninstall_software_mode(
     app_id: &str,
     mode: &str,
     confirmed: bool,
+    expected_profile_dir: Option<&str>,
 ) -> CoreResult<SoftwareActionResult> {
     let home = resolve_home_dir();
     let data_dir = resolve_data_dir();
@@ -5877,6 +6184,7 @@ pub fn uninstall_software_mode(
         Path::new("/var/lib/flatpak/app"),
         cfg!(target_os = "linux"),
         cfg!(target_os = "linux"),
+        expected_profile_dir,
     )
 }
 
@@ -5890,7 +6198,16 @@ pub fn open_software_folder(db: &Database, app_id: &str, kind: &str) -> CoreResu
 
     let target_dir = match kind.trim() {
         "root" => app_dir,
-        "prefix" => software_prefix_dir(&app_dir),
+        "prefix" => {
+            let prefix = software_prefix_dir(&app_dir);
+            ensure_no_symlink_components_under(&data_dir, &prefix)?;
+            if !prefix.is_dir() {
+                return Err(CoreError::NotFound(
+                    "尚未创建 Windows 前缀，请先运行安装程序".into(),
+                ));
+            }
+            prefix
+        }
         "downloads" => software_downloads_dir(&app_dir),
         "logs" => software_logs_dir(&app_dir),
         "backups" => software_backups_dir(&app_dir),
@@ -5961,6 +6278,108 @@ mod tests {
     }
 
     #[test]
+    fn launch_detects_immediate_failure_but_accepts_clean_handoff() {
+        for code in [7, 0] {
+            #[cfg(windows)]
+            let child = crate::core::host_cmd::host_command("cmd.exe")
+                .args(["/D", "/C", &format!("exit {code}")])
+                .spawn()
+                .unwrap();
+            #[cfg(not(windows))]
+            let child = crate::core::host_cmd::host_command("sh")
+                .args(["-c", &format!("exit {code}")])
+                .spawn()
+                .unwrap();
+            assert_eq!(observe_launch(child, "测试启动", None).is_ok(), code == 0);
+        }
+    }
+
+    #[test]
+    fn registry_unescape_handles_literal_multibyte_paths() {
+        for raw in [
+            r#""C:\\哔哩哔哩\\客户端.exe""#,
+            r#"STR(2):"C:\\哔哩哔哩\\客户端.exe""#,
+        ] {
+            assert_eq!(unescape_wine_reg_value(raw), r"C:\哔哩哔哩\客户端.exe");
+        }
+        assert_eq!(unescape_wine_reg_value("哔哩哔哩"), "哔哩哔哩");
+    }
+
+    #[test]
+    fn installer_requires_a_matching_download_digest_even_for_same_size_pe() {
+        let root = make_temp_dir("installer");
+        let path = root.join(BILIBILI_INSTALLER_FILENAME);
+        let mut bytes = build_synthetic_pe(MIN_BILIBILI_INSTALLER_BYTES as usize, 128);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut profile = default_profile_for_app(BILIBILI_APP_ID);
+        assert!(verify_cached_installer(&path, &profile).is_err());
+        profile.installer_sha256 = Some(compute_file_sha256_hex(&path).unwrap());
+        assert!(verify_cached_installer(&path, &profile).is_ok());
+        bytes[1024] ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(verify_cached_installer(&path, &profile).is_err());
+        bytes.fill(0);
+        std::fs::write(&path, &bytes).unwrap();
+        profile.installer_sha256 = Some(compute_file_sha256_hex(&path).unwrap());
+        assert!(verify_cached_installer(&path, &profile).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn partial_download_requires_strong_identity_and_blocks_cleanup() {
+        let root = make_temp_dir("partial");
+        let db = Database::open(&root.join("db")).unwrap();
+        let dir = software_downloads_dir(&software_app_dir_with_data(&root, BILIBILI_APP_ID));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("bili_win-install.exe.part");
+        std::fs::write(&part, b"first").unwrap();
+        assert_eq!(strong_etag("ETag: W/\"weak\""), None);
+        let tag = strong_etag("HTTP/1.1 206\r\nETag: \"strong\"\r\n");
+        let current = || partial_identity(&part, Some("1.0"), 100, tag);
+        let original = current().unwrap();
+        assert!(partial_identity(&part, None, 100, tag).is_none());
+        assert!(partial_identity(&part, Some("1.0"), 100, None).is_none());
+        std::fs::write(&part, b"other").unwrap();
+        assert_ne!(current().unwrap(), original);
+
+        let guard = SoftwareOperation::begin(dir).unwrap();
+        let clear = || {
+            clear_software_cache_with_roots(
+                &db,
+                BILIBILI_APP_ID,
+                "installer",
+                &root,
+                &root,
+                &root,
+                false,
+                None,
+            )
+        };
+        assert!(clear().is_err());
+        assert!(uninstall_software_mode_with_roots(
+            &db,
+            BILIBILI_APP_ID,
+            "windows",
+            true,
+            &root,
+            &root,
+            None,
+            None,
+            &root,
+            false,
+            false,
+            None,
+        )
+        .is_err());
+        assert!(part.exists());
+        drop(guard);
+        clear().unwrap();
+        assert!(!part.exists());
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn validates_bilibili_version_api_json_and_https_443_allowlist() {
         let sample_json = r#"{
             "code": 0,
@@ -5993,7 +6412,8 @@ mod tests {
         assert!(validate_bilibili_cdn_url("https://example.com/bili_win-install.exe").is_err());
 
         // Reject API JSON pointing to an untrusted host
-        let evil_json = r#"{"code":0,"data":{"sole_cdn_url":"https://evil.example.com/fake.exe?v=1.0"}}"#;
+        let evil_json =
+            r#"{"code":0,"data":{"sole_cdn_url":"https://evil.example.com/fake.exe?v=1.0"}}"#;
         assert!(parse_bilibili_version_api_json(evil_json).is_err());
     }
 
@@ -6008,7 +6428,12 @@ mod tests {
         assert_eq!(sz, 4096);
 
         // Reject undersized PE
-        assert!(validate_windows_pe_binary(&good_pe, MIN_BILIBILI_INSTALLER_BYTES, MAX_BILIBILI_INSTALLER_BYTES).is_err());
+        assert!(validate_windows_pe_binary(
+            &good_pe,
+            MIN_BILIBILI_INSTALLER_BYTES,
+            MAX_BILIBILI_INSTALLER_BYTES
+        )
+        .is_err());
 
         // Reject Linux ELF binary
         let elf = dir.join("fake.elf");
@@ -6033,6 +6458,33 @@ mod tests {
     }
 
     #[test]
+    fn automatic_proton_skips_missing_required_runtime_but_honors_pins() {
+        let root = make_temp_dir("proton_priority");
+        let tools = ["proton_9", "proton_10"].map(|id| {
+            let dir = root.join(id);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("proton"), "").unwrap();
+            ProtonToolOption {
+                tool_id: id.into(),
+                install_path: Some(dir.to_string_lossy().into_owned()),
+                installed: true,
+                ..Default::default()
+            }
+        });
+        assert!(!resolve_proton_runtime(&root, &[]).installed);
+        std::fs::write(
+            root.join("proton_9/toolmanifest.vdf"),
+            r#""manifest" { "require_tool_appid" "1391110" }"#,
+        )
+        .unwrap();
+        let auto = select_proton_tool_for_software(&tools, None, &[]).unwrap();
+        assert_eq!(auto.tool_id, "proton_10");
+        let pinned = select_proton_tool_for_software(&tools, Some("proton_9"), &[]).unwrap();
+        assert_eq!(pinned.tool_id, "proton_9");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn parses_toolmanifest_and_resolves_soldier_sniper_and_slr4_runtimes() {
         let root = make_temp_dir("runtime");
         let lib = root.join("steam_lib");
@@ -6041,15 +6493,30 @@ mod tests {
 
         // Install Soldier (1391110), Sniper (1628350), and custom SLR4 (2999999)
         for (appid, name, folder) in [
-            (SLR_SOLDIER_APPID, "Steam Linux Runtime 2.0 (soldier)", "SteamLinuxRuntime_soldier"),
-            (SLR_SNIPER_APPID, "Steam Linux Runtime 3.0 (sniper)", "SteamLinuxRuntime_sniper"),
-            (2_999_999u64, "Steam Linux Runtime 4.0 (slr4)", "SteamLinuxRuntime_slr4"),
+            (
+                SLR_SOLDIER_APPID,
+                "Steam Linux Runtime 2.0 (soldier)",
+                "SteamLinuxRuntime_soldier",
+            ),
+            (
+                SLR_SNIPER_APPID,
+                "Steam Linux Runtime 3.0 (sniper)",
+                "SteamLinuxRuntime_sniper",
+            ),
+            (
+                2_999_999u64,
+                "Steam Linux Runtime 4.0 (slr4)",
+                "SteamLinuxRuntime_slr4",
+            ),
         ] {
             let acf = format!(
                 "\"AppState\"\n{{\n\t\"appid\"\t\t\"{appid}\"\n\t\"name\"\t\t\"{name}\"\n\t\"installdir\"\t\t\"{folder}\"\n}}\n"
             );
             std::fs::write(steamapps.join(format!("appmanifest_{}.acf", appid)), acf).unwrap();
-            let ep = steamapps.join("common").join(folder).join("_v2-entry-point");
+            let ep = steamapps
+                .join("common")
+                .join(folder)
+                .join("_v2-entry-point");
             std::fs::create_dir_all(ep.parent().unwrap()).unwrap();
             std::fs::write(&ep, b"#!/bin/sh\n").unwrap();
         }
@@ -6136,11 +6603,13 @@ mod tests {
             },
         ];
         assert_eq!(
-            select_proton_tool_for_software(&tools, None).unwrap().tool_id,
+            select_proton_tool_for_software(&tools, None, &[])
+                .unwrap()
+                .tool_id,
             "proton_9"
         );
         assert_eq!(
-            select_proton_tool_for_software(&tools, Some("GE-Proton9-25"))
+            select_proton_tool_for_software(&tools, Some("GE-Proton9-25"), &[])
                 .unwrap()
                 .tool_id,
             "GE-Proton9-25"
@@ -6168,7 +6637,11 @@ mod tests {
             "Noto Sans CJK SC",
             "Noto Serif CJK SC",
         );
-        assert!(is_wine_cjk_fonts_configured(&pass1));
+        assert!(is_wine_cjk_fonts_configured(
+            &pass1,
+            "Noto Sans CJK SC",
+            "Noto Serif CJK SC"
+        ));
         let s1 = String::from_utf8_lossy(&pass1);
         assert!(s1.contains(";; Custom user comment"));
         assert!(s1.contains("\"Tahoma\"=\"Liberation Sans\""));
@@ -6184,11 +6657,8 @@ mod tests {
         assert!(pass1.windows(4).any(|w| w == [0xC4, 0xE3, 0xBA, 0xC3]));
 
         // Idempotency: second run produces identical bytes
-        let pass2 = patch_wine_font_replacements_reg_bytes(
-            &pass1,
-            "Noto Sans CJK SC",
-            "Noto Serif CJK SC",
-        );
+        let pass2 =
+            patch_wine_font_replacements_reg_bytes(&pass1, "Noto Sans CJK SC", "Noto Serif CJK SC");
         assert_eq!(pass1, pass2);
     }
 
@@ -6208,8 +6678,8 @@ mod tests {
 
         let main_exe = prog_bili.join("Bilibili.exe");
         let local_exe = local_bili.join("bilibili-client.exe");
-        std::fs::write(&main_exe, vec![0u8; 2048]).unwrap();
-        std::fs::write(&local_exe, vec![0u8; 1024]).unwrap();
+        std::fs::write(&main_exe, build_synthetic_pe(2048, 128)).unwrap();
+        std::fs::write(&local_exe, build_synthetic_pe(1024, 128)).unwrap();
 
         // Excluded helper executables must NEVER be returned
         for excluded in [
@@ -6221,8 +6691,11 @@ mod tests {
             "setup.exe",
             "elevate.exe",
             "bili_win-install.exe",
+            "BilibiliHelper.exe",
+            "Bilibili-setup-v1.exe",
+            "BilibiliUpdate.exe",
         ] {
-            std::fs::write(prog_bili.join(excluded), vec![0u8; 512]).unwrap();
+            std::fs::write(prog_bili.join(excluded), build_synthetic_pe(512, 128)).unwrap();
         }
 
         // Priority 1: system.reg Uninstall block
@@ -6237,7 +6710,8 @@ mod tests {
         std::fs::write(pfx.join("system.reg"), sys_reg).unwrap();
 
         // Priority 3: Synthetic `.lnk` containing UTF-16LE path to local_exe
-        let lnk_target = "C:\\users\\steamuser\\AppData\\Local\\Programs\\bilibili\\bilibili-client.exe";
+        let lnk_target =
+            "C:\\users\\steamuser\\AppData\\Local\\Programs\\bilibili\\bilibili-client.exe";
         let mut lnk_bytes = vec![0x4C, 0x00, 0x00, 0x00, 0x00, 0x00];
         for cu in lnk_target.encode_utf16() {
             lnk_bytes.extend_from_slice(&cu.to_le_bytes());
@@ -6266,7 +6740,8 @@ mod tests {
 
     #[test]
     fn generates_launch_windows_sh_for_all_render_modes_and_opt_in_flags() {
-        let base_spec = |mode: RenderMode| WindowsWrapperSpec {
+        let base_spec = |mode: RenderMode| {
+            WindowsWrapperSpec {
             compat_data_path: PathBuf::from("/home/deck/.local/share/lindeck/software/bilibili/prefix"),
             steam_client_install_path: PathBuf::from("/home/deck/.local/share/Steam"),
             proton_bin_path: PathBuf::from("/home/deck/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton"),
@@ -6279,10 +6754,10 @@ mod tests {
             logs_dir: PathBuf::from("/home/deck/.local/share/lindeck/software/bilibili/logs"),
             render_mode: mode,
             enable_in_process_gpu: false,
-            enable_no_sandbox: false,
             enable_proton_log: false,
             enable_fcitx_xim: true,
             effective_utf8_locale: "zh_CN.UTF-8".into(),
+        }
         };
 
         // 1. Auto mode: clean baseline — NO --no-sandbox, NO --disable-gpu, NO PROTON_USE_WINED3D, NO PROTON_LOG, NO GTK/QT_IM_MODULE!
@@ -6312,10 +6787,9 @@ mod tests {
         let dg_sh = generate_windows_wrapper_script(&base_spec(RenderMode::DisableGpu)).unwrap();
         assert!(dg_sh.contains("'--disable-gpu'"));
 
-        // 4. WineD3d + opt-in PROTON_LOG + --in-process-gpu + --no-sandbox + disabled fcitx
+        // 4. WineD3d + opt-in PROTON_LOG + --in-process-gpu + disabled fcitx
         let mut opt_spec = base_spec(RenderMode::WineD3d);
         opt_spec.enable_in_process_gpu = true;
-        opt_spec.enable_no_sandbox = true;
         opt_spec.enable_proton_log = true;
         opt_spec.enable_fcitx_xim = false;
         let wined3d_sh = generate_windows_wrapper_script(&opt_spec).unwrap();
@@ -6323,7 +6797,7 @@ mod tests {
         assert!(wined3d_sh.contains("export PROTON_LOG='1'\n"));
         assert!(wined3d_sh.contains("export PROTON_LOG_DIR="));
         assert!(wined3d_sh.contains("'--in-process-gpu'"));
-        assert!(wined3d_sh.contains("'--no-sandbox'"));
+        assert!(!wined3d_sh.contains("--no-sandbox"));
         assert!(!wined3d_sh.contains("XMODIFIERS"));
     }
 
@@ -6400,7 +6874,10 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(diag_args.contains(&"--user-data-dir=/home/tester/.var/app/com.microsoft.Edge/config/lindeck-bilibili".to_string()));
+        assert!(diag_args.contains(
+            &"--user-data-dir=/home/tester/.var/app/com.microsoft.Edge/config/lindeck-bilibili"
+                .to_string()
+        ));
         assert_eq!(diag_args.last().unwrap(), "edge://media-internals");
 
         // `.desktop` formatting: aligned StartupWMClass == --class == filename stem, zero $HOME or ~
@@ -6463,7 +6940,111 @@ mod tests {
         assert!(disk_desktop.contains("--class=io.github.hukerr.lindeck.BilibiliWeb"));
         assert!(disk_desktop.contains("--app=https://www.bilibili.com/"));
 
+        std::fs::create_dir_all(thome.join(".local/share/flatpak/app/com.google.Chrome/current"))
+            .unwrap();
+        update_software_profile_with_roots(
+            &db,
+            SoftwareProfileUpdateReq {
+                app_id: BILIBILI_APP_ID.into(),
+                preferred_browser_id: Some("com.google.Chrome".into()),
+                webapp_experimental_vaapi: Some(true),
+                ..Default::default()
+            },
+            &thome,
+            &tdata,
+        )
+        .unwrap();
+        for path in [&sc_info.menu_path, &sc_info.desktop_path] {
+            let entry = std::fs::read_to_string(path).unwrap();
+            assert!(entry.contains("com.google.Chrome"));
+            assert!(entry.contains("AcceleratedVideoDecodeLinuxGL"));
+            assert!(!entry.contains("com.microsoft.Edge"));
+        }
+
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_pinned_browser_never_deletes_another_profile() {
+        let root = make_temp_dir("pinned_edge");
+        let data = root.join(".local/share/lindeck");
+        let db = Database::open(&data.join("lindeck.db")).unwrap();
+        let sys = root.join("flatpak");
+        std::fs::create_dir_all(sys.join("com.google.Chrome/current")).unwrap();
+        let chrome = flatpak_webapp_profile_dir(&root, "com.google.Chrome");
+        let edge = flatpak_webapp_profile_dir(&root, "com.microsoft.Edge");
+        for path in [&chrome, &edge] {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("Cookies"), b"test").unwrap();
+        }
+        mutate_profile_for_app(&db, BILIBILI_APP_ID, |p| {
+            p.preferred_browser_id = Some("com.microsoft.Edge".into());
+            Ok(())
+        })
+        .unwrap();
+        let browsers = detect_software_browsers_with_roots(&root, &data, &sys, false);
+        assert!(select_software_browser(&browsers, Some("com.microsoft.Edge")).is_none());
+        let error = sync_software_shortcut_with_roots(
+            &db,
+            BILIBILI_APP_ID,
+            "webapp",
+            false,
+            &root,
+            &data,
+            None,
+            None,
+            &sys,
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("com.microsoft.Edge"));
+        let uninstall = |expected: &Path| {
+            uninstall_software_mode_with_roots(
+                &db,
+                BILIBILI_APP_ID,
+                "webapp",
+                true,
+                &root,
+                &data,
+                None,
+                None,
+                &sys,
+                false,
+                false,
+                expected.to_str(),
+            )
+        };
+        assert!(uninstall(&chrome).is_err());
+        assert!(edge.is_dir() && chrome.is_dir());
+        uninstall(&edge).unwrap();
+        assert!(!edge.exists());
+        assert!(chrome.join("Cookies").is_file());
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn migrate_unsafe_wrapper_and_remove_stale_launchers_on_reset() {
+        let home = make_temp_dir("legacy_wrapper");
+        let data = home.join(".local/share/lindeck");
+        let db = Database::open(&data.join("lindeck.db")).unwrap();
+        let app = software_app_dir_with_data(&data, BILIBILI_APP_ID);
+        let wrapper = software_wrapper_path(&app);
+        let (menu, desktop, icon) =
+            shortcut_paths_for_wm_class(&home, None, None, BILIBILI_WIN_WM_CLASS);
+        for path in [&menu, &desktop, &icon, &wrapper] {
+            atomic_write_file_no_backup(path, b"test", 0o755).unwrap();
+        }
+        std::fs::write(&wrapper, "#!/usr/bin/env bash\n# Managed by LinDeck Software Hub (legacy)\nexec 'x' '--disable-gpu' '--no-sandbox' \"$@\"\n").unwrap();
+        migrate_legacy_windows_wrapper(&data).unwrap();
+        let script = std::fs::read_to_string(&wrapper).unwrap();
+        assert!(!script.contains("--no-sandbox"));
+        assert!(script.contains("'--disable-gpu' \"$@\""));
+        reset_software_windows_prefix_with_roots(&db, BILIBILI_APP_ID, true, &home, &data).unwrap();
+        assert!([menu, desktop, icon, wrapper].iter().all(|p| !p.exists()));
+        drop(db);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -6525,15 +7106,26 @@ mod tests {
             &data,
             &sys_fp,
             false,
+            bili_web_profile.to_str(),
         )
         .expect("clear webapp cache");
-        assert_eq!(cache_res.freed_bytes, (WEBAPP_CACHE_SUBDIRS.len() as u64) * 4096);
+        assert_eq!(
+            cache_res.freed_bytes,
+            (WEBAPP_CACHE_SUBDIRS.len() as u64) * 4096
+        );
         assert!(bili_web_cookies.is_file());
         assert!(main_edge_cookies.is_file());
         assert!(prefix_file.is_file());
 
         // 2. Unconfirmed reset/uninstall must be rejected
-        assert!(reset_software_windows_prefix_with_roots(&db, BILIBILI_APP_ID, false, &home, &data).is_err());
+        assert!(reset_software_windows_prefix_with_roots(
+            &db,
+            BILIBILI_APP_ID,
+            false,
+            &home,
+            &data
+        )
+        .is_err());
         assert!(uninstall_software_mode_with_roots(
             &db,
             BILIBILI_APP_ID,
@@ -6546,6 +7138,7 @@ mod tests {
             &sys_fp,
             false,
             false,
+            bili_web_profile.to_str(),
         )
         .is_err());
 
@@ -6562,14 +7155,24 @@ mod tests {
             &sys_fp,
             false,
             false,
+            None,
         )
         .expect("uninstall windows");
         assert!(win_uninst.freed_bytes >= 8192 + 2048);
         assert!(!software_prefix_dir(&app_dir).exists());
         assert!(!software_wrapper_path(&app_dir).exists());
-        assert!(victim_file.is_file(), "external symlink target MUST remain untouched");
-        assert!(bili_web_cookies.is_file(), "WebApp profile MUST remain untouched");
-        assert!(main_edge_cookies.is_file(), "Main Edge profile MUST remain untouched");
+        assert!(
+            victim_file.is_file(),
+            "external symlink target MUST remain untouched"
+        );
+        assert!(
+            bili_web_cookies.is_file(),
+            "WebApp profile MUST remain untouched"
+        );
+        assert!(
+            main_edge_cookies.is_file(),
+            "Main Edge profile MUST remain untouched"
+        );
 
         // 4. Uninstall WebApp mode: removes ONLY `lindeck-bilibili/`, NEVER touches `microsoft-edge/`!
         let _web_uninst = uninstall_software_mode_with_roots(
@@ -6584,6 +7187,7 @@ mod tests {
             &sys_fp,
             false,
             false,
+            bili_web_profile.to_str(),
         )
         .expect("uninstall webapp");
         assert!(!bili_web_profile.exists());
@@ -6614,12 +7218,11 @@ mod tests {
         assert_eq!(partial.default_mode, "windows");
         assert_eq!(partial.render_mode, RenderMode::Auto);
         assert!(!partial.enable_in_process_gpu);
-        assert!(!partial.enable_no_sandbox);
         assert!(!partial.enable_proton_log);
         assert!(partial.enable_fcitx_xim);
         assert!(!partial.webapp_experimental_vaapi);
 
-        let updated = update_software_profile(
+        let updated = update_software_profile_with_roots(
             &db,
             SoftwareProfileUpdateReq {
                 app_id: BILIBILI_APP_ID.into(),
@@ -6630,6 +7233,8 @@ mod tests {
                 playback_verified: Some(true),
                 ..Default::default()
             },
+            &root,
+            &root.join(".local/share/lindeck"),
         )
         .expect("update profile");
         assert_eq!(updated.default_mode, "webapp");
@@ -6647,19 +7252,47 @@ mod tests {
     }
 
     #[test]
+    fn prefix_backup_requires_both_registries_and_commits_complete_snapshot() {
+        let root = make_temp_dir("backup");
+        let db = Database::open(&root.join("lindeck.db")).unwrap();
+        let app = software_app_dir_with_data(&root, BILIBILI_APP_ID);
+        let pfx = software_prefix_dir(&app).join("pfx");
+        let backup = || backup_software_prefix_with_data(&db, BILIBILI_APP_ID, &root);
+        std::fs::create_dir_all(&pfx).unwrap();
+        assert!(backup().is_err());
+        let user = b"WINE REGISTRY Version 2\n[Software]\n";
+        let system = b"WINE REGISTRY Version 2\n[System]\n";
+        std::fs::write(pfx.join("user.reg"), user).unwrap();
+        assert!(backup().is_err());
+        assert!(!software_backups_dir(&app).exists());
+        std::fs::write(pfx.join("system.reg"), system).unwrap();
+        let path = PathBuf::from(backup().unwrap().affected_path);
+        assert_eq!(std::fs::read(path.join("user.reg")).unwrap(), user);
+        assert_eq!(std::fs::read(path.join("system.reg")).unwrap(), system);
+        let profile: SoftwareProfile =
+            serde_json::from_slice(&std::fs::read(path.join("profile.json")).unwrap()).unwrap();
+        assert_eq!(profile.app_id, BILIBILI_APP_ID);
+        assert_eq!(
+            std::fs::read_dir(software_backups_dir(&app))
+                .unwrap()
+                .count(),
+            1
+        );
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn refuses_cjk_font_patch_on_uninitialized_prefix_and_patches_initialized_prefix() {
         let root = make_temp_dir("prefix_init_guard");
         let prefix = root.join("prefix");
 
         // 1. Uninitialized prefix (no pfx/system.reg or pfx/user.reg): MUST fail & MUST NOT synthesize stub user.reg!
         assert!(!is_proton_prefix_initialized(&prefix));
-        assert!(apply_cjk_fonts_to_prefix(
-            &prefix,
-            "Noto Sans CJK SC",
-            "Noto Serif CJK SC",
-            &[],
-        )
-        .is_err());
+        assert!(
+            apply_cjk_fonts_to_prefix(&prefix, "Noto Sans CJK SC", "Noto Serif CJK SC", &[],)
+                .is_err()
+        );
         assert!(
             !prefix.join("pfx/user.reg").exists(),
             "MUST NEVER synthesize stub user.reg before Proton copy_pfx()"
@@ -6667,29 +7300,70 @@ mod tests {
 
         // 2. Partial prefix with user.reg only (missing system.reg): MUST also fail!
         std::fs::create_dir_all(prefix.join("pfx")).unwrap();
-        std::fs::write(prefix.join("pfx/user.reg"), b"WINE REGISTRY Version 2\n").unwrap();
-        assert!(!is_proton_prefix_initialized(&prefix));
-        assert!(apply_cjk_fonts_to_prefix(
-            &prefix,
-            "Noto Sans CJK SC",
-            "Noto Serif CJK SC",
-            &[],
+        std::fs::write(
+            prefix.join("pfx/user.reg"),
+            b"WINE REGISTRY Version 2\n[Software]\n",
         )
-        .is_err());
+        .unwrap();
+        assert!(!is_proton_prefix_initialized(&prefix));
+        assert!(
+            apply_cjk_fonts_to_prefix(&prefix, "Noto Sans CJK SC", "Noto Serif CJK SC", &[],)
+                .is_err()
+        );
 
         // 3. Initialized prefix (both system.reg & user.reg exist): MUST succeed cleanly and create backup!
-        std::fs::write(prefix.join("pfx/system.reg"), b"WINE REGISTRY Version 2\n").unwrap();
+        for bytes in ["", "bad registry", "WINE REGISTRY Version 2\n"] {
+            std::fs::write(prefix.join("pfx/system.reg"), bytes).unwrap();
+            assert!(!is_proton_prefix_initialized(&prefix));
+        }
+        std::fs::write(
+            prefix.join("pfx/system.reg"),
+            b"WINE REGISTRY Version 2\n[System]\n",
+        )
+        .unwrap();
+        std::fs::write(prefix.join(WINEBOOT_PENDING), "").unwrap();
+        assert!(!is_proton_prefix_initialized(&prefix));
+        std::fs::remove_file(prefix.join(WINEBOOT_PENDING)).unwrap();
         assert!(is_proton_prefix_initialized(&prefix));
+        let fonts = prefix.join("pfx/drive_c/windows/Fonts");
+        std::fs::create_dir_all(&fonts).unwrap();
+        let test_font = fonts.join("Test.ttc");
+        std::fs::write(&test_font, b"font").unwrap();
+        let line = format!(
+            "Noto Sans CJK SC,Alias\t{}\tja|zh-cn|zh-tw",
+            test_font.display()
+        );
+        assert!(parse_cjk_match(&line).is_some());
+        assert!(parse_cjk_match(&line.replace("zh-cn", "en")).is_none());
+        assert!(apply_cjk_fonts_to_prefix(&prefix, "Sans", "Serif", &[]).is_err());
         let (_linked, reg_path) = apply_cjk_fonts_to_prefix(
             &prefix,
             "Noto Sans CJK SC",
             "Noto Serif CJK SC",
-            &[],
+            std::slice::from_ref(&test_font),
         )
         .expect("initialized prefix font patch");
         let patched = std::fs::read(&reg_path).unwrap();
-        assert!(is_wine_cjk_fonts_configured(&patched));
+        assert!(is_wine_cjk_fonts_configured(
+            &patched,
+            "Noto Sans CJK SC",
+            "Noto Serif CJK SC"
+        ));
         assert!(prefix.join("pfx/user.reg.lindeck.bak").is_file());
+        let diag = SoftwareHostDiagnostics {
+            cjk_sans_font: Some("Noto Sans CJK SC".into()),
+            cjk_serif_font: Some("Noto Serif CJK SC".into()),
+            cjk_font_files: vec![test_font.to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        assert!(prefix_fonts_ready(&prefix, &diag));
+        assert!(!is_wine_cjk_fonts_configured(
+            &patched,
+            "New Sans",
+            "New Serif"
+        ));
+        std::fs::remove_file(test_font).unwrap();
+        assert!(!prefix_fonts_ready(&prefix, &diag));
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -6706,7 +7380,11 @@ mod tests {
             "\"\\x5b8b\\x4f53\"=\"OldSerif\"\n",
             "\"\\x9ed1\\x4f53\"=\"OldFont\"\n",
         );
-        assert!(is_wine_cjk_fonts_configured(wine_flushed_reg.as_bytes()));
+        assert!(!is_wine_cjk_fonts_configured(
+            wine_flushed_reg.as_bytes(),
+            "Noto Sans CJK SC",
+            "Noto Serif CJK SC"
+        ));
         let patched = patch_wine_font_replacements_reg_bytes(
             wine_flushed_reg.as_bytes(),
             "Noto Sans CJK SC",
@@ -6740,8 +7418,8 @@ mod tests {
         let std_dir = drive_c.join("users/steamuser/AppData/Local/BiliOther");
         std::fs::create_dir_all(&reg_dir).unwrap();
         std::fs::create_dir_all(&std_dir).unwrap();
-        std::fs::write(reg_dir.join("哔哩哔哩.exe"), vec![0u8; 2048]).unwrap();
-        std::fs::write(std_dir.join("哔哩哔哩.exe"), vec![0u8; 1024]).unwrap();
+        std::fs::write(reg_dir.join("哔哩哔哩.exe"), build_synthetic_pe(2048, 128)).unwrap();
+        std::fs::write(std_dir.join("哔哩哔哩.exe"), build_synthetic_pe(1024, 128)).unwrap();
 
         let sys_reg = concat!(
             "WINE REGISTRY Version 2\n",
@@ -6827,9 +7505,9 @@ mod tests {
         let real_exe = bili_dir.join("Bilibili.exe");
         let uninst_exe = bili_dir.join("uninstall.exe");
         let external_exe = root.join("OutsideApp.exe");
-        std::fs::write(&real_exe, vec![0u8; 1024]).unwrap();
-        std::fs::write(&uninst_exe, vec![0u8; 512]).unwrap();
-        std::fs::write(&external_exe, vec![0u8; 512]).unwrap();
+        std::fs::write(&real_exe, build_synthetic_pe(1024, 128)).unwrap();
+        std::fs::write(&uninst_exe, build_synthetic_pe(512, 128)).unwrap();
+        std::fs::write(&external_exe, build_synthetic_pe(512, 128)).unwrap();
 
         assert!(update_software_profile_with_roots(
             &db,
@@ -6908,6 +7586,7 @@ mod tests {
                     &data,
                     &sys_fp,
                     false,
+                    link_profile.to_str(),
                 )
                 .is_err(),
                 "clear_software_cache must reject symlinked lindeck-bilibili"
@@ -6930,6 +7609,7 @@ mod tests {
                 &sys_fp,
                 false,
                 false,
+                link_profile.to_str(),
             )
             .expect("uninstall webapp safely unlinks symlink");
             assert_eq!(uninst_res.freed_bytes, 0);
@@ -6949,6 +7629,7 @@ mod tests {
             &data,
             &sys_fp,
             false,
+            None,
         )
         .expect("clear installer");
         let _ = reset_software_windows_prefix_with_roots(&db, BILIBILI_APP_ID, true, &home, &data)

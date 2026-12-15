@@ -4,6 +4,19 @@
 
 ---
 
+## [v0.9.7] - 2026-12-15
+
+### 软件专区 · 哔哩哔哩
+
+- 修复 Wine 注册表中包含中文安装路径时可能导致 LinDeck 退出的问题。定位主程序时检查 Windows PE 文件格式，并排除更新器和辅助程序。
+- 安装包下载完成后记录 SHA-256，复用和启动前重新计算并比对。摘要只用于发现本地文件变化，无法验证发布者签名。续传前核对版本、总长度、强 ETag 与分片摘要，无法确认时重新下载。下载期间禁止清理或卸载相关文件，返回软件专区可继续查看进度。
+- `--no-sandbox` 仅用于手动发起的单次诊断。升级后首次打开 LinDeck 会从旧版托管脚本中移除该参数。更换浏览器、渲染参数或主程序时同步更新已有启动入口，重置 Windows 容器时移除对应快捷方式。
+- 自动选择 Proton 时跳过缺少必需运行时的版本。固定的 Proton 或浏览器缺失时提示重新选择。启动后短时间内异常退出会显示错误，视频播放状态仍需实际确认。
+- 加强前缀初始化和中文字体检查。备份前要求 Windows 客户端已退出，备份成功后目录内包含 `system.reg`、`user.reg` 和 `profile.json`。
+- 按默认模式打开控制台和启动软件。清理网页缓存或卸载网页模式时再次核对隔离目录，避免误删其他浏览器的数据。
+
+---
+
 ## [v0.9.6] - 2026-12-15
 
 ### 新增「软件专区」顶层板块与「哔哩哔哩（Windows 官方客户端 + 网页独立窗口）」双模式托管
@@ -15,11 +28,11 @@
   - 采用「软件目录 × 多运行模式」解耦设计，同一款软件可并行托管独立数据与桌面图标；首发上线 **哔哩哔哩（Windows 官方端 + 网页独立窗口双模式）**，并展示后续生态规划（QQ、微信、网易云音乐、WPS Office）。
 
 - **模式一：哔哩哔哩 Windows 官方客户端（官网直连 · 独立 Proton 容器 · 零污染 Steam 库）**：
-  - **官方直连下载与强校验**：优先请求 B 站官网版本查询接口（`api.bilibili.com/x/web-frontend/getappversion`）获取带版本号的官方直链，失败自动回退固定下载地址（`dl.hdslb.com/mobile/fixed/bili_win/bili_win-install.exe`）；全链路强制 HTTPS-443 逐跳域名白名单、Windows PE 头（`MZ`/`PE\0\0`）与 `SHA-256` 校验，绝不经第三方二次打包或镜像分发。
+  - **官方直连下载与格式检查**：优先请求 B 站官网版本查询接口（`api.bilibili.com/x/web-frontend/getappversion`）获取带版本号的官方直链，失败自动回退固定下载地址（`dl.hdslb.com/mobile/fixed/bili_win/bili_win-install.exe`）；全链路强制 HTTPS-443 逐跳域名白名单、Windows PE 头（`MZ`/`PE\0\0`）检查，并记录安装包的 `SHA-256` 摘要，不经第三方二次打包或镜像分发。
   - **独立容器与运行时自动匹配**：所有容器与安装包统一落盘于 `~/.local/share/lindeck/software/bilibili/`（与 Steam 游戏前缀彻底隔离，免重启 Steam，也不会被存储清理误删）；自动解析所选 Proton 目录下的 `toolmanifest.vdf`（`require_tool_appid`）精准匹配对应的 Steam Linux Runtime（Soldier / Sniper / SLR4），并锁定用户选定版本绝不自动乱切导致容器迁移损坏。
   - **安全前缀初始化、Noto CJK 中文字体与 Wine 注册表转义兼容**：首次启动自动通过 Proton `wineboot` 完成真实前缀初始化（绝不预建空壳 `user.reg` 阻断 `copy_pfx()`），再将宿主机 `Noto Sans / Serif CJK SC` 字体非破坏性链接入容器并幂等写入 `user.reg` 字体替换表（完整支持 Wine Registry v2 `\xXXXX` UTF-16 转义，避免中文方块字与重复键值）。
   - **交互式 NSIS 安装 + 5 级主程序自动定位**：引导运行官方交互安装器后，按 `system.reg`/`user.reg` 卸载项（兼容 `\xXXXX` 中文键名）→ 桌面/开始菜单 `.lnk` → 标准安装目录（同时识别 `哔哩哔哩.exe` 与 `Bilibili.exe`）自动定位主程序，并严格过滤 `uninstall.exe`/`updater.exe`/`crashpad_handler.exe` 与容器外符号链接逃逸，支持 `kdialog`/`zenity` 手动兜底选择。
-  - **4 档渲染兼容模式与高级排障区**：默认以 **「自动模式」**（不默认关闭沙盒、不强制禁 GPU）运行，并按需提供 **「视频兼容（`--disable-accelerated-video-decode`）」**、**「图形兼容（`--disable-gpu`）」**、**「WineD3D（`PROTON_USE_WINED3D=1`）」** 四档切换；折叠高级排障区按需开放 **Fcitx5 中文输入法 XIM 桥接**（仅作用于 Windows 子进程，不污染原生 Wayland/Flatpak）、`PROTON_LOG=1` 独立日志目录、`--in-process-gpu` 与带安全警示的临时诊断项 `--no-sandbox`。
+  - **4 档渲染兼容模式与高级排障区**：默认以 **「自动模式」**（不默认关闭沙盒、不强制禁 GPU）运行，并按需提供 **「视频兼容（`--disable-accelerated-video-decode`）」**、**「图形兼容（`--disable-gpu`）」**、**「WineD3D（`PROTON_USE_WINED3D=1`）」** 四档切换；折叠高级排障区按需开放 **Fcitx5 中文输入法 XIM 桥接**（仅作用于 Windows 子进程，不污染原生 Wayland/Flatpak）、`PROTON_LOG=1` 独立日志目录、`--in-process-gpu` 与带安全警示的诊断项 `--no-sandbox`。
   - **稳定桌面图标与失败回退**：自动生成 `0755` 托管启动脚本 `launch-windows.sh` 与独立桌面/应用菜单 `.desktop` 快捷方式（动态解析 XDG 桌面目录，兼容中文「桌面」目录，不受 LinDeck 单实例与 AppImage 临时挂载路径影响）；Windows 客户端启动失败时直接给出 **「改用网页独立窗口打开」** 快捷按钮。
 
 - **模式二：原生 Linux 网页独立窗口（Edge / Chrome / Chromium Flatpak 即开即用）**：

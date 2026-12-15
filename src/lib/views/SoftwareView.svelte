@@ -149,6 +149,7 @@
   // Collapsible advanced troubleshooting drawer & inline 2-step confirmation
   let showAdvancedTroubleshoot = $state<boolean>(false);
   let pendingDangerAction = $state<DangerActionId | null>(null);
+  let pendingWebappDir = $state<string | null>(null);
 
   // Copy helper timer (cleaned up in onDestroy)
   let copiedKey = $state<string | null>(null);
@@ -179,6 +180,7 @@
   let telemetryBrowserLabel = $derived.by<string>(() => {
     const selectedLabel = primaryApp?.webapp.selected_browser_label;
     if (selectedLabel) return selectedLabel;
+    if (primaryApp?.profile.preferred_browser_id) return "指定浏览器不可用";
     const preferred =
       installedBrowsers.find((b) => b.recommended) ?? installedBrowsers[0] ?? null;
     return preferred ? preferred.label : "未检测到浏览器";
@@ -202,7 +204,7 @@
   });
 
   let selectedAppProtonId = $derived<string>(
-    selectedApp?.windows.selected_proton_id ?? selectedApp?.profile.proton_tool_id ?? "",
+    selectedApp?.profile.proton_tool_id ?? "",
   );
 
   // ==================== Timers & Lifecycle ====================
@@ -251,11 +253,12 @@
 
   onMount(() => {
     void refreshHub(false);
+    void resumeDownloadMonitor();
   });
 
   // ==================== Helpers ====================
 
-  function openAppDetail(appId: string, tab: DetailTabId = "windows") {
+  function openAppDetail(appId: string, tab: DetailTabId) {
     selectedAppId = appId;
     detailTab = tab;
     pendingDangerAction = null;
@@ -354,12 +357,50 @@
         toast.ok(successMsg);
       }
     } catch (e) {
-      toast.error(`保存配置失败：${String(e)}`);
+      toast.error(String(e));
+      await refreshHub(false);
     } finally {
       if (!destroyed) {
         busyProfileKey = null;
       }
     }
+  }
+
+  // A download belongs to the backend and may outlive this view.
+  async function resumeDownloadMonitor() {
+    const token = downloadRunToken;
+    try {
+      const snap = await getSoftwareDownloadProgress();
+      if (destroyed || token !== downloadRunToken || !snap.active) return;
+      busyDownload = true;
+      downloadProgress = snap;
+      startDownloadPoller(token, true);
+    } catch {
+      // Startup inspection can still populate the rest of the page.
+    }
+  }
+
+  function startDownloadPoller(token: number, resumed: boolean) {
+    downloadPollTimer = setInterval(async () => {
+      if (destroyed || token !== downloadRunToken || !busyDownload || downloadPollInFlight) {
+        return;
+      }
+      downloadPollInFlight = true;
+      try {
+        const snap = await getSoftwareDownloadProgress();
+        if (destroyed || token !== downloadRunToken || !busyDownload) return;
+        if (snap.active || resumed) downloadProgress = snap;
+        if (resumed && !snap.active) {
+          stopDownloadPoller();
+          busyDownload = false;
+          await refreshHub(false);
+        }
+      } catch {
+        // Ignore transient polling errors
+      } finally {
+        if (token === downloadRunToken) downloadPollInFlight = false;
+      }
+    }, 500);
   }
 
   async function handleDownloadInstaller(app: SoftwareAppOverview, forceRedownload = false) {
@@ -378,23 +419,7 @@
       message: "正在向 api.bilibili.com 查询官方最新安装包版本…",
     };
 
-    downloadPollTimer = setInterval(async () => {
-      if (destroyed || token !== downloadRunToken || !busyDownload || downloadPollInFlight) {
-        return;
-      }
-      downloadPollInFlight = true;
-      try {
-        const snap = await getSoftwareDownloadProgress();
-        if (destroyed || token !== downloadRunToken || !busyDownload) return;
-        if (snap.active || snap.stage !== "idle") {
-          downloadProgress = snap;
-        }
-      } catch {
-        // Ignore transient polling errors
-      } finally {
-        downloadPollInFlight = false;
-      }
-    }, 500);
+    startDownloadPoller(token, false);
 
     try {
       const res = await downloadSoftwareInstaller(app.id, forceRedownload);
@@ -424,6 +449,7 @@
         message: String(e),
       };
       toast.error(`下载官方安装包失败：${String(e)}`);
+      await refreshHub(false);
     } finally {
       if (token === downloadRunToken) {
         stopDownloadPoller();
@@ -442,21 +468,25 @@
       toast.ok(extractActionMessage(res));
       await refreshHub(false);
     } catch (e) {
-      toast.error(`配置 Noto CJK 中文字体失败：${String(e)}`);
+      toast.error(`配置中文字体失败：${String(e)}`);
     } finally {
       busyCjkFonts = false;
     }
   }
 
   async function handleLaunchInstaller(app: SoftwareAppOverview) {
-    if (busyLaunchInstaller) return;
+    if (busyLaunchInstaller || busyLaunchWindows || busyDownload) return;
     busyLaunchInstaller = true;
+    windowsLaunchAlert = null;
     try {
       const res = await launchSoftwareInstaller(app.id);
       toast.ok(res.message);
       await refreshHub(false);
     } catch (e) {
-      toast.error(`启动官方安装器失败：${String(e)}`);
+      const message = `启动官方安装器失败：${String(e)}`;
+      windowsLaunchAlert = { appId: app.id, message, suggestWebapp: true };
+      toast.error(message);
+      await refreshHub(false);
     } finally {
       busyLaunchInstaller = false;
     }
@@ -490,7 +520,6 @@
     try {
       const picked = await pickSoftwareExePath(app.id);
       if (!picked) return;
-      await updateSoftwareProfile({ app_id: app.id, detected_exe_path: picked });
       toast.ok(`已手动绑定主程序：${picked.split("/").pop() ?? picked}`);
       await refreshHub(false);
     } catch (e) {
@@ -500,12 +529,12 @@
     }
   }
 
-  async function handleLaunchWindows(app: SoftwareAppOverview) {
-    if (busyLaunchWindows) return;
+  async function handleLaunchWindows(app: SoftwareAppOverview, diagnosticNoSandbox = false) {
+    if (busyLaunchWindows || busyLaunchInstaller) return;
     busyLaunchWindows = true;
     windowsLaunchAlert = null;
     try {
-      const res = await launchSoftwareWindows(app.id);
+      const res = await launchSoftwareWindows(app.id, diagnosticNoSandbox);
       if (res.fallback_suggested) {
         windowsLaunchAlert = {
           appId: app.id,
@@ -526,6 +555,7 @@
         suggestWebapp: true,
       };
       toast.error(`启动客户端失败：${msg}`);
+      await refreshHub(false);
     } finally {
       busyLaunchWindows = false;
     }
@@ -544,6 +574,15 @@
     } finally {
       busyLaunchWebapp = false;
     }
+  }
+
+  function launchDefault(app: SoftwareAppOverview) {
+    if (app.profile.default_mode === "webapp") {
+      if (!app.webapp.available) return openAppDetail(app.id, "webapp");
+      return handleLaunchWebapp(app);
+    }
+    if (!app.windows.installed) return openAppDetail(app.id, "windows");
+    return handleLaunchWindows(app);
   }
 
   async function handleLaunchDiagnostics(app: SoftwareAppOverview) {
@@ -600,7 +639,10 @@
     if (busyCacheTarget !== null) return;
     busyCacheTarget = target;
     try {
-      const res = await clearSoftwareCache(app.id, target);
+      const res = await clearSoftwareCache(
+        app.id, target, target === "webapp" ? app.webapp.profile_dir : undefined,
+      );
+      if (target === "installer") downloadProgress = null;
       const freedNote = res.freed_bytes > 0 ? `（释放 ${formatBytes(res.freed_bytes)}）` : "";
       toast.ok(`${res.message}${freedNote}`);
       await refreshHub(false);
@@ -634,15 +676,23 @@
         res = await resetSoftwareWindowsPrefix(app.id, true);
       } else if (action === "uninstall_windows") {
         res = await uninstallSoftwareMode(app.id, "windows", true);
+        downloadProgress = null;
+        windowsLaunchAlert = null;
       } else {
-        res = await uninstallSoftwareMode(app.id, "webapp", true);
+        if (!pendingWebappDir || pendingWebappDir !== app.webapp.profile_dir) {
+          pendingDangerAction = null;
+          throw new Error("浏览器配置目录已变化，请重新确认");
+        }
+        res = await uninstallSoftwareMode(app.id, "webapp", true, pendingWebappDir);
       }
       pendingDangerAction = null;
       const freedNote = res.freed_bytes > 0 ? `（释放 ${formatBytes(res.freed_bytes)}）` : "";
       toast.ok(`${res.message}${freedNote}`);
       await refreshHub(false);
     } catch (e) {
+      pendingDangerAction = null;
       toast.error(`执行维护操作失败：${String(e)}`);
+      await refreshHub(false);
     } finally {
       busyDangerAction = null;
     }
@@ -731,7 +781,7 @@
 
           <span class="inline-flex items-center gap-1.5">
             <Languages class="h-3.5 w-3.5 {hub.diagnostics.cjk_sans_font ? 'text-ok' : 'text-warn'}" />
-            <span class="text-ink-muted">Noto CJK：</span>
+            <span class="text-ink-muted">中文字体：</span>
             <span class="font-medium {hub.diagnostics.cjk_sans_font ? 'text-ok' : 'text-warn'}">
               {hub.diagnostics.cjk_sans_font ? "已就绪" : "待检测"}
             </span>
@@ -837,7 +887,7 @@
 
                 <button
                   type="button"
-                  onclick={() => openAppDetail(app.id, "windows")}
+                  onclick={() => openAppDetail(app.id, app.profile.default_mode === "webapp" ? "webapp" : "windows")}
                   class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-accent cursor-pointer shrink-0"
                 >
                   <span>进入控制台</span>
@@ -894,9 +944,20 @@
                 </div>
               </div>
 
+              <button
+                type="button"
+                onclick={() => launchDefault(app)}
+                disabled={busyLaunchWindows || busyLaunchInstaller || busyLaunchWebapp || busyProfileKey !== null}
+                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+              >
+                <Play class="h-3.5 w-3.5" />
+                {app.profile.default_mode === "webapp"
+                  ? (app.webapp.available ? "启动网页独立窗口" : "设置浏览器")
+                  : (app.windows.installed ? "启动 Windows 端" : "安装 Windows 端")}
+              </button>
               {#if app.profile.last_launch_at}
                 <span class="text-[10px] font-mono text-ink-subtle tabular-nums">
-                  上次启动：{formatTimeShort(app.profile.last_launch_at)}
+                  上次请求启动：{formatTimeShort(app.profile.last_launch_at)}
                 </span>
               {/if}
             </div>
@@ -933,7 +994,7 @@
                     {/if}
                   </div>
                   <p class="text-[11px] text-ink-muted">
-                    Proton 独立容器 · 本地缓存 · 官方直链
+                    {app.windows.running_now ? "上次探测到该容器有进程运行" : "Proton 独立容器 · 本地缓存 · 官方直链"}
                   </p>
                   <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                     {#if app.windows.installer_version}
@@ -965,7 +1026,7 @@
                   <button
                     type="button"
                     onclick={() => handleLaunchWindows(app)}
-                    disabled={busyLaunchWindows}
+                    disabled={busyLaunchWindows || busyLaunchInstaller}
                     class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
                   >
                     <Play class="h-3.5 w-3.5" />
@@ -1018,7 +1079,7 @@
                   <div class="min-w-0 space-y-0.5">
                     <p class="font-medium break-words">{windowsLaunchAlert.message}</p>
                     <p class="text-[10px] text-ink-muted">
-                      可先切换为原生 Linux 网页独立窗口应急观影，或在「设置与排障」中调整渲染模式。
+                      {app.webapp.available ? "可以先用网页独立窗口观看视频。" : "请在控制台检查运行环境和浏览器设置。"}
                     </p>
                   </div>
                 </div>
@@ -1065,7 +1126,7 @@
                       ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                       : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                   >
-                    {app.webapp.available ? "即开即用" : "未检测到浏览器"}
+                    {app.webapp.available ? "即开即用" : "浏览器不可用"}
                   </span>
                   {#if app.profile.default_mode === "webapp"}
                     <span class="rounded-md border border-accent/30 bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">
@@ -1077,7 +1138,7 @@
                   {app.webapp.selected_browser_label ?? "Microsoft Edge / Chromium"} · 原生 Linux · 支持硬件加速
                 </p>
                 <p class="text-[10px] text-ink-subtle">
-                  使用浏览器私有隔离配置目录，登录态与主浏览器互不干扰
+                  {app.webapp.running_now ? "上次探测到网页独立窗口的相关进程" : "使用浏览器私有隔离配置目录，登录态与主浏览器互不干扰"}
                 </p>
               </div>
             </div>
@@ -1339,7 +1400,7 @@
             </span>
           </div>
           <p class="text-[11px] text-ink-muted mt-1 truncate">
-            官方直链下载 · Proton 与字体 · 4 档渲染排障
+            {app.windows.running_now ? "上次探测到该容器有进程运行" : "官方直链下载 · Proton 与字体 · 4 档渲染排障"}
           </p>
         </button>
 
@@ -1365,11 +1426,11 @@
                 ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                 : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
             >
-              {app.webapp.available ? "即开即用" : "未检测浏览器"}
+              {app.webapp.available ? "即开即用" : "浏览器不可用"}
             </span>
           </div>
           <p class="text-[11px] text-ink-muted mt-1 truncate">
-            首选浏览器 · 独立隔离配置 · 解码诊断
+            {app.webapp.running_now ? "上次探测到网页独立窗口的相关进程" : "首选浏览器 · 独立隔离配置 · 解码诊断"}
           </p>
         </button>
 
@@ -1428,7 +1489,7 @@
             </div>
 
             <p class="text-[11px] text-ink-muted leading-relaxed">
-              直接请求哔哩哔哩官方版本接口获取最新 Windows 安装器并从官方 CDN 下载，自动计算并保存 SHA-256 校验摘要，绝不经过第三方打包源。
+              从哔哩哔哩官方 CDN 下载，检查安装包格式并记录 SHA-256。复用和启动前会对照这份本地记录检查文件是否发生变化。
             </p>
 
             {#if app.windows.installer_downloaded}
@@ -1436,7 +1497,7 @@
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold text-ink">
-                      版本：{app.windows.installer_version ?? "官方最新"}
+                      版本：{app.windows.installer_version ?? "未知"}
                     </span>
                     <span class="font-mono text-[10px] text-ink-muted tabular-nums">
                       体积：{formatBytes(app.windows.installer_size_bytes)}
@@ -1471,7 +1532,7 @@
               </div>
             {/if}
 
-            {#if downloadProgress && (busyDownload || downloadProgress.stage === "done" || downloadProgress.stage === "error")}
+            {#if downloadProgress?.app_id === app.id && (busyDownload || downloadProgress.stage === "done" || downloadProgress.stage === "error")}
               <div class="rounded-xl border border-border bg-panel p-3 space-y-1.5 text-[11px] min-w-0">
                 <div class="flex items-start justify-between gap-2 min-w-0">
                   <span
@@ -1563,7 +1624,7 @@
                   ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                   : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
               >
-                {app.windows.fonts_configured ? "Noto CJK 字体已配置" : "待配置中文字体"}
+                {app.windows.fonts_configured ? "中文字体已配置" : "待配置中文字体"}
               </span>
             </div>
 
@@ -1577,12 +1638,11 @@
                     disabled={busyProfileKey !== null || installedProtons.length === 0}
                     onchange={(e) => {
                       const nextId = e.currentTarget.value;
-                      if (!nextId) return;
                       patchProfile(
                         app.id,
                         { proton_tool_id: nextId },
                         "proton_tool_id",
-                        `已切换 Proton 兼容层为 ${nextId}`,
+                        nextId ? `已切换 Proton 兼容层为 ${nextId}` : "已恢复自动选择 Proton",
                       );
                     }}
                     class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
@@ -1595,6 +1655,7 @@
                     {#if installedProtons.length === 0}
                       <option value="">未检测到已安装的 Proton</option>
                     {:else}
+                      <option value="">自动选择（{app.windows.selected_proton_name && !selectedAppProtonId ? app.windows.selected_proton_name : "优先匹配运行时"}）</option>
                       {#each installedProtons as tool (tool.tool_id)}
                         <option value={tool.tool_id}>
                           {tool.display_name}{tool.recommended ? "（推荐）" : ""}
@@ -1609,7 +1670,7 @@
                     <Cpu class="h-3.5 w-3.5 text-accent shrink-0" />
                     <span class="text-ink-muted shrink-0">自动匹配运行时：</span>
                     <span class="font-mono text-ink truncate">
-                      {app.windows.matched_runtime_name ?? "Steam Linux Runtime 3.0 (sniper)"}
+                      {app.windows.matched_runtime_name ?? "未识别运行时"}
                     </span>
                   </div>
                   <span
@@ -1617,7 +1678,7 @@
                       ? 'bg-emerald-500/12 text-ok'
                       : 'bg-amber-500/12 text-warn'}"
                   >
-                    {app.windows.matched_runtime_installed ? "已就绪" : "待 Steam 补齐"}
+                    {app.windows.matched_runtime_installed ? "已就绪" : app.windows.matched_runtime_name ? "待 Steam 补齐" : "未确认"}
                   </span>
                 </div>
 
@@ -1635,14 +1696,14 @@
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-[11px] font-semibold text-ink inline-flex items-center gap-1.5">
                       <Languages class="h-3.5 w-3.5 text-accent" />
-                      <span>容器 Noto CJK 中文字体映射</span>
+                      <span>容器中文字体映射</span>
                     </span>
                     <span class="text-[10px] {app.windows.fonts_configured ? 'text-ok' : 'text-warn'} font-medium">
-                      {app.windows.fonts_configured ? "已生效" : "建议修复"}
+                      {app.windows.fonts_configured ? "已配置" : "建议修复"}
                     </span>
                   </div>
                   <p class="text-[11px] text-ink-muted leading-relaxed">
-                    自动链接宿主机 <code class="font-mono text-ink">Noto Sans / Serif CJK SC</code> 到 Windows 独立容器并写入字体替换项，避免标题、评论与弹幕出现方块乱码。
+                    优先使用 Noto CJK，也可使用系统中支持简体中文的其他字体。请先完全退出客户端和安装器，再修复字体映射。
                   </p>
                   {#if hub?.diagnostics.cjk_sans_font}
                     <p class="text-[10px] font-mono text-ink-subtle truncate">
@@ -1657,16 +1718,16 @@
                 <button
                   type="button"
                   onclick={() => handleApplyCjkFonts(app)}
-                  disabled={busyCjkFonts}
+                  disabled={busyCjkFonts || busyLaunchInstaller}
                   class="{app.windows.fonts_configured ? 'ld-btn-ghost' : 'ld-btn-pri'} w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
                 >
                   <Languages class="h-3.5 w-3.5" />
                   <span>
                     {busyCjkFonts
-                      ? "正在映射 Noto CJK 字体…"
+                      ? "正在映射中文字体…"
                       : app.windows.fonts_configured
-                        ? "重新修复 Noto CJK 中文字体"
-                        : "一键修复 Noto CJK 中文字体"}
+                        ? "重新修复中文字体"
+                        : "一键修复中文字体"}
                   </span>
                 </button>
               </div>
@@ -1713,7 +1774,7 @@
               <button
                 type="button"
                 onclick={() => handleLaunchInstaller(app)}
-                disabled={!app.windows.installer_downloaded || busyLaunchInstaller}
+                disabled={!app.windows.installer_downloaded || busyLaunchInstaller || busyLaunchWindows || busyDownload}
                 class="{!app.windows.installed && app.windows.installer_downloaded ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <Play class="h-3.5 w-3.5" />
@@ -1867,7 +1928,7 @@
                 <button
                   type="button"
                   onclick={() => handleLaunchWindows(app)}
-                  disabled={!app.windows.installed || busyLaunchWindows}
+                  disabled={!app.windows.installed || busyLaunchWindows || busyLaunchInstaller}
                   class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Play class="h-3.5 w-3.5" />
@@ -2097,46 +2158,23 @@
                     </button>
                   </div>
 
-                  <!-- Option 4: --no-sandbox (Temporary Diagnostics Warning Badge) -->
-                  <div
-                    class="rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3 {app.profile.enable_no_sandbox
-                      ? 'border-rose-500/40 bg-rose-500/8'
-                      : 'border-amber-500/25 bg-amber-500/[0.04]'}"
-                  >
-                    <div class="min-w-0 flex-1 space-y-0.5">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="text-xs font-medium text-ink font-mono">--no-sandbox</span>
-                        <span class="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/12 px-1.5 py-0.2 text-[10px] font-semibold text-danger">
-                          <ShieldAlert class="h-3 w-3" />
-                          <span>仅临时诊断 · 降低沙盒隔离</span>
-                        </span>
-                      </div>
+                  <div class="rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0 flex-1 space-y-1">
+                      <span class="inline-flex items-center gap-1 text-xs font-medium text-danger">
+                        <ShieldAlert class="h-3.5 w-3.5" />
+                        仅本次关闭沙盒（--no-sandbox）
+                      </span>
                       <p class="text-[11px] text-ink-muted">
-                        仅在排查容器沙盒权限报错时临时打开验证，验证完毕后务必立即关闭，不要作为日常运行选项。
+                        仅用于排查沙盒报错。请先退出客户端，测试时勿登录或打开外部链接，结束后完全退出。此参数不会写入设置和快捷方式。
                       </p>
                     </div>
                     <button
                       type="button"
-                      role="switch"
-                      aria-checked={app.profile.enable_no_sandbox}
-                      aria-label="切换 no-sandbox 临时诊断参数"
-                      disabled={busyProfileKey !== null}
-                      onclick={() =>
-                        patchProfile(
-                          app.id,
-                          { enable_no_sandbox: !app.profile.enable_no_sandbox },
-                          "enable_no_sandbox",
-                          !app.profile.enable_no_sandbox
-                            ? "已临时开启 --no-sandbox（诊断完成后请及时关闭）"
-                            : "已关闭 --no-sandbox，恢复默认沙盒隔离",
-                        )}
-                      class="ld-switch relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 disabled:opacity-60"
+                      disabled={!app.windows.installed || busyLaunchWindows || busyLaunchInstaller || busyProfileKey !== null}
+                      onclick={() => handleLaunchWindows(app, true)}
+                      class="ld-btn-ghost rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-danger cursor-pointer disabled:opacity-50"
                     >
-                      <span
-                        class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transition-transform {app.profile.enable_no_sandbox
-                          ? 'translate-x-4'
-                          : 'translate-x-0'}"
-                      ></span>
+                      {busyLaunchWindows ? "启动中…" : "关闭沙盒并启动一次"}
                     </button>
                   </div>
                 </div>
@@ -2215,9 +2253,14 @@
                   </button>
                 {/each}
               </div>
-            {:else}
+            {/if}
+            {#if !app.webapp.available}
               <div class="rounded-xl border border-amber-500/30 bg-amber-500/8 p-3 text-xs text-warn">
-                尚未在系统中检测到 Microsoft Edge、Google Chrome 或 Chromium（可在桌面 Discover 商店安装 Microsoft Edge Flatpak）。
+                {#if app.profile.preferred_browser_id}
+                  已选的浏览器不可用。请重新安装或选择其他浏览器，原有配置会保留。
+                {:else}
+                  尚未检测到 Edge、Chrome 或 Chromium。可在 Discover 中安装 Microsoft Edge Flatpak。
+                {/if}
               </div>
             {/if}
           </div>
@@ -2584,9 +2627,9 @@
                 </div>
 
                 <div class="rounded-xl border border-border bg-panel p-3 space-y-1 min-w-0">
-                  <span class="text-[10px] text-ink-subtle">Noto CJK 中文字体</span>
+                  <span class="text-[10px] text-ink-subtle">中文字体</span>
                   <div class="text-xs font-semibold truncate {diag.cjk_sans_font ? 'text-ok' : 'text-warn'}">
-                    {diag.cjk_sans_font ?? "未检测到 Noto CJK"}
+                    {diag.cjk_sans_font ?? "未检测到中文字体"}
                   </div>
                   <p class="text-[10px] text-ink-muted truncate">
                     已发现 {diag.cjk_font_files.length} 个字体文件
@@ -2619,7 +2662,7 @@
                 <button
                   type="button"
                   onclick={() => handleClearCache(app, "installer")}
-                  disabled={busyCacheTarget !== null || app.storage.installer_cache_bytes === 0}
+                  disabled={busyDownload || busyLaunchInstaller || busyCacheTarget !== null || app.storage.installer_cache_bytes === 0}
                   class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Trash2 class="h-3.5 w-3.5 text-accent" />
@@ -2633,7 +2676,7 @@
                 <button
                   type="button"
                   onclick={() => handleClearCache(app, "webapp")}
-                  disabled={busyCacheTarget !== null || app.storage.webapp_cache_bytes === 0}
+                  disabled={busyCacheTarget !== null || busyProfileKey !== null || !app.webapp.profile_dir || app.storage.webapp_cache_bytes === 0}
                   class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Trash2 class="h-3.5 w-3.5 text-ok" />
@@ -2647,7 +2690,7 @@
                 <button
                   type="button"
                   onclick={() => handleBackupPrefix(app)}
-                  disabled={busyBackup || !app.windows.prefix_exists}
+                  disabled={busyBackup || !app.windows.prefix_initialized || busyLaunchInstaller}
                   class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Save class="h-3.5 w-3.5 text-accent" />
@@ -2669,7 +2712,7 @@
                   <div class="min-w-0 flex-1 space-y-0.5">
                     <div class="text-xs font-medium text-ink">重置 Windows 容器</div>
                     <p class="text-[11px] text-ink-muted">
-                      清空当前 Proton 独立容器（需重新运行安装器），已下载的官方安装包与网页独立窗口数据均完好保留。
+                      移除当前 Proton 容器、Windows 启动脚本和快捷方式，需重新安装。保留安装包和网页独立窗口数据。
                     </p>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
@@ -2718,7 +2761,7 @@
                       <button
                         type="button"
                         onclick={() => handleConfirmDangerAction(app, "uninstall_windows")}
-                        disabled={busyDangerAction !== null}
+                        disabled={busyDownload || busyLaunchInstaller || busyDangerAction !== null}
                         class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
@@ -2736,7 +2779,7 @@
                       <button
                         type="button"
                         onclick={() => (pendingDangerAction = "uninstall_windows")}
-                        disabled={(!app.windows.prefix_exists && !app.windows.installer_downloaded) || busyDangerAction !== null}
+                        disabled={busyDownload || busyLaunchInstaller || busyDangerAction !== null || (!app.windows.prefix_exists && !app.storage.installer_cache_bytes && !app.storage.windows_logs_bytes && !app.windows.wrapper_exists && !app.windows.shortcut.menu_exists && !app.windows.shortcut.desktop_exists)}
                         class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
@@ -2751,11 +2794,14 @@
                   <div class="min-w-0 flex-1 space-y-0.5">
                     <div class="text-xs font-medium text-ink">独立移除网页独立窗口</div>
                     <p class="text-[11px] text-ink-muted">
-                      删除该应用的浏览器私有配置目录与独立窗口快捷方式（不影响主浏览器）；<strong>Windows 客户端不受影响</strong>。
+                      删除下方目录中的登录信息、缓存及该应用的网页快捷方式。保留主浏览器数据和 Windows 客户端。
+                    </p>
+                    <p class="break-all text-[10px] font-mono text-ink-muted">
+                      {app.webapp.profile_dir || "未找到网页独立窗口配置目录"}
                     </p>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    {#if pendingDangerAction === "uninstall_webapp"}
+                    {#if pendingDangerAction === "uninstall_webapp" && pendingWebappDir === app.webapp.profile_dir}
                       <button
                         type="button"
                         onclick={() => handleConfirmDangerAction(app, "uninstall_webapp")}
@@ -2776,8 +2822,11 @@
                     {:else}
                       <button
                         type="button"
-                        onclick={() => (pendingDangerAction = "uninstall_webapp")}
-                        disabled={(!app.webapp.profile_exists && !app.webapp.shortcut.desktop_exists && !app.webapp.shortcut.menu_exists) || busyDangerAction !== null}
+                        onclick={() => {
+                          pendingWebappDir = app.webapp.profile_dir;
+                          pendingDangerAction = "uninstall_webapp";
+                        }}
+                        disabled={!app.webapp.profile_dir || busyProfileKey !== null || (!app.webapp.profile_exists && !app.webapp.shortcut.desktop_exists && !app.webapp.shortcut.menu_exists) || busyDangerAction !== null}
                         class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />

@@ -86,7 +86,6 @@ export interface SoftwareProfile {
   proton_tool_id: string | null;
   render_mode: RenderMode;
   enable_in_process_gpu: boolean;
-  enable_no_sandbox: boolean;
   enable_proton_log: boolean;
   enable_fcitx_xim: boolean;
   preferred_browser_id: string | null;
@@ -122,6 +121,7 @@ export interface SoftwareWindowsModeState {
   installer_sha256: string | null;
   installer_size_bytes: number;
   prefix_exists: boolean;
+  prefix_initialized: boolean;
   prefix_dir: string;
   fonts_configured: boolean;
   installed: boolean;
@@ -196,7 +196,6 @@ export interface SoftwareProfileUpdateReq {
   proton_tool_id?: string | null;
   render_mode?: RenderMode | null;
   enable_in_process_gpu?: boolean | null;
-  enable_no_sandbox?: boolean | null;
   enable_proton_log?: boolean | null;
   enable_fcitx_xim?: boolean | null;
   preferred_browser_id?: string | null;
@@ -289,7 +288,7 @@ const MOCK_BROWSERS: SoftwareBrowserOption[] = [
     installed: true,
     recommended: true,
     exec_hint: "flatpak run com.microsoft.Edge",
-    profile_dir: "/home/deck/.var/app/com.microsoft.Edge/config/lindeck-webapps/bilibili",
+    profile_dir: "/home/deck/.var/app/com.microsoft.Edge/config/lindeck-bilibili",
   },
   {
     id: "com.google.Chrome",
@@ -298,7 +297,7 @@ const MOCK_BROWSERS: SoftwareBrowserOption[] = [
     installed: true,
     recommended: false,
     exec_hint: "flatpak run com.google.Chrome",
-    profile_dir: "/home/deck/.var/app/com.google.Chrome/config/lindeck-webapps/bilibili",
+    profile_dir: "/home/deck/.var/app/com.google.Chrome/config/lindeck-bilibili",
   },
   {
     id: "org.chromium.Chromium",
@@ -307,7 +306,7 @@ const MOCK_BROWSERS: SoftwareBrowserOption[] = [
     installed: false,
     recommended: false,
     exec_hint: "flatpak run org.chromium.Chromium",
-    profile_dir: "/home/deck/.var/app/org.chromium.Chromium/config/lindeck-webapps/bilibili",
+    profile_dir: "/home/deck/.var/app/org.chromium.Chromium/config/lindeck-bilibili",
   },
 ];
 
@@ -335,7 +334,6 @@ let mockBiliProfile: SoftwareProfile = {
   proton_tool_id: "proton_9",
   render_mode: "auto",
   enable_in_process_gpu: false,
-  enable_no_sandbox: false,
   enable_proton_log: false,
   enable_fcitx_xim: true,
   preferred_browser_id: "com.microsoft.Edge",
@@ -356,6 +354,7 @@ let mockBiliWindows: SoftwareWindowsModeState = {
   installer_sha256: MOCK_BILI_SHA256,
   installer_size_bytes: 148_291_584,
   prefix_exists: true,
+  prefix_initialized: true,
   prefix_dir: MOCK_BILI_PREFIX,
   fonts_configured: true,
   installed: true,
@@ -391,7 +390,7 @@ let mockBiliWebapp: SoftwareWebAppModeState = {
   selected_browser_id: "com.microsoft.Edge",
   selected_browser_label: "Microsoft Edge (Flatpak)",
   browser_kind: "flatpak",
-  profile_dir: "/home/deck/.var/app/com.microsoft.Edge/config/lindeck-webapps/bilibili",
+  profile_dir: "/home/deck/.var/app/com.microsoft.Edge/config/lindeck-bilibili",
   profile_exists: true,
   target_url: "https://www.bilibili.com",
   diagnostics_url: "edge://media-internals",
@@ -464,7 +463,6 @@ function makeEmptyRoadmapApp(spec: {
       proton_tool_id: null,
       render_mode: "auto",
       enable_in_process_gpu: false,
-      enable_no_sandbox: false,
       enable_proton_log: false,
       enable_fcitx_xim: true,
       preferred_browser_id: null,
@@ -484,6 +482,7 @@ function makeEmptyRoadmapApp(spec: {
       installer_sha256: null,
       installer_size_bytes: 0,
       prefix_exists: false,
+      prefix_initialized: false,
       prefix_dir: "",
       fonts_configured: false,
       installed: false,
@@ -660,7 +659,7 @@ export async function downloadSoftwareInstaller(
       downloaded_bytes: totalBytes,
       total_bytes: totalBytes,
       percent: 100,
-      message: "已复用本地官方安装包 v1.21.1（SHA-256 校验通过）",
+      message: "已复用安装包 v1.21.1（SHA-256 与本地下载记录一致）",
     };
     await delay(180);
     return {
@@ -707,7 +706,7 @@ export async function downloadSoftwareInstaller(
     downloaded_bytes: totalBytes,
     total_bytes: totalBytes,
     percent: 92,
-    message: "正在校验官方安装器 SHA-256 摘要与 PE 文件头…",
+    message: "正在检查安装器 PE 文件头并记录 SHA-256…",
   };
   await delay(300);
 
@@ -737,7 +736,7 @@ export async function downloadSoftwareInstaller(
     downloaded_bytes: totalBytes,
     total_bytes: totalBytes,
     percent: 100,
-    message: "官方安装包 v1.21.1 下载完成并通过校验",
+    message: "官方安装包 v1.21.1 下载完成，已记录本地 SHA-256",
   };
 
   return {
@@ -748,7 +747,7 @@ export async function downloadSoftwareInstaller(
     sha256: MOCK_BILI_SHA256,
     size_bytes: totalBytes,
     reused_cached: false,
-    message: "已从官方 CDN 下载哔哩哔哩 v1.21.1 安装器并校验完成（预览模式）",
+    message: "已从官方 CDN 下载安装器并记录本地 SHA-256（预览模式）",
   };
 }
 
@@ -764,11 +763,12 @@ export async function updateSoftwareProfile(
     mockBiliProfile.default_mode = req.default_mode;
   }
   if (req.proton_tool_id !== undefined && req.proton_tool_id !== null) {
-    const tool = MOCK_PROTON_TOOLS.find((p) => p.tool_id === req.proton_tool_id);
-    mockBiliProfile.proton_tool_id = req.proton_tool_id;
-    mockBiliWindows.selected_proton_id = req.proton_tool_id;
-    mockBiliWindows.selected_proton_name = tool?.display_name ?? req.proton_tool_id;
-    mockBiliWindows.matched_runtime_name = mockMatchedRuntimeForProton(req.proton_tool_id);
+    const toolId = req.proton_tool_id || "proton_9";
+    const tool = MOCK_PROTON_TOOLS.find((p) => p.tool_id === toolId);
+    mockBiliProfile.proton_tool_id = req.proton_tool_id || null;
+    mockBiliWindows.selected_proton_id = toolId;
+    mockBiliWindows.selected_proton_name = tool?.display_name ?? toolId;
+    mockBiliWindows.matched_runtime_name = mockMatchedRuntimeForProton(toolId);
     mockBiliWindows.matched_runtime_installed = true;
   }
   if (req.render_mode) {
@@ -776,9 +776,6 @@ export async function updateSoftwareProfile(
   }
   if (typeof req.enable_in_process_gpu === "boolean") {
     mockBiliProfile.enable_in_process_gpu = req.enable_in_process_gpu;
-  }
-  if (typeof req.enable_no_sandbox === "boolean") {
-    mockBiliProfile.enable_no_sandbox = req.enable_no_sandbox;
   }
   if (typeof req.enable_proton_log === "boolean") {
     mockBiliProfile.enable_proton_log = req.enable_proton_log;
@@ -807,6 +804,7 @@ export async function updateSoftwareProfile(
     mockBiliWindows.exe_path = req.detected_exe_path;
     mockBiliWindows.installed = Boolean(req.detected_exe_path);
     mockBiliWindows.prefix_exists = true;
+    mockBiliWindows.prefix_initialized = true;
   }
   if (typeof req.playback_verified === "boolean") {
     mockBiliProfile.playback_verified = req.playback_verified;
@@ -822,6 +820,7 @@ export async function applySoftwareCjkFonts(appId: string): Promise<SoftwareActi
   await delay(180);
   mockBiliWindows.fonts_configured = true;
   mockBiliWindows.prefix_exists = true;
+  mockBiliWindows.prefix_initialized = true;
   return {
     app_id: appId,
     freed_bytes: 0,
@@ -836,6 +835,7 @@ export async function launchSoftwareInstaller(appId: string): Promise<SoftwareLa
   }
   await delay(180);
   mockBiliWindows.prefix_exists = true;
+  mockBiliWindows.prefix_initialized = true;
   return {
     app_id: appId,
     mode: "windows_installer",
@@ -869,6 +869,7 @@ export async function rescanSoftwareWindowsExe(
   mockBiliWindows.candidates = candidates;
   mockBiliWindows.installed = true;
   mockBiliWindows.prefix_exists = true;
+  mockBiliWindows.prefix_initialized = true;
   mockBiliWindows.exe_path = candidates[0].path;
   mockBiliProfile.detected_exe_path = candidates[0].path;
   return candidates.map((c) => ({ ...c }));
@@ -878,13 +879,16 @@ export async function pickSoftwareExePath(appId: string): Promise<string | null>
   if (isTauriRuntime()) {
     return invoke<string | null>("pick_software_exe_path", { appId });
   }
-  await delay(120);
+  await updateSoftwareProfile({ app_id: appId, detected_exe_path: MOCK_BILI_EXE });
   return MOCK_BILI_EXE;
 }
 
-export async function launchSoftwareWindows(appId: string): Promise<SoftwareLaunchResult> {
+export async function launchSoftwareWindows(
+  appId: string,
+  diagnosticNoSandbox = false,
+): Promise<SoftwareLaunchResult> {
   if (isTauriRuntime()) {
-    return invoke<SoftwareLaunchResult>("launch_software_windows", { appId });
+    return invoke<SoftwareLaunchResult>("launch_software_windows", { appId, diagnosticNoSandbox });
   }
   await delay(180);
   if (!mockBiliWindows.installed || !mockBiliWindows.exe_path) {
@@ -903,7 +907,7 @@ export async function launchSoftwareWindows(appId: string): Promise<SoftwareLaun
     mode: "windows",
     command_summary: `${mockBiliWindows.selected_proton_name ?? "Proton 9.0"} (${mockBiliProfile.render_mode})`,
     fallback_suggested: false,
-    message: `已通过 ${mockBiliWindows.selected_proton_name ?? "Proton 9.0"} 启动哔哩哔哩 Windows 官方客户端（预览模式）`,
+    message: `已请求启动 Windows 客户端${diagnosticNoSandbox ? "（仅本次关闭沙盒）" : ""}（预览模式）`,
   };
 }
 
@@ -994,9 +998,10 @@ export async function removeSoftwareShortcut(
 export async function clearSoftwareCache(
   appId: string,
   target: SoftwareCacheTarget,
+  expectedProfileDir?: string,
 ): Promise<SoftwareActionResult> {
   if (isTauriRuntime()) {
-    return invoke<SoftwareActionResult>("clear_software_cache", { appId, target });
+    return invoke<SoftwareActionResult>("clear_software_cache", { appId, target, expectedProfileDir });
   }
   await delay(180);
   if (target === "installer") {
@@ -1011,7 +1016,11 @@ export async function clearSoftwareCache(
       message: `已清理官方安装包缓存（已装客户端与容器完好保留）`,
     };
   }
+  if (!expectedProfileDir || expectedProfileDir !== mockBiliWebapp.profile_dir) {
+    throw new Error("浏览器配置目录已变化，请刷新页面后重试");
+  }
   const freed = mockBiliStorage.webapp_cache_bytes;
+  mockBiliStorage.webapp_profile_bytes = Math.max(0, mockBiliStorage.webapp_profile_bytes - freed);
   mockBiliStorage.webapp_cache_bytes = 0;
   return {
     app_id: appId,
@@ -1051,7 +1060,11 @@ export async function resetSoftwareWindowsPrefix(
   await delay(240);
   const freed = mockBiliStorage.windows_prefix_bytes;
   mockBiliStorage.windows_prefix_bytes = 0;
+  mockBiliWindows.shortcut.desktop_exists = false;
+  mockBiliWindows.shortcut.menu_exists = false;
+  mockBiliWindows.wrapper_exists = false;
   mockBiliWindows.prefix_exists = false;
+  mockBiliWindows.prefix_initialized = false;
   mockBiliWindows.fonts_configured = false;
   mockBiliWindows.installed = false;
   mockBiliWindows.exe_path = null;
@@ -1070,12 +1083,14 @@ export async function uninstallSoftwareMode(
   appId: string,
   mode: SoftwareMode,
   confirmed: boolean,
+  expectedProfileDir?: string,
 ): Promise<SoftwareActionResult> {
   if (isTauriRuntime()) {
     return invoke<SoftwareActionResult>("uninstall_software_mode", {
       appId,
       mode,
       confirmed,
+      expectedProfileDir,
     });
   }
   if (!confirmed) {
@@ -1093,10 +1108,12 @@ export async function uninstallSoftwareMode(
     mockBiliWindows.installer_downloaded = false;
     mockBiliWindows.installer_size_bytes = 0;
     mockBiliWindows.prefix_exists = false;
+    mockBiliWindows.prefix_initialized = false;
     mockBiliWindows.fonts_configured = false;
     mockBiliWindows.installed = false;
     mockBiliWindows.exe_path = null;
     mockBiliWindows.candidates = [];
+    mockBiliWindows.wrapper_exists = false;
     mockBiliWindows.shortcut.desktop_exists = false;
     mockBiliWindows.shortcut.menu_exists = false;
     mockBiliProfile.detected_exe_path = null;
@@ -1112,7 +1129,10 @@ export async function uninstallSoftwareMode(
     };
   }
 
-  const freed = mockBiliStorage.webapp_profile_bytes + mockBiliStorage.webapp_cache_bytes;
+  if (!expectedProfileDir || expectedProfileDir !== mockBiliWebapp.profile_dir) {
+    throw new Error("浏览器配置目录已变化，请刷新后重新确认");
+  }
+  const freed = mockBiliStorage.webapp_profile_bytes;
   mockBiliStorage.webapp_profile_bytes = 0;
   mockBiliStorage.webapp_cache_bytes = 0;
   mockBiliWebapp.profile_exists = false;

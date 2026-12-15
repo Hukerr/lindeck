@@ -203,6 +203,9 @@ pub fn run() {
         }))
         .manage(state)
         .setup(move |app| {
+            if let Err(err) = core::software::migrate_legacy_windows_wrapper(&data_dir) {
+                eprintln!("无法更新旧版软件启动脚本，请重新生成 Windows 快捷方式：{err}");
+            }
             let ok = setup_tray(app, is_gamescope);
             tray_available.store(ok, Ordering::Relaxed);
             Ok(())

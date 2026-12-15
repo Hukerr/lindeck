@@ -3,7 +3,7 @@ use crate::core::system_ops::validate_bento_target;
 use crate::core::updater::{sanitize_owner_repo, UpdatePrefsState, DEFAULT_GITCODE_OWNER_REPO};
 use chrono::Utc;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -285,10 +285,12 @@ impl Database {
         key: &str,
     ) -> CoreResult<T> {
         let raw: Option<String> = conn
-            .query_row("SELECT value FROM kv_store WHERE key = ?1", params![key], |row| {
-                row.get(0)
-            })
-            .ok();
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
         match raw {
             Some(json) => Ok(serde_json::from_str(&json)?),
             None => Ok(T::default()),
@@ -298,6 +300,24 @@ impl Database {
     pub fn set_kv<T: Serialize>(&self, key: &str, value: &T) -> CoreResult<()> {
         let conn = self.conn.lock();
         Self::set_kv_conn(&conn, key, value)
+    }
+
+    /// Keep a read-modify-write in one transaction, including across SQLite connections.
+    pub(crate) fn update_kv<T, R>(
+        &self,
+        key: &str,
+        update: impl FnOnce(&mut T) -> CoreResult<R>,
+    ) -> CoreResult<R>
+    where
+        T: serde::de::DeserializeOwned + Default + Serialize,
+    {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut value = Self::get_kv_conn(&tx, key)?;
+        let result = update(&mut value)?;
+        Self::set_kv_conn(&tx, key, &value)?;
+        tx.commit()?;
+        Ok(result)
     }
 
     fn set_kv_conn<T: Serialize>(conn: &Connection, key: &str, value: &T) -> CoreResult<()> {
