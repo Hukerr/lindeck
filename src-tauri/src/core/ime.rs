@@ -1118,11 +1118,14 @@ pub fn detect_clipboard_and_injection_backends(is_wayland: bool) -> (String, Str
     {
         let clipboard_backend = if probe_klipper_available() {
             "KDE Klipper (D-Bus)".to_string()
-        } else if is_wayland && command_exists_on_host("wl-copy") {
+        } else if is_wayland
+            && std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && command_exists_on_host("wl-copy")
+        {
             "wl-clipboard".to_string()
-        } else if command_exists_on_host("xclip") {
+        } else if std::env::var_os("DISPLAY").is_some() && command_exists_on_host("xclip") {
             "xclip".to_string()
-        } else if command_exists_on_host("xsel") {
+        } else if std::env::var_os("DISPLAY").is_some() && command_exists_on_host("xsel") {
             "xsel".to_string()
         } else {
             "不可用".to_string()
@@ -1293,22 +1296,24 @@ pub fn write_system_clipboard(text: &str) -> CoreResult<String> {
         }
 
         // 4. xclip / xsel (X11)
-        for (bin, args) in [
-            ("xclip", vec!["-selection", "clipboard"]),
-            ("xsel", vec!["--clipboard", "--input"]),
-        ] {
-            let mut cmd = host_command(bin);
-            cmd.args(&args)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            if let Ok(mut child) = cmd.spawn() {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(text.as_bytes());
-                }
-                if let Ok(status) = child.wait() {
-                    if status.success() {
-                        return Ok(bin.into());
+        if std::env::var_os("DISPLAY").is_some() {
+            for (bin, args) in [
+                ("xclip", vec!["-selection", "clipboard"]),
+                ("xsel", vec!["--clipboard", "--input"]),
+            ] {
+                let mut cmd = host_command(bin);
+                cmd.args(&args)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                if let Ok(mut child) = cmd.spawn() {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    if let Ok(status) = child.wait() {
+                        if status.success() {
+                            return Ok(bin.into());
+                        }
                     }
                 }
             }
@@ -3932,7 +3937,34 @@ mod tests {
         assert!(resp_ok.contains("Content-Security-Policy:"));
         assert!(resp_ok.contains("LinDeck 远程中文键盘"));
 
-        // 3. Valid POST /api/type -> 200 JSON & increments sent_count
+        // 3. Valid GET /api/ping -> always 200 JSON (works even on headless CI)
+        let mut ping_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
+        ping_req
+            .write_all(format!("GET /api/ping?t={token} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .unwrap();
+        let mut resp_ping = String::new();
+        let _ = ping_req.read_to_string(&mut resp_ping);
+        assert!(resp_ping.starts_with("HTTP/1.1 200"));
+        assert!(resp_ping.contains("\"ok\":true"));
+
+        // 4. Empty text POST /api/type -> always 400 Bad Request
+        let empty_payload = r#"{"text":"","mode":"paste"}"#;
+        let mut empty_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
+        empty_req
+            .write_all(
+                format!(
+                    "POST /api/type?t={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{empty_payload}",
+                    empty_payload.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut resp_empty = String::new();
+        let _ = empty_req.read_to_string(&mut resp_empty);
+        assert!(resp_empty.starts_with("HTTP/1.1 400"));
+        assert!(resp_empty.contains("\"ok\":false"));
+
+        // 5. Valid POST /api/type -> 200 JSON when a clipboard backend is active, or graceful 500 on headless CI
         let payload = r#"{"text":"你好SteamDeck","mode":"paste"}"#;
         let mut post_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
         post_req
@@ -3946,12 +3978,17 @@ mod tests {
             .unwrap();
         let mut resp_post = String::new();
         let _ = post_req.read_to_string(&mut resp_post);
-        assert!(resp_post.starts_with("HTTP/1.1 200"));
-        assert!(resp_post.contains("\"ok\":true"));
-
         let after = mgr.status();
-        assert_eq!(after.sent_count, 1);
-        assert_eq!(after.recent_items[0].preview, "你好SteamDeck");
+        if st.clipboard_backend != "不可用" {
+            assert!(resp_post.starts_with("HTTP/1.1 200"), "resp_post={resp_post}");
+            assert!(resp_post.contains("\"ok\":true"));
+            assert_eq!(after.sent_count, 1);
+            assert_eq!(after.recent_items[0].preview, "你好SteamDeck");
+        } else {
+            assert!(resp_post.starts_with("HTTP/1.1 500"), "resp_post={resp_post}");
+            assert!(resp_post.contains("\"ok\":false"));
+            assert!(after.last_error.is_some());
+        }
 
         let stopped = mgr.stop().unwrap();
         assert!(!stopped.running);
