@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.11",
+    app_version: "0.9.12",
   };
 }
 
@@ -1239,21 +1239,20 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.11";
+  const latest = "0.9.12";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 新增「Epic Games 游戏库」全流程板块`,
-    "• 托管开源 Legendary 核心引擎：内置 GitCode 国内镜像优先、GitHub 自动兜底的一键部署与 ELF64/SHA-256 校验，零 /usr 写入，免疫 SteamOS 系统更新。",
-    "• 桌面端无障碍登录与全库拉取：内置零 IPC 独立安全登录窗口（未装浏览器也能登录）、系统浏览器打开与已有 Heroic/Legendary 会话一键复用；智能提取 authorizationCode，本地 0600 隔离保存凭据，分页懒加载本地封面图。",
-    "• 下载即入 Steam 库、游戏模式直启：支持内置 SSD / microSD 卡断点续传下载、自动写入 Steam shortcuts.vdf + Proton 兼容层 + Steam Grid 竖版/横版/英雄封面图，启动时通过包装脚本自动刷新票据（断网自动回退离线模式），支持更新、校验、云存档同步与卸载。",
+    `### LinDeck v${latest} Epic 登录体验大升级：Steam Deck 免复制粘贴一键自动登录`,
+    "• 零复制粘贴自动捕获登录：点击「一键登录 Epic 账号」在内置窗口完成登录后，系统在重定向瞬间自动捕获 authorizationCode、自动关闭窗口、完成 Legendary 认证并立即拉取全部游戏库，彻底告别掌机上框选/复制/粘贴 JSON 的痛苦。",
+    "• 精准诊断 Legendary 静默失败与账号兼容：修复 Legendary `auth --code` 认证失败仍返回退出码 0 导致吞掉真实报错的问题，自动识别授权码过期、网络/代理不通、Epic 条款验证等病因并给出中文提示；兼容无 displayName 的 Epic 账号 `user.json` 与一键切换账号。",
   ].join("\n");
 
   return {
-    current_version: "0.9.11",
+    current_version: "0.9.12",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

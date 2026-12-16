@@ -411,6 +411,7 @@ pub fn run() {
             commands::repair_epic_runtime,
             commands::open_epic_login_in_browser,
             commands::open_epic_login_window,
+            commands::get_epic_auto_login_status,
             commands::login_epic_with_code,
             commands::import_existing_epic_session,
             commands::logout_epic_account,

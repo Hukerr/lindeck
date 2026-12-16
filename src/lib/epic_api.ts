@@ -156,6 +156,15 @@ export interface EpicLoginResult {
   message: string;
 }
 
+export interface EpicAutoLoginStatus {
+  stage: "idle" | "waiting" | "logging_in" | "success" | "error" | "closed" | string;
+  message: string;
+  display_name: string | null;
+  library_count: number;
+  installed_count: number;
+  error: string | null;
+}
+
 export interface EpicLibraryRefreshResult {
   library_total_count: number;
   installed_count: number;
@@ -571,12 +580,31 @@ export async function openEpicLoginInBrowser(): Promise<EpicActionResult> {
   return { ok: true, message: "已在新标签页打开 Epic 官方登录页（预览模式）" };
 }
 
-export async function openEpicLoginWindow(): Promise<EpicActionResult> {
+export async function openEpicLoginWindow(forceLogout = false): Promise<EpicActionResult> {
   if (isTauriRuntime()) {
-    return invoke<EpicActionResult>("open_epic_login_window");
+    return invoke<EpicActionResult>("open_epic_login_window", {
+      forceLogout,
+    });
   }
-  window.open(MOCK_EPIC_LOGIN_URL, "_blank", "noopener,noreferrer");
-  return { ok: true, message: "已打开 Epic 官方登录窗口（预览模式）" };
+  mockLoggedIn = true;
+  return {
+    ok: true,
+    message: `已自动完成 Epic 登录「${mockDisplayName}」（预览模式）`,
+  };
+}
+
+export async function getEpicAutoLoginStatus(): Promise<EpicAutoLoginStatus> {
+  if (isTauriRuntime()) {
+    return invoke<EpicAutoLoginStatus>("get_epic_auto_login_status");
+  }
+  return {
+    stage: mockLoggedIn ? "success" : "idle",
+    message: mockLoggedIn ? `已登录 Epic 账号「${mockDisplayName}」` : "",
+    display_name: mockLoggedIn ? mockDisplayName : null,
+    library_count: mockGames.length,
+    installed_count: mockGames.filter((g) => g.installed).length,
+    error: null,
+  };
 }
 
 export async function loginEpicWithCode(rawInput: string): Promise<EpicLoginResult> {

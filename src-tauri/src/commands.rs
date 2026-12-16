@@ -75,7 +75,9 @@ use crate::core::env::{collect_environment_info, EnvironmentInfo};
 use crate::core::epic::{
     cancel_epic_game_task as core_cancel_epic_game_task,
     cancel_epic_runtime_install as core_cancel_epic_runtime_install,
+    extract_epic_callback_code_from_url as core_extract_epic_callback_code_from_url,
     fetch_epic_game_covers as core_fetch_epic_game_covers,
+    get_epic_auto_login_status as core_get_epic_auto_login_status,
     get_epic_game_task_progress as core_get_epic_game_task_progress,
     get_epic_runtime_install_progress as core_get_epic_runtime_install_progress,
     import_existing_epic_session as core_import_existing_epic_session,
@@ -84,12 +86,17 @@ use crate::core::epic::{
     launch_epic_game_via_steam as core_launch_epic_game_via_steam,
     login_epic_with_code as core_login_epic_with_code,
     logout_epic_account as core_logout_epic_account,
+    mark_epic_auto_login_closed_if_waiting as core_mark_epic_auto_login_closed_if_waiting,
     open_epic_folder as core_open_epic_folder,
     open_epic_login_in_browser as core_open_epic_login_in_browser,
     pick_epic_install_dir as core_pick_epic_install_dir,
     refresh_epic_library as core_refresh_epic_library,
     remove_epic_game_from_steam as core_remove_epic_game_from_steam,
     repair_epic_runtime as core_repair_epic_runtime,
+    reset_epic_auto_login_waiting as core_reset_epic_auto_login_waiting,
+    set_epic_auto_login_error as core_set_epic_auto_login_error,
+    set_epic_auto_login_logging_in as core_set_epic_auto_login_logging_in,
+    set_epic_auto_login_success as core_set_epic_auto_login_success,
     start_epic_game_install as core_start_epic_game_install,
     start_epic_game_maintenance as core_start_epic_game_maintenance,
     start_epic_runtime_install as core_start_epic_runtime_install,
@@ -97,11 +104,11 @@ use crate::core::epic::{
     sync_epic_game_saves as core_sync_epic_game_saves,
     sync_epic_game_to_steam as core_sync_epic_game_to_steam,
     uninstall_epic_game as core_uninstall_epic_game,
-    update_epic_settings as core_update_epic_settings, EpicActionResult, EpicBatchSteamSyncResult,
-    EpicCoverBatchItem, EpicGameSizeInfo, EpicGameTaskProgress, EpicHubOverview,
-    EpicInstallGameReq, EpicLibraryRefreshResult, EpicLoginResult, EpicPersistedConfig,
-    EpicRuntimeInstallProgress, EpicSettingsUpdateReq, EpicSteamSyncRequest, EpicSteamSyncResult,
-    EPIC_OFFICIAL_LOGIN_URL,
+    update_epic_settings as core_update_epic_settings, EpicActionResult, EpicAutoLoginStatus,
+    EpicBatchSteamSyncResult, EpicCoverBatchItem, EpicGameSizeInfo, EpicGameTaskProgress,
+    EpicHubOverview, EpicInstallGameReq, EpicLibraryRefreshResult, EpicLoginResult,
+    EpicPersistedConfig, EpicRuntimeInstallProgress, EpicSettingsUpdateReq, EpicSteamSyncRequest,
+    EpicSteamSyncResult, EPIC_OFFICIAL_LOGIN_URL, EPIC_SWITCH_ACCOUNT_LOGIN_URL,
 };
 use crate::core::files::{
     copy_or_move_entries, create_directory_in, get_entry_properties, list_directory_contents,
@@ -5340,12 +5347,75 @@ pub async fn open_epic_login_in_browser() -> Result<EpicActionResult, String> {
         .map_err(map_err)?
 }
 
+static EPIC_LOGIN_CODE_CAPTURED: std::sync::OnceLock<Arc<AtomicBool>> =
+    std::sync::OnceLock::new();
+
+fn epic_login_captured_flag() -> Arc<AtomicBool> {
+    Arc::clone(EPIC_LOGIN_CODE_CAPTURED.get_or_init(|| Arc::new(AtomicBool::new(false))))
+}
+
+/// Minimal zero-IPC script evaluated ONLY after Epic finishes redirecting to `/id/api/redirect`.
+/// Reads the `authorizationCode` JSON rendered on screen and triggers an intercepted
+/// `https://localhost/lindeck-epic-callback?code=...` navigation so Steam Deck users NEVER need
+/// to select, copy, or paste anything!
+const EPIC_AUTO_CAPTURE_JS: &str = r#"(function(){
+  if (window.__lindeckCaptured) return;
+  var tries = 0;
+  function scan() {
+    tries++;
+    var raw = (document.body && (document.body.innerText || document.body.textContent)) || "";
+    var code = "";
+    try {
+      var obj = JSON.parse(raw.trim());
+      if (obj && typeof obj.authorizationCode === "string" && obj.authorizationCode.trim().length >= 16) {
+        code = obj.authorizationCode.trim();
+      } else if (obj && typeof obj.redirectUrl === "string") {
+        var m = obj.redirectUrl.match(/[?&]code=([A-Za-z0-9_-]{16,128})/);
+        if (m) code = m[1];
+      }
+    } catch (_) {
+      var m2 = raw.match(/"authorizationCode"\s*:\s*"([A-Za-z0-9_-]{16,128})"/);
+      if (m2) code = m2[1];
+    }
+    if (code) {
+      window.__lindeckCaptured = true;
+      try {
+        document.body.innerHTML = '<div style="font-family:sans-serif;padding:56px 24px;text-align:center;color:#0f172a;background:#f8fafc;min-height:100vh;box-sizing:border-box;"><h2 style="margin:0 0 12px;font-size:22px;color:#15803d;">Epic 登录成功！</h2><p style="margin:0;font-size:15px;color:#334155;">已自动捕获登录授权，正在关闭窗口并同步您的 Epic 游戏库（无需手动复制粘贴）…</p></div>';
+      } catch (_) {}
+      window.location.href = "https://localhost/lindeck-epic-callback?code=" + encodeURIComponent(code);
+      return;
+    }
+    if (tries < 24) setTimeout(scan, 250);
+  }
+  scan();
+})();"#;
+
 #[tauri::command]
-pub async fn open_epic_login_window(app: AppHandle) -> Result<EpicActionResult, String> {
+pub async fn get_epic_auto_login_status() -> Result<EpicAutoLoginStatus, String> {
+    Ok(core_get_epic_auto_login_status())
+}
+
+#[tauri::command]
+pub async fn open_epic_login_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    force_logout: Option<bool>,
+) -> Result<EpicActionResult, String> {
+    use tauri::webview::PageLoadEvent;
     use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-    let url = Url::parse(EPIC_OFFICIAL_LOGIN_URL)
-        .map_err(|e| format!("解析 Epic 登录链接失败：{}", e))?;
+    let target_url = if force_logout.unwrap_or(false) {
+        EPIC_SWITCH_ACCOUNT_LOGIN_URL
+    } else {
+        EPIC_OFFICIAL_LOGIN_URL
+    };
+    let url = Url::parse(target_url).map_err(|e| format!("解析 Epic 登录链接失败：{}", e))?;
+
+    let captured_flag = epic_login_captured_flag();
+    captured_flag.store(false, Ordering::SeqCst);
+    core_reset_epic_auto_login_waiting(
+        "请在弹出的 Epic 官方登录窗口中完成登录；登录成功后系统将自动捕获并拉取游戏库，无需手动复制粘贴！",
+    );
 
     if let Some(existing) = app.get_webview_window("epic-login") {
         let _ = existing.navigate(url);
@@ -5354,21 +5424,98 @@ pub async fn open_epic_login_window(app: AppHandle) -> Result<EpicActionResult, 
         let _ = existing.set_focus();
         return Ok(EpicActionResult {
             ok: true,
-            message: "已唤起应用内 Epic 官方登录窗口，登录成功后请复制页面里的 authorizationCode 或整段 JSON".into(),
+            message: "已唤起 Epic 自动登录窗口，完成登录后将自动同步游戏库（无需复制粘贴）".into(),
         });
     }
 
-    WebviewWindowBuilder::new(&app, "epic-login", WebviewUrl::External(url))
-        .title("Epic Games 官方登录 — 成功后复制页面中的 authorizationCode 或整段 JSON")
+    let db_for_nav = Arc::clone(&state.db);
+    let app_for_nav = app.clone();
+    let flag_for_nav = Arc::clone(&captured_flag);
+
+    let win = WebviewWindowBuilder::new(&app, "epic-login", WebviewUrl::External(url))
+        .title("Epic Games 官方登录 — 登录成功后自动完成，无需复制粘贴")
         .inner_size(980.0, 740.0)
-        .min_inner_size(760.0, 560.0)
+        .min_inner_size(720.0, 520.0)
         .center()
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let loaded = payload.url();
+                if loaded.host_str() == Some("www.epicgames.com")
+                    && loaded.path().starts_with("/id/api/redirect")
+                {
+                    let _ = window.eval(EPIC_AUTO_CAPTURE_JS);
+                }
+            }
+        })
+        .on_navigation(move |nav_url| {
+            if let Some(code) = core_extract_epic_callback_code_from_url(nav_url.as_str()) {
+                if flag_for_nav
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    core_set_epic_auto_login_logging_in();
+
+                    // Defer closing the login WebView slightly so WebKitGTK's decide-policy handler exits cleanly
+                    let app_close = app_for_nav.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(180));
+                        if let Some(w) = app_close.get_webview_window("epic-login") {
+                            let _ = w.close();
+                        }
+                        if let Some(main_w) = app_close.get_webview_window("main") {
+                            let _ = main_w.show();
+                            let _ = main_w.unminimize();
+                            let _ = main_w.set_focus();
+                        }
+                    });
+
+                    // Exchange the fresh code with Legendary immediately (within milliseconds, never expires!)
+                    let db_worker = Arc::clone(&db_for_nav);
+                    std::thread::spawn(move || match core_login_epic_with_code(&db_worker, &code) {
+                        Ok(done) => {
+                            let _ = db_worker.record_audit(
+                                "epic",
+                                "auto_login",
+                                &done.display_name,
+                                &format!(
+                                    "games={} installed={}",
+                                    done.library_count, done.installed_count
+                                ),
+                                0,
+                                "ok",
+                            );
+                            core_set_epic_auto_login_success(&done);
+                        }
+                        Err(err) => {
+                            let msg = err.to_string();
+                            let _ = db_worker.record_audit(
+                                "epic",
+                                "auto_login",
+                                "epic_account",
+                                &msg,
+                                0,
+                                "error",
+                            );
+                            core_set_epic_auto_login_error(msg);
+                        }
+                    });
+                }
+                return false;
+            }
+            true
+        })
         .build()
-        .map_err(|e| format!("创建 Epic 登录窗口失败：{}", e))?;
+        .map_err(|e| format!("创建 Epic 自动登录窗口失败：{}", e))?;
+
+    win.on_window_event(|event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            core_mark_epic_auto_login_closed_if_waiting();
+        }
+    });
 
     Ok(EpicActionResult {
         ok: true,
-        message: "已打开应用内 Epic 安全登录窗口，登录完成后复制页面中的 authorizationCode 或整段 JSON 粘贴即可".into(),
+        message: "已打开 Epic 安全登录窗口，登录成功后系统将自动捕获并拉取游戏库（全程免复制粘贴）".into(),
     })
 }
 

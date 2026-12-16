@@ -73,6 +73,12 @@ pub const EPIC_UPSTREAM_ASSET_NAME: &str = "legendary_linux_x86_64";
 /// Official Epic Games OAuth2 login page returning the `authorizationCode` JSON payload.
 pub const EPIC_OFFICIAL_LOGIN_URL: &str = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
 
+/// Official Epic Games logout -> login URL for switching accounts cleanly inside the embedded WebView.
+pub const EPIC_SWITCH_ACCOUNT_LOGIN_URL: &str = "https://www.epicgames.com/id/logout?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Flogin%3FredirectUrl%3Dhttps%253A%252F%252Fwww.epicgames.com%252Fid%252Fapi%252Fredirect%253FclientId%253D34a02cf8f4414e29b15921876da36f9a%2526responseType%253Dcode";
+
+/// Internal localhost callback path intercepted by the embedded Epic login WebView (never hits network).
+pub const EPIC_AUTO_LOGIN_CALLBACK_PATH: &str = "/lindeck-epic-callback";
+
 /// Plausible size bounds for standalone `legendary_linux_x86_64` ELF64 binary (1 MiB ..= 120 MiB).
 pub const MIN_LEGENDARY_BINARY_BYTES: u64 = 1 * 1024 * 1024;
 pub const MAX_LEGENDARY_BINARY_BYTES: u64 = 120 * 1024 * 1024;
@@ -474,6 +480,31 @@ pub struct EpicLoginResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EpicAutoLoginStatus {
+    /// `"idle"` | `"waiting"` | `"logging_in"` | `"success"` | `"error"` | `"closed"`
+    pub stage: String,
+    pub message: String,
+    pub display_name: Option<String>,
+    pub library_count: usize,
+    pub installed_count: usize,
+    pub error: Option<String>,
+}
+
+impl Default for EpicAutoLoginStatus {
+    fn default() -> Self {
+        Self {
+            stage: "idle".into(),
+            message: String::new(),
+            display_name: None,
+            library_count: 0,
+            installed_count: 0,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct EpicLibraryRefreshResult {
@@ -590,6 +621,160 @@ static EPIC_GAME_CANCEL: OnceLock<AtomicBool> = OnceLock::new();
 static EPIC_GAME_BUSY: OnceLock<AtomicBool> = OnceLock::new();
 #[cfg(target_os = "linux")]
 static EPIC_GAME_ACTIVE_PID: OnceLock<Mutex<Option<u32>>> = OnceLock::new();
+
+static EPIC_AUTO_LOGIN_STATUS: OnceLock<Mutex<EpicAutoLoginStatus>> = OnceLock::new();
+
+fn auto_login_status_lock() -> &'static Mutex<EpicAutoLoginStatus> {
+    EPIC_AUTO_LOGIN_STATUS.get_or_init(|| Mutex::new(EpicAutoLoginStatus::default()))
+}
+
+pub fn get_epic_auto_login_status() -> EpicAutoLoginStatus {
+    auto_login_status_lock().lock().clone()
+}
+
+pub fn reset_epic_auto_login_waiting(message: impl Into<String>) {
+    let mut s = auto_login_status_lock().lock();
+    *s = EpicAutoLoginStatus {
+        stage: "waiting".into(),
+        message: message.into(),
+        display_name: None,
+        library_count: 0,
+        installed_count: 0,
+        error: None,
+    };
+}
+
+pub fn set_epic_auto_login_logging_in() {
+    let mut s = auto_login_status_lock().lock();
+    s.stage = "logging_in".into();
+    s.message = "已自动捕获 Epic 登录授权码，正在验证账号并拉取您的全部游戏库…".into();
+    s.error = None;
+}
+
+pub fn set_epic_auto_login_success(res: &EpicLoginResult) {
+    let mut s = auto_login_status_lock().lock();
+    s.stage = "success".into();
+    s.message = res.message.clone();
+    s.display_name = Some(res.display_name.clone());
+    s.library_count = res.library_count;
+    s.installed_count = res.installed_count;
+    s.error = None;
+}
+
+pub fn set_epic_auto_login_error(err: impl Into<String>) {
+    let err_str = err.into();
+    let mut s = auto_login_status_lock().lock();
+    s.stage = "error".into();
+    s.message = format!("自动登录失败：{}", err_str);
+    s.error = Some(err_str);
+}
+
+pub fn mark_epic_auto_login_closed_if_waiting() {
+    let mut s = auto_login_status_lock().lock();
+    if s.stage == "waiting" {
+        s.stage = "closed".into();
+        s.message = "登录窗口已关闭（尚未完成登录）".into();
+    }
+}
+
+/// Extract a validated Epic authorization code from an intercepted localhost callback URL
+/// (`https://localhost/lindeck-epic-callback?code=...` or `https://localhost/launcher/authorized?code=...`).
+pub fn extract_epic_callback_code_from_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let is_callback = lower.starts_with("https://localhost/lindeck-epic-callback")
+        || lower.starts_with("http://localhost/lindeck-epic-callback")
+        || lower.starts_with("https://127.0.0.1/lindeck-epic-callback")
+        || lower.starts_with("https://localhost/launcher/authorized")
+        || lower.starts_with("http://localhost/launcher/authorized");
+    if !is_callback {
+        return None;
+    }
+    let raw_code = extract_code_query_param(trimmed)?;
+    extract_epic_auth_code(&raw_code).ok()
+}
+
+/// Translate Legendary `auth --code` stderr/stdout diagnostics into actionable Chinese guidance,
+/// strictly scrubbing any OAuth tokens or secrets.
+pub fn diagnose_epic_auth_failure(stderr: &str, stdout: &str) -> String {
+    let combined = format!("{}\n{}", stderr, stdout);
+    let lower = combined.to_ascii_lowercase();
+
+    if lower.contains("authorization_code_not_found")
+        || lower.contains("invalid_grant")
+        || lower.contains("code_not_found")
+    {
+        return "Epic 授权码已过期、已使用或无效（Epic 授权码仅几分钟有效且单次有效）。请直接点击「一键登录 Epic 账号」，登录完成后系统将自动捕获并完成登录，无需手动复制粘贴！".into();
+    }
+
+    if lower.contains("corrective_action_required") {
+        return "Epic 要求该账号先在网页完成协议确认或安全验证（corrective_action_required），请在登录窗口完成提示步骤后重试。".into();
+    }
+
+    if lower.contains("connectionerror")
+        || lower.contains("newconnectionerror")
+        || lower.contains("nameresolutionerror")
+        || lower.contains("connecttimeout")
+        || lower.contains("readtimeout")
+        || lower.contains("proxyerror")
+        || lower.contains("sslerror")
+        || lower.contains("max retries exceeded")
+    {
+        return "无法连接 Epic 官方认证服务器（account-public-service-prod03.ol.epicgames.com），请检查网络或开启代理/加速器后重试。".into();
+    }
+
+    if lower.contains("modulenotfounderror")
+        || lower.contains("no module named")
+        || lower.contains("python3: not found")
+        || lower.contains("permission denied")
+    {
+        return format!(
+            "Legendary 运行环境异常，请点击「修复引擎」或重新安装开源 Epic 引擎（详情：{}）",
+            sanitize_legendary_diagnostic_line(&combined)
+        );
+    }
+
+    let detail = sanitize_legendary_diagnostic_line(&combined);
+    if detail.is_empty() {
+        "Epic 认证未生成有效会话文件 user.json（授权码可能已过期或网络异常），请直接点击「一键登录 Epic 账号」重试。".into()
+    } else {
+        format!("Epic 登录失败：{}", detail)
+    }
+}
+
+fn sanitize_legendary_diagnostic_line(combined: &str) -> String {
+    let lines: Vec<&str> = combined
+        .lines()
+        .map(str::trim)
+        .filter(|t| {
+            !t.is_empty()
+                && !t.contains("AUTH_PASSWORD")
+                && !t.contains("access_token")
+                && !t.contains("refresh_token")
+                && !t.contains("authorizationCode")
+                && !t.contains("--code")
+        })
+        .collect();
+
+    for line in lines.iter().rev() {
+        if line.contains("errorCode")
+            || line.contains("Logging in failed")
+            || line.contains("InvalidCredentialsError")
+            || line.contains("ERROR")
+            || line.contains("CRITICAL")
+            || line.contains("Error:")
+        {
+            return line.chars().take(240).collect();
+        }
+    }
+    lines
+        .last()
+        .copied()
+        .unwrap_or("")
+        .chars()
+        .take(240)
+        .collect()
+}
 
 fn runtime_progress_lock() -> &'static Mutex<EpicRuntimeInstallProgress> {
     EPIC_RUNTIME_PROGRESS.get_or_init(|| Mutex::new(EpicRuntimeInstallProgress::default()))
@@ -1324,6 +1509,7 @@ pub fn parse_legendary_installed_json(
 
 /// Read `<config>/user.json` safely to extract non-sensitive `(display_name, account_id)`.
 /// NEVER returns or logs `access_token` or `refresh_token`.
+/// Tolerates Epic accounts whose `displayName` is missing/null as long as `account_id` or `access_token` exists.
 pub fn read_legendary_user_identity(config_dir: &Path) -> Option<(String, Option<String>)> {
     let user_path = config_dir.join("user.json");
     if !user_path.is_file() {
@@ -1334,20 +1520,35 @@ pub fn read_legendary_user_identity(config_dir: &Path) -> Option<(String, Option
     }
     let bytes = std::fs::read(&user_path).ok()?;
     let val: Value = serde_json::from_slice(&bytes).ok()?;
-    let display = val
-        .get("displayName")
-        .or_else(|| val.get("display_name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)?;
     let account_id = val
         .get("account_id")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
-    Some((display, account_id))
+    let has_token = val
+        .get("access_token")
+        .or_else(|| val.get("refresh_token"))
+        .and_then(Value::as_str)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let display = val
+        .get("displayName")
+        .or_else(|| val.get("display_name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    match (display, account_id) {
+        (Some(d), aid) => Some((d, aid)),
+        (None, Some(aid)) => {
+            let short: String = aid.chars().take(8).collect();
+            Some((format!("Epic 用户 ({})", short), Some(aid)))
+        }
+        (None, None) if has_token => Some(("Epic 玩家".into(), None)),
+        _ => None,
+    }
 }
 
 /// Resolve an Epic game's executable safely inside `install_path`, normalizing Windows `\`
@@ -3004,38 +3205,61 @@ pub fn login_epic_with_code(db: &Database, raw_input: &str) -> CoreResult<EpicLo
     let code = extract_epic_auth_code(raw_input)?;
     let data_dir = resolve_data_dir();
     let cfg_dir = epic_legendary_config_dir(&data_dir);
+    ensure_private_config_dir(&cfg_dir)?;
+
+    // Clear any stale/expired user.json before authenticating so Legendary never skips new code exchange
+    let stale_user = cfg_dir.join("user.json");
+    if stale_user.exists() && ensure_not_symlink(&stale_user).is_ok() {
+        let _ = std::fs::remove_file(&stale_user);
+    }
 
     let mut cmd = build_legendary_command(&data_dir)?;
-    cmd.args(["auth", "--code", code.as_str()]);
+    cmd.args(["auth", "--code", code.as_str(), "--disable-webview"]);
     let out = run_command_with_timeout(cmd, Duration::from_secs(45))
         .map_err(|e| CoreError::CommandFailed(format!("执行 Epic 登录超时或失败：{}", e)))?;
 
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        return Err(CoreError::CommandFailed(format!(
-            "Epic 登录验证失败（授权码可能已过期或网络受限）：{}",
-            concise_legendary_error(&stderr, &stdout)
+        return Err(CoreError::CommandFailed(diagnose_epic_auth_failure(
+            &stderr, &stdout,
         )));
     }
 
     ensure_private_config_dir(&cfg_dir)?;
+    // Note: Legendary's `auth --code` returns exit code 0 even when `core.auth_code()` fails!
+    // Always diagnose stderr/stdout when `user.json` was not written.
     let (display_name, account_id) = read_legendary_user_identity(&cfg_dir).ok_or_else(|| {
-        CoreError::CommandFailed("登录命令已返回但未生成有效会话文件 user.json，请重试".into())
+        CoreError::CommandFailed(diagnose_epic_auth_failure(&stderr, &stdout))
     })?;
 
-    // Immediately pull the user's full Epic library
-    let refresh = refresh_epic_library(db, None, true)?;
-    Ok(EpicLoginResult {
-        display_name: display_name.clone(),
-        account_id,
-        library_count: refresh.library_total_count,
-        installed_count: refresh.installed_count,
-        message: format!(
-            "已登录 Epic 账号「{}」，共获取到 {} 款游戏（其中已安装 {} 款）",
-            display_name, refresh.library_total_count, refresh.installed_count
-        ),
-    })
+    // Immediately pull the user's full Epic library (do NOT fail login if library pull hits transient network snag)
+    match refresh_epic_library(db, None, true) {
+        Ok(refresh) => Ok(EpicLoginResult {
+            display_name: display_name.clone(),
+            account_id,
+            library_count: refresh.library_total_count,
+            installed_count: refresh.installed_count,
+            message: format!(
+                "已登录 Epic 账号「{}」，共获取到 {} 款游戏（其中已安装 {} 款）",
+                display_name, refresh.library_total_count, refresh.installed_count
+            ),
+        }),
+        Err(refresh_err) => {
+            let installed_count = load_installed_map(&cfg_dir).len();
+            Ok(EpicLoginResult {
+                display_name: display_name.clone(),
+                account_id,
+                library_count: installed_count,
+                installed_count,
+                message: format!(
+                    "已成功登录 Epic 账号「{}」，但首次拉取游戏列表超时（{}），请点右上角「刷新 Epic 游戏库」重试",
+                    display_name, refresh_err
+                ),
+            })
+        }
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -4923,6 +5147,60 @@ mod tests {
         std::fs::write(&plain_sh, b"#!/usr/bin/env python3\nprint('not a zipapp')\n".repeat(40)).unwrap();
         assert!(validate_legendary_executable_file(&plain_sh, 64, 1024 * 1024).is_err());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extracts_auto_login_callback_url_and_diagnoses_silent_legendary_errors() {
+        let code = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            extract_epic_callback_code_from_url(&format!(
+                "https://localhost/lindeck-epic-callback?code={}",
+                code
+            ))
+            .as_deref(),
+            Some(code)
+        );
+        assert_eq!(
+            extract_epic_callback_code_from_url(&format!(
+                "https://localhost/launcher/authorized?code={}",
+                code
+            ))
+            .as_deref(),
+            Some(code)
+        );
+        // Must NOT intercept non-localhost URLs
+        assert!(extract_epic_callback_code_from_url(&format!(
+            "https://evil.example.com/lindeck-epic-callback?code={}",
+            code
+        ))
+        .is_none());
+
+        // Diagnose expired code (Legendary exit-0 silent failure)
+        let expired = diagnose_epic_auth_failure(
+            "[EPCAPI] ERROR: Login to EGS API failed with errorCode: errors.com.epicgames.oauth.authorization_code_not_found\n[cli] ERROR: Login attempt failed, please see log for details.",
+            "",
+        );
+        assert!(expired.contains("已过期"));
+
+        // Diagnose network / proxy failure
+        let net = diagnose_epic_auth_failure(
+            "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='account-public-service-prod03.ol.epicgames.com')",
+            "",
+        );
+        assert!(net.contains("无法连接 Epic 官方认证服务器"));
+
+        // read_legendary_user_identity works even when displayName is null
+        let root = std::env::temp_dir().join(format!("lindeck_uid_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("user.json"),
+            r#"{"account_id":"abcdef1234567890","displayName":null,"access_token":"secret"}"#,
+        )
+        .unwrap();
+        let (name, aid) = read_legendary_user_identity(&root).unwrap();
+        assert!(name.contains("abcdef12"));
+        assert_eq!(aid.as_deref(), Some("abcdef1234567890"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

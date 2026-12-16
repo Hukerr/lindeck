@@ -33,6 +33,7 @@
     cancelEpicGameTask,
     cancelEpicRuntimeInstall,
     fetchEpicGameCovers,
+    getEpicAutoLoginStatus,
     getEpicGameTaskProgress,
     getEpicRuntimeInstallProgress,
     importExistingEpicSession,
@@ -56,6 +57,7 @@
     syncEpicGameToSteam,
     uninstallEpicGame,
     updateEpicSettings,
+    type EpicAutoLoginStatus,
     type EpicGameEntry,
     type EpicGameSizeInfo,
     type EpicGameTaskProgress,
@@ -95,6 +97,9 @@
   let busyImportSession = $state<boolean>(false);
   let busyLogout = $state<boolean>(false);
   let busyRefreshLibrary = $state<boolean>(false);
+  let autoLoginStatus = $state<EpicAutoLoginStatus | null>(null);
+  let autoLoginPollTimer: ReturnType<typeof setInterval> | null = null;
+  let showManualFallback = $state<boolean>(false);
 
   // Settings & Steam sync state
   let restartSteamOnSync = $state<boolean>(true);
@@ -318,11 +323,42 @@
     }
   }
 
+  function startAutoLoginPolling() {
+    stopAutoLoginPolling();
+    autoLoginPollTimer = setInterval(async () => {
+      try {
+        const st = await getEpicAutoLoginStatus();
+        autoLoginStatus = st;
+        if (st.stage === "success") {
+          stopAutoLoginPolling();
+          requestedCovers.clear();
+          toast.ok(st.message || "Epic 账号自动登录成功！");
+          await refreshOverview(false);
+        } else if (st.stage === "error") {
+          stopAutoLoginPolling();
+          toast.error(st.error || st.message || "自动登录失败");
+        } else if (st.stage === "closed" || st.stage === "idle") {
+          stopAutoLoginPolling();
+        }
+      } catch {
+        stopAutoLoginPolling();
+      }
+    }, 550);
+  }
+
+  function stopAutoLoginPolling() {
+    if (autoLoginPollTimer) {
+      clearInterval(autoLoginPollTimer);
+      autoLoginPollTimer = null;
+    }
+  }
+
   onMount(async () => {
     try {
-      const [rp, gp] = await Promise.all([
+      const [rp, gp, al] = await Promise.all([
         getEpicRuntimeInstallProgress(),
         getEpicGameTaskProgress(),
+        getEpicAutoLoginStatus(),
       ]);
       if (rp.active) {
         runtimeProgress = rp;
@@ -333,6 +369,10 @@
         gameProgress = gp;
         startGameTaskPolling();
       }
+      if (al.stage === "waiting" || al.stage === "logging_in") {
+        autoLoginStatus = al;
+        startAutoLoginPolling();
+      }
     } catch {
       // ignore initial progress probe failure
     }
@@ -341,6 +381,7 @@
   onDestroy(() => {
     stopRuntimePolling();
     stopGameTaskPolling();
+    stopAutoLoginPolling();
   });
 
   // ==================== Actions ====================
@@ -378,10 +419,18 @@
     }
   }
 
-  async function handleOpenLoginWindow() {
+  async function handleOpenLoginWindow(forceLogout = false) {
     try {
-      const res = await openEpicLoginWindow();
-      toast.ok(res.message);
+      const res = await openEpicLoginWindow(forceLogout);
+      toast.info(res.message);
+      const st = await getEpicAutoLoginStatus();
+      autoLoginStatus = st;
+      if (st.stage === "waiting" || st.stage === "logging_in") {
+        startAutoLoginPolling();
+      } else if (st.stage === "success") {
+        requestedCovers.clear();
+        await refreshOverview(false);
+      }
     } catch (e) {
       toast.error(`打开内置登录窗口失败：${String(e)}`);
     }
@@ -985,79 +1034,154 @@
         </div>
       {/if}
 
-      <!-- Guided 3-step official OAuth login -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div class="ld-sub-tile p-4 space-y-3">
-          <div class="text-xs font-semibold text-ink">第 1 步 · 打开 Epic 官方安全登录页</div>
-          <p class="text-[11px] text-ink-muted leading-relaxed">
-            即使全新 SteamOS 尚未安装浏览器，也可直接使用<strong class="text-ink">应用内安全登录窗口</strong>；若需使用系统浏览器或手机扫码，也可点击右侧按钮。
-          </p>
-          <div class="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onclick={handleOpenLoginWindow}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
-            >
-              <AppWindow class="h-3.5 w-3.5" />
-              <span>应用内安全登录窗口</span>
-            </button>
-            <button
-              type="button"
-              onclick={handleOpenLoginBrowser}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
-            >
-              <ExternalLink class="h-3.5 w-3.5" />
-              <span>系统浏览器打开</span>
-            </button>
-            <button
-              type="button"
-              onclick={handleCopyLoginUrl}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
-            >
-              <Copy class="h-3.5 w-3.5" />
-              <span>复制登录链接</span>
-            </button>
-          </div>
-          <div class="rounded-lg bg-panel-alt border border-border px-3 py-2 text-[11px] text-ink-muted leading-relaxed">
-            登录完成后，页面会出现类似 <code class="font-mono text-ink">&#123;"authorizationCode":"..."&#125;</code> 的纯文本页面，<strong class="text-ink">直接全选复制整段内容</strong>即可（无需手动截取）。
-          </div>
-        </div>
-
-        <div class="ld-sub-tile p-4 space-y-3 flex flex-col justify-between">
-          <div class="space-y-2">
-            <label for="epic-auth-code-input" class="block text-xs font-semibold text-ink">
-              第 2 步 · 粘贴授权码或整段 JSON 并拉取游戏库
-            </label>
-            <textarea
-              id="epic-auth-code-input"
-              bind:value={authCodeInput}
-              rows="3"
-              placeholder={'粘贴 {"authorizationCode":"..."} 整段 JSON 或纯 32 位授权码…'}
-              class="w-full rounded-xl border border-border bg-panel px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent resize-none"
-            ></textarea>
+      <!-- Primary Zero-Copy-Paste Auto-Capture Login Card (Steam Deck Handheld Optimized) -->
+      <div class="ld-sub-tile p-4 sm:p-5 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-1 max-w-2xl">
+            <div class="flex items-center gap-2">
+              <Sparkles class="h-4 w-4 text-accent shrink-0" />
+              <span class="text-sm font-bold text-ink">
+                Steam Deck 一键自动登录（全程免复制粘贴）
+              </span>
+            </div>
+            <p class="text-xs text-ink-muted leading-relaxed">
+              点击右侧按钮将打开应用内 Epic 官方登录页。你只需正常输入账号密码登录——
+              <strong class="text-ink">登录成功瞬间系统会自动捕获授权并自动关闭窗口、拉取全部 Epic 游戏库</strong>，完全不需要在掌机上框选、复制或粘贴任何代码！
+            </p>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span class="text-[10px] text-ink-subtle">
-              凭证仅存本地 0600 私有目录，绝不上传云端
-            </span>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={busyLogin || !authCodeInput.trim()}
-              onclick={handleLoginWithCode}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              disabled={autoLoginStatus?.stage === "logging_in"}
+              onclick={() => handleOpenLoginWindow(false)}
+              class="ld-btn-pri inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
             >
-              {#if busyLogin}
-                <RefreshCw class="h-3.5 w-3.5 animate-spin" />
-                <span>验证并拉取游戏库…</span>
+              {#if autoLoginStatus?.stage === "logging_in"}
+                <RefreshCw class="h-4 w-4 animate-spin" />
+                <span>正在自动验证并拉取游戏库…</span>
               {:else}
-                <LogIn class="h-3.5 w-3.5" />
-                <span>登录并获取我的 Epic 游戏</span>
+                <AppWindow class="h-4 w-4" />
+                <span>一键登录 Epic 账号</span>
               {/if}
             </button>
+            <button
+              type="button"
+              disabled={autoLoginStatus?.stage === "logging_in"}
+              onclick={() => handleOpenLoginWindow(true)}
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+              title="若窗口记住了旧 Epic 账号，点此先退出再登录新账号"
+            >
+              <span>切换其他账号</span>
+            </button>
           </div>
         </div>
+
+        <!-- Live Auto-Login Status Banner -->
+        {#if autoLoginStatus && autoLoginStatus.stage !== "idle" && autoLoginStatus.stage !== "closed"}
+          <div
+            class="rounded-xl border px-3.5 py-2.5 flex items-start gap-2.5 text-xs {autoLoginStatus.stage ===
+            'error'
+              ? 'bg-danger/10 border-danger/35 text-danger'
+              : autoLoginStatus.stage === 'success'
+                ? 'bg-ok/10 border-ok/35 text-ok'
+                : 'bg-accent-soft border-accent/35 text-ink'}"
+          >
+            {#if autoLoginStatus.stage === "waiting" || autoLoginStatus.stage === "logging_in"}
+              <RefreshCw class="h-4 w-4 text-accent animate-spin shrink-0 mt-0.5" />
+            {:else if autoLoginStatus.stage === "error"}
+              <AlertTriangle class="h-4 w-4 text-danger shrink-0 mt-0.5" />
+            {:else}
+              <CheckCircle2 class="h-4 w-4 text-ok shrink-0 mt-0.5" />
+            {/if}
+            <div class="min-w-0 flex-1 leading-relaxed">
+              <div class="font-medium">
+                {autoLoginStatus.error || autoLoginStatus.message}
+              </div>
+              {#if autoLoginStatus.stage === "waiting"}
+                <div class="text-[11px] text-ink-muted mt-0.5">
+                  提示：Steam Deck 上点击输入框后可按 <code class="font-mono text-ink">Steam + X</code> 唤起虚拟键盘；登录成功后无需任何操作，等待 1~2 秒即自动完成。
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/if}
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
+          <span class="text-[10px] text-ink-subtle">
+            凭证仅保存于本地 0600 私有目录，绝不上报云端或写入日志
+          </span>
+          <button
+            type="button"
+            onclick={() => (showManualFallback = !showManualFallback)}
+            class="text-[11px] text-accent hover:underline cursor-pointer"
+          >
+            {showManualFallback ? "收起手动粘贴备用方式 ▲" : "备用方式：用系统浏览器 / 手机登录并手动粘贴授权码 ▼"}
+          </button>
+        </div>
       </div>
+
+      <!-- Optional Collapsed Manual Fallback (for phone browser or external browser edge cases) -->
+      {#if showManualFallback}
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="ld-sub-tile p-4 space-y-3">
+            <div class="text-xs font-semibold text-ink">备用第 1 步 · 外部浏览器打开登录页</div>
+            <p class="text-[11px] text-ink-muted leading-relaxed">
+              仅在内置登录窗口遇网络或验证码异常时使用。注意：Epic 授权码仅几分钟有效且单次有效，复制后请立即粘贴提交。
+            </p>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onclick={handleOpenLoginBrowser}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
+              >
+                <ExternalLink class="h-3.5 w-3.5" />
+                <span>系统浏览器打开</span>
+              </button>
+              <button
+                type="button"
+                onclick={handleCopyLoginUrl}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
+              >
+                <Copy class="h-3.5 w-3.5" />
+                <span>复制登录链接</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="ld-sub-tile p-4 space-y-3 flex flex-col justify-between">
+            <div class="space-y-2">
+              <label for="epic-auth-code-input" class="block text-xs font-semibold text-ink">
+                备用第 2 步 · 粘贴授权码或整段 JSON
+              </label>
+              <textarea
+                id="epic-auth-code-input"
+                bind:value={authCodeInput}
+                rows="3"
+                placeholder={'粘贴 {"authorizationCode":"..."} 整段 JSON 或纯 32 位授权码…'}
+                class="w-full rounded-xl border border-border bg-panel px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent resize-none"
+              ></textarea>
+            </div>
+
+            <div class="flex items-center justify-end pt-1">
+              <button
+                type="button"
+                disabled={busyLogin || !authCodeInput.trim()}
+                onclick={handleLoginWithCode}
+                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {#if busyLogin}
+                  <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                  <span>验证并拉取游戏库…</span>
+                {:else}
+                  <LogIn class="h-3.5 w-3.5" />
+                  <span>手动验证登录</span>
+                {/if}
+              </button>
+            </div>
+          </div>
+        </div>
+      {/if}
     </div>
   {/if}
 
