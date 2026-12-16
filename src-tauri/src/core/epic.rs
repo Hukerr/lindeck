@@ -1711,6 +1711,74 @@ fn detect_importable_heroic_session(home_dir: &Path) -> Option<(PathBuf, String)
     None
 }
 
+/// Validate a Legendary Linux executable (either standalone ELF64 x86_64 binary OR Heroic's
+/// self-contained Python 3 ZipApp `#!/usr/bin/env python3\nPK\x03\x04...`), rejecting symlinks,
+/// HTML error pages, Windows PE files, and out-of-range sizes.
+pub fn validate_legendary_executable_file(
+    path: &Path,
+    min_bytes: u64,
+    max_bytes: u64,
+) -> CoreResult<u64> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝校验符号链接或非普通文件：{}",
+            path.display()
+        )));
+    }
+    let size = meta.len();
+    if size < min_bytes || size > max_bytes {
+        return Err(CoreError::SecurityViolation(format!(
+            "Legendary 可执行文件体积异常（{} 字节，允许范围 {}..={} 字节）",
+            size, min_bytes, max_bytes
+        )));
+    }
+
+    let mut f = std::fs::File::open(path)?;
+    let mut head = [0u8; 64];
+    let n = std::io::Read::read(&mut f, &mut head)?;
+    if n < 24 {
+        return Err(CoreError::SecurityViolation(
+            "Legendary 文件头部截断，无法验证可执行格式".into(),
+        ));
+    }
+
+    // Format A: Native ELF64 little-endian x86_64 binary
+    if head[0..4] == [0x7F, b'E', b'L', b'F'] {
+        return validate_elf64_x86_64_file(path, min_bytes, max_bytes);
+    }
+
+    // Format B: Heroic/Legendary official Linux Python 3 ZipApp (`#!/usr/bin/env python3\nPK\x03\x04...`)
+    if head.starts_with(b"#!") {
+        if let Some(nl_pos) = head[..n].iter().position(|&b| b == b'\n') {
+            let shebang = String::from_utf8_lossy(&head[..nl_pos]);
+            let is_python3 = shebang.contains("python3");
+            let after_nl = &head[nl_pos + 1..n];
+            let has_zip_magic = after_nl.len() >= 4
+                && after_nl[0..4] == [b'P', b'K', 0x03, 0x04];
+            if is_python3 && has_zip_magic {
+                // Also verify ZIP EOCD signature exists in tail of file (prevents truncated downloads)
+                use std::io::Seek;
+                let tail_len = size.min(65_557) as usize;
+                f.seek(std::io::SeekFrom::End(-(tail_len as i64)))?;
+                let mut tail = vec![0u8; tail_len];
+                std::io::Read::read_exact(&mut f, &mut tail)?;
+                let has_eocd = tail.windows(4).any(|w| w == [b'P', b'K', 0x05, 0x06]);
+                if has_eocd {
+                    return Ok(size);
+                }
+                return Err(CoreError::SecurityViolation(
+                    "Legendary ZipApp 压缩尾校验失败（下载可能已截断）".into(),
+                ));
+            }
+        }
+    }
+
+    Err(CoreError::SecurityViolation(
+        "下载文件既不是有效的 ELF64 x86_64 可执行文件，也不是有效的 Legendary Python3 ZipApp".into(),
+    ))
+}
+
 fn inspect_runtime_health(data_dir: &Path) -> (String, Option<String>, bool, Option<EpicRuntimeMeta>, u64) {
     let bin = epic_legendary_bin_path(data_dir);
     let wrapper = epic_wrapper_path(data_dir);
@@ -1722,7 +1790,7 @@ fn inspect_runtime_health(data_dir: &Path) -> (String, Option<String>, bool, Opt
         return ("not_installed".into(), None, false, meta, 0);
     }
 
-    let size_bytes = match validate_elf64_x86_64_file(
+    let size_bytes = match validate_legendary_executable_file(
         &bin,
         MIN_LEGENDARY_BINARY_BYTES,
         MAX_LEGENDARY_BINARY_BYTES,
@@ -2483,7 +2551,7 @@ pub fn start_epic_runtime_install() -> CoreResult<EpicActionResult> {
                 p.total_bytes = size_bytes;
                 p.percent = 100.0;
                 p.error = None;
-                p.message = format!("Legendary {} 已安装并就绪（ELF64 校验通过）", version);
+                p.message = format!("Legendary {} 已安装并就绪（完整性校验通过）", version);
             }
             Err(err) => {
                 let cancelled = runtime_cancel_flag().load(Ordering::SeqCst);
@@ -2688,15 +2756,15 @@ fn run_epic_runtime_install_worker(data_dir: &Path) -> CoreResult<(String, Strin
         return Err(e);
     }
 
-    // 2. Verify ELF64 x86_64 header, plausible size, and constant-time SHA-256
+    // 2. Verify executable format (ELF64 x86_64 or Python3 ZipApp), plausible size, and constant-time SHA-256
     {
         let mut p = runtime_progress_lock().lock();
         p.stage = "verifying".into();
         p.percent = 92.0;
-        p.message = "正在校验 ELF64 x86_64 可执行文件头与 SHA-256…".into();
+        p.message = "正在校验 Legendary 可执行文件格式与 SHA-256…".into();
     }
 
-    let verified_size = match validate_elf64_x86_64_file(
+    let verified_size = match validate_legendary_executable_file(
         &tmp_bin,
         MIN_LEGENDARY_BINARY_BYTES,
         MAX_LEGENDARY_BINARY_BYTES,
@@ -2771,7 +2839,7 @@ pub fn repair_epic_runtime() -> CoreResult<EpicActionResult> {
             "尚未安装 Legendary 引擎，请先点击「一键安装开源 Epic 引擎」".into(),
         ));
     }
-    validate_elf64_x86_64_file(&bin, MIN_LEGENDARY_BINARY_BYTES, MAX_LEGENDARY_BINARY_BYTES)?;
+    validate_legendary_executable_file(&bin, MIN_LEGENDARY_BINARY_BYTES, MAX_LEGENDARY_BINARY_BYTES)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -4811,6 +4879,49 @@ mod tests {
         assert!(!has_steam_grid_portrait(&grid_dir, sync_res.appid_u32));
         let compat_after = read_compat_tool_mapping_file(&steam_cfg.join("config.vdf"));
         assert!(!compat_after.contains_key(&sync_res.appid_u32));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_legendary_elf64_and_python3_zipapp_executables() {
+        let root = std::env::temp_dir().join(format!("lindeck_leg_fmt_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        // 1. Valid Heroic/Legendary Python 3 ZipApp
+        let zipapp = root.join("legendary_zipapp");
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"#!/usr/bin/env python3\n");
+        payload.extend_from_slice(b"PK\x03\x04\x14\x00\x00\x00");
+        payload.resize(2048, 0);
+        payload.extend_from_slice(b"PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        std::fs::write(&zipapp, &payload).unwrap();
+        assert_eq!(
+            validate_legendary_executable_file(&zipapp, 1024, 1024 * 1024).unwrap(),
+            payload.len() as u64
+        );
+
+        // 2. Valid ELF64 x86_64
+        let elf = root.join("legendary_elf");
+        let mut elf_bytes = vec![0u8; 2048];
+        elf_bytes[0..4].copy_from_slice(b"\x7fELF");
+        elf_bytes[4] = 2;
+        elf_bytes[5] = 1;
+        elf_bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+        std::fs::write(&elf, &elf_bytes).unwrap();
+        assert_eq!(
+            validate_legendary_executable_file(&elf, 1024, 1024 * 1024).unwrap(),
+            2048
+        );
+
+        // 3. Reject HTML error page & plain bash script without ZipApp magic
+        let html = root.join("error.html");
+        std::fs::write(&html, b"<!DOCTYPE html><html><body>502 Bad Gateway</body></html>".repeat(50)).unwrap();
+        assert!(validate_legendary_executable_file(&html, 64, 1024 * 1024).is_err());
+
+        let plain_sh = root.join("plain.sh");
+        std::fs::write(&plain_sh, b"#!/usr/bin/env python3\nprint('not a zipapp')\n".repeat(40)).unwrap();
+        assert!(validate_legendary_executable_file(&plain_sh, 64, 1024 * 1024).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }

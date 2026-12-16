@@ -28,6 +28,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 MANIFEST_SCHEMA_VERSION = 1
 DEFAULT_TAG = "epic-runtimes"
@@ -52,22 +53,41 @@ ELF_MACHINE_X86_64 = 62
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
-def validate_elf64_x86_64(path: Path, min_bytes: int = MIN_BINARY_BYTES, max_bytes: int = MAX_BINARY_BYTES) -> int:
+def validate_legendary_binary(path: Path, min_bytes: int = MIN_BINARY_BYTES, max_bytes: int = MAX_BINARY_BYTES) -> int:
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Refusing non-regular file or symlink: {path}")
     size = path.stat().st_size
     if size < min_bytes or size > max_bytes:
         raise ValueError(f"Binary size {size} out of bounds [{min_bytes}, {max_bytes}]")
     with path.open("rb") as f:
-        hdr = f.read(20)
-    if len(hdr) < 20:
-        raise ValueError("Truncated ELF header")
-    if hdr[0:4] != ELF_MAGIC or hdr[4] != ELF_CLASS_64 or hdr[5] != ELF_DATA_LSB:
-        raise ValueError("Not a valid little-endian ELF64 binary")
-    e_machine = struct.unpack_from("<H", hdr, 18)[0]
-    if e_machine != ELF_MACHINE_X86_64:
-        raise ValueError(f"Expected x86_64 (62), got e_machine={e_machine}")
-    return size
+        hdr = f.read(64)
+    if len(hdr) < 24:
+        raise ValueError("Truncated executable header")
+
+    # Format A: ELF64 x86_64 binary
+    if hdr[0:4] == ELF_MAGIC:
+        if hdr[4] != ELF_CLASS_64 or hdr[5] != ELF_DATA_LSB:
+            raise ValueError("Not a valid little-endian ELF64 binary")
+        e_machine = struct.unpack_from("<H", hdr, 18)[0]
+        if e_machine != ELF_MACHINE_X86_64:
+            raise ValueError(f"Expected x86_64 (62), got e_machine={e_machine}")
+        return size
+
+    # Format B: Official Heroic/Legendary Python 3 ZipApp (`#!/usr/bin/env python3\nPK\x03\x04...`)
+    if hdr.startswith(b"#!"):
+        nl = hdr.find(b"\n")
+        if nl > 0 and b"python3" in hdr[:nl] and hdr[nl + 1 : nl + 5] == b"PK\x03\x04":
+            with zipfile.ZipFile(path, "r") as zf:
+                names = set(zf.namelist())
+                if "__main__.py" not in names and "legendary/cli.py" not in names:
+                    raise ValueError("Python3 ZipApp missing Legendary entrypoint (__main__.py / legendary/cli.py)")
+            return size
+
+    raise ValueError("Not a valid ELF64 x86_64 binary or Legendary Python3 ZipApp")
+
+
+# Backward-compatible alias for unit tests
+validate_elf64_x86_64 = validate_legendary_binary
 
 
 def sha256_file(path: Path) -> str:

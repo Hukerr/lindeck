@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync_epic_runtime as mod  # noqa: E402
@@ -23,7 +25,35 @@ def make_fake_elf64_x86_64(size: int) -> bytes:
     return bytes(hdr) + (b"\x00" * max(0, size - 64))
 
 
+def make_fake_legendary_zipapp(pad_bytes: int = 2048) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("__main__.py", "print('legendary')\n")
+        zf.writestr("legendary/cli.py", "def main(): pass\n" + ("#" * pad_bytes))
+    return b"#!/usr/bin/env python3\n" + buf.getvalue()
+
+
 class TestSyncEpicRuntime(unittest.TestCase):
+    def test_stage_and_validate_python3_zipapp_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "legendary_linux_x86_64"
+            raw = make_fake_legendary_zipapp(2048)
+            src.write_bytes(raw)
+            out_dir = root / "out"
+
+            manifest = mod.stage_from_local_binary(
+                src,
+                version="0.20.43",
+                output_dir=out_dir,
+                min_bytes=512,
+                max_bytes=1024 * 1024,
+            )
+
+            self.assertEqual(manifest["version"], "0.20.43")
+            self.assertEqual(manifest["size"], len(raw))
+            self.assertEqual(len(manifest["sha256"]), 64)
+
     def test_stage_and_validate_elf64_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
