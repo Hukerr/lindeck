@@ -73,8 +73,8 @@ pub const EPIC_UPSTREAM_ASSET_NAME: &str = "legendary_linux_x86_64";
 /// Official Epic Games OAuth2 login page returning the `authorizationCode` JSON payload.
 pub const EPIC_OFFICIAL_LOGIN_URL: &str = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
 
-/// Plausible size bounds for standalone `legendary_linux_x86_64` ELF64 binary (5 MiB ..= 120 MiB).
-pub const MIN_LEGENDARY_BINARY_BYTES: u64 = 5 * 1024 * 1024;
+/// Plausible size bounds for standalone `legendary_linux_x86_64` ELF64 binary (1 MiB ..= 120 MiB).
+pub const MIN_LEGENDARY_BINARY_BYTES: u64 = 1 * 1024 * 1024;
 pub const MAX_LEGENDARY_BINARY_BYTES: u64 = 120 * 1024 * 1024;
 
 /// Maximum single cover image download size (8 MiB).
@@ -2252,7 +2252,7 @@ fn curl_fetch_text_allowlisted(
             .and_then(|c| c.parse::<u16>().ok())
             .unwrap_or(200);
         if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
-            let loc = parse_http_redirect_header(&headers).ok_or_else(|| {
+            let loc = parse_http_redirect_header(&headers).1.ok_or_else(|| {
                 CoreError::CommandFailed(format!("HTTP {} 重定向缺少 Location 头", status_code))
             })?;
             current = if loc.starts_with("https://") {
@@ -2320,7 +2320,7 @@ fn curl_download_file_allowlisted(
             .and_then(|c| c.parse::<u16>().ok())
             .unwrap_or(0);
         if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
-            let loc = parse_http_redirect_header(&headers).ok_or_else(|| {
+            let loc = parse_http_redirect_header(&headers).1.ok_or_else(|| {
                 CoreError::CommandFailed(format!("下载重定向 HTTP {} 缺少 Location", status_code))
             })?;
             current = if loc.starts_with("https://") {
