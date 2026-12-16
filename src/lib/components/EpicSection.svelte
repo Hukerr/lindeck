@@ -125,6 +125,19 @@
   let zhTitleMap = $state<Record<string, string>>({});
   let requestedCovers = new Set<string>();
   let busyFetchCovers = $state<boolean>(false);
+  let showEpicInfoTip = $state<boolean>(false);
+
+  function shortStorageLabel(label: string): string {
+    if (label.includes("内置 SSD")) return "内置 SSD";
+    if (label.includes("microSD")) return "microSD 卡";
+    return label.replace(/\s*\([^)]*\)/g, "").trim();
+  }
+
+  function shortProtonLabel(tool: string): string {
+    if (tool === "proton_experimental") return "Proton Exp";
+    if (tool.toLowerCase().includes("dwproton")) return "DW-Proton";
+    return tool.replace(/^GE-Proton/, "GE ").replace(/^proton_/, "Proton ");
+  }
 
   function resolveDisplayTitle(g: EpicGameEntry): string {
     return zhTitleMap[g.app_name] || g.zh_title || g.app_title;
@@ -833,140 +846,103 @@
 </script>
 
 <div class="space-y-4">
-  <!-- ==================== 1. Top Epic Hub Status & Telemetry Strip ==================== -->
-  <div class="ld-glass-card p-4 space-y-3">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <div
-          class="h-10 w-10 rounded-xl bg-accent-soft border border-accent/25 flex items-center justify-center shrink-0 text-accent"
-        >
-          <Gamepad2 class="h-5 w-5" />
-        </div>
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <h2 class="text-sm font-bold text-ink">Epic Games 游戏库</h2>
-            <span
-              class="rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold border {overview?.runtime_health ===
-              'ready'
-                ? 'bg-ok/12 text-ok border-ok/30'
-                : overview?.runtime_health === 'not_installed'
-                  ? 'bg-panel-alt text-ink-muted border-border'
-                  : 'bg-warn/12 text-warn border-warn/30'}"
-            >
-              {#if overview?.runtime_health === "ready"}
-                Legendary {overview.runtime_version ?? "已就绪"}
-              {:else if overview?.runtime_health === "not_installed"}
-                引擎未安装
-              {:else}
-                引擎待修复
-              {/if}
-            </span>
-            {#if overview?.account.logged_in}
-              <span
-                class="inline-flex items-center gap-1 rounded-md bg-accent-soft border border-accent/25 px-2 py-0.5 text-[10px] font-medium text-accent"
-              >
-                <CheckCircle2 class="h-3 w-3" />
-                {overview.account.display_name}
-              </span>
-            {:else}
-              <span
-                class="rounded-md bg-panel-alt border border-border px-2 py-0.5 text-[10px] text-ink-muted"
-              >
-                未登录 Epic 账号
-              </span>
-            {/if}
-          </div>
-          <p class="text-[11px] text-ink-muted mt-0.5 leading-snug">
-            基于开源 <code class="font-mono text-ink">Legendary</code>（Heroic 同款核心）· 桌面端登录获取全库并下载到 SSD/TF 卡，自动写入 Steam 快捷方式、Proton 与封面图，切回游戏模式直启
-          </p>
-        </div>
+  <!-- ==================== 1. Sleek Compact Epic Header & Inline KPIs ==================== -->
+  <div class="ld-glass-card px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <div
+        class="h-10 w-10 rounded-xl bg-accent-soft border border-accent/25 flex items-center justify-center shrink-0 text-accent"
+      >
+        <Gamepad2 class="h-5 w-5" />
       </div>
-
-      <div class="flex flex-wrap items-center gap-2 shrink-0">
-        {#if overview?.runtime_health === "missing_exec_perm" || overview?.runtime_health === "missing_wrapper"}
-          <button
-            type="button"
-            disabled={busyRuntime}
-            onclick={handleRepairRuntime}
-            class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
-          >
-            <Wrench class="h-3.5 w-3.5" />
-            <span>一键修复引擎</span>
-          </button>
-        {/if}
-
-        {#if overview?.runtime_installed && overview.account.logged_in}
-          <button
-            type="button"
-            disabled={busyRefreshLibrary}
-            onclick={handleRefreshLibrary}
-            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw class="h-3.5 w-3.5 {busyRefreshLibrary ? 'animate-spin' : ''}" />
-            <span>{busyRefreshLibrary ? "拉取游戏库中…" : "刷新 Epic 游戏库"}</span>
-          </button>
-
-          {#if overview.installed_count > 0}
-            <button
-              type="button"
-              disabled={busyBatchSync}
-              onclick={handleBatchSyncAllToSteam}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
-            >
-              <Sparkles class="h-3.5 w-3.5" />
-              <span>
-                {busyBatchSync
-                  ? "同步中…"
-                  : unsyncedInstalledCount > 0
-                    ? `一键加入 Steam (${unsyncedInstalledCount} 款未入库)`
-                    : "全部重新同步至 Steam"}
-              </span>
-            </button>
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="ld-section-title">Epic Games 游戏库</h2>
+          {#if overview?.account.logged_in}
+            <span class="ld-pill bg-accent-soft border border-accent/25 text-accent">
+              <CheckCircle2 class="h-3.5 w-3.5" />
+              {overview.account.display_name}
+            </span>
+          {:else}
+            <span class="ld-pill bg-panel-alt border border-border text-ink-muted">未登录</span>
           {/if}
-
-          <button
-            type="button"
-            disabled={busyLogout}
-            onclick={handleLogout}
-            title="退出当前 Epic 账号（保留已下载游戏）"
-            class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-ink-muted hover:text-danger cursor-pointer disabled:opacity-60"
-          >
-            <LogOut class="h-3.5 w-3.5" />
-            <span>退出账号</span>
-          </button>
+          {#if overview?.runtime_health !== "ready"}
+            <span class="ld-pill bg-amber-500/15 border border-amber-500/30 text-warn">
+              {overview?.runtime_health === "not_installed" ? "引擎未安装" : "引擎待修复"}
+            </span>
+          {/if}
+        </div>
+        {#if overview?.account.logged_in}
+          <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-ink-muted tabular-nums">
+            <span>共 <strong class="text-ink font-semibold">{overview.library_total_count}</strong> 款</span>
+            <span>·</span>
+            <span>已下载 <strong class="text-accent font-semibold">{overview.installed_count}</strong></span>
+            <span>·</span>
+            <span>已入 Steam <strong class="text-ok font-semibold">{overview.in_steam_count}</strong></span>
+            <span class="hidden md:inline">·</span>
+            <span class="hidden md:inline font-mono text-ink-subtle">Legendary {overview.runtime_version ?? ""}</span>
+          </div>
+        {:else}
+          <p class="mt-0.5 text-xs text-ink-muted">
+            开源 Legendary 引擎 · 登录后下载游戏并自动写入 Steam 快捷方式、中文译名与封面
+          </p>
         {/if}
       </div>
     </div>
 
-    <!-- Quick metrics row when logged in -->
-    {#if overview?.account.logged_in}
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-        <div class="ld-sub-tile px-3 py-2">
-          <div class="text-[10px] text-ink-subtle">Epic 拥有游戏</div>
-          <div class="text-base font-bold font-mono text-ink tabular-nums mt-0.5">
-            {overview.library_total_count}
-          </div>
-        </div>
-        <div class="ld-sub-tile px-3 py-2">
-          <div class="text-[10px] text-ink-subtle">已下载安装</div>
-          <div class="text-base font-bold font-mono text-accent tabular-nums mt-0.5">
-            {overview.installed_count}
-          </div>
-        </div>
-        <div class="ld-sub-tile px-3 py-2">
-          <div class="text-[10px] text-ink-subtle">已加入 Steam 游戏库</div>
-          <div class="text-base font-bold font-mono text-ok tabular-nums mt-0.5">
-            {overview.in_steam_count}
-          </div>
-        </div>
-        <div class="ld-sub-tile px-3 py-2">
-          <div class="text-[10px] text-ink-subtle">默认 Proton 兼容层</div>
-          <div class="text-xs font-semibold font-mono text-ink truncate mt-1">
-            {overview.preferred_proton_tool}
-          </div>
-        </div>
-      </div>
-    {/if}
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
+      {#if overview?.runtime_health === "missing_exec_perm" || overview?.runtime_health === "missing_wrapper"}
+        <button
+          type="button"
+          disabled={busyRuntime}
+          onclick={handleRepairRuntime}
+          class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+        >
+          <Wrench class="h-3.5 w-3.5" />
+          <span>一键修复引擎</span>
+        </button>
+      {/if}
+
+      {#if overview?.runtime_installed && overview.account.logged_in}
+        <button
+          type="button"
+          disabled={busyRefreshLibrary}
+          onclick={handleRefreshLibrary}
+          class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw class="h-3.5 w-3.5 {busyRefreshLibrary ? 'animate-spin' : ''}" />
+          <span>{busyRefreshLibrary ? "刷新中…" : "刷新库"}</span>
+        </button>
+
+        {#if overview.installed_count > 0}
+          <button
+            type="button"
+            disabled={busyBatchSync}
+            onclick={handleBatchSyncAllToSteam}
+            class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+          >
+            <Sparkles class="h-3.5 w-3.5" />
+            <span>
+              {busyBatchSync
+                ? "同步中…"
+                : unsyncedInstalledCount > 0
+                  ? `一键入 Steam (${unsyncedInstalledCount})`
+                  : "重同步 Steam"}
+            </span>
+          </button>
+        {/if}
+
+        <button
+          type="button"
+          disabled={busyLogout}
+          onclick={handleLogout}
+          title="退出当前 Epic 账号（保留已下载游戏）"
+          class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs text-ink-muted hover:text-danger cursor-pointer disabled:opacity-60"
+        >
+          <LogOut class="h-3.5 w-3.5" />
+          <span>退出</span>
+        </button>
+      {/if}
+    </div>
   </div>
 
   <!-- ==================== 2. Engine Setup Card (Not Installed or Corrupted) ==================== -->
@@ -1009,14 +985,14 @@
           <div class="flex items-center justify-between gap-2 text-xs">
             <span class="font-medium text-ink truncate">{runtimeProgress.message}</span>
             <div class="flex items-center gap-2 shrink-0">
-              <span class="font-mono text-[11px] text-accent tabular-nums">
+              <span class="font-mono text-xs text-accent tabular-nums">
                 {runtimeProgress.percent.toFixed(0)}%
               </span>
               {#if runtimeProgress.active}
                 <button
                   type="button"
                   onclick={() => cancelEpicRuntimeInstall()}
-                  class="ld-btn-ghost rounded-lg px-2 py-0.5 text-[11px] text-ink-muted hover:text-danger cursor-pointer"
+                  class="ld-btn-ghost rounded-lg px-2 py-0.5 text-xs text-ink-muted hover:text-danger cursor-pointer"
                 >
                   取消
                 </button>
@@ -1062,7 +1038,7 @@
               <div class="text-xs font-semibold text-ink">
                 检测到本机已有 {overview.account.heroic_session_source} 登录会话
               </div>
-              <div class="text-[11px] text-ink-muted">
+              <div class="text-xs text-ink-muted">
                 无需再次打开网页输入密码，可一键复用已有登录状态并自动识别已安装游戏
               </div>
             </div>
@@ -1144,7 +1120,7 @@
                 {autoLoginStatus.error || autoLoginStatus.message}
               </div>
               {#if autoLoginStatus.stage === "waiting"}
-                <div class="text-[11px] text-ink-muted mt-0.5">
+                <div class="text-xs text-ink-muted mt-0.5">
                   提示：Steam Deck 上点击输入框后可按 <code class="font-mono text-ink">Steam + X</code> 唤起虚拟键盘；登录成功后无需任何操作，等待 1~2 秒即自动完成。
                 </div>
               {/if}
@@ -1153,13 +1129,13 @@
         {/if}
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
-          <span class="text-[10px] text-ink-subtle">
+          <span class="text-xs text-ink-subtle">
             凭证仅保存于本地 0600 私有目录，绝不上报云端或写入日志
           </span>
           <button
             type="button"
             onclick={() => (showManualFallback = !showManualFallback)}
-            class="text-[11px] text-accent hover:underline cursor-pointer"
+            class="text-xs text-accent hover:underline cursor-pointer"
           >
             {showManualFallback ? "收起手动粘贴备用方式 ▲" : "备用方式：用系统浏览器 / 手机登录并手动粘贴授权码 ▼"}
           </button>
@@ -1171,7 +1147,7 @@
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div class="ld-sub-tile p-4 space-y-3">
             <div class="text-xs font-semibold text-ink">备用第 1 步 · 外部浏览器打开登录页</div>
-            <p class="text-[11px] text-ink-muted leading-relaxed">
+            <p class="text-sm text-ink-muted leading-relaxed">
               仅在内置登录窗口遇网络或验证码异常时使用。注意：Epic 授权码仅几分钟有效且单次有效，复制后请立即粘贴提交。
             </p>
             <div class="flex flex-wrap items-center gap-2 pt-1">
@@ -1263,7 +1239,7 @@
             <button
               type="button"
               onclick={() => cancelEpicGameTask()}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-warn hover:text-danger cursor-pointer"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-warn hover:text-danger cursor-pointer"
             >
               <PauseCircle class="h-3.5 w-3.5" />
               <span>暂停 / 取消</span>
@@ -1293,7 +1269,7 @@
       </div>
 
       {#if gameProgress.active}
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted font-mono">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted font-mono">
           {#if gameProgress.download_speed}
             <span>速度：{gameProgress.download_speed}</span>
           {/if}
@@ -1314,28 +1290,29 @@
     </div>
   {/if}
 
-  <!-- ==================== 5. Logged-in Storage / Steam Config Bar & Library Workbench ==================== -->
+  <!-- ==================== 5. Unified Compact Config & Filter Bar (Games Above the Fold!) ==================== -->
   {#if overview && overview.runtime_installed && overview.account.logged_in}
-    <!-- Storage & Steam integration defaults -->
-    <div class="ld-glass-card p-3.5 space-y-3">
+    <div class="ld-glass-card px-4 py-3 space-y-2.5">
+      <!-- Row A: Single-Line Storage Location + Proton + Auto-Add -->
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted mr-1">
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-ink-muted">
             <HardDrive class="h-3.5 w-3.5 text-accent" />
-            下载位置：
+            安装盘
           </span>
           {#each overview.storage_options as opt (opt.id)}
             <button
               type="button"
               onclick={() => handleSelectStorageDir(opt.install_base_dir)}
-              class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium border cursor-pointer transition-colors {opt.active
-                ? 'bg-accent-soft border-accent/40 text-accent'
+              title={opt.install_base_dir}
+              class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap {opt.active
+                ? 'ld-btn-pri border-transparent'
                 : 'bg-panel-alt border-border text-ink-muted hover:text-ink'}"
             >
-              <span>{opt.label}</span>
+              <span>{shortStorageLabel(opt.label)}</span>
               {#if opt.free_bytes > 0}
-                <span class="font-mono text-[10px] opacity-80">
-                  余 {formatBytes(opt.free_bytes)}
+                <span class="font-mono text-xs {opt.active ? 'text-white/90' : 'opacity-80'}">
+                  {formatBytes(opt.free_bytes)}
                 </span>
               {/if}
             </button>
@@ -1344,31 +1321,32 @@
             type="button"
             disabled={busyPickDir}
             onclick={handlePickCustomDir}
-            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs cursor-pointer whitespace-nowrap"
           >
-            <FolderOpen class="h-3 w-3" />
-            <span>自定义目录</span>
+            <FolderOpen class="h-3.5 w-3.5" />
+            <span>自定义</span>
           </button>
           <button
             type="button"
             onclick={() => handleOpenFolder("install_base")}
-            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs cursor-pointer whitespace-nowrap"
+            title={overview.install_base_dir}
           >
-            <span>打开目录</span>
+            <span>目录</span>
           </button>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3 text-[11px]">
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
           <label class="inline-flex items-center gap-1.5 text-ink-muted">
             <Cpu class="h-3.5 w-3.5 text-accent" />
-            <span>默认 Proton</span>
             <select
               value={overview.preferred_proton_tool}
+              aria-label="默认 Proton 兼容层"
               onchange={(e) => handleChangePreferredProton(e.currentTarget.value)}
-              class="rounded-lg border border-border bg-panel-alt px-2 py-1 text-[11px] text-ink focus:outline-none focus:border-accent"
+              class="rounded-lg border border-border bg-panel-alt px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent"
             >
               {#if installedProtonTools.length === 0}
-                <option value="proton_experimental">Proton Experimental (未检测到)</option>
+                <option value="proton_experimental">Proton Experimental</option>
               {:else}
                 {#each installedProtonTools as p}
                   <option value={p.tool_id}>{p.display_name}</option>
@@ -1377,125 +1355,129 @@
             </select>
           </label>
 
-          <label class="inline-flex items-center gap-1.5 text-ink-muted cursor-pointer">
+          <label class="inline-flex items-center gap-1 text-ink-muted cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"
               checked={overview.auto_add_to_steam}
               onchange={(e) => handleToggleAutoAddSteam(e.currentTarget.checked)}
               class="accent-accent rounded"
             />
-            <span>下载后自动加入 Steam</span>
+            <span>自动入库</span>
           </label>
 
-          <label class="inline-flex items-center gap-1.5 text-ink-muted cursor-pointer">
+          <label class="inline-flex items-center gap-1 text-ink-muted cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"
               bind:checked={restartSteamOnSync}
               class="accent-accent rounded"
             />
-            <span>写入后重启 Steam 生效</span>
+            <span>重启生效</span>
           </label>
         </div>
       </div>
 
-      <div class="text-[10px] font-mono text-ink-subtle truncate">
-        当前游戏库根目录：{overview.install_base_dir}
-      </div>
-    </div>
-
-    <!-- Search, Filter Tabs & Sort Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-2.5">
-      <div class="ld-seg inline-flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          onclick={() => (filterTab = "all")}
-          class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {filterTab === 'all'
-            ? 'ld-seg-active text-ink'
-            : 'text-ink-muted hover:text-ink'}"
-        >
-          全部 ({overview.library_total_count})
-        </button>
-        <button
-          type="button"
-          onclick={() => (filterTab = "installed")}
-          class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {filterTab === 'installed'
-            ? 'ld-seg-active text-ink'
-            : 'text-ink-muted hover:text-ink'}"
-        >
-          已下载 ({overview.installed_count})
-        </button>
-        <button
-          type="button"
-          onclick={() => (filterTab = "in_steam")}
-          class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {filterTab === 'in_steam'
-            ? 'ld-seg-active text-ink'
-            : 'text-ink-muted hover:text-ink'}"
-        >
-          已在 Steam ({overview.in_steam_count})
-        </button>
-        {#if updatableCount > 0}
+      <!-- Row B: Single-Line Filter Tabs + Search + Cover Retry + Info -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/70">
+        <div class="ld-seg inline-flex items-center gap-0.5">
           <button
             type="button"
-            onclick={() => (filterTab = "updates")}
-            class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {filterTab === 'updates'
-              ? 'ld-seg-active text-warn'
-              : 'text-warn hover:text-ink'}"
+            onclick={() => (filterTab = "all")}
+            class="rounded-lg px-2 py-1 text-xs font-medium cursor-pointer whitespace-nowrap {filterTab === 'all'
+              ? 'ld-seg-active text-ink'
+              : 'text-ink-muted hover:text-ink'}"
           >
-            可更新 ({updatableCount})
+            全部 {overview.library_total_count}
           </button>
-        {/if}
-        <button
-          type="button"
-          onclick={() => (filterTab = "not_installed")}
-          class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {filterTab === 'not_installed'
-            ? 'ld-seg-active text-ink'
-            : 'text-ink-muted hover:text-ink'}"
-        >
-          未安装 ({notInstalledCount})
-        </button>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="relative">
-          <Search
-            class="h-3.5 w-3.5 text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-          />
-          <input
-            type="text"
-            bind:value={searchQuery}
-            placeholder="搜索中文名 / 英文名 / 开发商…"
-            class="rounded-xl border border-border bg-panel pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-subtle w-52 sm:w-64 focus:outline-none focus:border-accent"
-          />
+          <button
+            type="button"
+            onclick={() => (filterTab = "installed")}
+            class="rounded-lg px-2 py-1 text-xs font-medium cursor-pointer whitespace-nowrap {filterTab === 'installed'
+              ? 'ld-seg-active text-ink'
+              : 'text-ink-muted hover:text-ink'}"
+          >
+            已下 {overview.installed_count}
+          </button>
+          <button
+            type="button"
+            onclick={() => (filterTab = "in_steam")}
+            class="rounded-lg px-2 py-1 text-xs font-medium cursor-pointer whitespace-nowrap {filterTab === 'in_steam'
+              ? 'ld-seg-active text-ink'
+              : 'text-ink-muted hover:text-ink'}"
+          >
+            在库 {overview.in_steam_count}
+          </button>
+          {#if updatableCount > 0}
+            <button
+              type="button"
+              onclick={() => (filterTab = "updates")}
+              class="rounded-lg px-2 py-1 text-xs font-medium cursor-pointer whitespace-nowrap {filterTab === 'updates'
+                ? 'ld-seg-active text-warn'
+                : 'text-warn hover:text-ink'}"
+            >
+              更新 {updatableCount}
+            </button>
+          {/if}
+          <button
+            type="button"
+            onclick={() => (filterTab = "not_installed")}
+            class="rounded-lg px-2 py-1 text-xs font-medium cursor-pointer whitespace-nowrap {filterTab === 'not_installed'
+              ? 'ld-seg-active text-ink'
+              : 'text-ink-muted hover:text-ink'}"
+          >
+            未装 {notInstalledCount}
+          </button>
         </div>
-        <button
-          type="button"
-          onclick={handleRetryVisibleCovers}
-          disabled={busyFetchCovers || pagedGames.length === 0}
-          class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-          title="重新拉取当前页的游戏封面与主流中文译名"
-        >
-          <Image class="h-3.5 w-3.5 text-accent" />
-          <span>{busyFetchCovers ? "加载封面…" : "刷新本页封面"}</span>
-        </button>
-        <select
-          bind:value={sortMode}
-          aria-label="排序方式"
-          class="rounded-xl border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
-        >
-          <option value="installed_first">已安装优先</option>
-          <option value="title_asc">按名称 A→Z</option>
-        </select>
-      </div>
-    </div>
 
-    <!-- Playtime & Mainstream Chinese Title Info Strip -->
-    <div class="rounded-xl border border-border/75 bg-panel-alt/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-      <span>
-        已启用<b class="text-ink">主流中文译名</b>（优先采用官方/社区通行译名，无可靠中文译名时保留英文原名，绝不机翻）；添加到 Steam 后也会直接以中文名与封面展示。
-      </span>
-      <span class="text-ink-subtle">
-        时长说明：Steam 原生不记录非 Steam 游戏时长，开源 Legendary 亦不上报 Epic 云端；如需在游戏模式记录 Epic 时长，可在「游戏模式与插件」安装开源插件 <b class="text-ink">PlayTime</b>。
-      </span>
+        <div class="flex items-center gap-1.5">
+          <div class="relative">
+            <Search
+              class="h-3.5 w-3.5 text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            />
+            <input
+              type="text"
+              bind:value={searchQuery}
+              placeholder="搜中文 / 英文名…"
+              class="rounded-xl border border-border bg-panel-alt pl-8 pr-2.5 py-1 text-xs text-ink placeholder:text-ink-subtle w-36 sm:w-44 focus:outline-none focus:border-accent"
+            />
+          </div>
+          <button
+            type="button"
+            onclick={handleRetryVisibleCovers}
+            disabled={busyFetchCovers || pagedGames.length === 0}
+            class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            title="重新拉取当前页的游戏封面与主流中文译名"
+          >
+            <Image class="h-3.5 w-3.5 text-accent" />
+            <span>{busyFetchCovers ? "加载…" : "刷封面"}</span>
+          </button>
+          <select
+            bind:value={sortMode}
+            aria-label="排序方式"
+            class="rounded-xl border border-border bg-panel-alt px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent"
+          >
+            <option value="installed_first">已安装优先</option>
+            <option value="title_asc">名称 A→Z</option>
+          </select>
+          <button
+            type="button"
+            onclick={() => (showEpicInfoTip = !showEpicInfoTip)}
+            class="ld-btn-ghost rounded-xl px-2.5 py-1 text-xs text-ink-muted hover:text-ink cursor-pointer whitespace-nowrap"
+          >
+            {showEpicInfoTip ? "收起" : "译名/时长"}
+          </button>
+        </div>
+      </div>
+
+      {#if showEpicInfoTip}
+        <div class="ld-callout ld-callout-info text-xs text-ink-body space-y-1">
+          <div>
+            <strong class="text-ink">主流中文译名：</strong>优先匹配官方/社区通行译名，无可靠中文译名时保留英文原名，绝不机翻；同步至 Steam 后同样显示中文名与封面。
+          </div>
+          <div>
+            <strong class="text-ink">游戏时长统计：</strong>Steam 原生不记录非 Steam 游戏时长，开源 Legendary 亦不上报 Epic 云端；如需在游戏模式统计 Epic 时长，请在「游戏模式与插件」安装开源插件 <strong class="text-ink">PlayTime</strong>。
+          </div>
+        </div>
+      {/if}
     </div>
 
     <!-- Games Grid -->
@@ -1554,14 +1536,14 @@
                   ></div>
                 {:else}
                   <div
-                    class="absolute inset-0 flex items-center justify-center p-4 text-center select-none pointer-events-none"
+                    class="absolute inset-0 flex items-center justify-center pb-8 select-none pointer-events-none"
                   >
-                    <span class="text-lg font-extrabold tracking-tight text-white/20 line-clamp-3">
-                      {resolveDisplayTitle(game)}
-                    </span>
+                    <div class="h-14 w-14 rounded-2xl bg-white/8 border border-white/12 flex items-center justify-center">
+                      <Gamepad2 class="h-7 w-7 text-white/30" />
+                    </div>
                   </div>
                   <div
-                    class="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/10"
+                    class="absolute inset-0 bg-gradient-to-t from-black/82 via-black/20 to-black/15"
                   ></div>
                 {/if}
 
@@ -1569,21 +1551,21 @@
                 <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5">
                   {#if game.in_steam}
                     <span
-                      class="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 text-black px-2 py-0.5 text-[10px] font-bold shadow-sm"
+                      class="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 text-black px-2 py-0.5 text-xs font-bold shadow-sm"
                     >
                       <CheckCircle2 class="h-3 w-3" />
                       已在 Steam 库
                     </span>
                   {:else if game.installed}
                     <span
-                      class="inline-flex items-center gap-1 rounded-full bg-sky-500/90 text-white px-2 py-0.5 text-[10px] font-bold shadow-sm"
+                      class="inline-flex items-center gap-1 rounded-full bg-sky-500/90 text-white px-2 py-0.5 text-xs font-bold shadow-sm"
                     >
                       <HardDrive class="h-3 w-3" />
                       已下载 · 待入库
                     </span>
                   {:else}
                     <span
-                      class="inline-flex items-center gap-1 rounded-full bg-black/60 text-white/85 border border-white/15 px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm"
+                      class="inline-flex items-center gap-1 rounded-full bg-black/60 text-white/85 border border-white/15 px-2 py-0.5 text-xs font-medium backdrop-blur-sm"
                     >
                       云端库中
                     </span>
@@ -1592,7 +1574,7 @@
                   <div class="flex items-center gap-1">
                     {#if game.installed && game.update_available}
                       <span
-                        class="rounded-full bg-amber-500/90 text-black px-2 py-0.5 text-[10px] font-bold"
+                        class="rounded-full bg-amber-500/90 text-black px-2 py-0.5 text-xs font-bold"
                       >
                         可更新
                       </span>
@@ -1611,55 +1593,49 @@
                 <!-- Title & developer overlay -->
                 <div class="relative z-10 min-w-0 w-full">
                   <h4
-                    class="text-sm font-bold text-white leading-tight line-clamp-2 drop-shadow-sm"
+                    class="text-base font-bold text-white leading-snug line-clamp-2 drop-shadow-sm"
                     title={hasDistinctZhTitle(game) ? `${resolveDisplayTitle(game)} (${game.app_title})` : game.app_title}
                   >
                     {resolveDisplayTitle(game)}
                   </h4>
                   {#if hasDistinctZhTitle(game)}
-                    <div class="text-[10px] text-white/80 truncate mt-0.5 font-medium">
+                    <div class="text-xs text-white/85 truncate mt-0.5 font-medium">
                       {game.app_title}
                     </div>
                   {/if}
-                  <div class="text-[10px] text-white/65 truncate mt-0.5">
+                  <div class="text-xs text-white/65 truncate mt-0.5">
                     {game.developer || game.app_name}
                   </div>
                 </div>
               </div>
 
-              <!-- Metadata strip -->
-              <div class="p-3 space-y-2">
-                <div class="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+              <!-- Uniform Single-Line Metadata Strip (Aligns all card heights cleanly!) -->
+              <div class="px-3.5 py-2.5 space-y-1.5">
+                <div class="flex items-center gap-1.5 text-xs text-ink-muted truncate min-h-[1.25rem]">
                   {#if game.installed && game.install_size_bytes > 0}
-                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 font-mono">
+                    <span class="font-mono font-medium text-ink shrink-0">
                       {formatBytes(game.install_size_bytes)}
                     </span>
+                    <span class="text-ink-subtle shrink-0">·</span>
                   {/if}
                   {#if game.in_steam && game.steam_proton_tool}
-                    <span
-                      class="rounded bg-accent-soft border border-accent/20 px-1.5 py-0.5 font-mono text-accent truncate max-w-[140px]"
-                    >
-                      {game.steam_proton_tool}
+                    <span class="font-mono text-accent shrink-0" title={game.steam_proton_tool}>
+                      {shortProtonLabel(game.steam_proton_tool)}
                     </span>
+                    <span class="text-ink-subtle shrink-0">·</span>
                   {/if}
                   {#if game.in_steam && game.steam_artwork_synced}
-                    <span
-                      class="inline-flex items-center gap-0.5 rounded bg-ok/12 border border-ok/25 px-1.5 py-0.5 text-ok"
-                    >
-                      <Image class="h-2.5 w-2.5" />
-                      封面已同步
-                    </span>
-                  {/if}
-                  {#if game.can_run_offline}
-                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5">
-                      支持离线
-                    </span>
+                    <span class="text-ok shrink-0">封面已同步</span>
+                  {:else if game.can_run_offline}
+                    <span class="shrink-0">支持离线</span>
+                  {:else}
+                    <span class="text-ink-subtle shrink-0">云端正版可下载</span>
                   {/if}
                 </div>
 
                 {#if game.steam_issues.length > 0}
                   <div
-                    class="rounded-lg bg-warn/10 border border-warn/30 px-2 py-1.5 text-[10px] text-warn leading-snug"
+                    class="rounded-lg bg-warn/10 border border-warn/30 px-2 py-1.5 text-xs text-warn leading-snug"
                   >
                     {game.steam_issues[0]}
                   </div>
@@ -1671,7 +1647,7 @@
             <div class="px-3 pb-3 pt-1 space-y-1.5">
               {#if isTaskTarget}
                 <div
-                  class="rounded-xl bg-accent-soft border border-accent/30 px-3 py-2 text-center text-[11px] font-semibold text-accent"
+                  class="rounded-xl bg-accent-soft border border-accent/30 px-3 py-2 text-center text-xs font-semibold text-accent"
                 >
                   处理中 · {gameProgress?.percent.toFixed(1)}%
                 </div>
@@ -1731,13 +1707,13 @@
 
               <!-- Expandable per-game management drawer -->
               {#if expandedMoreApp === game.app_name && game.installed}
-                <div class="ld-sub-tile p-2 grid grid-cols-2 gap-1.5 text-[11px]">
+                <div class="ld-sub-tile p-2 grid grid-cols-2 gap-1.5 text-xs">
                   {#if game.update_available}
                     <button
                       type="button"
                       disabled={Boolean(gameProgress?.active)}
                       onclick={() => handleMaintenance(game, "update")}
-                      class="ld-btn-pri col-span-2 rounded-lg px-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                      class="ld-btn-pri col-span-2 rounded-lg px-2 py-1.5 text-xs font-semibold cursor-pointer"
                     >
                       立即更新到最新版本
                     </button>
@@ -1746,7 +1722,7 @@
                     type="button"
                     disabled={busySyncApp === game.app_name}
                     onclick={() => handleSyncToSteam(game)}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
                   >
                     刷新 Steam 封面/配置
                   </button>
@@ -1754,7 +1730,7 @@
                     type="button"
                     disabled={Boolean(gameProgress?.active)}
                     onclick={() => handleMaintenance(game, "verify")}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
                   >
                     校验修复文件
                   </button>
@@ -1763,7 +1739,7 @@
                       type="button"
                       disabled={busySaveSyncApp === game.app_name}
                       onclick={() => handleSyncCloudSaves(game)}
-                      class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+                      class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
                     >
                       {busySaveSyncApp === game.app_name ? "同步存档…" : "同步 Epic 云存档"}
                     </button>
@@ -1771,7 +1747,7 @@
                   <button
                     type="button"
                     onclick={() => handleOpenFolder("game", game.app_name)}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
                   >
                     打开安装目录
                   </button>
@@ -1780,7 +1756,7 @@
                       type="button"
                       disabled={busyRemoveSteamApp === game.app_name}
                       onclick={() => handleRemoveFromSteam(game)}
-                      class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-warn cursor-pointer"
+                      class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-warn cursor-pointer"
                     >
                       仅移出 Steam 库
                     </button>
@@ -1793,7 +1769,7 @@
                       uninstallRemoveSteam = game.in_steam;
                       uninstallRestartSteam = restartSteamOnSync;
                     }}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-danger cursor-pointer"
+                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-danger cursor-pointer"
                   >
                     卸载游戏
                   </button>
@@ -1834,7 +1810,7 @@
   {/if}
 
   <!-- ==================== 6. Gaming Mode Quick Guide Footer ==================== -->
-  <div class="ld-glass-card px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+  <div class="ld-glass-card px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
     <div class="flex flex-wrap items-center gap-2">
       <Sparkles class="h-3.5 w-3.5 text-accent shrink-0" />
       <span>
@@ -1843,7 +1819,7 @@
       </span>
     </div>
     {#if loading}
-      <span class="font-mono text-[10px] text-ink-subtle shrink-0">刷新中…</span>
+      <span class="font-mono text-xs text-ink-subtle shrink-0">刷新中…</span>
     {/if}
   </div>
 </div>
@@ -1868,7 +1844,7 @@
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
           <h3 class="text-sm font-bold text-ink">下载并安装《{installModalGame.app_title}》</h3>
-          <p class="text-[11px] text-ink-muted mt-0.5 font-mono truncate">
+          <p class="text-sm leading-relaxed text-ink-muted mt-0.5 font-mono truncate">
             {installModalGame.developer || installModalGame.app_name}
           </p>
         </div>
@@ -1890,9 +1866,9 @@
             <span>正在向 Epic 服务器查询下载体积与安装所需空间…</span>
           </div>
         {:else if installSizeInfo}
-          <div class="grid grid-cols-3 gap-2 font-mono text-[11px]">
+          <div class="grid grid-cols-3 gap-2 font-mono text-xs">
             <div>
-              <div class="text-ink-subtle text-[10px]">下载体积</div>
+              <div class="text-ink-subtle text-xs">下载体积</div>
               <div class="font-bold text-ink mt-0.5">
                 {installSizeInfo.download_size_bytes > 0
                   ? formatBytes(installSizeInfo.download_size_bytes)
@@ -1900,7 +1876,7 @@
               </div>
             </div>
             <div>
-              <div class="text-ink-subtle text-[10px]">安装占用</div>
+              <div class="text-ink-subtle text-xs">安装占用</div>
               <div class="font-bold text-ink mt-0.5">
                 {installSizeInfo.install_size_bytes > 0
                   ? formatBytes(installSizeInfo.install_size_bytes)
@@ -1908,7 +1884,7 @@
               </div>
             </div>
             <div>
-              <div class="text-ink-subtle text-[10px]">目标盘剩余</div>
+              <div class="text-ink-subtle text-xs">目标盘剩余</div>
               <div
                 class="font-bold mt-0.5 {installSizeInfo.space_sufficient
                   ? 'text-ok'
@@ -1921,13 +1897,13 @@
             </div>
           </div>
           {#if !installSizeInfo.space_sufficient}
-            <div class="text-[11px] text-danger flex items-center gap-1 pt-1">
+            <div class="text-xs text-danger flex items-center gap-1 pt-1">
               <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
               <span>{installSizeInfo.message}</span>
             </div>
           {/if}
         {:else}
-          <div class="text-[11px] text-ink-muted">
+          <div class="text-xs text-ink-muted">
             将使用 Legendary 分片断点续传下载；随时可暂停并保留进度。
           </div>
         {/if}
@@ -1956,19 +1932,19 @@
                   }
                 }
               }}
-              class="rounded-lg px-2.5 py-1.5 text-[11px] font-medium border cursor-pointer {installTargetDir ===
+              class="rounded-lg px-2.5 py-1.5 text-xs font-medium border cursor-pointer {installTargetDir ===
               opt.install_base_dir
                 ? 'bg-accent-soft border-accent/40 text-accent'
                 : 'bg-panel-alt border-border text-ink-muted hover:text-ink'}"
             >
               {opt.label}
               {#if opt.free_bytes > 0}
-                <span class="font-mono text-[10px] opacity-80"> · 余 {formatBytes(opt.free_bytes)}</span>
+                <span class="font-mono text-xs opacity-80"> · 余 {formatBytes(opt.free_bytes)}</span>
               {/if}
             </button>
           {/each}
         </div>
-        <div class="font-mono text-[10px] text-ink-subtle truncate">
+        <div class="font-mono text-xs text-ink-subtle truncate">
           安装路径：{installTargetDir}
         </div>
       </div>
@@ -1982,11 +1958,11 @@
 
         {#if installAutoAddSteam}
           <div class="pl-5 space-y-2">
-            <label class="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+            <label class="flex items-center justify-between gap-2 text-xs text-ink-muted">
               <span>绑定 Proton 兼容层</span>
               <select
                 bind:value={installProtonTool}
-                class="rounded-lg border border-border bg-panel px-2 py-1 text-[11px] text-ink"
+                class="rounded-lg border border-border bg-panel px-2 py-1 text-xs text-ink"
               >
                 {#if installedProtonTools.length === 0}
                   <option value="proton_experimental">Proton Experimental</option>
@@ -1997,14 +1973,14 @@
                 {/if}
               </select>
             </label>
-            <label class="flex items-center gap-2 text-[11px] text-ink-muted cursor-pointer">
+            <label class="flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
               <input type="checkbox" bind:checked={installRestartSteam} class="accent-accent" />
               <span>写入 Steam 后自动重启 Steam 使快捷方式立即生效</span>
             </label>
           </div>
         {/if}
 
-        <label class="flex items-center gap-2 text-[11px] text-ink-muted cursor-pointer pt-1 border-t border-border">
+        <label class="flex items-center gap-2 text-xs text-ink-muted cursor-pointer pt-1 border-t border-border">
           <input type="checkbox" bind:checked={installWithDlcs} class="accent-accent" />
           <span>同时下载已拥有的 DLC 扩展包</span>
         </label>
@@ -2081,7 +2057,7 @@
             <span class="text-ink">同时从 Steam 游戏库移除快捷方式与封面图</span>
           </label>
           {#if uninstallRemoveSteam}
-            <label class="flex items-center gap-2 pl-5 text-[11px] text-ink-muted cursor-pointer">
+            <label class="flex items-center gap-2 pl-5 text-xs text-ink-muted cursor-pointer">
               <input type="checkbox" bind:checked={uninstallRestartSteam} class="accent-accent" />
               <span>移除后重启 Steam 生效</span>
             </label>

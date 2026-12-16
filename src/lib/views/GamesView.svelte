@@ -95,8 +95,8 @@
       cover: genshinCover,
       badgeLabel: "实机通关 · 零破解",
       summary:
-        "内置「① 前提检查 → ② 标准 4 步安装 → ③ 运行与大版本更新」三阶段向导，配套开源 DW-Proton 国内直连镜像与 60 帧原生手柄参数。",
-      chips: ["三阶段清晰引导", "DW-Proton 国内镜像", "大版本无损更新"],
+        "内置「前提检查 → 4 步安装 → 运行与更新」三阶段向导，配套 DW-Proton 国内直连镜像与 60 帧原生手柄参数。",
+      chips: ["三阶段向导", "DW-Proton 国内镜像", "大版本无损更新"],
       diskGb: 140,
     },
     {
@@ -106,8 +106,8 @@
       cover: bloodborneCover,
       badgeLabel: "实验性 · 掌机无 DLSS",
       summary:
-        "基于 ayozetr/bloodborne_linux 纯开源自构建 · 原生 x86-64 与 Vulkan 1.3、AMD FSR 3.1 掌机 16:10 适配、Ed25519 验签国内镜像、支持 TF 卡存放与安全存档备份。",
-      chips: ["原生 x86-64 · Vulkan 1.3", "FSR 3.1 · Ed25519 镜像", "TF 卡 + 存档备份"],
+        "基于开源 bloodborne_linux 原生 x86-64 / Vulkan 1.3 构建，支持 FSR 3.1 掌机 16:10、Ed25519 验签镜像与 TF 卡存档备份。",
+      chips: ["原生 x86-64", "FSR 3.1 镜像", "TF 卡 + 存档备份"],
       diskGb: 35,
     },
   ];
@@ -196,6 +196,7 @@
   let retargetNewName = $state<string>("");
   let retargetRestartSteam = $state<boolean>(true);
   let busyRetarget = $state<boolean>(false);
+  let showWatchlist = $state<boolean>(false);
 
   // ==================== Derived Data ====================
 
@@ -889,31 +890,20 @@
 <div class="space-y-4 min-w-0">
   <!-- ==================== Top Header ==================== -->
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="min-w-0">
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold tracking-tight text-ink">游戏专区</h1>
+    <div class="min-w-0 flex flex-wrap items-center gap-2.5">
+      <h1 class="ld-page-title">游戏专区</h1>
+      {#if overview}
         <span
-          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border bg-emerald-500/12 border-emerald-500/25 text-ok"
+          class="ld-pill border {overview.steam_running
+            ? 'bg-accent-soft border-accent/30 text-accent'
+            : 'bg-panel-alt border-border text-ink-muted'}"
         >
-          <ShieldCheck class="h-3 w-3" />
-          <span>严格官方原版 · 零破解</span>
-        </span>
-        {#if overview}
           <span
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border {overview.steam_running
-              ? 'bg-accent-soft border-accent/25 text-accent'
-              : 'bg-panel-alt border-border text-ink-muted'}"
-          >
-            <span
-              class="h-1.5 w-1.5 rounded-full {overview.steam_running ? 'bg-accent' : 'bg-ink-subtle'}"
-            ></span>
-            {overview.steam_running ? "Steam 运行中" : "Steam 未运行"}
-          </span>
-        {/if}
-      </div>
-      <p class="text-xs text-ink-muted mt-0.5">
-        SteamOS 分类游戏控制中心 · 非 Steam 游戏、Epic 游戏库、经典模拟器专区与快捷方式托管
-      </p>
+            class="h-1.5 w-1.5 rounded-full {overview.steam_running ? 'bg-accent' : 'bg-ink-subtle'}"
+          ></span>
+          {overview.steam_running ? "Steam 运行中" : "Steam 未运行"}
+        </span>
+      {/if}
     </div>
 
     <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -929,7 +919,7 @@
               refreshEpicOverview();
             }}
             aria-label="选择 Steam 账号"
-            class="rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+            class="rounded-xl border border-border bg-panel-alt px-3 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
           >
             {#each overview.accounts as acc}
               <option value={acc.account_id}>
@@ -949,10 +939,10 @@
           refreshEpicOverview();
         }}
         disabled={loading}
-        class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
+        class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
       >
         <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
-        <span>刷新扫描</span>
+        <span>刷新</span>
       </button>
     </div>
   </div>
@@ -975,7 +965,7 @@
       >
         <LayoutGrid class="h-3.5 w-3.5 {activeSection === 'non-steam' ? 'text-accent' : ''}" />
         <span>非 Steam 游戏</span>
-        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
           {FEATURED_GAME_CARDS.length}
         </span>
       </button>
@@ -991,7 +981,7 @@
       >
         <Gamepad2 class="h-3.5 w-3.5 {activeSection === 'epic' ? 'text-accent' : ''}" />
         <span>Epic 游戏库</span>
-        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
           {epicOverview?.account.logged_in
             ? epicOverview.library_total_count
             : "未登录"}
@@ -1009,7 +999,7 @@
       >
         <Disc3 class="h-3.5 w-3.5 {activeSection === 'emulators' ? 'text-accent' : ''}" />
         <span>经典模拟器</span>
-        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
           1
         </span>
       </button>
@@ -1025,7 +1015,7 @@
       >
         <Layers class="h-3.5 w-3.5 {activeSection === 'shortcuts' ? 'text-accent' : ''}" />
         <span>已托管快捷方式</span>
-        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
           {overview?.managed_shortcuts.length ?? 0}
         </span>
       </button>
@@ -1043,10 +1033,6 @@
         <span>通用 Windows 导入</span>
       </button>
     </div>
-
-    <span class="text-[11px] text-ink-subtle hidden md:inline">
-      按大类分板块扩展 · 覆盖非 Steam、Epic 游戏库、经典模拟器与通用导入
-    </span>
   </div>
 
   <!-- ==================== Section 1: Non-Steam Games (Cover Card Gallery -> Detail View) ==================== -->
@@ -1054,40 +1040,36 @@
     {#if selectedGameId === null}
       <!-- Compact Environment Telemetry Strip -->
       {#if overview}
-        <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px]">
-          <div class="flex flex-wrap items-center gap-3 min-w-0">
+        <div class="ld-sub-tile px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
             <span class="inline-flex items-center gap-1.5">
               <Cpu class="h-3.5 w-3.5 {overview.has_dwproton_installed ? 'text-ok' : 'text-warn'}" />
               <span class="text-ink-muted">DW-Proton：</span>
-              <span class="font-medium {overview.has_dwproton_installed ? 'text-ok' : 'text-warn'}">
+              <span class="font-semibold {overview.has_dwproton_installed ? 'text-ok' : 'text-warn'}">
                 {overview.has_dwproton_installed
                   ? overview.installed_dwproton_display_name ?? overview.installed_dwproton_tool_id
-                  : "未安装（进入游戏卡片可一键国内直连装）"}
+                  : "未安装"}
               </span>
             </span>
-
-            <span class="text-border hidden sm:inline">|</span>
 
             <span class="inline-flex items-center gap-1.5">
               <CheckCircle2
                 class="h-3.5 w-3.5 {overview.sniper_runtime_installed ? 'text-ok' : 'text-warn'}"
               />
-              <span class="text-ink-muted">Sniper 运行时：</span>
+              <span class="text-ink-muted">Sniper：</span>
               <span class="font-medium text-ink">
-                {overview.sniper_runtime_installed ? "已就绪" : "待 Steam 补齐"}
+                {overview.sniper_runtime_installed ? "已就绪" : "待补齐"}
               </span>
             </span>
 
             {#if hasDetectedHoYoPlayLauncher}
-              <span class="text-border hidden sm:inline">|</span>
-              <span class="inline-flex items-center gap-1 text-ok font-medium">
+              <span class="inline-flex items-center gap-1 text-ok font-medium whitespace-nowrap">
                 <Check class="h-3.5 w-3.5" />
-                <span>已检测到米哈游启动器</span>
+                <span>米哈游启动器已装</span>
               </span>
             {/if}
 
             {#if bloodborneOverview}
-              <span class="text-border hidden sm:inline">|</span>
               <span class="inline-flex items-center gap-1.5">
                 <Gamepad2
                   class="h-3.5 w-3.5 {bloodborneOverview.runtime_health === 'ready'
@@ -1111,8 +1093,8 @@
           {#if maxAvailableBytes > 0}
             <span class="inline-flex items-center gap-1.5 text-ink-muted shrink-0">
               <HardDrive class="h-3.5 w-3.5 text-accent" />
-              <span>最大可用存储：</span>
-              <span class="font-mono font-medium text-ink tabular-nums">
+              <span>最大可用</span>
+              <span class="font-mono font-semibold text-ink tabular-nums">
                 {formatBytes(maxAvailableBytes)}
               </span>
             </span>
@@ -1126,7 +1108,7 @@
           <div class="flex items-center gap-2">
             <Gamepad2 class="h-4 w-4 text-accent" />
             <h2 class="text-sm font-semibold text-ink">非 Steam 游戏卡片库</h2>
-            <span class="text-[11px] text-ink-subtle">点击游戏封面卡片进入分阶段部署与运行控制台</span>
+            <span class="text-xs text-ink-subtle">点击游戏封面卡片进入分阶段部署与运行控制台</span>
           </div>
         </div>
 
@@ -1138,8 +1120,8 @@
               onclick={() => openGameCardDetail(card.id)}
               class="group text-left ld-glass-card overflow-hidden flex flex-col min-w-0 transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
             >
-              <!-- 16:9 Official Game Cover Art -->
-              <div class="relative aspect-[16/9] w-full overflow-hidden bg-black/50 shrink-0">
+              <!-- Crisp Cinematic Game Cover Art (tuned height so bottom importer card sits cleanly above 800px fold) -->
+              <div class="relative h-40 w-full overflow-hidden bg-black/50 shrink-0">
                 <img
                   src={card.cover}
                   alt={`${card.title} 官方游戏封面`}
@@ -1152,7 +1134,7 @@
                 <!-- Top Badges Row -->
                 <div class="absolute top-2.5 inset-x-2.5 flex flex-wrap items-center justify-between gap-1.5">
                   <span
-                    class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-xs font-medium text-white"
                   >
                     <span
                       class="h-1.5 w-1.5 rounded-full {card.id === 'bloodborne'
@@ -1163,7 +1145,7 @@
                   </span>
 
                   <span
-                    class="inline-flex items-center rounded-full border backdrop-blur-md px-2.5 py-0.5 text-[10px] font-semibold {live.pillClass}"
+                    class="inline-flex items-center rounded-full border backdrop-blur-md px-2.5 py-0.5 text-xs font-semibold {live.pillClass}"
                   >
                     {live.pillText}
                   </span>
@@ -1174,20 +1156,20 @@
                   <h3 class="text-base sm:text-lg font-semibold tracking-tight text-white drop-shadow-sm">
                     {card.title}
                   </h3>
-                  <p class="text-[11px] text-white/80 truncate">{card.englishTitle}</p>
+                  <p class="text-sm leading-relaxed text-white/80 truncate">{card.englishTitle}</p>
                 </div>
               </div>
 
               <!-- Clean Titanium Glass Footer -->
               <div class="p-3.5 space-y-3 flex-1 flex flex-col justify-between min-w-0">
                 <div class="space-y-2.5">
-                  <p class="text-[11px] text-ink-muted leading-relaxed">
+                  <p class="text-sm text-ink-muted leading-relaxed">
                     {card.summary}
                   </p>
                   <div class="flex flex-wrap items-center gap-1.5">
                     {#each card.chips as chip}
                       <span
-                        class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted"
+                        class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-xs font-medium text-ink-muted"
                       >
                         {chip}
                       </span>
@@ -1195,9 +1177,9 @@
                   </div>
                 </div>
 
-                <div class="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div class="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div class="flex items-center gap-2 min-w-0">
-                    <span class="font-mono text-[10px] text-ink-subtle shrink-0">约 {card.diskGb} GB</span>
+                    <span class="font-mono text-xs text-ink-subtle shrink-0">约 {card.diskGb} GB</span>
                     <span class="text-border">·</span>
                     <span class="truncate {live.footerOk ? 'text-ok font-medium' : 'text-ink-muted'}">
                       {live.footerText}
@@ -1238,7 +1220,7 @@
                     <h3 class="text-sm sm:text-base font-semibold tracking-tight text-ink">
                       自定义导入其他 Windows 游戏
                     </h3>
-                    <span class="rounded-full border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                    <span class="rounded-full border border-border bg-panel-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
                       通用非 Steam 自动化
                     </span>
                   </div>
@@ -1248,7 +1230,7 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-2 text-[11px] text-ink-muted shrink-0 lg:w-[340px]">
+              <div class="grid grid-cols-2 gap-2 text-xs text-ink-muted shrink-0 lg:w-[340px]">
                 <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
                   <span class="truncate">自动绑定已装 Proton</span>
@@ -1259,16 +1241,16 @@
                 </div>
                 <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
-                  <span class="truncate">Steam Input 原生手柄</span>
+                  <span class="truncate">Steam Input 手柄</span>
                 </div>
                 <div class="ld-sub-tile px-2.5 py-1.5 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
-                  <span class="truncate">两阶段无损切本体 EXE</span>
+                  <span class="truncate">两阶段切本体 EXE</span>
                 </div>
               </div>
             </div>
 
-            <div class="px-4 sm:px-5 py-3 border-t border-border flex items-center justify-between text-[11px]">
+            <div class="px-4 sm:px-5 py-3 border-t border-border flex items-center justify-between text-xs">
               <span class="text-ink-subtle">支持任意正版 .exe · 自动备份 VDF</span>
               <span
                 class="inline-flex items-center gap-1 font-medium text-accent group-hover:translate-x-0.5 transition-transform"
@@ -1281,61 +1263,72 @@
         </div>
       </div>
 
-      <!-- Secondary Watchlist Cards (Balanced 2-Column Grid) -->
+      <!-- Secondary Watchlist Cards (Collapsible so primary game cards stay cleanly framed) -->
       {#if roadmapRecipes.length > 0}
-        <div class="space-y-2.5 pt-1">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <Sparkles class="h-4 w-4 text-accent" />
-              <h2 class="text-sm font-semibold text-ink">更多游戏兼容观察（只读参考）</h2>
+        <div class="ld-glass-card overflow-hidden">
+          <button
+            type="button"
+            onclick={() => (showWatchlist = !showWatchlist)}
+            class="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-panel-alt/50 transition-colors"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <Sparkles class="h-4 w-4 text-accent shrink-0" />
+              <span class="text-sm font-semibold text-ink">更多游戏兼容观察（{roadmapRecipes.length} 款）</span>
+              <span class="text-xs text-ink-muted truncate hidden sm:inline">
+                {roadmapRecipes.map((r) => r.name).join(" · ")}
+              </span>
             </div>
-            <span class="text-[11px] text-ink-subtle">后续实机跑通的新游戏将以同款封面卡片接入上方</span>
-          </div>
+            <span class="text-xs font-medium text-accent shrink-0">
+              {showWatchlist ? "收起 ▲" : "展开查看 ▼"}
+            </span>
+          </button>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
-            {#each roadmapRecipes as item (item.id)}
-              {@const badge = compatBadgeMeta(item.compat_tier)}
-              {@const cover = GAME_COVER_ART[item.id]}
-              <div class="ld-glass-card overflow-hidden flex flex-col justify-between min-w-0">
-                {#if cover}
-                  <div class="relative aspect-[16/9] w-full overflow-hidden bg-black/45 shrink-0">
-                    <img
-                      src={cover}
-                      alt={`${item.name} 官方封面`}
-                      class="h-full w-full object-cover object-center opacity-90"
-                    />
-                    <div
-                      class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/20"
-                    ></div>
-                    <div class="absolute top-2.5 right-2.5">
-                      <span
-                        class="inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/65 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
-                      >
-                        <span class="h-1.5 w-1.5 rounded-full {badge.dotClass}"></span>
-                        <span>{item.compat_label}</span>
-                      </span>
+          {#if showWatchlist}
+            <div class="border-t border-border p-4 grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
+              {#each roadmapRecipes as item (item.id)}
+                {@const badge = compatBadgeMeta(item.compat_tier)}
+                {@const cover = GAME_COVER_ART[item.id]}
+                <div class="ld-sub-tile overflow-hidden flex flex-col justify-between min-w-0">
+                  {#if cover}
+                    <div class="relative aspect-[16/9] w-full overflow-hidden bg-black/45 shrink-0">
+                      <img
+                        src={cover}
+                        alt={`${item.name} 官方封面`}
+                        class="h-full w-full object-cover object-center opacity-90"
+                      />
+                      <div
+                        class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/20"
+                      ></div>
+                      <div class="absolute top-2.5 right-2.5">
+                        <span
+                          class="inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/65 backdrop-blur-md px-2.5 py-0.5 text-xs font-medium text-white"
+                        >
+                          <span class="h-1.5 w-1.5 rounded-full {badge.dotClass}"></span>
+                          <span>{item.compat_label}</span>
+                        </span>
+                      </div>
+                      <div class="absolute bottom-2.5 inset-x-3">
+                        <h3 class="text-base font-semibold text-white">{item.name}</h3>
+                        <p class="text-xs text-white/80 truncate">{item.subtitle}</p>
+                      </div>
                     </div>
-                    <div class="absolute bottom-2.5 inset-x-3">
-                      <h3 class="text-sm font-semibold text-white">{item.name}</h3>
-                      <p class="text-[10px] text-white/75 truncate">{item.subtitle}</p>
-                    </div>
-                  </div>
-                {/if}
+                  {/if}
 
-                <div class="p-3 space-y-2 flex-1 flex flex-col justify-between">
-                  <div class="space-y-1.5">
-                    {#each item.caveats as note}
-                      <p class="text-[11px] text-ink-muted leading-relaxed">{note}</p>
-                    {/each}
-                  </div>
-                  <div class="flex items-center justify-between pt-2 border-t border-border text-[10px] text-ink-subtle">
-                    <span>参考空间：约 {item.disk_required_gb} GB</span>
-                    <span>兼容观察 · 暂未上架卡片</span>
+                  <div class="p-4 space-y-2 flex-1 flex flex-col justify-between">
+                    <div class="space-y-1.5">
+                      {#each item.caveats as note}
+                        <p class="text-sm text-ink-body leading-relaxed">{note}</p>
+                      {/each}
+                    </div>
+                    <div class="flex items-center justify-between pt-2.5 border-t border-border text-xs text-ink-muted">
+                      <span>参考空间：约 {item.disk_required_gb} GB</span>
+                      <span>兼容观察中</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            {/each}
-          </div>
+              {/each}
+            </div>
+          {/if}
         </div>
       {/if}
     {:else if selectedGameId === "bloodborne"}
@@ -1370,7 +1363,7 @@
         <button
           type="button"
           onclick={() => (activeSection = "shortcuts")}
-          class="text-[11px] text-accent hover:underline cursor-pointer shrink-0"
+          class="text-xs text-accent hover:underline cursor-pointer shrink-0"
         >
           查看全部已托管快捷方式 →
         </button>
@@ -1401,7 +1394,7 @@
     {#if selectedEmulatorId === null}
       {@const pspLive = getPspCardLiveStatus()}
       <!-- Compact Emulators Telemetry Strip -->
-      <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px]">
+      <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <div class="flex flex-wrap items-center gap-3 min-w-0">
           <span class="inline-flex items-center gap-1.5">
             <Cpu class="h-3.5 w-3.5 {pspOverview?.runtime_installed ? 'text-ok' : 'text-warn'}" />
@@ -1456,7 +1449,7 @@
           <div class="flex items-center gap-2">
             <Disc3 class="h-4 w-4 text-accent" />
             <h2 class="text-sm font-semibold text-ink">经典模拟器专区</h2>
-            <span class="text-[11px] text-ink-subtle">原生 Linux 开源模拟器 · 零 Proton 开销 · 便携存档永不丢失</span>
+            <span class="text-xs text-ink-subtle">原生 Linux 开源模拟器 · 零 Proton 开销 · 便携存档永不丢失</span>
           </div>
         </div>
 
@@ -1481,14 +1474,14 @@
               <!-- Top Badges Row -->
               <div class="absolute top-2.5 inset-x-2.5 flex flex-wrap items-center justify-between gap-1.5">
                 <span
-                  class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
+                  class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-0.5 text-xs font-medium text-white"
                 >
                   <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
                   <span>开源原版 · 原生 Linux</span>
                 </span>
 
                 <span
-                  class="inline-flex items-center rounded-full border backdrop-blur-md px-2.5 py-0.5 text-[10px] font-semibold {pspLive.pillClass}"
+                  class="inline-flex items-center rounded-full border backdrop-blur-md px-2.5 py-0.5 text-xs font-semibold {pspLive.pillClass}"
                 >
                   {pspLive.pillText}
                 </span>
@@ -1499,7 +1492,7 @@
                 <h3 class="text-base sm:text-lg font-semibold tracking-tight text-white drop-shadow-sm">
                   PlayStation Portable · PPSSPP
                 </h3>
-                <p class="text-[11px] text-white/80 truncate">
+                <p class="text-sm leading-relaxed text-white/80 truncate">
                   GPLv2 官方 AppImage · 零 BIOS · Steam Deck 4× 超清 Vulkan
                 </p>
               </div>
@@ -1508,25 +1501,25 @@
             <!-- Clean Titanium Glass Footer -->
             <div class="p-3.5 space-y-3 flex-1 flex flex-col justify-between min-w-0">
               <div class="space-y-2.5">
-                <p class="text-[11px] text-ink-muted leading-relaxed">
+                <p class="text-sm text-ink-muted leading-relaxed">
                   内置「① 前提体检 → ② 3 步零踩坑上手 → ③ 运行、纯局域网扫码传游戏与游戏库」全流程，自动修复 Steam Deck L1/R1 键位并原生直入游戏模式。
                 </p>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
                     零 BIOS 免固件
                   </span>
-                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
                     4× Vulkan 黄金预设
                   </span>
-                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                  <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
                     纯局域网扫码直传
                   </span>
                 </div>
               </div>
 
-              <div class="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div class="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="font-mono text-[10px] text-ink-subtle shrink-0">约 60 MB 本体</span>
+                  <span class="font-mono text-xs text-ink-subtle shrink-0">约 60 MB 本体</span>
                   <span class="text-border">·</span>
                   <span class="truncate {pspLive.footerOk ? 'text-ok font-medium' : 'text-ink-muted'}">
                     {pspLive.footerText}
@@ -1551,7 +1544,7 @@
                 >
                   <ShieldCheck class="h-6 w-6" />
                 </div>
-                <span class="rounded-full border border-border bg-panel-alt px-2.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                <span class="rounded-full border border-border bg-panel-alt px-2.5 py-0.5 text-xs font-medium text-ink-muted">
                   原生便携架构 · 合规设计
                 </span>
               </div>
@@ -1563,7 +1556,7 @@
                 </p>
               </div>
 
-              <div class="grid grid-cols-2 gap-2 pt-1 text-[11px] text-ink-muted">
+              <div class="grid grid-cols-2 gap-2 pt-1 text-xs text-ink-muted">
                 <div class="ld-sub-tile px-2.5 py-2 flex items-center gap-1.5">
                   <Check class="h-3.5 w-3.5 text-ok shrink-0" />
                   <span class="truncate">原生 Linux 零 Proton</span>
@@ -1583,7 +1576,7 @@
               </div>
             </div>
 
-            <div class="px-5 py-3.5 border-t border-border flex items-center justify-between text-[11px]">
+            <div class="px-5 py-3.5 border-t border-border flex items-center justify-between text-xs">
               <span class="text-ink-subtle">默认关闭局域网服务 · 退出即清理端口</span>
               <button
                 type="button"
@@ -1605,7 +1598,7 @@
             <Sparkles class="h-4 w-4 text-accent" />
             <h2 class="text-sm font-semibold text-ink">更多经典主机规划（只读）</h2>
           </div>
-          <span class="text-[11px] text-ink-subtle">复用同一套便携目录、原生快捷方式与局域网扫码直传引擎</span>
+          <span class="text-xs text-ink-subtle">复用同一套便携目录、原生快捷方式与局域网扫码直传引擎</span>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
@@ -1613,10 +1606,10 @@
             <div class="ld-glass-card overflow-hidden flex flex-col justify-between min-w-0 opacity-90">
               <div class="relative aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-zinc-900 via-zinc-900/95 to-zinc-800/90 border-b border-border shrink-0 p-4 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white/80">
+                  <span class="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono text-xs font-semibold text-white/80">
                     {emu.shortTag} · {emu.runtimeName}
                   </span>
-                  <span class="inline-flex items-center rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 text-[10px] font-medium text-white/75">
+                  <span class="inline-flex items-center rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 text-xs font-medium text-white/75">
                     规划中
                   </span>
                 </div>
@@ -1626,7 +1619,7 @@
                     <h3 class="text-sm sm:text-base font-semibold tracking-tight text-white">
                       {emu.consoleName} · {emu.runtimeName}
                     </h3>
-                    <p class="text-[10px] text-white/65 truncate">{emu.biosNote}</p>
+                    <p class="text-xs text-white/65 truncate">{emu.biosNote}</p>
                   </div>
                   <div class="h-9 w-9 rounded-xl border border-white/10 bg-white/5 text-white/45 flex items-center justify-center shrink-0">
                     <Disc3 class="h-4 w-4" />
@@ -1635,8 +1628,8 @@
               </div>
 
               <div class="p-3 space-y-2 flex-1 flex flex-col justify-between">
-                <p class="text-[11px] text-ink-muted leading-relaxed">{emu.summary}</p>
-                <div class="flex items-center justify-between pt-2 border-t border-border text-[10px] text-ink-subtle">
+                <p class="text-sm text-ink-muted leading-relaxed">{emu.summary}</p>
+                <div class="flex items-center justify-between pt-2 border-t border-border text-xs text-ink-subtle">
                   <span class="font-mono">{emu.formats}</span>
                   <span>规划中 · 暂未上架</span>
                 </div>
@@ -1666,11 +1659,11 @@
         <div class="flex items-center gap-2">
           <Layers class="h-4 w-4 text-accent" />
           <h2 class="text-sm font-semibold text-ink">已托管 Steam 非 Steam 快捷方式</h2>
-          <span class="rounded-full bg-panel-alt border border-border px-2 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+          <span class="rounded-full bg-panel-alt border border-border px-2 py-0.5 font-mono text-xs text-ink-muted tabular-nums">
             {overview?.managed_shortcuts.length ?? 0}
           </span>
         </div>
-        <span class="text-[11px] text-ink-subtle">
+        <span class="text-xs text-ink-subtle">
           每次修改 shortcuts.vdf / config.vdf 均自动留存 .lindeck.bak 备份并采用原子写入
         </span>
       </div>
@@ -1684,7 +1677,7 @@
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="text-xs font-semibold text-ink">{sc.app_name}</span>
                     {#if sc.is_native_linux || sc.recipe_id === "bloodborne-linux"}
-                      <span class="rounded bg-emerald-500/12 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                      <span class="rounded bg-emerald-500/12 border border-emerald-500/30 px-1.5 py-0.5 text-xs font-medium text-ok">
                         原生 Linux
                       </span>
                     {/if}
@@ -1692,7 +1685,7 @@
                       <button
                         type="button"
                         onclick={openEpicSection}
-                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent hover:underline cursor-pointer"
                       >
                         Epic Games · 游戏模式直启
                       </button>
@@ -1701,7 +1694,7 @@
                       <button
                         type="button"
                         onclick={() => openGameCardDetail("bloodborne")}
-                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent hover:underline cursor-pointer"
                       >
                         血源诅咒 · 掌机无 DLSS
                       </button>
@@ -1710,39 +1703,39 @@
                       <button
                         type="button"
                         onclick={() => openGameCardDetail("genshin-impact")}
-                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent hover:underline cursor-pointer"
                       >
                         {sc.is_cloud_shortcut ? "云·原神" : sc.edition_id === "global" ? "原神 · 国际服" : "原神 · 国服官服"}
                       </button>
                     {/if}
                     {#if !sc.is_native_linux && sc.is_installer_target}
-                      <span class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                      <span class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-xs font-medium text-warn">
                         安装器阶段 · 装完请切换目标
                       </span>
                     {/if}
                     {#if !sc.is_native_linux && sc.has_microsd_mount}
-                      <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-ok">
+                      <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs text-ok">
                         TF 卡已挂载
                       </span>
                     {/if}
                     {#if !sc.allow_desktop_config}
-                      <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                      <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted">
                         手柄优先
                       </span>
                     {/if}
                     {#if !sc.is_native_linux && sc.recipe_id === "genshin-impact" && sc.needs_dwproton_for_cn_genshin}
-                      <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                      <span class="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-xs font-medium text-warn">
                         建议绑定 DW-Proton 防 1 分钟闪退
                       </span>
                     {/if}
                     {#if !sc.is_native_linux && sc.wine_borderless_applied}
-                      <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-ok">
+                      <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs text-ok">
                         启动器无边框
                       </span>
                     {/if}
-                    <span class="font-mono text-[10px] text-ink-subtle">AppID {sc.appid_u32}</span>
+                    <span class="font-mono text-xs text-ink-subtle">AppID {sc.appid_u32}</span>
                   </div>
-                  <p class="font-mono text-[11px] text-ink-muted truncate" title={sc.exe_path}>
+                  <p class="font-mono text-sm leading-relaxed text-ink-muted truncate" title={sc.exe_path}>
                     {sc.exe_path}
                   </p>
                 </div>
@@ -1754,7 +1747,7 @@
                       type="button"
                       onclick={() => handleRepairShortcut(sc, false)}
                       disabled={busyRepairAppId === sc.appid_u32}
-                      class="rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-danger inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-danger inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <Wrench class="h-3 w-3" />
                       <span>{busyRepairAppId === sc.appid_u32 ? "修复中…" : "一键修复"}</span>
@@ -1765,7 +1758,7 @@
                     <button
                       type="button"
                       onclick={() => openEmulatorDetail("psp")}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-accent cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-accent cursor-pointer"
                     >
                       <Disc3 class="h-3 w-3" />
                       <span>打开 PSP 专区</span>
@@ -1776,7 +1769,7 @@
                     <button
                       type="button"
                       onclick={() => openGameCardDetail("bloodborne")}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-accent cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-accent cursor-pointer"
                     >
                       <Gamepad2 class="h-3 w-3" />
                       <span>打开血源专区</span>
@@ -1788,7 +1781,7 @@
                       type="button"
                       onclick={() => handleSmartProtonLaunch(sc)}
                       disabled={busySmartLaunchAppId === sc.appid_u32}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <Rocket class="h-3 w-3" />
                       <span>{busySmartLaunchAppId === sc.appid_u32 ? "匹配启动中…" : "智能启动"}</span>
@@ -1799,7 +1792,7 @@
                     type="button"
                     onclick={() => handleLaunchGame(sc)}
                     disabled={busyLaunchAppId === sc.appid_u32}
-                    class="{sc.is_cloud_shortcut || sc.is_native_linux ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="{sc.is_cloud_shortcut || sc.is_native_linux ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Play class="h-3 w-3" />
                     <span>{busyLaunchAppId === sc.appid_u32 ? "启动中…" : "Steam 启动"}</span>
@@ -1809,7 +1802,7 @@
                     type="button"
                     onclick={() => handleCreateDesktopIcon(sc)}
                     disabled={busyDesktopAppId === sc.appid_u32}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Monitor class="h-3 w-3" />
                     <span>{sc.desktop_shortcut_exists ? "刷新桌面图标" : "桌面图标"}</span>
@@ -1819,7 +1812,7 @@
                     <button
                       type="button"
                       onclick={() => openRetargetModal(sc)}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                     >
                       <Wrench class="h-3 w-3" />
                       <span>切换目标 EXE</span>
@@ -1829,7 +1822,7 @@
               </div>
 
               {#if sc.launch_issues.length > 0 && !sc.is_cloud_shortcut}
-                <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-warn space-y-0.5">
+                <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-warn space-y-0.5">
                   {#each sc.launch_issues as iss}
                     <div>• {iss}</div>
                   {/each}
@@ -1837,7 +1830,7 @@
               {/if}
 
               {#if sc.is_native_linux && sc.launch_options}
-                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-ink-subtle">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-ink-subtle">
                   <span>原生 Linux 直接执行（无需 Proton 兼容层）</span>
                   <span class="font-mono truncate max-w-full sm:max-w-[380px]" title={sc.launch_options}>
                     启动项：{sc.launch_options}
@@ -1850,11 +1843,11 @@
                 {@const detectedLauncherExe = findDetectedGameExe(sc, "launcher")}
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
                   <div class="flex flex-wrap items-center gap-2 min-w-0">
-                    <span class="text-[11px] text-ink-subtle shrink-0">兼容层 Proton：</span>
+                    <span class="text-xs text-ink-subtle shrink-0">兼容层 Proton：</span>
                     <select
                       bind:value={shortcutProtonDrafts[sc.appid_u32]}
                       aria-label={`为 ${sc.app_name} 选择 Proton 版本`}
-                      class="rounded-lg border border-border bg-panel-alt px-2 py-1 text-[11px] text-ink focus:outline-none focus:border-accent"
+                      class="rounded-lg border border-border bg-panel-alt px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent"
                     >
                       {#each overview.proton_tools as tool}
                         <option value={tool.tool_id}>{tool.display_name}</option>
@@ -1865,14 +1858,14 @@
                       onclick={() => handleSwitchProton(sc)}
                       disabled={busyProtonAppId === sc.appid_u32 ||
                         shortcutProtonDrafts[sc.appid_u32] === sc.proton_tool}
-                      class="ld-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-45"
+                      class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-45"
                     >
                       {busyProtonAppId === sc.appid_u32 ? "应用中…" : "应用 Proton"}
                     </button>
                   </div>
 
                   {#if sc.launch_options}
-                    <span class="font-mono text-[10px] text-ink-subtle truncate max-w-full sm:max-w-[340px]" title={sc.launch_options}>
+                    <span class="font-mono text-xs text-ink-subtle truncate max-w-full sm:max-w-[340px]" title={sc.launch_options}>
                       启动项：{sc.launch_options}
                     </span>
                   {/if}
@@ -1884,7 +1877,7 @@
                       type="button"
                       onclick={() => handleInstantSwitchTarget(sc, detectedGameExe.path, "游戏本体直启")}
                       disabled={busyQuickSwitchAppId === sc.appid_u32}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-accent cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-accent cursor-pointer disabled:opacity-50"
                     >
                       <Play class="h-3 w-3" />
                       <span>{busyQuickSwitchAppId === sc.appid_u32 ? "切换中…" : "一键切回本体直启 (YuanShen.exe)"}</span>
@@ -1895,7 +1888,7 @@
                       type="button"
                       onclick={() => handleInstantSwitchTarget(sc, detectedLauncherExe.path, "官方启动器")}
                       disabled={busyQuickSwitchAppId === sc.appid_u32}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <Download class="h-3 w-3" />
                       <span>{busyQuickSwitchAppId === sc.appid_u32 ? "切换中…" : "切回米哈游启动器更新 (launcher.exe)"}</span>
@@ -1905,7 +1898,7 @@
                     type="button"
                     onclick={() => handleApplyDisplayFix(sc, true, null)}
                     disabled={busyDisplayFixAppId === sc.appid_u32}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     {#if sc.wine_borderless_applied}
                       <Check class="h-3 w-3 text-ok" />
@@ -1918,7 +1911,7 @@
                     type="button"
                     onclick={() => handleApplyDisplayFix(sc, false, !sc.has_borderless_window_args)}
                     disabled={busyDisplayFixAppId === sc.appid_u32}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <span>{sc.has_borderless_window_args ? "取消 1280×800 桌面无边框" : "桌面键盘 1280×800 无边框"}</span>
                   </button>
@@ -1927,7 +1920,7 @@
                       type="button"
                       onclick={() => handleDiagnoseCrashLogs(sc)}
                       disabled={busyDiagnosingCrashAppId === sc.appid_u32}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <Stethoscope class="h-3 w-3 text-accent" />
                       <span>{busyDiagnosingCrashAppId === sc.appid_u32 ? "分析中…" : "诊断闪退日志"}</span>
@@ -1945,7 +1938,7 @@
       {/if}
 
       {#if shortcutLaunchReport}
-        <div class="rounded-xl border border-border bg-panel-alt p-3 space-y-1.5 text-[11px]">
+        <div class="rounded-xl border border-border bg-panel-alt p-3 space-y-1.5 text-xs">
           <div class="flex items-center justify-between gap-2">
             <span class="font-semibold {shortcutLaunchReport.launched ? 'text-ok' : 'text-danger'}">
               {shortcutLaunchReport.message}
@@ -1974,12 +1967,12 @@
               <div class="flex flex-wrap items-center gap-2">
                 <Stethoscope class="h-3.5 w-3.5 text-accent shrink-0" />
                 <span class="text-xs font-semibold text-ink">游戏崩溃日志自动诊断结果</span>
-                <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-xs text-ink-muted">
                   {crashDiagnosisReport.detected_issue_code}
                 </span>
               </div>
-              <p class="text-[11px] font-medium text-ink leading-relaxed">{crashDiagnosisReport.summary}</p>
-              <p class="text-[11px] text-ink-muted leading-relaxed">{crashDiagnosisReport.recommendation}</p>
+              <p class="text-sm font-medium text-ink leading-relaxed">{crashDiagnosisReport.summary}</p>
+              <p class="text-sm text-ink-muted leading-relaxed">{crashDiagnosisReport.recommendation}</p>
             </div>
             <button
               type="button"
@@ -1997,7 +1990,7 @@
                 type="button"
                 onclick={() => handleInstallDwProtonFromDiag(crashDiagnosisReport?.appid_u32 ?? null)}
                 disabled={busyInstallingDwProton}
-                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <Download class="h-3.5 w-3.5" />
                 <span>{busyInstallingDwProton ? "安装中…" : "一键国内直连安装并绑定 DW-Proton"}</span>
@@ -2007,7 +2000,7 @@
               <button
                 type="button"
                 onclick={() => (showCrashExcerpt = !showCrashExcerpt)}
-                class="ld-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
               >
                 {showCrashExcerpt ? "收起原始崩溃栈" : "查看原始崩溃栈"}
               </button>
@@ -2015,7 +2008,7 @@
           </div>
 
           {#if showCrashExcerpt && crashDiagnosisReport.excerpt}
-            <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/45 p-2.5 font-mono text-[10px] text-ink-muted whitespace-pre-wrap break-all">{crashDiagnosisReport.excerpt}</pre>
+            <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/45 p-2.5 font-mono text-xs text-ink-muted whitespace-pre-wrap break-all">{crashDiagnosisReport.excerpt}</pre>
           {/if}
         </div>
       {/if}
@@ -2032,11 +2025,11 @@
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="text-sm font-semibold text-ink">通用 Windows 游戏 / 启动器导入</h2>
-              <span class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+              <span class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted">
                 支持任意正版 .exe · 自动防死挂载 · Steam Input 手柄
               </span>
             </div>
-            <p class="text-[11px] text-ink-muted">
+            <p class="text-sm leading-relaxed text-ink-muted">
               一键将任意 Windows 安装包或单机/启动器 .exe（如 Epic、GOG、战网、官方《云·原神》PC 端等）注册至 Steam 并绑定 Proton
             </p>
           </div>
@@ -2045,7 +2038,7 @@
 
       <div class="border-t border-border pt-3 grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
         <label class="space-y-1 min-w-0">
-          <span class="text-[11px] text-ink-muted">游戏 / 启动器名称</span>
+          <span class="text-xs text-ink-muted">游戏 / 启动器名称</span>
           <input
             type="text"
             bind:value={customAppName}
@@ -2055,19 +2048,19 @@
         </label>
 
         <label class="space-y-1 min-w-0">
-          <span class="text-[11px] text-ink-muted">Windows .exe 绝对路径（支持 ~ 缩写）</span>
+          <span class="text-xs text-ink-muted">Windows .exe 绝对路径（支持 ~ 缩写）</span>
           <div class="flex items-center gap-1.5">
             <input
               type="text"
               bind:value={customExePath}
               placeholder="/home/deck/Downloads/GameSetup.exe"
-              class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+              class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
             />
             <button
               type="button"
               onclick={() => handlePickExe("custom")}
               disabled={busyPickingExe}
-              class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <FolderOpen class="h-3.5 w-3.5 text-accent" />
               <span>浏览</span>
@@ -2076,7 +2069,7 @@
         </label>
 
         <label class="space-y-1 min-w-0">
-          <span class="text-[11px] text-ink-muted">绑定 Proton 兼容层</span>
+          <span class="text-xs text-ink-muted">绑定 Proton 兼容层</span>
           <select
             bind:value={customProtonTool}
             class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
@@ -2088,17 +2081,17 @@
         </label>
 
         <label class="space-y-1 min-w-0">
-          <span class="text-[11px] text-ink-muted">附加启动选项（可选，例如 MANGOHUD=1 %command%）</span>
+          <span class="text-xs text-ink-muted">附加启动选项（可选，例如 MANGOHUD=1 %command%）</span>
           <input
             type="text"
             bind:value={customExtraLaunch}
             placeholder="留空则按本机是否插 TF 卡自动处理挂载"
-            class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+            class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
           />
         </label>
 
         <div class="md:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div class="flex flex-wrap items-center gap-4 text-[11px] text-ink-muted">
+          <div class="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
             <label class="flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -2159,7 +2152,7 @@
           <h3 class="text-sm font-semibold text-ink">
             切换「{retargetModalTarget.app_name}」启动目标
           </h3>
-          <p class="text-[11px] text-ink-muted">
+          <p class="text-sm leading-relaxed text-ink-muted">
             将保留原 AppID <code class="font-mono text-ink">{retargetModalTarget.appid_u32}</code> 与现有
             Proton 前缀（<code class="font-mono">compatdata</code>），不会重新下载或丢失数据。
           </p>
@@ -2176,18 +2169,18 @@
 
       {#if retargetModalTarget.recipe_id === "genshin-impact" && detectedInstallations.length > 0}
         <div class="space-y-1.5">
-          <span class="text-[11px] text-ink-subtle">快速选择已扫描到的可执行文件：</span>
+          <span class="text-xs text-ink-subtle">快速选择已扫描到的可执行文件：</span>
           <div class="space-y-1 max-h-36 overflow-y-auto">
             {#each detectedInstallations as bin}
               <button
                 type="button"
                 onclick={() => (retargetExePath = bin.path)}
-                class="w-full text-left rounded-lg border px-2.5 py-1.5 text-[11px] cursor-pointer transition-colors {retargetExePath === bin.path
+                class="w-full text-left rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition-colors {retargetExePath === bin.path
                   ? 'border-accent bg-accent-soft text-ink'
                   : 'border-border bg-panel-alt text-ink-muted hover:text-ink'}"
               >
                 <div class="font-medium truncate">{bin.label}</div>
-                <div class="font-mono text-[10px] text-ink-subtle truncate">{bin.path}</div>
+                <div class="font-mono text-xs text-ink-subtle truncate">{bin.path}</div>
               </button>
             {/each}
           </div>
@@ -2196,7 +2189,7 @@
 
       <div class="space-y-2.5">
         <label class="block space-y-1">
-          <span class="text-[11px] text-ink-muted">新的目标 .exe 路径</span>
+          <span class="text-xs text-ink-muted">新的目标 .exe 路径</span>
           <div class="flex items-center gap-1.5">
             <input
               type="text"
@@ -2204,13 +2197,13 @@
               placeholder={retargetModalTarget.recipe_id === "genshin-impact"
                 ? "/home/deck/Games/GenshinImpact/launcher.exe"
                 : "/home/deck/Games/MyGame/Game.exe"}
-              class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-accent"
+              class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
             <button
               type="button"
               onclick={() => handlePickExe("retarget")}
               disabled={busyPickingExe}
-              class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <FolderOpen class="h-3.5 w-3.5 text-accent" />
               <span>浏览</span>
@@ -2219,7 +2212,7 @@
         </label>
 
         <label class="block space-y-1">
-          <span class="text-[11px] text-ink-muted">显示名称（可选修改）</span>
+          <span class="text-xs text-ink-muted">显示名称（可选修改）</span>
           <input
             type="text"
             bind:value={retargetNewName}
@@ -2227,7 +2220,7 @@
           />
         </label>
 
-        <label class="flex items-center gap-2 text-[11px] text-ink-muted cursor-pointer">
+        <label class="flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
           <input type="checkbox" bind:checked={retargetRestartSteam} class="accent-accent rounded" />
           <span>自动安全重启 Steam 立即生效</span>
         </label>

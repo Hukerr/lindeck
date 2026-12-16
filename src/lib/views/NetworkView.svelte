@@ -219,11 +219,11 @@
   });
 </script>
 
-<div class="space-y-4">
+<div class="space-y-5">
   <!-- Header -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-lg font-semibold tracking-tight text-ink">网络与双通道分流诊断</h1>
+      <h1 class="ld-page-title">网络与双通道分流诊断</h1>
       <p class="text-xs text-ink-muted">
         国内直连（<code class="font-mono">--noproxy '*'</code>）与海外代理严格分通道隔离、零跨区回退，搭配免 root 路由抖动与零写盘测速
       </p>
@@ -242,44 +242,44 @@
     </button>
   </div>
 
-  <!-- Split-routing / Overlay status strip -->
-  <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-    <div class="flex flex-wrap items-center gap-2 text-xs">
-      <Shield class="h-4 w-4 {dualIp?.overlay.split_active ? 'text-ok' : 'text-ink-subtle'}" />
-      <span class="font-medium text-ink">
+  <!-- Split-routing / Overlay status strip (Crisp single-row layout) -->
+  <div class="ld-sub-tile px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2 text-xs min-w-0">
+      <Shield class="h-4 w-4 shrink-0 {dualIp?.overlay.split_active ? 'text-ok' : 'text-ink-subtle'}" />
+      <span class="font-semibold text-ink truncate">
         {dualIp?.overlay.summary ?? snapshot?.overlay.summary ?? "正在检测 TUN / 代理分流状态..."}
       </span>
       {#if dualIp?.is_split_routed}
-        <span class="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-ok">
-          国内外出口已分流
+        <span class="ld-pill bg-emerald-500/15 text-ok shrink-0">
+          已分流
         </span>
       {/if}
     </div>
-    <div class="flex flex-wrap items-center gap-1.5">
-      {#each dualIp?.overlay.tunnel_interfaces ?? [] as iface}
-        <span class="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[10px] text-accent">
-          IF:{iface}
+    <div class="flex items-center gap-1.5 shrink-0">
+      {#each (dualIp?.overlay.tunnel_interfaces ?? []).slice(0, 2) as iface}
+        <span class="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-xs text-accent whitespace-nowrap">
+          {iface}
         </span>
       {/each}
-      {#each dualIp?.overlay.proxy_processes ?? [] as proc}
-        <span class="rounded-md bg-panel-alt px-2 py-0.5 font-mono text-[10px] text-ink-muted">
-          PROC:{proc}
+      {#each (dualIp?.overlay.proxy_processes ?? []).slice(0, 2) as proc}
+        <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-xs text-ink-muted whitespace-nowrap">
+          {proc}
         </span>
       {/each}
     </div>
   </div>
 
-  <!-- Row 1: Dual-Channel Isolated Public IP Cards -->
-  <div class="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+  <!-- Row 1: Dual-Channel Isolated Public IP Cards (Symmetric Single-Line Headers) -->
+  <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
     <!-- CN Direct -->
     <section class="ld-glass-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <Radio class="h-4 w-4 text-ok" />
-          <h2 class="text-sm font-semibold text-ink">国内直连出口 (CN Direct)</h2>
+        <div class="flex items-center gap-2 min-w-0">
+          <Radio class="h-4 w-4 text-ok shrink-0" />
+          <h2 class="text-sm font-semibold text-ink whitespace-nowrap">国内直连出口</h2>
         </div>
-        <span class="rounded-md bg-panel-alt px-2 py-0.5 font-mono text-[10px] text-ink-subtle">
-          --noproxy '*' · 仅国内源
+        <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-xs text-ink-muted whitespace-nowrap shrink-0">
+          直连 · 仅国内源
         </span>
       </div>
 
@@ -301,7 +301,7 @@
               · {dualIp.cn_direct.isp}
             {/if}
           </span>
-          <span class="font-mono text-[10px] text-ink-subtle">源：{dualIp.cn_direct.provider}</span>
+          <span class="font-mono text-xs text-ink-subtle">源：{dualIp.cn_direct.provider}</span>
         </div>
       {:else}
         <div class="ld-sub-tile p-3 text-xs text-danger">
@@ -313,12 +313,12 @@
     <!-- Global / Proxy -->
     <section class="ld-glass-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <Globe class="h-4 w-4 text-accent" />
-          <h2 class="text-sm font-semibold text-ink">海外 / 代理出口 (Global / Proxy)</h2>
+        <div class="flex items-center gap-2 min-w-0">
+          <Globe class="h-4 w-4 text-accent shrink-0" />
+          <h2 class="text-sm font-semibold text-ink whitespace-nowrap">海外 / 代理出口</h2>
         </div>
-        <span class="rounded-md bg-panel-alt px-2 py-0.5 font-mono text-[10px] text-ink-subtle">
-          TUN / 代理 · 仅海外源
+        <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-xs text-ink-muted whitespace-nowrap shrink-0">
+          TUN · 仅海外源
         </span>
       </div>
 
@@ -340,7 +340,7 @@
               · {dualIp.global_proxy.isp}
             {/if}
           </span>
-          <span class="font-mono text-[10px] text-ink-subtle">源：{dualIp.global_proxy.provider}</span>
+          <span class="font-mono text-xs text-ink-subtle">源：{dualIp.global_proxy.provider}</span>
         </div>
       {:else}
         <div class="ld-sub-tile p-3 text-xs text-warn">
@@ -363,7 +363,7 @@
           {#each ["1.1.1.1", "223.5.5.5", "github.com"] as preset}
             <button
               type="button"
-              class="rounded-md px-2 py-0.5 font-mono text-[10px] cursor-pointer transition-colors {pingTarget === preset ? 'bg-accent-soft text-accent' : 'bg-panel-alt text-ink-subtle hover:text-ink'}"
+              class="rounded-md px-2 py-0.5 font-mono text-xs cursor-pointer transition-colors {pingTarget === preset ? 'bg-accent-soft text-accent' : 'bg-panel-alt text-ink-subtle hover:text-ink'}"
               onclick={() => (pingTarget = preset)}
             >
               {preset}
@@ -411,7 +411,7 @@
 
       <!-- SVG Latency Jitter Chart -->
       <div class="ld-sub-tile p-3 space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums">
           <span class="text-ink-muted">
             最新 <strong class="text-ink">{pingStats.latest != null ? `${pingStats.latest.toFixed(1)} ms` : "—"}</strong>
           </span>
@@ -466,14 +466,14 @@
       {#if traceHops.length > 0}
         <div class="ld-sub-tile p-2.5 max-h-36 overflow-y-auto space-y-1">
           {#each traceHops as hop}
-            <div class="flex items-center justify-between font-mono text-[11px] px-1.5 py-0.5 rounded hover:bg-panel-alt/50">
+            <div class="flex items-center justify-between font-mono text-xs px-1.5 py-0.5 rounded hover:bg-panel-alt/50">
               <div class="flex items-center gap-2.5">
                 <span class="w-7 text-ink-subtle">#{hop.ttl}</span>
                 <span class="{hop.timeout ? 'text-ink-subtle' : hop.reached ? 'text-ok font-semibold' : 'text-ink'}">
                   {hop.timeout ? "* (请求超时)" : hop.ip ?? "—"}
                 </span>
                 {#if hop.reached}
-                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[9px] text-ok">目标可达</span>
+                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.2 text-xs text-ok">目标可达</span>
                 {/if}
               </div>
               <span class="text-ink-muted tabular-nums">
@@ -493,7 +493,7 @@
             <Gauge class="h-4 w-4 text-ok" />
             <h2 class="text-sm font-semibold text-ink">零落盘多流 HTTPS 测速</h2>
           </div>
-          <span class="rounded-md bg-panel-alt px-2 py-0.5 font-mono text-[10px] text-ink-subtle">
+          <span class="rounded-md bg-panel-alt px-2 py-0.5 font-mono text-xs text-ink-subtle">
             -o /dev/null
           </span>
         </div>
@@ -504,8 +504,8 @@
             aria-label="选择测速节点"
             class="flex-1 rounded-xl border border-border bg-panel-alt px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
           >
-            <option value="cloudflare">Cloudflare Global (10 MB × 4 并发)</option>
-            <option value="cloudflare_lite">Cloudflare Lite (4 MB × 4 并发)</option>
+            <option value="cloudflare">Cloudflare (40 MB 并发)</option>
+            <option value="cloudflare_lite">Cloudflare Lite (16 MB)</option>
           </select>
           <button
             type="button"
@@ -529,8 +529,8 @@
             <div class="pt-2 grid grid-cols-4 gap-1.5">
               {#each speedResult.stream_mbps as s, idx}
                 <div class="rounded-lg bg-panel-alt px-2 py-1.5 text-center">
-                  <div class="text-[10px] text-ink-subtle">流 {idx + 1}</div>
-                  <div class="font-mono text-[11px] font-semibold text-ink tabular-nums">{s.toFixed(1)}</div>
+                  <div class="text-xs text-ink-subtle">流 {idx + 1}</div>
+                  <div class="font-mono text-xs font-semibold text-ink tabular-nums">{s.toFixed(1)}</div>
                 </div>
               {/each}
             </div>
@@ -542,7 +542,7 @@
         </div>
       </div>
 
-      <div class="text-[11px] text-ink-subtle">
+      <div class="text-xs text-ink-subtle">
         测速结果将自动记入 SQLite 审计日志，便于对比不同 Wi-Fi / 代理节点带宽。
       </div>
     </section>
@@ -558,7 +558,7 @@
           <h2 class="text-sm font-semibold text-ink">网卡与 DNS (<code class="font-mono text-xs">nmcli</code>)</h2>
         </div>
         {#if snapshot && snapshot.dns_servers.length > 0}
-          <span class="font-mono text-[10px] text-ink-subtle">
+          <span class="font-mono text-xs text-ink-subtle">
             DNS: {snapshot.dns_servers.join(", ")}
           </span>
         {/if}
@@ -570,21 +570,21 @@
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <span class="font-mono text-xs font-semibold text-ink">{iface.name}</span>
-                <span class="rounded bg-panel-alt px-1.5 py-0.5 text-[10px] font-mono text-ink-subtle">
+                <span class="rounded bg-panel-alt px-1.5 py-0.5 text-xs font-mono text-ink-subtle">
                   {iface.kind}
                 </span>
                 {#if iface.is_tunnel}
-                  <span class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">TUN</span>
+                  <span class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent">TUN</span>
                 {/if}
                 {#if iface.connection}
-                  <span class="text-[11px] text-ink-muted truncate">{iface.connection}</span>
+                  <span class="text-xs text-ink-muted truncate">{iface.connection}</span>
                 {/if}
               </div>
-              <div class="mt-0.5 font-mono text-[10px] text-ink-subtle">
+              <div class="mt-0.5 font-mono text-xs text-ink-subtle">
                 {iface.ipv4 || "无 IPv4"} {iface.gateway ? `· GW ${iface.gateway}` : ""}
               </div>
             </div>
-            <span class="rounded-md px-2 py-0.5 text-[10px] font-medium shrink-0 {iface.state === 'connected' ? 'bg-emerald-500/15 text-ok' : 'bg-panel-alt text-ink-subtle'}">
+            <span class="rounded-md px-2 py-0.5 text-xs font-medium shrink-0 {iface.state === 'connected' ? 'bg-emerald-500/15 text-ok' : 'bg-panel-alt text-ink-subtle'}">
               {iface.state}
             </span>
           </div>
@@ -601,7 +601,7 @@
           <Network class="h-4 w-4 text-warn" />
           <h2 class="text-sm font-semibold text-ink">本机监听端口 (<code class="font-mono text-xs">ss -tulpnH</code>)</h2>
         </div>
-        <span class="text-[11px] text-ink-subtle tabular-nums">
+        <span class="text-xs text-ink-subtle tabular-nums">
           {snapshot?.listening_ports.length ?? 0} 个端口
         </span>
       </div>
@@ -610,19 +610,19 @@
         {#each snapshot?.listening_ports ?? [] as p, idx (`${p.proto}:${p.local_addr}:${p.port}:${p.pid ?? "nopid"}:${idx}`)}
           <div class="ld-sub-tile px-3 py-2 flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2 min-w-0">
-              <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
+              <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-xs uppercase text-ink-muted">
                 {p.proto}
               </span>
               <span class="font-mono font-semibold text-ink tabular-nums">:{p.port}</span>
-              <span class="font-mono text-[11px] text-ink-subtle truncate">{p.local_addr}</span>
+              <span class="font-mono text-xs text-ink-subtle truncate">{p.local_addr}</span>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               {#if p.process}
-                <span class="font-mono text-[11px] text-ink-muted">
+                <span class="font-mono text-xs text-ink-muted">
                   {p.process}{p.pid ? ` (${p.pid})` : ""}
                 </span>
               {/if}
-              <span class="rounded px-1.5 py-0.5 text-[10px] {p.is_loopback ? 'bg-panel-alt text-ink-subtle' : 'bg-amber-500/15 text-warn'}">
+              <span class="rounded px-1.5 py-0.5 text-xs {p.is_loopback ? 'bg-panel-alt text-ink-subtle' : 'bg-amber-500/15 text-warn'}">
                 {p.is_loopback ? "仅本机" : "局域网可见"}
               </span>
             </div>

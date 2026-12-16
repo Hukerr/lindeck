@@ -533,26 +533,26 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="space-y-4">
+<div class="space-y-5">
   <!-- Header -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-lg font-semibold tracking-tight text-ink">存储感知与空间管家</h1>
-      <p class="text-xs text-ink-muted">
-        直观掌握内置 SSD 与 microSD 空间去向，一键清理孤立 Proton 前缀与系统缓存
+      <h1 class="ld-page-title">存储感知与空间管家</h1>
+      <p class="ld-page-desc">
+        一眼看清内置 SSD 与 microSD 空间占用，一键安全回收孤立前缀与系统缓存
       </p>
     </div>
     <div class="flex items-center gap-2">
       {#if !loading && totalReclaimableBytes > 0}
         <span
-          class="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-2.5 py-1.5 text-[11px] font-medium text-warn tabular-nums"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-2.5 py-1.5 text-xs font-medium text-warn tabular-nums"
         >
           <Sparkles class="h-3.5 w-3.5" />
           可安全回收 {formatBytes(totalReclaimableBytes)}
         </span>
       {:else if !loading}
         <span
-          class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-ok"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-ok"
         >
           <ShieldCheck class="h-3.5 w-3.5" />
           空间健康
@@ -571,25 +571,25 @@
   </div>
 
   <!-- Top Storage Sense Visual Overview Card -->
-  <section class="ld-glass-card p-4 space-y-4">
+  <section class="ld-glass-card p-4 space-y-3">
     <!-- Section Title + Quick Totals -->
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5">
         <div
-          class="flex h-7 w-7 items-center justify-center rounded-xl bg-accent-soft text-accent"
+          class="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent"
         >
           <HardDrive class="h-4 w-4" />
         </div>
         <div>
-          <h2 class="text-sm font-semibold text-ink">存储感知 · 空间分布</h2>
-          <p class="text-[11px] text-ink-muted">
-            已识别 {data?.steam_scan.libraries.length ?? 0} 个 Steam 游戏库 · {installedGames.length} 款已安装游戏
+          <h2 class="ld-section-title">空间分布概览</h2>
+          <p class="text-xs text-ink-muted">
+            已识别 {data?.steam_scan.libraries.length ?? 0} 个 Steam 库 · {installedGames.length} 款游戏
           </p>
         </div>
       </div>
 
       <!-- Unified Color Legend -->
-      <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-ink-muted">
+      <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-ink-muted">
         <span class="inline-flex items-center gap-1.5">
           <span class="h-2.5 w-2.5 rounded-full bg-blue-500"></span>
           游戏本体
@@ -644,14 +644,14 @@
                   {drive.displayName}
                 </span>
                 <span
-                  class="rounded-md bg-panel-alt px-1.5 py-0.5 text-[10px] font-medium text-ink-subtle"
+                  class="rounded-md bg-panel-alt px-1.5 py-0.5 text-xs font-medium text-ink-subtle"
                   title={`${drive.mount.device} → ${drive.mount.mount_point} (${drive.mount.fs_type})`}
                 >
                   {drive.isRemovable ? "microSD" : "内置 SSD"}
                 </span>
               </div>
 
-              <div class="flex items-center gap-3 text-[11px] tabular-nums">
+              <div class="flex items-center gap-3 text-xs tabular-nums">
                 <span class="text-ink-muted">
                   已用 <strong class="text-ink">{formatBytes(drive.mount.used_bytes)}</strong> / {formatBytes(drive.mount.total_bytes)}
                 </span>
@@ -712,7 +712,7 @@
             </div>
 
             <!-- Per-drive Micro Breakdown -->
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted tabular-nums">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted tabular-nums">
               {#if drive.gamesBytes > 0}
                 <span>本体 <strong class="text-ink">{formatBytes(drive.gamesBytes)}</strong></span>
               {/if}
@@ -734,116 +734,52 @@
       </div>
     {/if}
 
-    <!-- Prominent One-Click Smart Action Cards -->
-    <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <!-- Action Card 1: Batch Clean All Orphaned Proton Prefixes -->
-      <div
-        class="ld-sub-tile flex flex-col justify-between gap-3 p-3.5 transition-colors {orphanCount > 0 ? 'border-amber-500/35' : ''}"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-2.5 min-w-0">
-            <div
-              class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl {orphanCount > 0 ? 'bg-amber-500/15 text-warn' : 'bg-emerald-500/12 text-ok'}"
-            >
-              {#if orphanCount > 0}
-                <AlertTriangle class="h-4 w-4" />
-              {:else}
-                <CheckCircle2 class="h-4 w-4" />
-              {/if}
-            </div>
-            <div class="min-w-0">
-              <div class="text-xs font-semibold text-ink">一键清理全部孤立 Proton 前缀</div>
-              <p class="mt-0.5 text-[11px] text-ink-muted leading-snug">
-                自动识别已卸载游戏的 compatdata 遗留容器，严格保护已安装游戏与 Proton 运行时
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div class="flex items-baseline gap-2 tabular-nums">
-            <span class="text-lg font-semibold {orphanCount > 0 ? 'text-warn' : 'text-ink-subtle'}">
-              {formatBytes(orphanBytes)}
-            </span>
-            <span class="text-[11px] text-ink-muted">
-              {orphanCount > 0 ? `${orphanCount} 个孤立残留` : "无孤立残留"}
-            </span>
-          </div>
-
-          {#if orphanCount > 0}
-            <button
-              type="button"
-              disabled={busyKey !== null || loading}
-              onclick={requestBatchCleanOrphans}
-              class="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-warn transition-all hover:bg-amber-500/30 cursor-pointer disabled:opacity-45"
-            >
-              <Zap class="h-3.5 w-3.5" />
-              {busyKey === "batch:orphans" ? "正在清理..." : "一键清理全部"}
-            </button>
-          {:else}
-            <span
-              class="inline-flex items-center gap-1 rounded-xl bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-ok"
-            >
-              <CheckCircle2 class="h-3.5 w-3.5" />
-              已干净
-            </span>
-          {/if}
-        </div>
+    <!-- Single-Row Quick Reclaim Bar (Primary visual weight matches largest reclaim!) -->
+    <div class="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3">
+      <div class="flex flex-wrap items-center gap-2 text-sm min-w-0">
+        {#if totalReclaimableBytes > 0}
+          <AlertTriangle class="h-4 w-4 text-warn shrink-0" />
+          <span class="font-semibold text-ink whitespace-nowrap">
+            可回收 <strong class="text-warn tabular-nums">{formatBytes(totalReclaimableBytes)}</strong>
+          </span>
+          <span class="text-xs text-ink-muted tabular-nums truncate">
+            {#if orphanCount > 0 && cacheItems.length > 0}
+              孤立前缀 {formatBytes(orphanBytes)} · 系统缓存 {formatBytes(totalUserCacheBytes)}
+            {:else if orphanCount > 0}
+              {orphanCount} 个孤立前缀
+            {:else}
+              {cacheItems.length} 项白名单缓存
+            {/if}
+          </span>
+        {:else}
+          <CheckCircle2 class="h-4 w-4 text-ok shrink-0" />
+          <span class="font-medium text-ok">存储空间很干净，暂无孤立残留</span>
+        {/if}
       </div>
 
-      <!-- Action Card 2: Batch Clean All System / Flatpak Caches -->
-      <div
-        class="ld-sub-tile flex flex-col justify-between gap-3 p-3.5 transition-colors {cacheItems.length > 0 ? 'border-cyan-500/30' : ''}"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-2.5 min-w-0">
-            <div
-              class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl {cacheItems.length > 0 ? 'bg-accent-soft text-accent' : 'bg-emerald-500/12 text-ok'}"
-            >
-              {#if cacheItems.length > 0}
-                <FolderArchive class="h-4 w-4" />
-              {:else}
-                <CheckCircle2 class="h-4 w-4" />
-              {/if}
-            </div>
-            <div class="min-w-0">
-              <div class="text-xs font-semibold text-ink">一键清空全部系统/Flatpak 缓存</div>
-              <p class="mt-0.5 text-[11px] text-ink-muted leading-snug">
-                仅清空白名单 Mesa 着色器、缩略图与应用临时缓存，绝不触碰个人配置与存档
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div class="flex items-baseline gap-2 tabular-nums">
-            <span class="text-lg font-semibold {cacheItems.length > 0 ? 'text-ink' : 'text-ink-subtle'}">
-              {formatBytes(totalUserCacheBytes)}
-            </span>
-            <span class="text-[11px] text-ink-muted">
-              {cacheItems.length > 0 ? `${cacheItems.length} 项白名单缓存` : "缓存已清空"}
-            </span>
-          </div>
-
-          {#if cacheItems.length > 0}
-            <button
-              type="button"
-              disabled={busyKey !== null || loading}
-              onclick={requestBatchCleanCaches}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-45"
-            >
-              <Sparkles class="h-3.5 w-3.5" />
-              {busyKey === "batch:caches" ? "正在清空..." : "一键清空缓存"}
-            </button>
-          {:else}
-            <span
-              class="inline-flex items-center gap-1 rounded-xl bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-ok"
-            >
-              <CheckCircle2 class="h-3.5 w-3.5" />
-              已干净
-            </span>
-          {/if}
-        </div>
+      <div class="flex items-center gap-2 shrink-0">
+        {#if orphanCount > 0}
+          <button
+            type="button"
+            disabled={busyKey !== null || loading}
+            onclick={requestBatchCleanOrphans}
+            class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap"
+          >
+            <Zap class="h-3.5 w-3.5" />
+            {busyKey === "batch:orphans" ? "清理中..." : `清理孤立前缀 (${formatBytes(orphanBytes)})`}
+          </button>
+        {/if}
+        {#if cacheItems.length > 0}
+          <button
+            type="button"
+            disabled={busyKey !== null || loading}
+            onclick={requestBatchCleanCaches}
+            class="{orphanCount > 0 ? 'ld-btn-ghost' : 'ld-btn-pri'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap"
+          >
+            <Sparkles class="h-3.5 w-3.5 {orphanCount > 0 ? 'text-accent' : ''}" />
+            {busyKey === "batch:caches" ? "清空中..." : `清系统缓存 (${formatBytes(totalUserCacheBytes)})`}
+          </button>
+        {/if}
       </div>
     </div>
   </section>
@@ -859,7 +795,7 @@
         <Sparkles class="h-3.5 w-3.5 {recommendedCount > 0 ? 'text-warn' : 'text-ok'}" />
         推荐清理
         {#if recommendedCount > 0}
-          <span class="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-warn tabular-nums">
+          <span class="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-xs font-semibold text-warn tabular-nums">
             {recommendedCount}
           </span>
         {/if}
@@ -872,7 +808,7 @@
       >
         <Gamepad2 class="h-3.5 w-3.5 text-blue-500" />
         游戏空间排行
-        <span class="text-[10px] text-ink-subtle tabular-nums">({installedGames.length})</span>
+        <span class="text-xs text-ink-subtle tabular-nums">({installedGames.length})</span>
       </button>
 
       <button
@@ -882,7 +818,7 @@
       >
         <Package class="h-3.5 w-3.5 text-purple-500" />
         全部 Steam 前缀
-        <span class="text-[10px] text-ink-subtle tabular-nums">({steamEntries.length})</span>
+        <span class="text-xs text-ink-subtle tabular-nums">({steamEntries.length})</span>
       </button>
 
       <button
@@ -892,7 +828,7 @@
       >
         <Database class="h-3.5 w-3.5 text-accent" />
         硬盘与分区
-        <span class="text-[10px] text-ink-subtle tabular-nums">({data?.block_devices.length ?? 0})</span>
+        <span class="text-xs text-ink-subtle tabular-nums">({data?.block_devices.length ?? 0})</span>
       </button>
     </div>
 
@@ -902,21 +838,21 @@
         <div class="ld-seg inline-flex items-center gap-1">
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {gameDriveFilter === 'all' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {gameDriveFilter === 'all' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
             onclick={() => (gameDriveFilter = "all")}
           >
             全部位置
           </button>
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {gameDriveFilter === 'ssd' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {gameDriveFilter === 'ssd' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
             onclick={() => (gameDriveFilter = "ssd")}
           >
             内置 SSD
           </button>
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {gameDriveFilter === 'microsd' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {gameDriveFilter === 'microsd' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
             onclick={() => (gameDriveFilter = "microsd")}
           >
             microSD
@@ -940,28 +876,28 @@
         <div class="ld-seg inline-flex items-center gap-1">
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {steamFilter === 'all' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {steamFilter === 'all' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
             onclick={() => (steamFilter = "all")}
           >
             全部
           </button>
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {steamFilter === 'orphan' ? 'ld-seg-active text-warn' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {steamFilter === 'orphan' ? 'ld-seg-active text-warn' : 'text-ink-muted'}"
             onclick={() => (steamFilter = "orphan")}
           >
             孤立残留
           </button>
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {steamFilter === 'installed' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {steamFilter === 'installed' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
             onclick={() => (steamFilter = "installed")}
           >
             已安装
           </button>
           <button
             type="button"
-            class="rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer {steamFilter === 'protected' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
+            class="rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer {steamFilter === 'protected' ? 'ld-seg-active text-ink' : 'text-ink-muted'}"
             onclick={() => (steamFilter = "protected")}
           >
             受保护
@@ -1022,7 +958,7 @@
                 <h2 class="text-sm font-semibold text-ink">
                   已卸载游戏的孤立 Proton 前缀 ({orphanedEntries.length})
                 </h2>
-                <span class="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-warn tabular-nums">
+                <span class="rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-warn tabular-nums">
                   可回收 {formatBytes(orphanBytes)}
                 </span>
               </div>
@@ -1030,7 +966,7 @@
                 type="button"
                 disabled={busyKey !== null}
                 onclick={requestBatchCleanOrphans}
-                class="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-warn hover:bg-amber-500/25 cursor-pointer disabled:opacity-45"
+                class="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-warn hover:bg-amber-500/25 cursor-pointer disabled:opacity-45"
               >
                 <Zap class="h-3 w-3" />
                 全部清理
@@ -1050,14 +986,14 @@
                         {entry.game_name}
                       </span>
                       <span
-                        class="rounded-md bg-panel-alt px-1.5 py-0.5 text-[10px] font-medium text-ink-subtle"
+                        class="rounded-md bg-panel-alt px-1.5 py-0.5 text-xs font-medium text-ink-subtle"
                         title={entry.library_path}
                       >
                         {entry.is_removable_lib ? "microSD" : "内置 SSD"}
                       </span>
                     </div>
-                    <div class="flex flex-wrap items-center gap-2.5 text-[11px] text-ink-muted tabular-nums">
-                      <span class="rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                    <div class="flex flex-wrap items-center gap-2.5 text-xs text-ink-muted tabular-nums">
+                      <span class="rounded bg-amber-500/12 px-1.5 py-0.5 text-xs font-medium text-warn">
                         已卸载 · 安全可删
                       </span>
                       <span>
@@ -1078,7 +1014,7 @@
                         disabled={busyKey !== null}
                         onclick={() => requestCleanSteam(entry, "shadercache")}
                         title={`清理着色器缓存：${entry.shadercache_path}`}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-40"
                       >
                         <Sparkles class="h-3 w-3 text-cyan-500" />
                         清着色器
@@ -1088,7 +1024,7 @@
                       type="button"
                       disabled={busyKey !== null}
                       onclick={() => requestCleanSteam(entry, "compatdata")}
-                      class="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/18 px-2.5 py-1.5 text-[11px] font-semibold text-warn hover:bg-amber-500/28 cursor-pointer disabled:opacity-40"
+                      class="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/18 px-2.5 py-1.5 text-xs font-semibold text-warn hover:bg-amber-500/28 cursor-pointer disabled:opacity-40"
                     >
                       <Trash2 class="h-3 w-3" />
                       清理
@@ -1109,7 +1045,7 @@
                 <h2 class="text-sm font-semibold text-ink">
                   系统与 Flatpak 可安全回收缓存 ({cacheItems.length})
                 </h2>
-                <span class="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent tabular-nums">
+                <span class="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent tabular-nums">
                   可回收 {formatBytes(totalUserCacheBytes)}
                 </span>
               </div>
@@ -1117,7 +1053,7 @@
                 type="button"
                 disabled={busyKey !== null}
                 onclick={requestBatchCleanCaches}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-45"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-45"
               >
                 <Sparkles class="h-3 w-3 text-accent" />
                 全部清空
@@ -1134,17 +1070,17 @@
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="text-xs font-semibold text-ink truncate">{item.label}</span>
                       {#if item.category === "flatpak_cache"}
-                        <span class="inline-flex items-center gap-1 rounded-md bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-ink">
+                        <span class="inline-flex items-center gap-1 rounded-md bg-purple-500/15 px-1.5 py-0.5 text-xs font-medium text-ink">
                           <span class="h-1.5 w-1.5 rounded-full bg-purple-500"></span>
                           Flatpak 应用
                         </span>
                       {:else}
-                        <span class="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                        <span class="rounded-md bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent">
                           系统缓存
                         </span>
                       {/if}
                     </div>
-                    <p class="text-[11px] text-ink-muted line-clamp-1">{item.description}</p>
+                    <p class="text-sm leading-relaxed text-ink-muted line-clamp-1">{item.description}</p>
                   </div>
 
                   <div class="flex items-center gap-2.5 shrink-0">
@@ -1155,7 +1091,7 @@
                       type="button"
                       disabled={busyKey !== null}
                       onclick={() => requestCleanCache(item)}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium hover:text-danger cursor-pointer disabled:opacity-40"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:text-danger cursor-pointer disabled:opacity-40"
                     >
                       <Trash2 class="h-3 w-3" />
                       清空
@@ -1195,7 +1131,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2.5">
                 <div class="flex items-center gap-2 min-w-0 flex-1">
                   <span
-                    class="inline-flex h-5 min-w-[24px] items-center justify-center rounded-md px-1 font-mono text-[10px] font-semibold tabular-nums shrink-0 {idx < 3 ? 'bg-accent-soft text-accent' : 'bg-panel-alt text-ink-subtle'}"
+                    class="inline-flex h-5 min-w-[24px] items-center justify-center rounded-md px-1 font-mono text-xs font-semibold tabular-nums shrink-0 {idx < 3 ? 'bg-accent-soft text-accent' : 'bg-panel-alt text-ink-subtle'}"
                   >
                     #{idx + 1}
                   </span>
@@ -1205,11 +1141,11 @@
                   >
                     {game.game_name}
                   </span>
-                  <span class="font-mono text-[10px] text-ink-subtle shrink-0">
+                  <span class="font-mono text-xs text-ink-subtle shrink-0">
                     #{game.appid}
                   </span>
                   <span
-                    class="rounded-md px-1.5 py-0.5 text-[10px] font-medium shrink-0 {game.is_removable_lib ? 'bg-emerald-500/15 text-ok' : 'bg-blue-500/15 text-accent'}"
+                    class="rounded-md px-1.5 py-0.5 text-xs font-medium shrink-0 {game.is_removable_lib ? 'bg-emerald-500/15 text-ok' : 'bg-blue-500/15 text-accent'}"
                     title={game.library_path}
                   >
                     {game.is_removable_lib ? "microSD" : "内置 SSD"}
@@ -1227,7 +1163,7 @@
                       disabled={busyKey !== null}
                       onclick={() => requestCleanSteam(shaderEntry, "shadercache")}
                       title={`清理着色器缓存 (${formatBytes(shaderEntry.shadercache_bytes)}) · ${shaderEntry.shadercache_path}`}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-40"
                     >
                       <Sparkles class="h-3 w-3 text-cyan-500" />
                       清着色器
@@ -1282,7 +1218,7 @@
               </div>
 
               <!-- Per-game Breakdown Meta -->
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted tabular-nums">
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted tabular-nums">
                 <span class="inline-flex items-center gap-1.5">
                   <span class="h-2 w-2 rounded-full bg-blue-500"></span>
                   本体 <strong class="text-ink">{formatBytes(game.game_bytes)}</strong>
@@ -1315,7 +1251,7 @@
       {:else}
         <!-- Table Header -->
         <div
-          class="hidden md:grid md:grid-cols-[minmax(0,1fr)_92px_96px_88px_180px] items-center gap-3 border-b border-border bg-panel-alt/60 px-4 py-2 text-[11px] font-medium text-ink-muted"
+          class="hidden md:grid md:grid-cols-[minmax(0,1fr)_92px_96px_88px_180px] items-center gap-3 border-b border-border bg-panel-alt/60 px-4 py-2 text-xs font-medium text-ink-muted"
         >
           <span>游戏 / Steam 组件</span>
           <span class="text-right">着色器</span>
@@ -1343,28 +1279,28 @@
                   <span class="text-xs font-semibold text-ink truncate">
                     {entry.game_name}
                   </span>
-                  <span class="font-mono text-[10px] text-ink-subtle">#{entry.appid}</span>
+                  <span class="font-mono text-xs text-ink-subtle">#{entry.appid}</span>
 
                   {#if entry.is_orphaned_compatdata}
-                    <span class="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                    <span class="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-warn">
                       孤立残留
                     </span>
                   {:else if entry.protected_runtime}
                     <span
-                      class="inline-flex items-center gap-1 rounded-md bg-panel-alt px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
+                      class="inline-flex items-center gap-1 rounded-md bg-panel-alt px-1.5 py-0.5 text-xs font-medium text-ink-muted"
                       title="受保护的 Proton / Steam Linux Runtime 组件，已锁定防止误删"
                     >
                       <Lock class="h-2.5 w-2.5" />
                       运行时锁定
                     </span>
                   {:else if entry.installed}
-                    <span class="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                    <span class="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-xs font-medium text-ok">
                       已安装
                     </span>
                   {/if}
 
                   <span
-                    class="rounded-md bg-panel-alt px-1.5 py-0.5 text-[10px] font-medium text-ink-subtle"
+                    class="rounded-md bg-panel-alt px-1.5 py-0.5 text-xs font-medium text-ink-subtle"
                     title={entry.library_path}
                   >
                     {entry.is_removable_lib ? "microSD" : "内置 SSD"}
@@ -1374,7 +1310,7 @@
 
               <!-- Shader Size -->
               <div
-                class="flex items-center justify-between md:justify-end text-[11px] font-mono tabular-nums"
+                class="flex items-center justify-between md:justify-end text-xs font-mono tabular-nums"
                 title={entry.shadercache_path ?? "无着色器缓存"}
               >
                 <span class="text-ink-muted md:hidden">着色器</span>
@@ -1385,7 +1321,7 @@
 
               <!-- Compatdata Size -->
               <div
-                class="flex items-center justify-between md:justify-end text-[11px] font-mono tabular-nums"
+                class="flex items-center justify-between md:justify-end text-xs font-mono tabular-nums"
                 title={entry.compatdata_path ?? "无 Proton 前缀"}
               >
                 <span class="text-ink-muted md:hidden">Proton 前缀</span>
@@ -1402,7 +1338,7 @@
 
               <!-- Total Size -->
               <div class="flex items-center justify-between md:justify-end text-xs font-mono font-semibold tabular-nums text-ink">
-                <span class="text-[11px] font-sans font-normal text-ink-muted md:hidden">合计</span>
+                <span class="text-xs font-sans font-normal text-ink-muted md:hidden">合计</span>
                 <span>{formatBytes(entry.total_bytes)}</span>
               </div>
 
@@ -1410,7 +1346,7 @@
               <div class="flex items-center justify-end gap-1.5 shrink-0">
                 {#if entry.protected_runtime}
                   <span
-                    class="inline-flex items-center gap-1 rounded-lg bg-panel-alt px-2.5 py-1 text-[11px] text-ink-subtle"
+                    class="inline-flex items-center gap-1 rounded-lg bg-panel-alt px-2.5 py-1 text-xs text-ink-subtle"
                     title="系统运行时组件已锁定，不可清理"
                   >
                     <Lock class="h-3 w-3" />
@@ -1423,7 +1359,7 @@
                       disabled={busyKey !== null}
                       onclick={() => requestCleanSteam(entry, "shadercache")}
                       title={entry.shadercache_path}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-40"
                     >
                       <Sparkles class="h-3 w-3 text-cyan-500" />
                       清着色器
@@ -1435,7 +1371,7 @@
                       disabled={busyKey !== null}
                       onclick={() => requestCleanSteam(entry, "compatdata")}
                       title={entry.compatdata_path}
-                      class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40 {entry.is_orphaned_compatdata ? 'border border-amber-500/35 bg-amber-500/20 text-warn hover:bg-amber-500/30' : 'ld-btn-ghost text-danger'}"
+                      class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 {entry.is_orphaned_compatdata ? 'border border-amber-500/35 bg-amber-500/20 text-warn hover:bg-amber-500/30' : 'ld-btn-ghost text-danger'}"
                     >
                       <Trash2 class="h-3 w-3" />
                       {entry.is_orphaned_compatdata ? "清孤立" : "清前缀"}
@@ -1457,7 +1393,7 @@
       <section class="ld-glass-card p-4 space-y-3">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-ink">物理存储硬件</h2>
-          <span class="text-[11px] text-ink-muted tabular-nums">
+          <span class="text-xs text-ink-muted tabular-nums">
             共 {data?.block_devices.length ?? 0} 块设备
           </span>
         </div>
@@ -1487,15 +1423,15 @@
                     <div class="min-w-0">
                       <div class="text-xs font-semibold text-ink truncate">{dev.model}</div>
                       <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <span class="rounded bg-panel-alt px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                        <span class="rounded bg-panel-alt px-1.5 py-0.5 text-xs font-medium text-ink-muted">
                           {friendlyMediaLabel(dev.media_kind)}
                         </span>
                         {#if dev.removable}
-                          <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                          <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs font-medium text-ok">
                             可热插拔
                           </span>
                         {/if}
-                        <span class="font-mono text-[10px] text-ink-subtle">
+                        <span class="font-mono text-xs text-ink-subtle">
                           /dev/{dev.name}
                         </span>
                       </div>
@@ -1508,7 +1444,7 @@
                 </div>
 
                 {#if dev.mount_points.length > 0}
-                  <div class="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-ink-muted">
+                  <div class="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-ink-muted">
                     <span>挂载分区：</span>
                     {#each dev.mount_points as mp}
                       <span class="rounded-md bg-panel-alt px-1.5 py-0.5 font-mono text-ink-subtle">
@@ -1527,7 +1463,7 @@
       <section class="ld-glass-card p-4 space-y-3">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-ink">分区容量与只读状态</h2>
-          <span class="text-[11px] text-ink-muted tabular-nums">
+          <span class="text-xs text-ink-muted tabular-nums">
             共 {data?.mounts.length ?? 0} 个挂载点
           </span>
         </div>
@@ -1548,15 +1484,15 @@
                     <span class="text-xs font-semibold text-ink truncate">
                       {friendlyMountName(m)}
                     </span>
-                    <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-[10px] text-ink-subtle">
+                    <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-xs text-ink-subtle">
                       {m.mount_point}
                     </span>
-                    <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-subtle">
+                    <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-xs uppercase text-ink-subtle">
                       {m.fs_type}
                     </span>
                     {#if m.read_only}
                       <span
-                        class="inline-flex items-center gap-1 rounded-md bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-warn"
+                        class="inline-flex items-center gap-1 rounded-md bg-amber-500/18 px-1.5 py-0.5 text-xs font-semibold text-warn"
                         title="SteamOS 不可变系统根分区处于只读保护状态，防止意外修改系统文件"
                       >
                         <Lock class="h-2.5 w-2.5" />
@@ -1580,7 +1516,7 @@
                   ></div>
                 </div>
 
-                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted tabular-nums">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted tabular-nums">
                   <span>
                     已用 <strong class="text-ink">{formatBytes(m.used_bytes)}</strong> / {formatBytes(m.total_bytes)}
                   </span>
@@ -1640,7 +1576,7 @@
 
       {#if confirmModal.warning}
         <div
-          class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-warn flex items-start gap-2"
+          class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-warn flex items-start gap-2"
         >
           <AlertTriangle class="h-3.5 w-3.5 mt-0.5 shrink-0" />
           <span>{confirmModal.warning}</span>
@@ -1657,12 +1593,12 @@
               <div class="flex items-center gap-2 min-w-0">
                 <span class="font-medium text-ink truncate">{item.name}</span>
                 {#if item.badge}
-                  <span class="rounded bg-panel-alt px-1.5 py-0.5 text-[10px] text-ink-subtle shrink-0">
+                  <span class="rounded bg-panel-alt px-1.5 py-0.5 text-xs text-ink-subtle shrink-0">
                     {item.badge}
                   </span>
                 {/if}
               </div>
-              <span class="font-mono text-[11px] font-semibold tabular-nums text-ink shrink-0">
+              <span class="font-mono text-xs font-semibold tabular-nums text-ink shrink-0">
                 {formatBytes(item.bytes)}
               </span>
             </div>

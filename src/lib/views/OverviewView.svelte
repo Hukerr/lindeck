@@ -249,17 +249,17 @@
 <div class="space-y-4">
   <!-- Header row -->
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div>
-      <h1 class="text-lg font-semibold tracking-tight text-ink">
+    <div class="min-w-0">
+      <h1 class="ld-page-title">
         {subView === "hardware" ? "硬件配置单" : "系统总览与快捷控制"}
       </h1>
-      <p class="text-xs text-ink-muted">
+      <p class="ld-page-desc">
         {#if subView === "hardware"}
-          免提权采集主板、APU、显卡、内存、硬盘与显示无线配置，一键复制 / 导出（自动脱敏）
+          免提权采集主板、APU、显卡、内存、硬盘与无线配置，支持一键复制或脱敏导出
         {:else if overview}
-          {overview.cpu.model} · {overview.cpu.cores} 逻辑核 · 设备本次开机 {formatUptime(overview.cpu.uptime_secs)}
+          {overview.cpu.model} · {overview.cpu.cores} 逻辑核 · 已开机 {formatUptime(overview.cpu.uptime_secs)}
         {:else}
-          正在读取 /proc 与 /sys 硬件遥测...
+          正在读取硬件遥测...
         {/if}
       </p>
     </div>
@@ -309,29 +309,29 @@
   {#if subView === "hardware"}
     <HardwareSpecPanel />
   {:else}
-  <!-- Row 1: 4 Telemetry Glass Cards -->
-  <div class="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
+  <!-- Row 1: 4 Telemetry Glass Cards (lg:grid-cols-4 keeps 4x1 stable at 1280x800 even with scrollbar) -->
+  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
     <!-- CPU -->
-    <section class="ld-glass-card p-4 flex flex-col justify-between gap-2.5">
+    <section class="ld-glass-card p-4 flex flex-col justify-between gap-3">
       <div class="flex items-center justify-between">
-        <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-          <Cpu class="h-3.5 w-3.5 text-accent" />
+        <span class="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted">
+          <Cpu class="h-4 w-4 text-accent" />
           处理器 CPU
         </span>
-        <span class="font-mono text-[11px] text-ink-subtle tabular-nums">
+        <span class="font-mono text-xs text-ink-subtle tabular-nums">
           {overview ? `${overview.cpu.cores}T` : "—"}
         </span>
       </div>
       <div>
-        <div class="flex items-baseline justify-between">
-          <span class="text-2xl font-semibold tracking-tight tabular-nums text-ink">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-2xl font-bold tracking-tight tabular-nums text-ink">
             {overview ? `${overview.cpu.usage_pct.toFixed(1)}%` : "—"}
           </span>
-          <span class="font-mono text-[11px] text-ink-muted tabular-nums">
-            Load {overview ? `${overview.cpu.load_1m.toFixed(2)} / ${overview.cpu.load_5m.toFixed(2)}` : "—"}
+          <span class="font-mono text-xs text-ink-muted tabular-nums truncate">
+            {overview ? `Load ${overview.cpu.load_1m.toFixed(2)}` : "—"}
           </span>
         </div>
-        <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full" style="background: var(--bg-track)">
+        <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-track)">
           <div
             class="h-full rounded-full transition-all duration-300"
             style="width: {clampPct(overview?.cpu.usage_pct)}%; background: var(--accent-main);"
@@ -341,26 +341,26 @@
     </section>
 
     <!-- Memory -->
-    <section class="ld-glass-card p-4 flex flex-col justify-between gap-2.5">
+    <section class="ld-glass-card p-4 flex flex-col justify-between gap-3">
       <div class="flex items-center justify-between">
-        <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-          <MemoryStick class="h-3.5 w-3.5 text-accent" />
+        <span class="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted">
+          <MemoryStick class="h-4 w-4 text-accent" />
           内存 RAM
         </span>
-        <span class="font-mono text-[11px] text-ink-subtle tabular-nums">
+        <span class="font-mono text-xs text-ink-subtle tabular-nums">
           {overview ? formatBytes(overview.memory.total_bytes) : "—"}
         </span>
       </div>
       <div>
-        <div class="flex items-baseline justify-between">
-          <span class="text-2xl font-semibold tracking-tight tabular-nums text-ink">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-2xl font-bold tracking-tight tabular-nums text-ink">
             {overview ? `${overview.memory.usage_pct.toFixed(1)}%` : "—"}
           </span>
-          <span class="font-mono text-[11px] text-ink-muted tabular-nums">
+          <span class="font-mono text-xs text-ink-muted tabular-nums truncate">
             已用 {overview ? formatBytes(overview.memory.used_bytes) : "—"}
           </span>
         </div>
-        <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full" style="background: var(--bg-track)">
+        <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-track)">
           <div
             class="h-full rounded-full transition-all duration-300"
             style="width: {clampPct(overview?.memory.usage_pct)}%; background: var(--status-ok);"
@@ -370,16 +370,16 @@
     </section>
 
     <!-- APU / hwmon -->
-    <section class="ld-glass-card p-4 flex flex-col justify-between gap-2.5">
+    <section class="ld-glass-card p-4 flex flex-col justify-between gap-3">
       <div class="flex items-center justify-between">
-        <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-          <Thermometer class="h-3.5 w-3.5 text-warn" />
-          APU 温度与风扇
+        <span class="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted">
+          <Thermometer class="h-4 w-4 text-warn" />
+          APU 温度
         </span>
         {#if overview && overview.hwmon.sensors.length > 0}
           <button
             type="button"
-            class="text-[11px] text-accent hover:underline cursor-pointer"
+            class="text-xs font-medium text-accent hover:underline cursor-pointer"
             onclick={() => (showSensors = !showSensors)}
           >
             {showSensors ? "收起" : `${overview.hwmon.sensors.length} 传感器`}
@@ -387,19 +387,19 @@
         {/if}
       </div>
       <div class="space-y-1.5">
-        <div class="flex items-baseline justify-between">
-          <span class="text-2xl font-semibold tracking-tight tabular-nums text-ink">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-2xl font-bold tracking-tight tabular-nums text-ink">
             {formatTemp(overview?.hwmon.apu_temp_c)}
           </span>
           <span class="inline-flex items-center gap-1 font-mono text-xs text-ink-muted tabular-nums">
-            <Zap class="h-3 w-3 text-warn" />
+            <Zap class="h-3.5 w-3.5 text-warn" />
             {formatWatts(overview?.hwmon.apu_power_w)}
           </span>
         </div>
-        <div class="flex items-center justify-between text-[11px] text-ink-muted">
+        <div class="flex items-center justify-between text-xs text-ink-muted">
           <span class="inline-flex items-center gap-1 tabular-nums">
-            <Fan class="h-3 w-3 text-ink-subtle" />
-            {overview?.hwmon.fan_rpm != null ? `${overview.hwmon.fan_rpm} RPM` : "风扇静默 / 无读数"}
+            <Fan class="h-3.5 w-3.5 text-ink-subtle" />
+            {overview?.hwmon.fan_rpm != null ? `${overview.hwmon.fan_rpm} RPM` : "风扇静默"}
           </span>
           <span class="font-mono tabular-nums">
             GPU {formatTemp(overview?.hwmon.gpu_temp_c)}
@@ -409,39 +409,39 @@
     </section>
 
     <!-- Battery -->
-    <section class="ld-glass-card p-4 flex flex-col justify-between gap-2.5">
-      <div class="flex items-center justify-between">
-        <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+    <section class="ld-glass-card p-4 flex flex-col justify-between gap-3">
+      <div class="flex items-center justify-between gap-1">
+        <span class="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted">
           {#if overview?.battery.status.toLowerCase() === "charging"}
-            <BatteryCharging class="h-3.5 w-3.5 text-ok" />
+            <BatteryCharging class="h-4 w-4 text-ok" />
           {:else}
-            <BatteryFull class="h-3.5 w-3.5 text-ok" />
+            <BatteryFull class="h-4 w-4 text-ok" />
           {/if}
-          电池与健康
+          电池健康
         </span>
         {#if overview?.battery.present && overview.battery.charge_limit_pct != null}
-          <span class="rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-accent-soft text-accent tabular-nums">
+          <span class="rounded-md px-1.5 py-0.5 text-xs font-medium bg-accent-soft text-accent tabular-nums">
             上限 {overview.battery.charge_limit_pct}%
           </span>
         {/if}
       </div>
       {#if overview?.battery.present}
         <div class="space-y-1.5">
-          <div class="flex items-baseline justify-between">
-            <span class="text-2xl font-semibold tracking-tight tabular-nums text-ink">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-2xl font-bold tracking-tight tabular-nums text-ink">
               {overview.battery.capacity_pct != null ? `${overview.battery.capacity_pct.toFixed(0)}%` : "—"}
             </span>
-            <span class="text-[11px] text-ink-muted truncate max-w-[130px]">
+            <span class="text-xs text-ink-muted truncate max-w-[120px]">
               {batteryStatusLabel(overview.battery.status)}
             </span>
           </div>
-          <div class="flex items-center justify-between text-[11px] text-ink-muted tabular-nums">
+          <div class="flex items-center justify-between text-xs text-ink-muted tabular-nums">
             <span>健康 {overview.battery.health_pct != null ? `${overview.battery.health_pct.toFixed(1)}%` : "—"}</span>
             <span>{batterySecondaryLabel(overview.battery)}</span>
           </div>
         </div>
       {:else}
-        <div class="text-xs text-ink-subtle py-2">未检测到电池设备（台式机或交流直供）</div>
+        <div class="text-xs text-ink-subtle py-2">未检测到电池（台式机或交流供电）</div>
       {/if}
     </section>
   </div>
@@ -465,8 +465,8 @@
         {#each overview.hwmon.sensors as s}
           <div class="ld-sub-tile px-3 py-2 flex items-center justify-between">
             <div class="min-w-0">
-              <div class="text-[11px] font-medium text-ink truncate">{s.label}</div>
-              <div class="text-[10px] font-mono text-ink-subtle truncate">{s.chip}</div>
+              <div class="text-xs font-medium text-ink truncate">{s.label}</div>
+              <div class="text-xs font-mono text-ink-subtle truncate">{s.chip}</div>
             </div>
             <span class="font-mono text-xs font-semibold tabular-nums text-ink">
               {s.value} {s.unit}
@@ -478,26 +478,26 @@
   {/if}
 
   <!-- Row 2: Quick System Controls + Storage Mounts Summary -->
-  <div class="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+  <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
     <!-- Quick switches -->
     <section class="ld-glass-card p-4 lg:col-span-5 space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold text-ink">桌面运维快捷开关</h2>
-        <span class="inline-flex items-center gap-1 text-[11px] text-ink-subtle">
-          <ShieldCheck class="h-3.5 w-3.5 text-ok" />
+        <h2 class="ld-section-title">桌面运维开关</h2>
+        <span class="inline-flex items-center gap-1 text-xs text-ok">
+          <ShieldCheck class="h-3.5 w-3.5" />
           白名单审计
         </span>
       </div>
 
       <!-- SSH toggle -->
-      <div class="ld-sub-tile p-3 flex items-center justify-between gap-3">
+      <div class="ld-sub-tile px-3.5 py-2.5 flex items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <Terminal class="h-4 w-4 text-accent shrink-0" />
-            <span class="text-xs font-semibold text-ink">SSH 远程服务 ({ssh?.unit_name ?? "sshd.service"})</span>
+            <span class="text-sm font-semibold text-ink">SSH 远程服务</span>
           </div>
-          <p class="mt-1 text-[11px] text-ink-muted leading-snug">
-            方便局域网 SFTP / 电脑传文件；切换时通过 <code class="font-mono">pkexec</code> 显式授权。
+          <p class="mt-0.5 text-xs text-ink-muted leading-snug">
+            局域网 SFTP 传文件（切换需授权）
           </p>
         </div>
         <button
@@ -516,14 +516,14 @@
       </div>
 
       <!-- systemd-inhibit toggle -->
-      <div class="ld-sub-tile p-3 flex items-center justify-between gap-3">
+      <div class="ld-sub-tile px-3.5 py-2.5 flex items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <Coffee class="h-4 w-4 text-warn shrink-0" />
-            <span class="text-xs font-semibold text-ink">临时防休眠 (systemd-inhibit)</span>
+            <span class="text-sm font-semibold text-ink">临时防休眠</span>
           </div>
-          <p class="mt-1 text-[11px] text-ink-muted leading-snug">
-            传大文件 / 下载游戏期间防止熄屏挂起；由子进程管道托管，退出 LinDeck 即自动释放。
+          <p class="mt-0.5 text-xs text-ink-muted leading-snug">
+            下载或传文件时防熄屏，退出释放
           </p>
         </div>
         <button
@@ -543,34 +543,34 @@
     </section>
 
     <!-- Mounts quick view -->
-    <section class="ld-glass-card p-4 lg:col-span-7 space-y-3">
+    <section class="ld-glass-card p-4 lg:col-span-7 space-y-2.5">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold text-ink">存储卷与 microSD 容量</h2>
-        <span class="text-[11px] text-ink-subtle">自动识别 /home 与 /run/media/*</span>
+        <h2 class="ld-section-title">存储卷与 microSD 容量</h2>
+        <span class="text-xs text-ink-subtle">内置盘与 TF 卡</span>
       </div>
 
       {#if overview && overview.mounts.length > 0}
-        <div class="space-y-2.5">
+        <div class="space-y-2">
           {#each overview.mounts as m}
             <div class="ld-sub-tile px-3.5 py-2.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                   <HardDrive class="h-4 w-4 shrink-0 {m.kind === 'microsd' ? 'text-accent' : 'text-ink-muted'}" />
-                  <span class="text-xs font-medium text-ink truncate">{m.label}</span>
+                  <span class="text-sm font-medium text-ink truncate" title={m.label}>{m.label}</span>
                   {#if m.read_only}
-                    <span class="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-warn shrink-0">
-                      只读 RO
+                    <span class="rounded px-1.5 py-0.5 text-xs font-mono bg-amber-500/15 text-warn shrink-0">
+                      只读
                     </span>
                   {/if}
-                  <span class="rounded px-1.5 py-0.5 text-[10px] font-mono text-ink-subtle bg-panel-alt shrink-0">
+                  <span class="rounded px-1.5 py-0.5 text-xs font-mono text-ink-subtle bg-panel-alt shrink-0">
                     {m.fs_type}
                   </span>
                 </div>
-                <div class="font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
-                  剩余 <strong class="text-ink">{formatBytes(m.available_bytes)}</strong> / {formatBytes(m.total_bytes)}
+                <div class="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+                  剩余 <strong class="text-ink font-semibold">{formatBytes(m.available_bytes)}</strong> / {formatBytes(m.total_bytes)}
                 </div>
               </div>
-              <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full" style="background: var(--bg-track)">
+              <div class="mt-2 h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-track)">
                 <div
                   class="h-full rounded-full transition-all duration-300"
                   style="width: {clampPct(m.usage_pct)}%; background: {m.usage_pct > 85 ? 'var(--status-danger)' : m.usage_pct > 72 ? 'var(--status-warn)' : 'var(--accent-main)'};"
@@ -580,23 +580,23 @@
           {/each}
         </div>
       {:else}
-        <div class="ld-sub-tile p-4 text-xs text-ink-subtle text-center">暂无可读取挂载卷</div>
+        <div class="ld-sub-tile p-4 text-sm text-ink-subtle text-center">暂无可读取挂载卷</div>
       {/if}
     </section>
   </div>
 
-  <!-- Row 3: Bento Custom Shortcuts -->
+  <!-- Row 3: Bento Custom Shortcuts (Fits 100% cleanly above 800px fold!) -->
   <section class="ld-glass-card p-4 space-y-3">
-    <div class="flex items-center justify-between gap-2">
-      <div>
-        <h2 class="text-sm font-semibold text-ink">Bento 快捷启动卡片</h2>
-        <p class="text-[11px] text-ink-muted">
-          一键进入常用目录或启动本地 <code class="font-mono">.AppImage</code> / <code class="font-mono">.desktop</code> / 脚本（配置存于用户 XDG 数据库，系统更新不丢失）
-        </p>
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-wrap items-baseline gap-2.5 min-w-0">
+        <h2 class="ld-section-title">快捷启动卡片</h2>
+        <span class="text-xs text-ink-muted truncate">
+          一键打开常用目录、AppImage 或脚本
+        </span>
       </div>
       <button
         type="button"
-        class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer shrink-0"
+        class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
         onclick={openNewShortcut}
       >
         <Plus class="h-3.5 w-3.5" />
@@ -611,7 +611,7 @@
         >
           <button
             type="button"
-            class="text-left flex-1 cursor-pointer"
+            class="text-left flex-1 cursor-pointer min-w-0"
             onclick={() => handleLaunch(sc)}
           >
             <div class="flex items-center justify-between gap-2">
@@ -632,28 +632,28 @@
                   <Rocket class="h-4 w-4" />
                 {/if}
               </div>
-              <span class="rounded-md px-1.5 py-0.5 text-[10px] font-mono text-ink-subtle bg-panel-alt">
+              <span class="rounded-md px-2 py-0.5 text-xs font-mono text-ink-muted bg-panel-alt">
                 {kindLabel(sc.kind)}
               </span>
             </div>
-            <div class="mt-2.5 text-xs font-semibold text-ink truncate">{sc.title}</div>
-            <div class="mt-0.5 text-[11px] text-ink-muted truncate">
+            <div class="mt-2.5 text-sm font-semibold text-ink truncate">{sc.title}</div>
+            <div class="mt-0.5 text-xs text-ink-muted truncate" title={sc.subtitle || sc.target}>
               {sc.subtitle || sc.target}
             </div>
           </button>
 
-          <div class="flex items-center justify-between border-t border-border pt-2">
-            <span class="font-mono text-[10px] text-ink-subtle truncate max-w-[140px]" title={sc.target}>
+          <div class="flex items-center justify-between gap-1 border-t border-border pt-2">
+            <span class="font-mono text-xs text-ink-muted truncate min-w-0 flex-1" title={sc.target}>
               {sc.target}
             </span>
-            <div class="flex items-center gap-1 opacity-75 group-hover:opacity-100">
+            <div class="flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100">
               <button
                 type="button"
                 aria-label="编辑卡片"
-                class="rounded-md p-1 text-ink-subtle hover:text-ink hover:bg-panel-alt cursor-pointer"
+                class="rounded-md p-1.5 text-ink-muted hover:text-ink hover:bg-panel-alt cursor-pointer"
                 onclick={() => openEditShortcut(sc)}
               >
-                <Pencil class="h-3 w-3" />
+                <Pencil class="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"

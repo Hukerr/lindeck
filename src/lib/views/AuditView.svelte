@@ -14,19 +14,21 @@
 
   const CATEGORIES = [
     { id: "all", label: "全部" },
-    { id: "update", label: "版本更新" },
-    { id: "files", label: "文件与压缩" },
-    { id: "hardware", label: "硬件配置" },
-    { id: "steam", label: "Steam 清理" },
-    { id: "gamemode", label: "游戏模式" },
-    { id: "emulators", label: "经典模拟器" },
-    { id: "software", label: "软件专区" },
-    { id: "cache", label: "系统缓存" },
-    { id: "system", label: "系统开关" },
-    { id: "network", label: "网络测速" },
-    { id: "bento", label: "快捷卡片" },
-    { id: "settings", label: "配置变更" },
+    { id: "update", label: "更新" },
+    { id: "files", label: "文件" },
+    { id: "steam", label: "Steam" },
+    { id: "gamemode", label: "插件" },
+    { id: "software", label: "软件" },
+    { id: "ime", label: "输入法" },
+    { id: "cache", label: "缓存" },
+    { id: "system", label: "系统" },
+    { id: "network", label: "网络" },
+    { id: "settings", label: "设置" },
   ];
+
+  function categoryTitle(cat: string): string {
+    return CATEGORIES.find((c) => c.id === cat)?.label ?? cat;
+  }
 
   async function loadAudit() {
     loading = true;
@@ -69,10 +71,10 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-5">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-lg font-semibold tracking-tight text-ink">本地操作审计日志</h1>
+      <h1 class="ld-page-title">本地操作审计日志</h1>
       <p class="text-xs text-ink-muted">
         每一次清理、开关切换、测速与配置写入均落盘至本地 SQLite WAL，可随时追溯核对
       </p>
@@ -101,30 +103,30 @@
   <!-- Stats strip -->
   <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
     <div class="ld-glass-card p-3.5">
-      <div class="text-[11px] text-ink-muted">累计审计记录</div>
+      <div class="text-xs text-ink-muted">累计审计记录</div>
       <div class="mt-1 text-xl font-semibold tabular-nums text-ink">{stats?.audit_count ?? logs.length} 条</div>
     </div>
     <div class="ld-glass-card p-3.5">
-      <div class="text-[11px] text-ink-muted">累计安全释放空间</div>
+      <div class="text-xs text-ink-muted">累计安全释放空间</div>
       <div class="mt-1 text-xl font-semibold tabular-nums text-ok">
         {formatBytes(stats?.total_freed_bytes ?? 0)}
       </div>
     </div>
     <div class="ld-glass-card p-3.5 col-span-2 sm:col-span-1">
-      <div class="text-[11px] text-ink-muted">数据库模式与大小</div>
+      <div class="text-xs text-ink-muted">数据库模式与大小</div>
       <div class="mt-1 font-mono text-sm font-semibold text-ink uppercase">
         SQLite {stats?.journal_mode ?? "WAL"} · {formatBytes(stats?.db_size_bytes ?? 0)}
       </div>
     </div>
   </div>
 
-  <!-- Filter Bar -->
+  <!-- Single-Row Filter & Search Bar -->
   <div class="flex flex-wrap items-center justify-between gap-2.5">
-    <div class="ld-seg flex flex-wrap items-center gap-1">
+    <div class="ld-seg flex flex-wrap items-center gap-0.5">
       {#each CATEGORIES as c}
         <button
           type="button"
-          class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {category === c.id ? 'ld-seg-active text-ink' : 'text-ink-muted hover:text-ink'}"
+          class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap {category === c.id ? 'ld-seg-active text-ink' : 'text-ink-muted hover:text-ink'}"
           onclick={() => {
             category = c.id;
             loadAudit();
@@ -135,13 +137,13 @@
       {/each}
     </div>
 
-    <div class="relative">
-      <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+    <div class="relative shrink-0">
+      <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
       <input
         type="text"
         bind:value={query}
-        placeholder="搜索目标或详情..."
-        class="w-48 rounded-xl border border-border bg-panel-alt pl-8 pr-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+        placeholder="搜索目标或详情…"
+        class="w-52 rounded-xl border border-border bg-panel-alt pl-9 pr-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
       />
     </div>
   </div>
@@ -166,21 +168,21 @@
                 {:else}
                   <XCircle class="h-3.5 w-3.5 text-danger shrink-0" />
                 {/if}
-                <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                  {row.category}
+                <span class="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
+                  {categoryTitle(row.category)}
                 </span>
-                <span class="font-mono text-xs font-semibold text-ink">{row.action}</span>
-                <span class="text-xs text-ink truncate">{row.target}</span>
+                <span class="text-sm font-semibold text-ink truncate">{row.target}</span>
+                <span class="font-mono text-xs text-ink-subtle">{row.action}</span>
               </div>
-              <div class="font-mono text-[11px] text-ink-muted break-all">{row.detail}</div>
+              <div class="font-mono text-xs text-ink-muted break-all">{row.detail}</div>
             </div>
 
             <div class="flex flex-col items-end gap-1 shrink-0">
-              <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+              <span class="font-mono text-xs text-ink-subtle tabular-nums">
                 {formatTimeShort(row.timestamp)}
               </span>
               {#if row.freed_bytes > 0}
-                <span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-ok tabular-nums">
+                <span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-ok tabular-nums">
                   +{formatBytes(row.freed_bytes)}
                 </span>
               {/if}

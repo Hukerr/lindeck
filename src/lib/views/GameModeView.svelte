@@ -964,35 +964,30 @@
 <div class="space-y-4 min-w-0">
   <!-- Header & 3-Tab Switcher -->
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="min-w-0">
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold tracking-tight text-ink">游戏模式与插件中心</h1>
-        {#if deckyEnv}
+    <div class="min-w-0 flex flex-wrap items-center gap-2.5">
+      <h1 class="ld-page-title">游戏模式与插件</h1>
+      {#if deckyEnv}
+        <span
+          class="ld-pill border {deckyEnv.service_active
+            ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
+            : 'bg-amber-500/12 border-amber-500/25 text-warn'}"
+        >
           <span
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border {deckyEnv.service_active
-              ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
-              : 'bg-amber-500/12 border-amber-500/25 text-warn'}"
-          >
-            <span
-              class="h-1.5 w-1.5 rounded-full {deckyEnv.service_active ? 'bg-ok' : 'bg-warn'}"
-            ></span>
-            {deckyEnv.decky_installed
-              ? deckyEnv.service_active
-                ? "Decky 运行中"
-                : "Decky 已暂停"
-              : "未检测到 Decky"}
-          </span>
-        {/if}
-        {#if recoveryReport?.safe_mode_active}
-          <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-medium text-warn">
-            <Shield class="h-3 w-3 shrink-0" />
-            安全模式 ({recoveryReport.safe_mode_saved_count})
-          </span>
-        {/if}
-      </div>
-      <p class="text-xs text-ink-muted mt-0.5">
-        GitCode 国内全量镜像插件商店、英文插件一键安全汉化与还原，以及 SteamOS 更新后 Decky 一键恢复与卡登录急救
-      </p>
+            class="h-1.5 w-1.5 rounded-full {deckyEnv.service_active ? 'bg-ok' : 'bg-warn'}"
+          ></span>
+          {deckyEnv.decky_installed
+            ? deckyEnv.service_active
+              ? "Decky 运行中"
+              : "Decky 已暂停"
+            : "未检测到 Decky"}
+        </span>
+      {/if}
+      {#if recoveryReport?.safe_mode_active}
+        <span class="ld-pill bg-amber-500/15 border border-amber-500/35 text-warn">
+          <Shield class="h-3.5 w-3.5 shrink-0" />
+          安全模式 ({recoveryReport.safe_mode_saved_count})
+        </span>
+      {/if}
     </div>
 
     <!-- Crisp ld-seg 3-Tab Switcher -->
@@ -1021,7 +1016,7 @@
       >
         <Layers class="h-3.5 w-3.5 {subTab === 'installed' ? 'text-accent' : ''}" />
         <span>已装管理、汉化与小黄鸭</span>
-        <span class="rounded-full bg-panel-alt px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+        <span class="rounded-full bg-panel-alt px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
           {installedPlugins.length}
         </span>
       </button>
@@ -1038,7 +1033,7 @@
         <Wrench class="h-3.5 w-3.5 {subTab === 'recovery_fix' ? 'text-accent' : ''}" />
         <span>更新恢复与登录急救</span>
         {#if combinedRescueIssueCount > 0}
-          <span class="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-warn tabular-nums">
+          <span class="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-xs font-semibold text-warn tabular-nums">
             {combinedRescueIssueCount}
           </span>
         {/if}
@@ -1048,40 +1043,31 @@
 
   <!-- ==================== SUB-TAB 1: 热门插件商店 ==================== -->
   {#if subTab === "store"}
-    <div class="space-y-3 min-w-0">
-      <!-- Top Status & Global Controls Strip -->
+    <div class="space-y-4 min-w-0">
+      <!-- Unified Compact Control Strip (replaces separate status bar + loud green banner) -->
       <section class="ld-glass-card px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div class="flex flex-wrap items-center gap-2 text-xs min-w-0">
-          <span
-            class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium border {deckyEnv?.service_active
-              ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
-              : 'bg-amber-500/12 border-amber-500/25 text-warn'}"
-          >
-            <Plug class="h-3.5 w-3.5 shrink-0" />
-            {deckyEnv?.decky_installed
-              ? deckyEnv.service_active
-                ? "Decky Loader · 已运行"
-                : "Decky Loader · 未运行"
-              : "Decky Loader · 未检测"}
-          </span>
-
+        <div class="flex flex-wrap items-center gap-2.5 text-xs min-w-0">
           {#if catalog}
-            <span class="inline-flex items-center gap-1.5 rounded-lg bg-accent-soft border border-accent/25 px-2.5 py-1 font-mono text-[11px] font-medium text-accent">
-              <Globe class="h-3.5 w-3.5 shrink-0" />
-              {#if catalog.selected_source === "gitcode"}
-                已择优：{catalog.selected_label} {catalog.gitcode_latency_ms} ms
-              {:else if catalog.selected_source === "github"}
-                已择优：{catalog.selected_label} {catalog.github_latency_ms} ms
-              {:else}
-                {catalog.selected_label}
-              {/if}
+            <span class="inline-flex items-center gap-1.5 font-medium text-ok">
+              <ShieldCheck class="h-4 w-4 shrink-0" />
+              <span>国内镜像直连 · {catalog.selected_label}</span>
+              <span class="font-mono text-ink-muted tabular-nums">
+                {catalog.selected_source === "gitcode"
+                  ? `${catalog.gitcode_latency_ms}ms`
+                  : catalog.selected_source === "github"
+                    ? `${catalog.github_latency_ms}ms`
+                    : ""}
+              </span>
             </span>
-
-            <span class="text-[11px] font-mono text-ink-subtle hidden xl:inline">
-              GitCode {catalog.gitcode_ok ? `${catalog.gitcode_latency_ms} ms` : "不可达"} · GitHub {catalog.github_ok ? `${catalog.github_latency_ms} ms` : "不可达"}
-            </span>
+            {#if catalog.i18n_packs?.pack_count}
+              <span class="text-border hidden sm:inline">|</span>
+              <span class="inline-flex items-center gap-1 text-accent font-medium">
+                <Languages class="h-3.5 w-3.5 shrink-0" />
+                <span>内置 {catalog.i18n_packs.pack_count} 款汉化包</span>
+              </span>
+            {/if}
           {:else}
-            <span class="text-[11px] text-ink-muted">正在双源测速拉取全量插件目录...</span>
+            <span class="text-xs text-ink-muted">正在双源测速拉取全量插件目录...</span>
           {/if}
         </div>
 
@@ -1092,7 +1078,7 @@
             title="安装英文插件时自动匹配 LinDeck 内置词典完成无损简体中文汉化，随时可在已装管理页一键还原英文"
           >
             <Languages class="h-3.5 w-3.5 text-accent shrink-0" />
-            <span class="text-[11px] font-medium text-ink">安装英文插件时自动汉化</span>
+            <span class="text-xs font-medium text-ink">安装英文插件时自动汉化</span>
             <button
               type="button"
               role="switch"
@@ -1185,25 +1171,6 @@
         </div>
       </section>
 
-      <!-- Clear Mirror Reassurance Banner -->
-      <div class="rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div class="flex items-center gap-2 min-w-0">
-          <ShieldCheck class="h-4 w-4 text-ok shrink-0" />
-          <span class="font-semibold text-ink">
-            全部插件安装包均已镜像至 GitCode 国内源，直连 Wi-Fi 可直接安装
-          </span>
-          <span class="text-[11px] text-ink-muted hidden lg:inline">
-            · 卡片标签仅说明插件运行时联网需求，安装本身全程国内高速直连
-          </span>
-        </div>
-        {#if catalog?.i18n_packs?.pack_count}
-          <span class="ld-badge-teal inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium shrink-0">
-            <Languages class="h-3 w-3 shrink-0" />
-            已内置 {catalog.i18n_packs.pack_count} 款中文汉化包
-          </span>
-        {/if}
-      </div>
-
       {#if catalog?.notice}
         <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-warn flex items-start gap-2">
           <AlertTriangle class="h-4 w-4 mt-0.5 shrink-0" />
@@ -1211,70 +1178,53 @@
         </div>
       {/if}
 
-      <!-- Category Pills + Search + Sort + Direct-Only Filter -->
-      <div class="space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Compact 2-Row Filter, Sort & Full-Width Search Bar (Reclaims ~50px, zero clipped placeholder!) -->
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="ld-seg flex flex-wrap items-center gap-1">
             {#each STORE_CATEGORIES as cat}
               <button
                 type="button"
                 onclick={() => (storeCategory = cat.id)}
-                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {storeCategory === cat.id
+                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {storeCategory === cat.id
                   ? 'ld-seg-active text-ink'
                   : 'text-ink-muted hover:text-ink'}"
               >
                 <span>{cat.label}</span>
-                <span class="font-mono text-[10px] opacity-70 tabular-nums">
+                <span class="font-mono text-xs opacity-75 tabular-nums">
                   {categoryCounts[cat.id]}
                 </span>
               </button>
             {/each}
           </div>
 
-          <div class="relative w-full sm:w-80 lg:w-96">
-            <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-            <input
-              type="text"
-              bind:value={storeSearch}
-              placeholder="搜索插件名或外号（如：红酒杯、WiFi、小黄鸭、风灵月影）..."
-              aria-label="搜索插件"
-              class="w-full rounded-xl border border-border bg-panel-alt pl-8 pr-7 py-1.5 text-xs text-ink outline-none focus:border-accent"
-            />
-            {#if storeSearch}
-              <button
-                type="button"
-                aria-label="清除搜索"
-                onclick={() => (storeSearch = "")}
-                class="absolute right-2 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink cursor-pointer"
-              >
-                <X class="h-3.5 w-3.5" />
-              </button>
-            {/if}
-          </div>
+          <span class="text-xs text-ink-muted font-mono tabular-nums shrink-0">
+            共 {filteredStorePlugins.length} / {catalog?.plugins.length ?? 0} 款
+          </span>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             <!-- Sort Pill Switcher -->
             <div class="ld-seg inline-flex items-center gap-1" role="group" aria-label="插件排序方式">
               <button
                 type="button"
                 onclick={() => (storeSort = "recommended")}
-                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {storeSort === 'recommended'
+                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {storeSort === 'recommended'
                   ? 'ld-seg-active text-ink'
                   : 'text-ink-muted hover:text-ink'}"
               >
-                <Sparkles class="h-3 w-3 {storeSort === 'recommended' ? 'text-accent' : ''}" />
+                <Sparkles class="h-3.5 w-3.5 {storeSort === 'recommended' ? 'text-accent' : ''}" />
                 推荐排序
               </button>
               <button
                 type="button"
                 onclick={() => (storeSort = "downloads")}
-                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {storeSort === 'downloads'
+                class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {storeSort === 'downloads'
                   ? 'ld-seg-active text-ink'
                   : 'text-ink-muted hover:text-ink'}"
               >
-                <Flame class="h-3 w-3 {storeSort === 'downloads' ? 'text-warn' : ''}" />
+                <Flame class="h-3.5 w-3.5 {storeSort === 'downloads' ? 'text-warn' : ''}" />
                 热门下载
               </button>
             </div>
@@ -1285,21 +1235,39 @@
               aria-pressed={directOnly}
               onclick={() => (directOnly = !directOnly)}
               title="仅显示运行时完全离线或国内直连可用的开源插件"
-              class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition-colors {directOnly
+              class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {directOnly
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-ok shadow-xs'
                 : 'border-border bg-panel-alt text-ink-muted hover:text-ink hover:border-border-strong'}"
             >
               <span
                 class="h-2 w-2 rounded-full shrink-0 {directOnly ? 'bg-ok' : 'bg-emerald-500/75'}"
               ></span>
-              <span>仅看离线/直连可用</span>
-              <span class="font-mono text-[10px] opacity-80 tabular-nums">{directPluginCount}</span>
+              <span>仅看离线/直连</span>
+              <span class="font-mono text-xs opacity-80 tabular-nums">{directPluginCount}</span>
             </button>
           </div>
 
-          <span class="text-[11px] text-ink-subtle font-mono tabular-nums">
-            共 {filteredStorePlugins.length} / {catalog?.plugins.length ?? 0} 款插件
-          </span>
+          <!-- Spacious Search Input Integrated on Same Row -->
+          <div class="relative flex-1 min-w-[240px] max-w-md">
+            <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+            <input
+              type="text"
+              bind:value={storeSearch}
+              placeholder="搜索插件名或外号（小黄鸭、风灵月影、WiFi）…"
+              aria-label="搜索插件"
+              class="w-full rounded-xl border border-border bg-panel-alt pl-9 pr-8 py-1.5 text-xs text-ink outline-none focus:border-accent"
+            />
+            {#if storeSearch}
+              <button
+                type="button"
+                aria-label="清除搜索"
+                onclick={() => (storeSearch = "")}
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink cursor-pointer"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            {/if}
+          </div>
         </div>
       </div>
 
@@ -1315,68 +1283,65 @@
               ? `没有找到匹配「${storeSearch.trim()}」的插件`
               : "当前筛选条件下暂无插件"}
           </div>
-          <div class="text-[11px] text-ink-subtle">
+          <div class="text-xs text-ink-subtle">
             可尝试关闭「仅看离线/直连可用」或切换分类；未收录的社区插件可通过右上角「导入本地 .zip」安全安装
           </div>
         </div>
       {:else}
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {#each filteredStorePlugins as plugin (plugin.id)}
             {@const isInstalling = installingPluginId === plugin.id}
             {@const netMeta = networkTierMeta(plugin.cn_network_tier)}
             {@const i18nBadge = catalogI18nBadge(plugin)}
             {@const downloadsLabel = formatDownloads(plugin.downloads)}
             <article
-              class="ld-glass-card p-4 flex flex-col justify-between gap-3 min-w-0 {plugin.is_first_party ? 'border-accent/35' : ''}"
+              class="ld-glass-card p-5 flex flex-col justify-between gap-3.5 min-w-0 {plugin.is_first_party ? 'border-accent/40' : ''}"
             >
               <div class="space-y-2.5 min-w-0">
-                <!-- Title, Official Badge & English Name -->
-                <div class="flex items-start justify-between gap-2 min-w-0">
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <h3 class="text-sm font-semibold text-ink truncate" title={plugin.zh_name}>
-                        {plugin.zh_name}
-                      </h3>
-                      {#if plugin.is_first_party}
-                        <span class="ld-badge-official inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold shrink-0">
-                          <Sparkles class="h-2.5 w-2.5 shrink-0" />
-                          官方自研
-                        </span>
-                      {/if}
-                    </div>
-                    <div class="flex flex-wrap items-center gap-1.5 mt-0.5 min-w-0">
-                      <span class="font-mono text-[11px] text-ink-subtle truncate">
-                        {plugin.name}
+                <!-- Clean Title + Optional Official Tag -->
+                <div class="min-w-0">
+                  <div class="flex items-center justify-between gap-2 min-w-0">
+                    <h3 class="text-base font-bold text-ink truncate" title={plugin.zh_name}>
+                      {plugin.zh_name}
+                    </h3>
+                    {#if plugin.is_first_party}
+                      <span class="ld-badge-official inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold shrink-0">
+                        <Sparkles class="h-3 w-3 shrink-0" />
+                        官方自研
                       </span>
-                      {#if formatVer(plugin.version)}
-                        <span class="text-ink-subtle">·</span>
-                        <span class="font-mono text-[10px] text-ink-subtle shrink-0">
-                          {formatVer(plugin.version)}
-                        </span>
-                      {/if}
-                      {#if downloadsLabel}
-                        <span class="text-ink-subtle">·</span>
-                        <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
-                          {downloadsLabel}
-                        </span>
-                      {/if}
-                    </div>
+                    {:else}
+                      <span class="font-mono text-xs text-ink-subtle shrink-0 truncate max-w-[96px]" title={plugin.license}>
+                        {plugin.license}
+                      </span>
+                    {/if}
                   </div>
-                  <span
-                    class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted shrink-0 max-w-[100px] truncate"
-                    title={plugin.license}
-                  >
-                    {plugin.license}
-                  </span>
+                  <!-- Unified Clean Dot-Separated Metadata Line (Replaces 4 Noisy Pills) -->
+                  <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-muted font-mono">
+                    <span class="truncate max-w-[160px]">{plugin.name}</span>
+                    {#if formatVer(plugin.version)}
+                      <span class="text-ink-subtle">·</span>
+                      <span>{formatVer(plugin.version)}</span>
+                    {/if}
+                    {#if downloadsLabel}
+                      <span class="text-ink-subtle">·</span>
+                      <span class="tabular-nums">{downloadsLabel}</span>
+                    {/if}
+                    {#if plugin.size_bytes > 0}
+                      <span class="text-ink-subtle">·</span>
+                      <span class="tabular-nums">{formatBytes(plugin.size_bytes)}</span>
+                    {/if}
+                  </div>
                 </div>
 
-                <!-- Category + Unambiguous Runtime Network Tier + i18n Badge + Root -->
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
-                    {categoryLabel(plugin.category)}
-                  </span>
+                <!-- High-Contrast Readable Summary -->
+                <p class="text-sm text-ink-body leading-relaxed line-clamp-2">
+                  {plugin.summary}
+                </p>
+
+                <!-- Disciplined Status Indicators (Max 2-3 clean pills) -->
+                <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <span
-                    class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium {netMeta.pillClass}"
+                    class="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium {netMeta.pillClass}"
                     title={plugin.cn_network_note || netMeta.defaultNote}
                   >
                     <span class="h-1.5 w-1.5 rounded-full shrink-0 {netMeta.dotClass}"></span>
@@ -1384,7 +1349,7 @@
                   </span>
                   {#if i18nBadge}
                     <span
-                      class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium {i18nBadge.toneClass}"
+                      class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium {i18nBadge.toneClass}"
                       title={i18nBadge.title}
                     >
                       {i18nBadge.label}
@@ -1392,29 +1357,19 @@
                   {/if}
                   {#if plugin.requires_root}
                     <span
-                      class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-[10px] font-medium text-warn"
+                      class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-xs font-medium text-warn"
                       title="该插件在 Decky manifest 中声明了 root 权限标识"
                     >
                       <ShieldAlert class="h-3 w-3 shrink-0" />
                       需 root
                     </span>
                   {/if}
-                  {#if plugin.size_bytes > 0}
-                    <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
-                      {formatBytes(plugin.size_bytes)}
-                    </span>
-                  {/if}
                 </div>
-
-                <!-- Summary -->
-                <p class="text-xs text-ink-muted leading-relaxed">
-                  {plugin.summary}
-                </p>
               </div>
 
               <!-- Footer Status & Action -->
               <div class="pt-2.5 border-t border-border flex items-center justify-between gap-2">
-                <div class="min-w-0 text-[11px] truncate">
+                <div class="min-w-0 text-xs truncate">
                   {#if plugin.update_available}
                     <span class="text-accent font-medium">
                       {#if formatVer(plugin.installed_version) && formatVer(plugin.version)}
@@ -1454,7 +1409,7 @@
                     <button
                       type="button"
                       onclick={() => switchSubTab("installed")}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
                     >
                       前往管理
                     </button>
@@ -1500,7 +1455,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-sm font-semibold text-ink">Decky Loader 控制条</h2>
                 <span
-                  class="rounded-md px-2 py-0.5 text-[10px] font-medium border {deckyEnv?.service_active
+                  class="rounded-md px-2 py-0.5 text-xs font-medium border {deckyEnv?.service_active
                     ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                     : 'bg-amber-500/12 border-amber-500/25 text-warn'}"
                 >
@@ -1511,12 +1466,12 @@
                     : "未检测到 Decky 安装"}
                 </span>
                 {#if deckyEnv?.port_8080_conflict}
-                  <span class="rounded-md bg-red-500/12 border border-red-500/30 px-2 py-0.5 text-[10px] font-medium text-danger">
+                  <span class="rounded-md bg-red-500/12 border border-red-500/30 px-2 py-0.5 text-xs font-medium text-danger">
                     8080 端口冲突：{deckyEnv.port_8080_conflict}
                   </span>
                 {/if}
               </div>
-              <div class="font-mono text-[11px] text-ink-subtle truncate mt-0.5">
+              <div class="font-mono text-xs text-ink-subtle truncate mt-0.5">
                 {deckyEnv?.homebrew_dir ?? "~/homebrew"} · {deckyEnv?.loader_binary_path ?? "PluginLoader 未找到"}
               </div>
             </div>
@@ -1585,30 +1540,30 @@
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="text-xs font-semibold text-ink">插件免密管理</span>
                 {#if deckyEnv?.passwordless.enabled && !deckyEnv.passwordless.needs_refresh}
-                  <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                  <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok">
                     已开启 · 免输密码
                   </span>
                   {#if deckyEnv.passwordless.steamos_persist}
-                    <span class="rounded-md bg-panel border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                    <span class="rounded-md bg-panel border border-border px-1.5 py-0.5 text-xs text-ink-muted">
                       SteamOS 更新自动保留
                     </span>
                   {/if}
                 {:else if deckyEnv?.passwordless.needs_refresh}
-                  <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                  <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-xs font-medium text-warn">
                     需刷新授权
                   </span>
                 {:else}
-                  <span class="rounded-md bg-panel border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                  <span class="rounded-md bg-panel border border-border px-1.5 py-0.5 text-xs text-ink-muted">
                     未开启 · 每次输密码
                   </span>
                 {/if}
               </div>
-              <p class="text-[11px] text-ink-muted leading-relaxed mt-0.5">
+              <p class="text-sm text-ink-muted leading-relaxed mt-0.5">
                 {deckyEnv?.passwordless.summary ??
                   "开启后仅需输最后 1 次密码，写入 root 只读受限脚本与 Polkit 白名单，此后装卸/启停/汉化插件与重启 Decky 均不再弹窗。"}
               </p>
               {#if deckyEnv?.passwordless.enabled}
-                <div class="font-mono text-[10px] text-ink-subtle mt-0.5 break-all">
+                <div class="font-mono text-xs text-ink-subtle mt-0.5 break-all">
                   {deckyEnv.passwordless.helper_path} · {deckyEnv.passwordless.rule_path}
                 </div>
               {/if}
@@ -1691,7 +1646,7 @@
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <Package class="h-4 w-4 text-accent shrink-0" />
             <h2 class="text-sm font-semibold text-ink">已安装插件与一键汉化</h2>
-            <span class="font-mono text-[11px] text-ink-subtle tabular-nums">
+            <span class="font-mono text-xs text-ink-subtle tabular-nums">
               已启用 {enabledPluginCount} · 已停用 {disabledPluginCount}
             </span>
           </div>
@@ -1736,7 +1691,7 @@
                 <button
                   type="button"
                   onclick={() => (installedFilter = opt.id as InstalledFilter)}
-                  class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer {installedFilter === opt.id
+                  class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer {installedFilter === opt.id
                     ? 'ld-seg-active text-ink'
                     : 'text-ink-muted hover:text-ink'}"
                 >
@@ -1748,7 +1703,7 @@
             <button
               type="button"
               onclick={() => (showZipModal = true)}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer"
             >
               <FolderUp class="h-3.5 w-3.5 text-accent" />
               导入 .zip
@@ -1784,17 +1739,17 @@
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="text-xs font-semibold text-ink">{plugin.name}</span>
                     {#if formatVer(plugin.version)}
-                      <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                      <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-xs text-ink-muted">
                         {formatVer(plugin.version)}
                       </span>
                     {/if}
                     {#if pendingUpdate}
-                      <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent">
+                      <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 font-mono text-xs font-medium text-accent">
                         可升 {formatVer(pendingUpdate.version)}
                       </span>
                     {/if}
                     <span
-                      class="rounded-md px-1.5 py-0.5 text-[10px] font-medium {plugin.enabled
+                      class="rounded-md px-1.5 py-0.5 text-xs font-medium {plugin.enabled
                         ? 'bg-emerald-500/12 text-ok'
                         : 'bg-panel-alt text-ink-subtle'}"
                     >
@@ -1803,33 +1758,33 @@
 
                     <!-- Per-plugin i18n status badge -->
                     {#if i18nSt === "native_zh"}
-                      <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                      <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok">
                         原生中文
                       </span>
                     {:else if i18nSt === "steam_tokens"}
-                      <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                      <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok">
                         跟随 Steam 中文
                       </span>
                     {:else if i18nSt === "lindeck_patched"}
-                      <span class="ld-badge-teal rounded-md border px-1.5 py-0.5 text-[10px] font-medium">
+                      <span class="ld-badge-teal rounded-md border px-1.5 py-0.5 text-xs font-medium">
                         已汉化 ({plugin.i18n_patched_entries ?? 0}条)
                       </span>
                     {:else if i18nSt === "pack_upgradable"}
-                      <span class="rounded-md bg-accent-soft border border-accent/30 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                      <span class="rounded-md bg-accent-soft border border-accent/30 px-1.5 py-0.5 text-xs font-medium text-accent">
                         {plugin.i18n_label || "词典可升级"}
                       </span>
                     {:else if i18nSt === "needs_repatch" || plugin.i18n_needs_repatch}
-                      <span class="rounded-md bg-amber-500/14 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                      <span class="rounded-md bg-amber-500/14 border border-amber-500/35 px-1.5 py-0.5 text-xs font-medium text-warn">
                         插件已更新
                       </span>
                     {:else if i18nSt === "patch_available" || plugin.i18n_can_apply}
-                      <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                      <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 text-xs font-medium text-accent">
                         可一键汉化
                       </span>
                     {/if}
 
                     {#if plugin.requires_root}
-                      <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                      <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-xs font-medium text-warn">
                         <ShieldAlert class="h-3 w-3 shrink-0" />
                         root
                       </span>
@@ -1837,10 +1792,10 @@
                   </div>
 
                   {#if plugin.description}
-                    <div class="text-[11px] text-ink-muted line-clamp-1">{plugin.description}</div>
+                    <div class="text-xs text-ink-muted line-clamp-1">{plugin.description}</div>
                   {/if}
 
-                  <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10px] text-ink-subtle tabular-nums">
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-ink-subtle tabular-nums">
                     <span>目录：{plugin.dir_name}</span>
                     <span>作者：{plugin.author || "未知"}</span>
                     <span>体积：{formatBytes(plugin.size_bytes)}</span>
@@ -1855,7 +1810,7 @@
                       type="button"
                       disabled={busyI18n}
                       onclick={() => handleLocalizeSinglePlugin(plugin)}
-                      class="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-warn hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
+                      class="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-warn hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
                     >
                       {#if busyI18nPluginDir === plugin.dir_name}
                         <RefreshCw class="h-3 w-3 animate-spin" />
@@ -1869,7 +1824,7 @@
                         type="button"
                         disabled={busyI18n}
                         onclick={() => handleRestorePluginI18n(plugin)}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
                       >
                         <RotateCcw class="h-3 w-3" />
                         还原英文
@@ -1880,7 +1835,7 @@
                       type="button"
                       disabled={busyI18n}
                       onclick={() => handleLocalizeSinglePlugin(plugin)}
-                      class="ld-btn-teal inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-teal inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       {#if busyI18nPluginDir === plugin.dir_name}
                         <RefreshCw class="h-3 w-3 animate-spin" />
@@ -1894,7 +1849,7 @@
                         type="button"
                         disabled={busyI18n}
                         onclick={() => handleRestorePluginI18n(plugin)}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
                       >
                         <RotateCcw class="h-3 w-3" />
                         还原英文
@@ -1905,7 +1860,7 @@
                       type="button"
                       disabled={busyI18n}
                       onclick={() => handleRestorePluginI18n(plugin)}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
                     >
                       {#if busyI18nPluginDir === plugin.dir_name}
                         <RefreshCw class="h-3 w-3 animate-spin" />
@@ -1919,7 +1874,7 @@
                       type="button"
                       disabled={busyI18n}
                       onclick={() => handleLocalizeSinglePlugin(plugin)}
-                      class="ld-btn-teal inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-teal inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       {#if busyI18nPluginDir === plugin.dir_name}
                         <RefreshCw class="h-3 w-3 animate-spin" />
@@ -1931,7 +1886,7 @@
                   {/if}
 
                   <div class="flex items-center gap-2 pl-1">
-                    <span class="text-[11px] text-ink-muted">
+                    <span class="text-xs text-ink-muted">
                       {busyToggle ? "切换中..." : plugin.enabled ? "启用" : "停用"}
                     </span>
                     <button
@@ -1955,7 +1910,7 @@
                     type="button"
                     aria-label="卸载插件 {plugin.name}"
                     onclick={() => openUninstallModal(plugin)}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-danger hover:border-danger/45 cursor-pointer"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-danger hover:border-danger/45 cursor-pointer"
                   >
                     <Trash2 class="h-3.5 w-3.5" />
                     卸载
@@ -1979,16 +1934,16 @@
                 <h2 class="text-sm font-semibold text-ink">
                   小黄鸭补帧助手 (LSFG-VK v2.0)
                 </h2>
-                <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 text-xs font-medium text-ink-muted">
                   仅用本机正版
                 </span>
                 {#if deckyEnv?.framegen.decky_lsfg_vk_installed}
-                  <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-medium text-ok">
+                  <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-xs font-medium text-ok">
                     <CheckCircle2 class="h-3 w-3 shrink-0" />
                     面板已装{formatVer(deckyEnv.framegen.decky_lsfg_vk_version) ? ` ${formatVer(deckyEnv.framegen.decky_lsfg_vk_version)}` : ""}
                   </span>
                 {:else}
-                  <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-[10px] font-medium text-warn">
+                  <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-xs font-medium text-warn">
                     面板未安装
                   </span>
                 {/if}
@@ -2054,7 +2009,7 @@
           <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-xs font-bold text-ink-muted shrink-0">
                   1
                 </span>
                 <span class="text-xs font-semibold text-ink truncate">
@@ -2062,7 +2017,7 @@
                 </span>
               </div>
               <span
-                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {deckyEnv?.framegen.lossless_scaling_installed
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold shrink-0 {deckyEnv?.framegen.lossless_scaling_installed
                   ? 'bg-emerald-500/12 text-ok'
                   : 'bg-amber-500/12 text-warn'}"
               >
@@ -2075,9 +2030,9 @@
                 {/if}
               </span>
             </div>
-            <div class="text-[11px] text-ink-muted leading-snug break-all">
+            <div class="text-xs text-ink-muted leading-snug break-all">
               {#if deckyEnv?.framegen.lossless_scaling_path}
-                <code class="font-mono text-[10px] text-ink-subtle">
+                <code class="font-mono text-xs text-ink-subtle">
                   {deckyEnv.framegen.lossless_scaling_path}
                 </code>
               {:else}
@@ -2090,7 +2045,7 @@
           <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-xs font-bold text-ink-muted shrink-0">
                   2
                 </span>
                 <span class="text-xs font-semibold text-ink truncate">
@@ -2098,7 +2053,7 @@
                 </span>
               </div>
               <span
-                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {deckyEnv?.framegen.lossless_beta_ready
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold shrink-0 {deckyEnv?.framegen.lossless_beta_ready
                   ? 'bg-emerald-500/12 text-ok'
                   : 'bg-amber-500/12 text-warn'}"
               >
@@ -2111,7 +2066,7 @@
                 {/if}
               </span>
             </div>
-            <div class="text-[11px] text-ink-muted leading-snug">
+            <div class="text-xs text-ink-muted leading-snug">
               {#if deckyEnv?.framegen.lossless_beta_ready}
                 已从 <code class="font-mono text-ink">appmanifest_993090.acf</code> 确认当前处于 <code class="font-mono text-ok">lsfg-vk</code> 分支。
               {:else}
@@ -2124,7 +2079,7 @@
           <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-xs font-bold text-ink-muted shrink-0">
                   3
                 </span>
                 <span class="text-xs font-semibold text-ink truncate">
@@ -2132,7 +2087,7 @@
                 </span>
               </div>
               <span
-                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {deckyEnv?.framegen.lsfg_vk_dll_found
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold shrink-0 {deckyEnv?.framegen.lsfg_vk_dll_found
                   ? 'bg-emerald-500/12 text-ok'
                   : 'bg-amber-500/12 text-warn'}"
               >
@@ -2145,7 +2100,7 @@
                 {/if}
               </span>
             </div>
-            <div class="text-[11px] text-ink-muted leading-snug">
+            <div class="text-xs text-ink-muted leading-snug">
               {#if deckyEnv?.framegen.lsfg_vk_dll_found}
                 仅读取本机正版核心文件（绝不附带或分发任何盗版文件），部署时将自动写入配置。
               {:else if deckyEnv?.framegen.lossless_dll_found}
@@ -2160,7 +2115,7 @@
           <div class="ld-sub-tile p-3 space-y-1.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-[10px] font-bold text-ink-muted shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-panel font-mono text-xs font-bold text-ink-muted shrink-0">
                   4
                 </span>
                 <span class="text-xs font-semibold text-ink truncate">
@@ -2168,7 +2123,7 @@
                 </span>
               </div>
               <span
-                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 {lsfgStep4Ready
+                class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold shrink-0 {lsfgStep4Ready
                   ? 'bg-emerald-500/12 text-ok'
                   : 'bg-amber-500/12 text-warn'}"
               >
@@ -2184,9 +2139,9 @@
                 {/if}
               </span>
             </div>
-            <div class="text-[11px] text-ink-muted leading-snug break-words">
+            <div class="text-xs text-ink-muted leading-snug break-words">
               {#if (deckyEnv?.framegen.legacy_v1_leftovers?.length ?? 0) > 0}
-                检测到旧版 v1 残留（<code class="font-mono text-[10px] text-warn break-all">{deckyEnv?.framegen.legacy_v1_leftovers.join(", ")}</code>）；点击右上角「一键部署 / 修复 v2.0 底层」将自动清理并零密码离线解压内置 <code class="font-mono">lsfg-vk-2.0.0.tar.xz</code> 写入 <code class="font-mono">conf.toml</code>。
+                检测到旧版 v1 残留（<code class="font-mono text-xs text-warn break-all">{deckyEnv?.framegen.legacy_v1_leftovers.join(", ")}</code>）；点击右上角「一键部署 / 修复 v2.0 底层」将自动清理并零密码离线解压内置 <code class="font-mono">lsfg-vk-2.0.0.tar.xz</code> 写入 <code class="font-mono">conf.toml</code>。
               {:else if lsfgStep4Ready}
                 Vulkan 隐式层与 <code class="font-mono text-ink">~/.config/lsfg-vk/conf.toml</code> 均已就绪，无旧版 v1 残留。
               {:else if deckyEnv?.framegen.bundled_lsfg_tar_found}
@@ -2227,12 +2182,12 @@
                 {#if recoveryReport}
                   {@const statusMeta = recoveryStatusMeta(recoveryReport.overall_status)}
                   <span
-                    class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold {statusMeta.pillClass}"
+                    class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold {statusMeta.pillClass}"
                   >
                     <span class="h-1.5 w-1.5 rounded-full {statusMeta.dotClass}"></span>
                     {statusMeta.label}
                   </span>
-                  <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                  <span class="font-mono text-xs text-ink-subtle tabular-nums">
                     {formatTimeShort(recoveryReport.checked_at)}
                   </span>
                 {/if}
@@ -2272,7 +2227,7 @@
         {#if recoveryReport}
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
             <div class="ld-sub-tile px-3 py-2 min-w-0">
-              <div class="text-[10px] text-ink-subtle">plugin_loader.service</div>
+              <div class="text-xs text-ink-subtle">plugin_loader.service</div>
               <div class="mt-0.5 font-semibold truncate {recoveryReport.unit_active ? 'text-ok' : 'text-danger'}">
                 {recoveryReport.unit_active
                   ? "运行中 · 已自启"
@@ -2283,15 +2238,15 @@
             </div>
 
             <div class="ld-sub-tile px-3 py-2 min-w-0">
-              <div class="text-[10px] text-ink-subtle">.cef-enable-remote-debugging</div>
+              <div class="text-xs text-ink-subtle">.cef-enable-remote-debugging</div>
               <div class="mt-0.5 font-semibold truncate {recoveryReport.cef_enabled ? 'text-ok' : 'text-danger'}">
                 {recoveryReport.cef_enabled ? "已开启（图标可注入）" : "已丢失（需重建）"}
               </div>
             </div>
 
             <div class="ld-sub-tile px-3 py-2 min-w-0">
-              <div class="text-[10px] text-ink-subtle">PluginLoader vs 国内镜像</div>
-              <div class="mt-0.5 font-mono text-[11px] font-semibold text-ink truncate">
+              <div class="text-xs text-ink-subtle">PluginLoader vs 国内镜像</div>
+              <div class="mt-0.5 font-mono text-xs font-semibold text-ink truncate">
                 {recoveryReport.installed_loader_version ?? "未记录"}
                 <span class="font-normal text-ink-subtle">
                   / 正式 {recoveryReport.mirrored_stable_version ?? "—"} · 抢先 {recoveryReport.mirrored_prerelease_version ?? "—"}
@@ -2300,7 +2255,7 @@
             </div>
 
             <div class="ld-sub-tile px-3 py-2 min-w-0">
-              <div class="text-[10px] text-ink-subtle">防丢失规则 · 安全模式</div>
+              <div class="text-xs text-ink-subtle">防丢失规则 · 安全模式</div>
               <div class="mt-0.5 font-medium truncate">
                 <span class="{recoveryReport.atomic_keep_exists ? 'text-ok' : 'text-warn'}">
                   {recoveryReport.atomic_keep_exists ? "更新保留已护航" : "未配更新保留"}
@@ -2326,7 +2281,7 @@
                   <div class="text-xs font-semibold text-ink">
                     日志取证定位到 {recoveryReport.culprit_plugins.length} 款疑似故障插件
                   </div>
-                  <div class="text-[11px] text-ink-muted">
+                  <div class="text-xs text-ink-muted">
                     仅临时移入 plugins_disabled 排查崩溃，绝不删除 ~/homebrew/settings 内配置
                   </div>
                 </div>
@@ -2353,13 +2308,13 @@
                 <div class="ld-sub-tile px-3 py-2 space-y-1">
                   <div class="flex flex-wrap items-center gap-2 text-xs">
                     <span class="font-semibold text-ink">{culprit.name}</span>
-                    <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                    <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-warn">
                       {culpritSourceLabel(culprit.source)}
                     </span>
-                    <span class="text-[11px] text-ink-muted">{culprit.reason}</span>
+                    <span class="text-xs text-ink-muted">{culprit.reason}</span>
                   </div>
                   {#if culprit.sample_line}
-                    <div class="font-mono text-[10px] text-ink-subtle truncate" title={culprit.sample_line}>
+                    <div class="font-mono text-xs text-ink-subtle truncate" title={culprit.sample_line}>
                       {culprit.sample_line}
                     </div>
                   {/if}
@@ -2408,11 +2363,11 @@
                 {/if}
                 <span>一键修复服务与 CEF</span>
               </div>
-              <p class="text-[11px] text-ink-muted leading-snug">
+              <p class="text-sm text-ink-muted leading-snug">
                 免密 · 不覆盖主程序，秒级重建 <code class="font-mono">plugin_loader.service</code>、CEF 开关与 SteamOS 更新保留规则
               </p>
             </div>
-            <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok shrink-0">
+            <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok shrink-0">
               免密极速
             </span>
           </button>
@@ -2433,11 +2388,11 @@
                 {/if}
                 <span>国内镜像无损修复 Decky（正式版 · 推荐）</span>
               </div>
-              <p class="text-[11px] text-ink-muted leading-snug">
+              <p class="text-sm text-ink-muted leading-snug">
                 保留全部插件与配置，确认 1 次密码 · ELF64 + SHA-256 校验（镜像 {recoveryReport?.mirrored_stable_version ?? "Stable"}）
               </p>
             </div>
-            <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 text-[10px] font-semibold text-accent shrink-0">
+            <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 text-xs font-semibold text-accent shrink-0">
               推荐
             </span>
           </button>
@@ -2458,11 +2413,11 @@
                 {/if}
                 <span>切换 Decky 抢先测试版（Steam 刚更新急救）</span>
               </div>
-              <p class="text-[11px] text-ink-muted leading-snug">
+              <p class="text-sm text-ink-muted leading-snug">
                 Steam Beta 或刚推送大更新导致界面白屏时使用 · 保留全部插件（镜像 {recoveryReport?.mirrored_prerelease_version ?? "Pre-Release"}）
               </p>
             </div>
-            <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-warn shrink-0">
+            <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-xs font-medium text-warn shrink-0">
               抢先急救
             </span>
           </button>
@@ -2489,14 +2444,14 @@
                     : "一键进入安全模式（停用全部插件保配置）"}
                 </span>
               </div>
-              <p class="text-[11px] text-ink-muted leading-snug">
+              <p class="text-sm text-ink-muted leading-snug">
                 {recoveryReport?.safe_mode_active
                   ? `精确还原进入安全模式前已启用的 ${recoveryReport.safe_mode_saved_count} 款插件并重启 Decky`
                   : "遇到游戏模式崩溃循环时先一键隔离全部插件，~/homebrew/settings 完整保留，随时还原"}
               </p>
             </div>
             <span
-              class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {recoveryReport?.safe_mode_active
+              class="rounded-md border px-1.5 py-0.5 text-xs font-medium shrink-0 {recoveryReport?.safe_mode_active
                 ? 'bg-emerald-500/12 border-emerald-500/30 text-ok'
                 : 'bg-panel border-border text-ink-muted'}"
             >
@@ -2514,7 +2469,7 @@
           <div class="space-y-2">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-xs font-semibold text-ink">Decky 7 项更新恢复体检明细</h3>
-              <span class="text-[11px] text-ink-subtle">
+              <span class="text-xs text-ink-subtle">
                 {recoveryIssueCount === 0
                   ? "7 / 7 项全部健康"
                   : `${recoveryReport.checks.length - recoveryIssueCount} 项正常 · ${recoveryIssueCount} 项待处理`}
@@ -2538,7 +2493,7 @@
                       <span class="text-xs font-semibold text-ink truncate">{check.title}</span>
                     </div>
                     <span
-                      class="rounded-md px-1.5 py-0.5 text-[10px] font-medium shrink-0 {check.status === 'ok'
+                      class="rounded-md px-1.5 py-0.5 text-xs font-medium shrink-0 {check.status === 'ok'
                         ? 'bg-emerald-500/12 text-ok'
                         : check.status === 'warn'
                           ? 'bg-amber-500/12 text-warn'
@@ -2548,7 +2503,7 @@
                     </span>
                   </div>
                   <div class="text-xs font-medium text-ink leading-snug">{check.summary}</div>
-                  <p class="text-[11px] text-ink-muted leading-relaxed">{check.detail}</p>
+                  <p class="text-sm text-ink-muted leading-relaxed">{check.detail}</p>
                 </div>
               {/each}
             </div>
@@ -2564,7 +2519,7 @@
             <h2 class="text-sm font-semibold text-ink">国内直连 Wi-Fi 卡登录转圈急救</h2>
             {#if diagnostics}
               <span
-                class="rounded-md px-2 py-0.5 text-[10px] font-medium border {diagIssueCount === 0
+                class="rounded-md px-2 py-0.5 text-xs font-medium border {diagIssueCount === 0
                   ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                   : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
               >
@@ -2572,7 +2527,7 @@
               </span>
             {/if}
           </div>
-          <span class="text-[11px] text-ink-subtle">解决国内家庭宽带直连 Steam 长时间转圈或黑屏登录</span>
+          <span class="text-xs text-ink-subtle">解决国内家庭宽带直连 Steam 长时间转圈或黑屏登录</span>
         </div>
 
         <!-- 4 One-Click Lossless Repair Action Cards -->
@@ -2588,7 +2543,7 @@
                   <h3 class="text-sm font-semibold text-ink truncate">1. 直连 Wi-Fi 专项优化</h3>
                 </div>
                 {#if diagnostics?.active_wifi_name}
-                  <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-[10px] text-ink-muted truncate max-w-[180px]">
+                  <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-xs text-ink-muted truncate max-w-[180px]">
                     {diagnostics.active_wifi_name} · IPv6:{diagnostics.wifi_ipv6_method || "auto"}
                   </span>
                 {/if}
@@ -2640,7 +2595,7 @@
                   </span>
                   <h3 class="text-sm font-semibold text-ink truncate">2. 清理 Steam 登录与更新缓存</h3>
                 </div>
-                <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-ok shrink-0">
+                <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-xs font-semibold text-ok shrink-0">
                   绝不动游戏与存档
                 </span>
               </div>
@@ -2666,7 +2621,7 @@
               </button>
 
               {#if diagnostics}
-                <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                <span class="font-mono text-xs text-ink-subtle tabular-nums">
                   html {formatBytes(diagnostics.htmlcache_bytes)} · http {formatBytes(diagnostics.httpcache_bytes)} · tmp {formatBytes(diagnostics.package_tmp_bytes)}
                 </span>
               {/if}
@@ -2684,7 +2639,7 @@
                   <h3 class="text-sm font-semibold text-ink truncate">3. 临时暂停 / 重启 Decky 服务</h3>
                 </div>
                 <span
-                  class="rounded-md px-2 py-0.5 text-[10px] font-medium border {diagnostics?.decky_service_active
+                  class="rounded-md px-2 py-0.5 text-xs font-medium border {diagnostics?.decky_service_active
                     ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                     : 'bg-amber-500/12 border-amber-500/25 text-warn'}"
                 >
@@ -2752,7 +2707,7 @@
                   <h3 class="text-sm font-semibold text-ink truncate">4. 卡登录 6 项深度体检</h3>
                 </div>
                 {#if diagnostics}
-                  <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                  <span class="font-mono text-xs text-ink-subtle tabular-nums">
                     {formatTimeShort(diagnostics.checked_at)}
                   </span>
                 {/if}
@@ -2781,7 +2736,7 @@
 
               {#if diagnostics}
                 <span
-                  class="text-[11px] font-medium {diagIssueCount === 0 ? 'text-ok' : 'text-warn'}"
+                  class="text-xs font-medium {diagIssueCount === 0 ? 'text-ok' : 'text-warn'}"
                 >
                   {diagIssueCount === 0
                     ? "6 / 6 项全部正常"
@@ -2808,7 +2763,7 @@
                 <div class="text-xs font-semibold text-ink">
                   已经卡在 Steam 转圈界面进不了桌面？3 步脱困指南
                 </div>
-                <div class="text-[11px] text-ink-muted truncate mt-0.5">
+                <div class="text-xs text-ink-muted truncate mt-0.5">
                   {showStuckGuide
                     ? "点击收起脱困指南"
                     : "断网跳离线模式 · 外接键盘硬切桌面 · 提前开 SSH 留隔空逃生通道"}
@@ -2816,7 +2771,7 @@
               </div>
             </div>
 
-            <span class="inline-flex items-center gap-1 rounded-lg bg-panel-alt border border-border px-2.5 py-1 text-[11px] font-medium text-ink-muted shrink-0">
+            <span class="inline-flex items-center gap-1 rounded-lg bg-panel-alt border border-border px-2.5 py-1 text-xs font-medium text-ink-muted shrink-0">
               {showStuckGuide ? "收起" : "展开指南"}
               {#if showStuckGuide}
                 <ChevronUp class="h-3.5 w-3.5" />
@@ -2831,43 +2786,43 @@
               <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2">
                 <div class="ld-sub-tile p-3 space-y-1.5">
                   <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent-soft font-mono text-[10px] font-bold text-accent shrink-0">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent-soft font-mono text-xs font-bold text-accent shrink-0">
                       1
                     </span>
                     <span>断网跳离线模式</span>
                   </div>
-                  <p class="text-[11px] text-ink-muted leading-relaxed">
+                  <p class="text-sm text-ink-muted leading-relaxed">
                     断开路由器 Wi-Fi 或关闭手机热点等待 <strong class="text-ink">15–30 秒</strong>，Steam 会自动弹出「离线进入」→ 进入游戏模式主界面后再按电源菜单切换至桌面。
                   </p>
                 </div>
 
                 <div class="ld-sub-tile p-3 space-y-1.5">
                   <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent-soft font-mono text-[10px] font-bold text-accent shrink-0">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent-soft font-mono text-xs font-bold text-accent shrink-0">
                       2
                     </span>
                     <span>外接键盘硬切桌面</span>
                   </div>
-                  <p class="text-[11px] text-ink-muted leading-relaxed">
+                  <p class="text-sm text-ink-muted leading-relaxed">
                     外接 USB/蓝牙键盘按 <code class="font-mono text-ink px-1 rounded bg-panel">Ctrl + Alt + F3</code> 进入终端，用账号 <code class="font-mono text-ink">deck</code> 登录后执行 <code class="font-mono text-accent">steamos-session-select plasma</code>。
                   </p>
                 </div>
 
                 <div class="ld-sub-tile p-3 space-y-1.5">
                   <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/15 font-mono text-[10px] font-bold text-ok shrink-0">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/15 font-mono text-xs font-bold text-ok shrink-0">
                       3
                     </span>
                     <span>留隔空逃生通道</span>
                   </div>
-                  <p class="text-[11px] text-ink-muted leading-relaxed">
+                  <p class="text-sm text-ink-muted leading-relaxed">
                     现在就去「系统总览」开启 <strong class="text-ink">SSH 服务</strong>，以后卡死时电脑 <code class="font-mono text-ink">ssh</code> 连掌机跑一行 <code class="font-mono text-accent">steamos-session-select plasma</code> 即可隔空拉回桌面。
                   </p>
                 </div>
               </div>
 
               <div class="ld-sub-tile px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                <div class="text-[11px] text-ink-muted min-w-0">
+                <div class="text-xs text-ink-muted min-w-0">
                   桌面切换急救命令：<code class="font-mono text-accent font-semibold">steamos-session-select plasma</code>
                 </div>
                 <button
@@ -2878,7 +2833,7 @@
                       "steamos-session-select plasma",
                       "桌面急救命令",
                     )}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium shrink-0 cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium shrink-0 cursor-pointer"
                 >
                   {#if copiedKey === "plasma_rescue"}
                     <Check class="h-3.5 w-3.5 text-ok" />
@@ -2902,12 +2857,12 @@
             </div>
 
             {#if endpointComparison.ipv6DragDetected}
-              <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-medium text-warn">
+              <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/30 px-2.5 py-0.5 text-xs font-medium text-warn">
                 <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
                 默认栈显著慢于 IPv4，建议关闭 Wi-Fi IPv6
               </span>
             {:else if diagnostics}
-              <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-ok">
+              <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2.5 py-0.5 text-xs font-medium text-ok">
                 <CheckCircle2 class="h-3.5 w-3.5 shrink-0" />
                 IPv4 与默认网络栈响应均衡
               </span>
@@ -2924,7 +2879,7 @@
                   <div class="flex items-start justify-between gap-2 min-w-0">
                     <div class="min-w-0">
                       <div class="text-xs font-semibold text-ink truncate">{ep.label}</div>
-                      <div class="font-mono text-[10px] text-ink-subtle truncate">{ep.host}</div>
+                      <div class="font-mono text-xs text-ink-subtle truncate">{ep.host}</div>
                     </div>
                     <span class="font-mono text-sm font-bold tabular-nums shrink-0 {latencyToneClass(ep.ok, ep.latency_ms)}">
                       {ep.ok ? `${ep.latency_ms} ms` : "超时"}
@@ -2938,7 +2893,7 @@
                     ></div>
                   </div>
 
-                  <div class="flex items-center justify-between gap-2 text-[10px]">
+                  <div class="flex items-center justify-between gap-2 text-xs">
                     <span class="rounded bg-panel-alt px-1.5 py-0.5 font-mono text-ink-muted truncate">
                       {ep.ip_version}
                     </span>
@@ -2956,7 +2911,7 @@
         <section class="space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-sm font-semibold text-ink">6 项卡登录根因体检明细</h3>
-            <span class="text-[11px] text-ink-subtle">绿=正常 · 橙=建议优化 · 红=异常阻断</span>
+            <span class="text-xs text-ink-subtle">绿=正常 · 橙=建议优化 · 红=异常阻断</span>
           </div>
 
           {#if loadingDiag && !diagnostics}
@@ -2978,7 +2933,7 @@
                     </div>
 
                     <span
-                      class="rounded-md px-1.5 py-0.5 text-[10px] font-medium shrink-0 {check.status === 'ok'
+                      class="rounded-md px-1.5 py-0.5 text-xs font-medium shrink-0 {check.status === 'ok'
                         ? 'bg-emerald-500/12 text-ok'
                         : check.status === 'warn'
                           ? 'bg-amber-500/12 text-warn'
@@ -2989,7 +2944,7 @@
                   </div>
 
                   <div class="text-xs font-medium text-ink leading-snug">{check.summary}</div>
-                  <p class="text-[11px] text-ink-muted leading-relaxed">{check.detail}</p>
+                  <p class="text-sm text-ink-muted leading-relaxed">{check.detail}</p>
                 </div>
               {/each}
             </div>
@@ -3054,7 +3009,7 @@
         />
 
         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <span class="text-[11px] text-ink-subtle">快捷示例：</span>
+          <span class="text-xs text-ink-subtle">快捷示例：</span>
           {#each [
             "~/Downloads/SimpleDeckyTDP.zip",
             "~/Downloads/MAKO.zip",
@@ -3062,7 +3017,7 @@
             <button
               type="button"
               onclick={() => (localZipPath = sample)}
-              class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-[10px] text-ink-muted hover:text-ink hover:border-border-strong cursor-pointer"
+              class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-xs text-ink-muted hover:text-ink hover:border-border-strong cursor-pointer"
             >
               {sample}
             </button>
@@ -3072,7 +3027,7 @@
         <label class="ld-sub-tile p-2.5 flex items-center justify-between gap-2 cursor-pointer">
           <div class="min-w-0">
             <div class="text-xs font-medium text-ink">安装英文插件时自动汉化</div>
-            <div class="text-[11px] text-ink-muted">若命中 LinDeck 内置词典，在部署前自动应用无损中文补丁</div>
+            <div class="text-xs text-ink-muted">若命中 LinDeck 内置词典，在部署前自动应用无损中文补丁</div>
           </div>
           <input
             type="checkbox"
@@ -3163,7 +3118,7 @@
           <div class="text-xs font-medium text-ink">
             同时删除插件配置目录（{formatBytes(uninstallTarget.settings_bytes)}）
           </div>
-          <div class="text-[11px] text-ink-muted mt-0.5">
+          <div class="text-xs text-ink-muted mt-0.5">
             默认不勾选，将保留 <code class="font-mono">~/homebrew/settings/{uninstallTarget.dir_name}</code> 以便日后重装自动恢复。
           </div>
         </div>

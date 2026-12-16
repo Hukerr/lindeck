@@ -1142,7 +1142,7 @@
           <span>游戏存储库（点击切换导入与直传目标）</span>
         </span>
         <span
-          class="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-ok"
+          class="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-ok"
         >
           <ShieldCheck class="h-3 w-3 shrink-0" />
           <span>存档始终留在内置 SSD，拔插 TF 卡不丢进度</span>
@@ -1153,7 +1153,7 @@
         type="button"
         onclick={handleAddCustomRomDir}
         disabled={busyAddCustomDir}
-        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer shrink-0 disabled:opacity-50"
+        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
       >
         <Plus class="h-3.5 w-3.5 text-accent" />
         <span>{busyAddCustomDir ? "选择中…" : "添加自定义目录"}</span>
@@ -1185,27 +1185,27 @@
               <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span class="text-xs font-semibold text-ink truncate">{lib.label}</span>
                 <span
-                  class="rounded border px-1.5 py-0.2 text-[9px] font-medium shrink-0 {badge.cls}"
+                  class="rounded border px-1.5 py-0.2 text-xs font-medium shrink-0 {badge.cls}"
                 >
                   {badge.text}
                 </span>
                 {#if lib.is_active_import}
                   <span
-                    class="inline-flex items-center gap-0.5 rounded bg-accent text-accent-ink px-1.5 py-0.2 text-[9px] font-semibold shrink-0"
+                    class="inline-flex items-center gap-0.5 rounded bg-accent text-accent-ink px-1.5 py-0.2 text-xs font-semibold shrink-0"
                   >
                     <Check class="h-2.5 w-2.5" />
                     <span>当前目标</span>
                   </span>
                 {:else if !lib.mounted}
                   <span
-                    class="rounded border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.2 text-[9px] font-medium text-warn shrink-0"
+                    class="rounded border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.2 text-xs font-medium text-warn shrink-0"
                   >
                     未挂载
                   </span>
                 {/if}
               </div>
 
-              <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono text-ink-muted tabular-nums">
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono text-ink-muted tabular-nums">
                 <span>
                   {busySetActiveLibPath === lib.path
                     ? "正在切换…"
@@ -1217,7 +1217,7 @@
                 <span>{lib.game_count} 款游戏</span>
               </div>
 
-              <p class="font-mono text-[10px] text-ink-subtle truncate" title={lib.path}>
+              <p class="font-mono text-xs text-ink-subtle truncate" title={lib.path}>
                 {lib.path}
               </p>
             </button>
@@ -1238,7 +1238,7 @@
         {/each}
       </div>
     {:else}
-      <p class="text-[11px] text-ink-subtle">正在扫描内置 SSD 与 MicroSD 存储库…</p>
+      <p class="text-sm leading-relaxed text-ink-subtle">正在扫描内置 SSD 与 MicroSD 存储库…</p>
     {/if}
   </div>
 {/snippet}
@@ -1258,14 +1258,14 @@
         </button>
         {#if hub}
           <span
-            class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-medium {runtimeHealthMeta.badgeClass}"
+            class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium {runtimeHealthMeta.badgeClass}"
           >
             <span>本体：{runtimeHealthMeta.label}</span>
           </span>
         {/if}
         {#if lanDrop?.running}
           <span
-            class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-medium text-ok"
+            class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-medium text-ok"
           >
             <span class="h-1.5 w-1.5 rounded-full bg-ok animate-pulse"></span>
             <span>局域网扫码直传运行中</span>
@@ -1289,13 +1289,13 @@
               PlayStation Portable · PPSSPP
             </h2>
             <span
-              class="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-ok"
+              class="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-ok"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-ok"></span>
               <span>零 BIOS · 原生 Linux · 1×–4× 渲染</span>
             </span>
           </div>
-          <p class="text-[11px] text-ink-muted mt-0.5">
+          <p class="text-sm leading-relaxed text-ink-muted mt-0.5">
             按「前提体检 → 3 步上手 → 运行、直传、多盘游戏库与存档备份」清晰分区，支持 TF 卡扩展与扫码传镜像
           </p>
         </div>
@@ -1328,7 +1328,7 @@
               ? "检测到 PPSSPP 本体缺少可执行权限"
               : "检测到 PPSSPP 启动封装脚本 (launch-ppsspp.sh) 缺失"}
           </p>
-          <p class="text-[11px] text-ink-muted">
+          <p class="text-sm leading-relaxed text-ink-muted">
             {hub.runtime_health_detail ||
               "点击右侧即可一键无损修复执行权限并重建启动脚本，您的游戏镜像与存档不受任何影响。"}
           </p>
@@ -1338,7 +1338,7 @@
         type="button"
         onclick={handleRepairRuntimePermissions}
         disabled={busyRepairRuntime}
-        class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50 shrink-0"
+        class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
       >
         <Wrench class="h-3.5 w-3.5" />
         <span>{busyRepairRuntime ? "修复中…" : "一键修复权限/脚本"}</span>
@@ -1352,7 +1352,7 @@
         <AlertTriangle class="h-4 w-4 text-danger shrink-0 mt-0.5" />
         <div class="min-w-0 space-y-0.5">
           <p class="font-semibold text-danger">检测到 PPSSPP 开源本体损坏或不完整</p>
-          <p class="text-[11px] text-ink-muted">
+          <p class="text-sm leading-relaxed text-ink-muted">
             {hub.runtime_health_detail ||
               "AppImage 文件体积或 ELF64 文件头异常，请重新下载安装 PPSSPP（您的存档与游戏库完全独立，不会丢失）。"}
           </p>
@@ -1362,7 +1362,7 @@
         type="button"
         onclick={handleReinstallCorrupted}
         disabled={busyInstall}
-        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 shrink-0"
+        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50 shrink-0"
       >
         <Download class="h-3.5 w-3.5" />
         <span>{busyInstall ? "正在重新安装…" : "重新下载安装"}</span>
@@ -1385,7 +1385,7 @@
         type="button"
         onclick={handleSyncConsoleShortcut}
         disabled={busySyncConsole}
-        class="ld-btn-pri rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50 shrink-0"
+        class="ld-btn-pri rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
       >
         {busySyncConsole ? "修复中…" : "一键清除残留 Proton"}
       </button>
@@ -1397,7 +1397,7 @@
     <div
       class="rounded-xl border border-border-strong/70 bg-panel-alt/65 px-3.5 py-2.5 space-y-2 min-w-0"
     >
-      <div class="flex items-start gap-2 text-[11px] text-ink-muted min-w-0">
+      <div class="flex items-start gap-2 text-xs text-ink-muted min-w-0">
         <Info class="h-3.5 w-3.5 text-accent shrink-0 mt-0.5" />
         <p class="leading-relaxed">
           检测到 Steam 中已有 {externalShortcuts.length} 个非 LinDeck 创建的 PPSSPP 快捷方式。LinDeck 尊重您的现有配置，<strong class="text-ink">绝不会自动覆盖</strong>；仅在您主动点击「接管为 LinDeck 入口」时才会统一接管维护。
@@ -1411,18 +1411,18 @@
             <div class="min-w-0 flex-1 space-y-0.5">
               <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span class="text-xs font-medium text-ink truncate">{ext.app_name}</span>
-                <span class="font-mono text-[10px] text-ink-subtle shrink-0">
+                <span class="font-mono text-xs text-ink-subtle shrink-0">
                   AppID {ext.appid_u32}
                 </span>
                 {#if ext.has_stale_proton_mapping}
                   <span
-                    class="rounded border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.2 text-[9px] font-medium text-warn shrink-0"
+                    class="rounded border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.2 text-xs font-medium text-warn shrink-0"
                   >
                     含 Proton 绑定
                   </span>
                 {/if}
               </div>
-              <p class="font-mono text-[10px] text-ink-subtle truncate" title={ext.exe_path}>
+              <p class="font-mono text-xs text-ink-subtle truncate" title={ext.exe_path}>
                 {ext.exe_path}
               </p>
             </div>
@@ -1430,7 +1430,7 @@
               type="button"
               onclick={() => handleAdoptExternalShortcut(ext.appid_u32)}
               disabled={!runtimeHealthy || busyAdoptAppId !== null}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer shrink-0 disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
             >
               <Gamepad2 class="h-3 w-3 text-accent" />
               <span>
@@ -1446,7 +1446,7 @@
   {#if hub && hub.warnings.length > 0}
     <div class="rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 space-y-1">
       {#each hub.warnings as warn, idx (`warn-${idx}`)}
-        <div class="flex items-start gap-2 text-[11px] text-ink-muted">
+        <div class="flex items-start gap-2 text-xs text-ink-muted">
           <AlertTriangle class="h-3.5 w-3.5 text-warn shrink-0 mt-0.5" />
           <span>{warn}</span>
         </div>
@@ -1473,7 +1473,7 @@
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span
-            class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 {activeStage === 'prereq'
+            class="inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold shrink-0 {activeStage === 'prereq'
               ? 'bg-accent text-accent-ink'
               : prereqReady
                 ? 'bg-emerald-500/20 text-ok border border-emerald-500/40'
@@ -1484,14 +1484,14 @@
           <span class="text-xs font-semibold text-ink truncate">前提与就绪体检</span>
         </div>
         <span
-          class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {prereqReady
+          class="rounded-md border px-1.5 py-0.5 text-xs font-medium shrink-0 {prereqReady
             ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
             : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
         >
           {prereqReady ? "环境就绪" : "装前体检"}
         </span>
       </div>
-      <p class="text-[11px] text-ink-muted mt-1 truncate">
+      <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
         多盘存储库 · 本体健康与预设 · 游戏模式入口
       </p>
     </button>
@@ -1509,7 +1509,7 @@
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span
-            class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 {activeStage === 'setup'
+            class="inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold shrink-0 {activeStage === 'setup'
               ? 'bg-accent text-accent-ink'
               : pspReadyToPlay
                 ? 'bg-emerald-500/20 text-ok border border-emerald-500/40'
@@ -1520,14 +1520,14 @@
           <span class="text-xs font-semibold text-ink truncate">标准 3 步零踩坑上手</span>
         </div>
         <span
-          class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {pspReadyToPlay
+          class="rounded-md border px-1.5 py-0.5 text-xs font-medium shrink-0 {pspReadyToPlay
             ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
             : 'bg-accent-soft border-accent/25 text-accent'}"
         >
           {pspReadyToPlay ? "已完成部署" : "标准 3 步"}
         </span>
       </div>
-      <p class="text-[11px] text-ink-muted mt-1 truncate">
+      <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
         国内镜像装本体 → 写黄金预设 → 放游戏入 Steam
       </p>
     </button>
@@ -1545,7 +1545,7 @@
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span
-            class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 {activeStage === 'runtime'
+            class="inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold shrink-0 {activeStage === 'runtime'
               ? 'bg-accent text-accent-ink'
               : games.length > 0
                 ? 'bg-emerald-500/20 text-ok border border-emerald-500/40'
@@ -1556,7 +1556,7 @@
           <span class="text-xs font-semibold text-ink truncate">运行、直传与游戏库</span>
         </div>
         <span
-          class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {lanDrop?.running
+          class="rounded-md border px-1.5 py-0.5 text-xs font-medium shrink-0 {lanDrop?.running
             ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
             : games.length > 0
               ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
@@ -1565,7 +1565,7 @@
           {lanDrop?.running ? "直传运行中" : `${games.length} 款游戏`}
         </span>
       </div>
-      <p class="text-[11px] text-ink-muted mt-1 truncate">
+      <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
         1×–4× 速切 · 扫码直传 · TF 卡迁移 · 存档备份
       </p>
     </button>
@@ -1581,7 +1581,7 @@
           <ClipboardCheck class="h-4 w-4 text-accent shrink-0" />
           <h3 class="text-sm font-semibold text-ink">阶段一 · 前提与就绪体检</h3>
         </div>
-        <span class="text-[11px] text-ink-subtle">
+        <span class="text-xs text-ink-subtle">
           PSP 模拟免 BIOS、零 Proton，支持内置 SSD 与 MicroSD (TF 卡) 多库管理
         </span>
       </div>
@@ -1598,7 +1598,7 @@
               </div>
               {#if activeRomLibrary}
                 <span
-                  class="rounded-md px-1.5 py-0.5 text-[10px] font-medium border shrink-0 {activeRomLibrary.free_bytes >= 2_000_000_000
+                  class="rounded-md px-1.5 py-0.5 text-xs font-medium border shrink-0 {activeRomLibrary.free_bytes >= 2_000_000_000
                     ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                     : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                 >
@@ -1606,7 +1606,7 @@
                 </span>
               {:else if hub}
                 <span
-                  class="rounded-md px-1.5 py-0.5 text-[10px] font-medium border shrink-0 {hub.free_bytes >= 2_000_000_000
+                  class="rounded-md px-1.5 py-0.5 text-xs font-medium border shrink-0 {hub.free_bytes >= 2_000_000_000
                     ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                     : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                 >
@@ -1615,17 +1615,17 @@
               {/if}
             </div>
             <p
-              class="font-mono text-[11px] text-ink-muted truncate"
+              class="font-mono text-sm leading-relaxed text-ink-muted truncate"
               title={activeRomLibrary?.path ?? hub?.active_roms_dir ?? "~/Games/PSP/roms/"}
             >
               {activeRomLibrary?.label ? `${activeRomLibrary.label} · ` : ""}{activeRomLibrary?.path ?? hub?.active_roms_dir ?? "~/Games/PSP/roms/"}
             </p>
             {#if (activeRomLibrary?.total_bytes ?? hub?.total_bytes ?? 0) > 0}
-              <p class="text-[10px] text-ink-subtle font-mono tabular-nums">
+              <p class="text-xs text-ink-subtle font-mono tabular-nums">
                 所在分区总容量 {formatBytes(activeRomLibrary?.total_bytes ?? hub?.total_bytes ?? 0)} · 已挂载 {mountedLibraries.length} 个存储库
               </p>
             {:else}
-              <p class="text-[10px] text-ink-subtle">正在扫描存储目录剩余空间…</p>
+              <p class="text-xs text-ink-subtle">正在扫描存储目录剩余空间…</p>
             {/if}
           </div>
 
@@ -1634,7 +1634,7 @@
               type="button"
               onclick={() => handleOpenFolder("active_roms")}
               disabled={busyOpenFolder !== null}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <FolderOpen class="h-3.5 w-3.5 text-accent" />
               <span>打开当前目录</span>
@@ -1651,13 +1651,13 @@
                 <span>模拟器与预设状态</span>
               </div>
               <span
-                class="rounded-md px-1.5 py-0.5 text-[10px] font-medium border shrink-0 {runtimeHealthMeta.badgeClass}"
+                class="rounded-md px-1.5 py-0.5 text-xs font-medium border shrink-0 {runtimeHealthMeta.badgeClass}"
               >
                 {runtimeHealthMeta.label}
               </span>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
               <span class="inline-flex items-center gap-1 font-medium {runtimeHealthMeta.textClass}">
                 {#if runtimeHealthy}
                   <CheckCircle2 class="h-3.5 w-3.5 shrink-0" />
@@ -1668,30 +1668,30 @@
                 {/if}
               </span>
               {#if hub?.runtime_source && runtimeHealthy}
-                <span class="text-[10px] text-ink-subtle">· {hub.runtime_source}</span>
+                <span class="text-xs text-ink-subtle">· {hub.runtime_source}</span>
               {/if}
             </div>
 
             <div class="flex flex-wrap items-center gap-1">
               {#if hub?.preset.golden_preset_applied}
-                <span class="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                <span class="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-ok">
                   {backendShortLabel} {currentScale}×
                 </span>
-                <span class="rounded border border-border bg-panel px-1.5 py-0.5 text-[10px] text-ink-muted">
+                <span class="rounded border border-border bg-panel px-1.5 py-0.5 text-xs text-ink-muted">
                   {hub.preset.language === "zh_CN" ? "简体中文" : hub.preset.language || "中文"}
                 </span>
                 {#if hub.preset.gamepad_l1_r1_fixed}
-                  <span class="rounded border border-border bg-panel px-1.5 py-0.5 text-[10px] text-ink-muted">
+                  <span class="rounded border border-border bg-panel px-1.5 py-0.5 text-xs text-ink-muted">
                     L1/R1 已修
                   </span>
                 {/if}
                 {#if hub.preset.pause_hotkey_configured}
-                  <span class="rounded border border-border bg-panel px-1.5 py-0.5 text-[10px] text-ink-muted">
+                  <span class="rounded border border-border bg-panel px-1.5 py-0.5 text-xs text-ink-muted">
                     L2 / L3+R3 暂停
                   </span>
                 {/if}
               {:else}
-                <span class="text-[11px] text-ink-subtle">
+                <span class="text-xs text-ink-subtle">
                   待写入 Steam Deck 黄金预设（中文化 + L1/R1 手柄修复）
                 </span>
               {/if}
@@ -1708,7 +1708,7 @@
                 <span>游戏库与游戏模式入口</span>
               </div>
               <span
-                class="rounded-md px-1.5 py-0.5 text-[10px] font-medium border {hub?.console_shortcut
+                class="rounded-md px-1.5 py-0.5 text-xs font-medium border {hub?.console_shortcut
                   ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                   : 'bg-panel border-border text-ink-muted'}"
               >
@@ -1716,10 +1716,10 @@
               </span>
             </div>
 
-            <p class="text-[11px] text-ink-muted">
+            <p class="text-sm leading-relaxed text-ink-muted">
               共识别 <strong class="text-ink font-mono">{games.length}</strong> 款 PSP 游戏镜像
               {#if hub?.console_shortcut}
-                · 掌机入口 <span class="font-mono text-[10px] text-ink-subtle">AppID {hub.console_shortcut.appid_u32}</span>
+                · 掌机入口 <span class="font-mono text-xs text-ink-subtle">AppID {hub.console_shortcut.appid_u32}</span>
               {/if}
             </p>
           </div>
@@ -1729,7 +1729,7 @@
               <button
                 type="button"
                 onclick={() => (activeStage = "runtime")}
-                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
               >
                 <Play class="h-3 w-3" />
                 <span>前往运行与游戏库</span>
@@ -1738,7 +1738,7 @@
               <button
                 type="button"
                 onclick={() => (activeStage = "setup")}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
               >
                 <span>前往第 3 步加入 Steam</span>
               </button>
@@ -1760,7 +1760,7 @@
             <p class="text-xs font-semibold text-ink">
               独立便携存储结构：升级模拟器绝不丢存档、拔插 TF 卡不丢进度
             </p>
-            <p class="text-[11px] text-ink-muted leading-relaxed">
+            <p class="text-sm text-ink-muted leading-relaxed">
               所有游戏存档（<code class="font-mono text-ink">SAVEDATA</code>）、即时存档与配置统一保存在内置 SSD 的
               <code class="font-mono text-ink">~/Games/PSP/memstick/</code>，大型游戏镜像可按需存放或无损迁移至 MicroSD 卡。
             </p>
@@ -1770,7 +1770,7 @@
           type="button"
           onclick={() => handleOpenFolder("root")}
           disabled={busyOpenFolder !== null}
-          class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer shrink-0 disabled:opacity-50"
+          class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
         >
           <FolderOpen class="h-3.5 w-3.5 text-accent" />
           <span>打开 PSP 总目录</span>
@@ -1779,7 +1779,7 @@
 
       <!-- Stage 1 Footer CTA -->
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/70">
-        <span class="text-[11px] text-ink-muted">
+        <span class="text-xs text-ink-muted">
           {#if pspReadyToPlay}
             PPSSPP 与 Steam Deck 黄金预设已全部就绪，可直接进入运行、多盘游戏库与存档备份。
           {:else}
@@ -1819,12 +1819,12 @@
           <ListOrdered class="h-4 w-4 text-accent shrink-0" />
           <h3 class="text-sm font-semibold text-ink">阶段二 · 标准 3 步零踩坑上手</h3>
           {#if pspReadyToPlay}
-            <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+            <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok">
               已完成部署
             </span>
           {/if}
         </div>
-        <span class="text-[11px] text-ink-subtle">按 1 → 2 → 3 顺序操作，3 分钟即可在掌机大屏开玩</span>
+        <span class="text-xs text-ink-subtle">按 1 → 2 → 3 顺序操作，3 分钟即可在掌机大屏开玩</span>
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 min-w-0">
@@ -1833,24 +1833,24 @@
           <div class="space-y-2.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                   1
                 </span>
                 <h4 class="text-xs font-semibold text-ink truncate">
                   一键安装 PPSSPP 开源本体（国内镜像）
                 </h4>
               </div>
-              <span class="text-[10px] font-medium shrink-0 {runtimeHealthMeta.textClass}">
+              <span class="text-xs font-medium shrink-0 {runtimeHealthMeta.textClass}">
                 {runtimeHealthy ? `已装 ${hub?.runtime_version ?? "就绪"}` : runtimeHealthMeta.label}
               </span>
             </div>
 
-            <p class="text-[11px] text-ink-muted leading-relaxed">
+            <p class="text-sm text-ink-muted leading-relaxed">
               优先从 LinDeck GitCode 国内镜像高速拉取官方开源 Linux AppImage（自动校验 SHA-256 与 ELF64 文件头，自动禁用后台更新弹窗并绑定独立存储目录）。
             </p>
 
             {#if installProgress && (busyInstall || installProgress.stage === "done" || installProgress.stage === "error")}
-              <div class="rounded-lg border border-border bg-panel p-2.5 space-y-1.5 text-[11px]">
+              <div class="rounded-lg border border-border bg-panel p-2.5 space-y-1.5 text-xs">
                 <div class="flex items-start justify-between gap-2 min-w-0">
                   <span
                     class="font-medium {installProgress.stage === 'error'
@@ -1861,7 +1861,7 @@
                   >
                     {installProgress.message}
                   </span>
-                  <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                  <span class="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
                     {#if installProgress.total_parts > 1 && installProgress.stage === "downloading"}
                       分片 {installProgress.current_part}/{installProgress.total_parts} ·
                     {/if}
@@ -1876,7 +1876,7 @@
                     ></div>
                   </div>
                   {#if installProgress.total_bytes > 0}
-                    <div class="flex items-center justify-between text-[10px] font-mono text-ink-subtle tabular-nums">
+                    <div class="flex items-center justify-between text-xs font-mono text-ink-subtle tabular-nums">
                       <span>{installProgress.source_label || "国内镜像"}</span>
                       <span>
                         {formatBytes(installProgress.downloaded_bytes)} / {formatBytes(installProgress.total_bytes)}
@@ -1927,7 +1927,7 @@
           <div class="space-y-2.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                   2
                 </span>
                 <h4 class="text-xs font-semibold text-ink truncate">
@@ -1935,7 +1935,7 @@
                 </h4>
               </div>
               <span
-                class="text-[10px] font-medium shrink-0 {hub?.preset.golden_preset_applied
+                class="text-xs font-medium shrink-0 {hub?.preset.golden_preset_applied
                   ? 'text-ok'
                   : 'text-accent'}"
               >
@@ -1943,7 +1943,7 @@
               </span>
             </div>
 
-            <p class="text-[11px] text-ink-muted leading-relaxed">
+            <p class="text-sm text-ink-muted leading-relaxed">
               自动配置 <code class="font-mono text-ink">zh_CN</code> 简体中文、修复 Deck L1/R1 与
               <code class="font-mono text-ink">L2 / L3+R3</code> 暂停菜单，并保持缓冲渲染开启以正确显示《寂静岭：起源》手电筒光影。
             </p>
@@ -1952,7 +1952,7 @@
             <div class="space-y-2 pt-0.5">
               <!-- Resolution Selector (1× / 2× / 3× / 4× in clean 2×2 grid) -->
               <div class="space-y-1">
-                <span class="text-[10px] font-medium text-ink-subtle">内部分辨率缩放</span>
+                <span class="text-xs font-medium text-ink-subtle">内部分辨率缩放</span>
                 <div class="grid grid-cols-2 gap-1.5">
                   {#each [
                     { val: 1 as const, label: "1× 原生省电", sub: "480×272" },
@@ -1967,8 +1967,8 @@
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                     >
-                      <span class="text-[11px] font-medium truncate">{opt.label}</span>
-                      <span class="font-mono text-[10px] text-ink-subtle shrink-0 tabular-nums">
+                      <span class="text-xs font-medium truncate">{opt.label}</span>
+                      <span class="font-mono text-xs text-ink-subtle shrink-0 tabular-nums">
                         {opt.sub}
                       </span>
                     </button>
@@ -1979,12 +1979,12 @@
               <!-- Backend + Confirm Button Row -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div class="space-y-1">
-                  <span class="text-[10px] font-medium text-ink-subtle">图形后端</span>
+                  <span class="text-xs font-medium text-ink-subtle">图形后端</span>
                   <div class="grid grid-cols-2 gap-1">
                     <button
                       type="button"
                       onclick={() => (draftBackend = "vulkan")}
-                      class="rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors {draftBackend === 'vulkan'
+                      class="rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer transition-colors {draftBackend === 'vulkan'
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                     >
@@ -1993,7 +1993,7 @@
                     <button
                       type="button"
                       onclick={() => (draftBackend = "opengl")}
-                      class="rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors {draftBackend === 'opengl'
+                      class="rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer transition-colors {draftBackend === 'opengl'
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                     >
@@ -2003,12 +2003,12 @@
                 </div>
 
                 <div class="space-y-1">
-                  <span class="text-[10px] font-medium text-ink-subtle">PSP 确认键习惯</span>
+                  <span class="text-xs font-medium text-ink-subtle">PSP 确认键习惯</span>
                   <div class="grid grid-cols-2 gap-1">
                     <button
                       type="button"
                       onclick={() => (draftConfirmCross = true)}
-                      class="rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors {draftConfirmCross
+                      class="rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer transition-colors {draftConfirmCross
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                     >
@@ -2017,7 +2017,7 @@
                     <button
                       type="button"
                       onclick={() => (draftConfirmCross = false)}
-                      class="rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors {!draftConfirmCross
+                      class="rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer transition-colors {!draftConfirmCross
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                     >
@@ -2050,14 +2050,14 @@
         <div class="ld-sub-tile p-3.5 xl:col-span-2 space-y-3 min-w-0">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
-              <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+              <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                 3
               </span>
               <h4 class="text-xs font-semibold text-ink">
                 放入自备游戏镜像 &amp; 加入 Steam 游戏模式
               </h4>
             </div>
-            <span class="text-[10px] text-ink-subtle">
+            <span class="text-xs text-ink-subtle">
               支持 .iso / .cso / .chd / .pbp 以及 .zip / .7z / .rar 自动解压
             </span>
           </div>
@@ -2067,11 +2067,11 @@
             <div class="rounded-xl border border-border bg-panel p-3 space-y-2.5 min-w-0">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-semibold text-ink">方式一：放入您的自备游戏镜像</span>
-                <span class="font-mono text-[10px] text-ink-subtle">
+                <span class="font-mono text-xs text-ink-subtle">
                   目标：{activeRomLibrary?.label ?? "内置 SSD"} · 共 {games.length} 款
                 </span>
               </div>
-              <p class="text-[11px] text-ink-muted leading-snug">
+              <p class="text-sm text-ink-muted leading-snug">
                 可直接选本机下载好的压缩包，或用手机连同一 Wi-Fi 扫码直传，LinDeck 会自动安全解压提取镜像到当前选中的存储库。
               </p>
               <div class="flex flex-wrap items-center gap-2 pt-0.5">
@@ -2111,15 +2111,15 @@
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-semibold text-ink">方式二：加入 Steam 游戏模式（掌机大屏）</span>
                   {#if hub?.console_shortcut}
-                    <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+                    <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok">
                       已接入
                     </span>
                   {/if}
                 </div>
-                <p class="text-[11px] text-ink-muted leading-snug">
+                <p class="text-sm text-ink-muted leading-snug">
                   写入「PPSSPP · PSP 掌机模式」原生 Linux 快捷方式，切回游戏模式即可全程用手柄选游戏、存档、调画质。
                 </p>
-                <label class="inline-flex items-center gap-2 text-[11px] text-ink-muted cursor-pointer">
+                <label class="inline-flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
                   <input
                     type="checkbox"
                     bind:checked={restartSteam}
@@ -2148,7 +2148,7 @@
           </div>
 
           <!-- Calm Compliance Notice -->
-          <div class="flex items-start gap-2 rounded-lg bg-panel/70 border border-border/80 px-3 py-2 text-[11px] text-ink-subtle">
+          <div class="flex items-start gap-2 rounded-lg bg-panel/70 border border-border/80 px-3 py-2 text-xs text-ink-subtle">
             <Info class="h-3.5 w-3.5 shrink-0 mt-0.5 text-ink-muted" />
             <span>
               说明：PPSSPP 为官方开源模拟器（GPLv2+），LinDeck 仅提供本地环境部署与管理工具，不提供任何游戏 ROM 下载源；请使用您个人合法备份的自备游戏镜像。
@@ -2190,7 +2190,7 @@
             <Info class="h-4 w-4 text-warn shrink-0 mt-0.5" />
             <div class="space-y-0.5 min-w-0">
               <p class="text-xs font-semibold text-ink">尚未安装 PPSSPP 模拟器本体</p>
-              <p class="text-[11px] text-ink-muted">
+              <p class="text-sm leading-relaxed text-ink-muted">
                 您可以先用下方扫码直传把游戏镜像传进 Deck 或 TF 卡，再前往「② 标准 3 步上手」一键装好 PPSSPP 并写入黄金预设。
               </p>
             </div>
@@ -2237,7 +2237,7 @@
             type="button"
             onclick={() => handleOpenFolder("saves")}
             disabled={busyOpenFolder !== null}
-            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
           >
             <Save class="h-3.5 w-3.5 text-accent" />
             <span>存档目录</span>
@@ -2247,7 +2247,7 @@
             type="button"
             onclick={() => handleOpenFolder("states")}
             disabled={busyOpenFolder !== null}
-            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
           >
             <FolderOpen class="h-3.5 w-3.5 text-ink-muted" />
             <span>即时存档</span>
@@ -2259,7 +2259,7 @@
           class="flex items-center gap-2 shrink-0"
           title="仅切换内部分辨率，不覆盖语言、垂直同步、跳帧或手柄按键设置"
         >
-          <span class="text-[11px] text-ink-subtle">渲染清晰度</span>
+          <span class="text-xs text-ink-subtle">渲染清晰度</span>
           <div class="ld-seg inline-flex items-center gap-0.5" role="group" aria-label="快捷切换渲染清晰度">
             {#each [
               { scale: 1 as const, text: "1×" },
@@ -2308,7 +2308,7 @@
                   局域网扫码直传（手机 / 电脑 → Steam Deck）
                 </h3>
                 <span
-                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium {lanDrop?.running
+                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium {lanDrop?.running
                     ? 'bg-emerald-500/12 border-emerald-500/30 text-ok'
                     : 'bg-panel border-border text-ink-muted'}"
                 >
@@ -2319,7 +2319,7 @@
                 </span>
               </div>
               {#if !lanDrop?.running}
-                <p class="text-[11px] text-ink-muted mt-0.5">
+                <p class="text-sm leading-relaxed text-ink-muted mt-0.5">
                   手机或电脑连同一 Wi-Fi，扫码即可传 <code class="font-mono text-ink">.iso/.cso/.chd</code> 或 <code class="font-mono text-ink">.zip/.7z/.rar</code> 自动解压到
                   <strong class="text-ink">{activeRomLibrary?.label ?? "内置 SSD"}</strong>。
                 </p>
@@ -2371,10 +2371,10 @@
                     <path d={lanDrop.qr_svg_path} fill="#111318" />
                   </svg>
                 {:else}
-                  <span class="text-[11px] text-neutral-500">正在生成二维码…</span>
+                  <span class="text-xs text-neutral-500">正在生成二维码…</span>
                 {/if}
               </div>
-              <p class="text-[10px] text-center text-ink-subtle">手机相机或浏览器扫码</p>
+              <p class="text-xs text-center text-ink-subtle">手机相机或浏览器扫码</p>
             </div>
 
             <!-- Right Column: URL, NIC Selector, Live Transfer & Uploads -->
@@ -2383,14 +2383,14 @@
               {#if lanDrop.url}
                 <div class="rounded-xl border border-border bg-panel p-2.5 space-y-1.5 min-w-0">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[10px] font-medium text-ink-subtle inline-flex items-center gap-1">
+                    <span class="text-xs font-medium text-ink-subtle inline-flex items-center gap-1">
                       <Wifi class="h-3 w-3 text-ok" />
                       <span>电脑也可直接在浏览器打开以下局域网地址（带一次性安全口令）</span>
                     </span>
                     <button
                       type="button"
                       onclick={() => lanDrop?.url && copyText("lan-drop-url", lanDrop.url, "直传网址")}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium cursor-pointer shrink-0"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer shrink-0"
                     >
                       {#if copiedKey === "lan-drop-url"}
                         <Check class="h-3 w-3 text-ok" />
@@ -2401,7 +2401,7 @@
                       {/if}
                     </button>
                   </div>
-                  <p class="font-mono text-[11px] text-ink break-all select-all">
+                  <p class="font-mono text-sm leading-relaxed text-ink break-all select-all">
                     {lanDrop.url}
                   </p>
                 </div>
@@ -2410,13 +2410,13 @@
               <!-- Multi-NIC / IP Selector Chips (only when >1 LAN IP) -->
               {#if lanDrop.available_ips.length > 1}
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="text-[10px] text-ink-subtle shrink-0">切换网卡：</span>
+                  <span class="text-xs text-ink-subtle shrink-0">切换网卡：</span>
                   {#each lanDrop.available_ips as cand (cand.ip)}
                     <button
                       type="button"
                       onclick={() => handleSwitchLanDropIp(cand.ip)}
                       disabled={busySwitchIp !== null}
-                      class="rounded-lg border px-2 py-1 text-[10px] font-mono cursor-pointer transition-colors disabled:opacity-50 {lanDrop.selected_ip === cand.ip
+                      class="rounded-lg border px-2 py-1 text-xs font-mono cursor-pointer transition-colors disabled:opacity-50 {lanDrop.selected_ip === cand.ip
                         ? 'border-accent bg-accent-soft text-ink font-semibold'
                         : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                     >
@@ -2429,12 +2429,12 @@
               <!-- Live Incoming Transfer Progress Bar -->
               {#if lanDrop.active_transfer}
                 <div class="rounded-xl border border-accent/35 bg-accent-soft/40 p-2.5 space-y-1.5">
-                  <div class="flex items-center justify-between gap-2 text-[11px] min-w-0">
+                  <div class="flex items-center justify-between gap-2 text-xs min-w-0">
                     <span class="inline-flex items-center gap-1.5 font-medium text-ink truncate">
                       <Upload class="h-3.5 w-3.5 text-accent animate-pulse shrink-0" />
                       <span class="truncate">正在接收：{lanDrop.active_transfer.file_name}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-accent font-semibold shrink-0 tabular-nums">
+                    <span class="font-mono text-xs text-accent font-semibold shrink-0 tabular-nums">
                       {formatBytes(lanDrop.active_transfer.speed_bps)}/s · {activeTransferPct.toFixed(0)}%
                     </span>
                   </div>
@@ -2444,7 +2444,7 @@
                       style={`width: ${Math.max(3, activeTransferPct)}%`}
                     ></div>
                   </div>
-                  <div class="flex items-center justify-between text-[10px] font-mono text-ink-muted tabular-nums">
+                  <div class="flex items-center justify-between text-xs font-mono text-ink-muted tabular-nums">
                     <span>
                       {formatBytes(lanDrop.active_transfer.received_bytes)} / {formatBytes(lanDrop.active_transfer.total_bytes)}
                     </span>
@@ -2454,19 +2454,19 @@
               {/if}
 
               <!-- Uploaded Counter & Target Dir -->
-              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted min-w-0">
                 <span class="truncate" title={lanDrop.target_dir}>
                   本次已接收 <strong class="font-mono text-ink">{lanDrop.uploaded_count}</strong> 个文件 · 存入
-                  <code class="font-mono text-[10px] text-ink">{lanDrop.target_dir}</code>
+                  <code class="font-mono text-xs text-ink">{lanDrop.target_dir}</code>
                 </span>
-                <span class="text-[10px] text-ink-subtle shrink-0">关闭窗口或停止后自动释放端口</span>
+                <span class="text-xs text-ink-subtle shrink-0">关闭窗口或停止后自动释放端口</span>
               </div>
 
               {#if lanDrop.recent_uploads.length > 0}
                 <div class="space-y-1">
                   {#each lanDrop.recent_uploads.slice(0, 4) as item (`${item.completed_at}-${item.file_name}`)}
                     <div
-                      class="rounded-lg border border-border bg-panel px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0"
+                      class="rounded-lg border border-border bg-panel px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0"
                     >
                       <div class="flex items-center gap-1.5 min-w-0 truncate">
                         <CheckCircle2 class="h-3.5 w-3.5 text-ok shrink-0" />
@@ -2474,12 +2474,12 @@
                           {item.file_name}
                         </span>
                         {#if item.extracted}
-                          <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.2 text-[9px] font-medium text-ok shrink-0">
+                          <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.2 text-xs font-medium text-ok shrink-0">
                             已自动解压
                           </span>
                         {/if}
                       </div>
-                      <span class="font-mono text-[10px] text-ink-subtle shrink-0 tabular-nums">
+                      <span class="font-mono text-xs text-ink-subtle shrink-0 tabular-nums">
                         {formatBytes(item.size_bytes)}
                       </span>
                     </div>
@@ -2488,7 +2488,7 @@
               {/if}
 
               {#if lanDrop.last_error}
-                <div class="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-danger">
+                <div class="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs text-danger">
                   {lanDrop.last_error}
                 </div>
               {/if}
@@ -2503,7 +2503,7 @@
           <div class="flex items-center gap-2 min-w-0">
             <Disc3 class="h-4 w-4 text-accent shrink-0" />
             <h3 class="text-sm font-semibold text-ink">已识别的 PSP 游戏库</h3>
-            <span class="rounded-full bg-panel border border-border px-2 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+            <span class="rounded-full bg-panel border border-border px-2 py-0.5 font-mono text-xs text-ink-muted tabular-nums">
               {games.length} 款
             </span>
           </div>
@@ -2513,7 +2513,7 @@
               type="button"
               onclick={handlePickAndImportGames}
               disabled={busyImport}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <FolderPlus class="h-3.5 w-3.5 text-accent" />
               <span>{busyImport ? "导入中…" : "导入本地镜像/压缩包"}</span>
@@ -2522,7 +2522,7 @@
               type="button"
               onclick={() => handleOpenFolder("active_roms")}
               disabled={busyOpenFolder !== null}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <FolderOpen class="h-3.5 w-3.5 text-ink-muted" />
               <span>打开当前目录</span>
@@ -2535,7 +2535,7 @@
           <div
             class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 min-w-0"
           >
-            <div class="flex items-start gap-2 text-[11px] text-ink min-w-0 flex-1">
+            <div class="flex items-start gap-2 text-xs text-ink min-w-0 flex-1">
               <AlertTriangle class="h-4 w-4 text-warn shrink-0 mt-0.5" />
               <div class="min-w-0 space-y-0.5">
                 <p class="font-semibold text-ink">
@@ -2543,7 +2543,7 @@
                 </p>
                 <p class="text-ink-muted break-words">
                   {orphanedShortcutAlert.warning}
-                  <span class="font-mono text-[10px] text-ink-subtle ml-1">
+                  <span class="font-mono text-xs text-ink-subtle ml-1">
                     (AppID {orphanedShortcutAlert.appid})
                   </span>
                 </p>
@@ -2554,7 +2554,7 @@
                 type="button"
                 onclick={handleRetryOrphanedCleanup}
                 disabled={busyRetryCleanup}
-                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw class="h-3 w-3" />
                 <span>{busyRetryCleanup ? "清理中…" : "重新清理 Steam 快捷方式"}</span>
@@ -2563,7 +2563,7 @@
                 type="button"
                 onclick={() => (orphanedShortcutAlert = null)}
                 disabled={busyRetryCleanup}
-                class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-ink-muted cursor-pointer disabled:opacity-50"
               >
                 忽略
               </button>
@@ -2574,7 +2574,7 @@
         {#if games.length === 0}
           <div class="rounded-xl border border-dashed border-border bg-panel/50 p-6 text-center space-y-2.5">
             <p class="text-xs font-medium text-ink">当前已挂载的存储库中还没有检测到 PSP 游戏镜像</p>
-            <p class="text-[11px] text-ink-muted max-w-md mx-auto leading-relaxed">
+            <p class="text-sm text-ink-muted max-w-md mx-auto leading-relaxed">
               点击上方「开启扫码直传」从手机/电脑直接传自备镜像，或点击「导入本地镜像/压缩包」导入
               <code class="font-mono text-ink">.iso / .cso / .chd / .pbp / .zip / .7z / .rar</code>。
             </p>
@@ -2617,40 +2617,40 @@
                     </span>
                     <div class="min-w-0 space-y-0.5 flex-1">
                       <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span class="text-xs sm:text-[13px] font-semibold text-ink truncate" title={game.title}>
+                        <span class="text-xs sm:text-sm font-semibold text-ink truncate" title={game.title}>
                           {game.title}
                         </span>
                         {#if game.disc_id}
                           <span
-                            class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-[10px] text-ink-muted shrink-0"
+                            class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-xs text-ink-muted shrink-0"
                           >
                             {game.disc_id}
                           </span>
                         {/if}
                         <span
-                          class="rounded border px-1.5 py-0.2 font-mono text-[10px] font-medium shrink-0 {formatBadgeClass(game.format)}"
+                          class="rounded border px-1.5 py-0.2 font-mono text-xs font-medium shrink-0 {formatBadgeClass(game.format)}"
                         >
                           {game.format.toUpperCase()}
                         </span>
                         <span
-                          class="rounded border px-1.5 py-0.2 text-[10px] font-medium shrink-0 {libBadge.cls}"
+                          class="rounded border px-1.5 py-0.2 text-xs font-medium shrink-0 {libBadge.cls}"
                           title={game.library_label || game.path}
                         >
                           {libBadge.text}
                         </span>
-                        <span class="font-mono text-[10px] text-ink-subtle shrink-0 tabular-nums">
+                        <span class="font-mono text-xs text-ink-subtle shrink-0 tabular-nums">
                           {formatBytes(game.size_bytes)}
                         </span>
                         {#if game.steam_shortcut_appid !== null}
                           <span
-                            class="inline-flex items-center gap-1 rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.2 text-[10px] font-medium text-ok shrink-0"
+                            class="inline-flex items-center gap-1 rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.2 text-xs font-medium text-ok shrink-0"
                           >
                             <Check class="h-2.5 w-2.5" />
                             <span>已在 Steam 首页</span>
                           </span>
                         {/if}
                       </div>
-                      <p class="font-mono text-[10px] text-ink-subtle truncate" title={game.path}>
+                      <p class="font-mono text-xs text-ink-subtle truncate" title={game.path}>
                         {game.file_name}
                         {#if game.library_label}
                           <span class="ml-1.5 text-ink-subtle/80">· {game.library_label}</span>
@@ -2665,7 +2665,7 @@
                       type="button"
                       onclick={() => handleLaunchDesktop(game.path)}
                       disabled={!runtimeHealthy || busyLaunchDesktop !== null}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <Play class="h-3 w-3" />
                       <span>{busyLaunchDesktop === game.path ? "启动中…" : "桌面试玩"}</span>
@@ -2676,7 +2676,7 @@
                         type="button"
                         onclick={() => handleAddGameShortcut(game)}
                         disabled={!runtimeHealthy || busyGameShortcutPath !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                       >
                         <Gamepad2 class="h-3 w-3 text-accent" />
                         <span>
@@ -2688,7 +2688,7 @@
                         type="button"
                         onclick={() => handleRemoveGameShortcut(game)}
                         disabled={busyGameShortcutPath !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
                       >
                         <span>
                           {busyGameShortcutPath === game.path ? "移除中…" : "移除 Steam 入口"}
@@ -2706,7 +2706,7 @@
                             migratingPromptPath === game.path ? null : game.path;
                         }}
                         disabled={busyMigratePath !== null || busyDeletePath !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50 {migratingPromptPath === game.path
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50 {migratingPromptPath === game.path
                           ? 'border-accent/60 text-accent'
                           : 'text-ink-muted hover:text-ink'}"
                         title="将该镜像无损迁移到内置盘、TF 卡或自定义目录（Steam 快捷方式将自动更新）"
@@ -2722,7 +2722,7 @@
                         type="button"
                         onclick={() => handleConfirmDeleteGame(game)}
                         disabled={busyDeletePath !== null}
-                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
                         <span>{busyDeletePath === game.path ? "移除中…" : "确认移入回收站"}</span>
@@ -2731,7 +2731,7 @@
                         type="button"
                         onclick={() => (pendingDeletePath = null)}
                         disabled={busyDeletePath !== null}
-                        class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost rounded-lg px-2 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
                       >
                         取消
                       </button>
@@ -2743,7 +2743,7 @@
                           pendingDeletePath = game.path;
                         }}
                         disabled={busyDeletePath !== null || busyMigratePath !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                         title="安全移入系统回收站，可随时恢复"
                       >
                         <Trash2 class="h-3 w-3" />
@@ -2758,7 +2758,7 @@
                   <div
                     class="mt-2.5 pt-2.5 border-t border-border/70 flex flex-wrap items-center justify-between gap-2 min-w-0"
                   >
-                    <span class="text-[11px] text-ink-muted">
+                    <span class="text-xs text-ink-muted">
                       选择迁移目标（自动保留内置 SSD 存档{game.steam_shortcut_appid !== null ? "并更新 Steam 快捷方式" : ""}）：
                     </span>
                     <div class="flex flex-wrap items-center gap-1.5">
@@ -2767,7 +2767,7 @@
                           type="button"
                           onclick={() => handleMigrateGame(game, targetLib)}
                           disabled={busyMigratePath !== null}
-                          class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                          class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                         >
                           <ArrowLeftRight class="h-3 w-3" />
                           <span>
@@ -2781,7 +2781,7 @@
                         type="button"
                         onclick={() => (migratingPromptPath = null)}
                         disabled={busyMigratePath !== null}
-                        class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-ink-muted cursor-pointer disabled:opacity-50"
                       >
                         取消
                       </button>
@@ -2802,14 +2802,14 @@
             <Archive class="h-4 w-4 text-accent shrink-0" />
             <h3 class="text-sm font-semibold text-ink">存档与即时存档备份</h3>
             {#if savesOverview}
-              <span class="rounded-full border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+              <span class="rounded-full border border-border bg-panel px-2 py-0.5 font-mono text-xs text-ink-muted tabular-nums">
                 SAVEDATA {savesOverview.saves.length} 槽位 · {formatBytes(savesOverview.savedata_bytes)}
               </span>
-              <span class="rounded-full border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+              <span class="rounded-full border border-border bg-panel px-2 py-0.5 font-mono text-xs text-ink-muted tabular-nums">
                 .ppst {savesOverview.savestates.length} 个 · {formatBytes(savesOverview.states_bytes)}
               </span>
             {:else if loadingSaves}
-              <span class="text-[10px] text-ink-subtle">正在扫描存档…</span>
+              <span class="text-xs text-ink-subtle">正在扫描存档…</span>
             {/if}
           </div>
 
@@ -2818,7 +2818,7 @@
               type="button"
               onclick={() => handleOpenFolder("backups")}
               disabled={busyOpenFolder !== null}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <FolderOpen class="h-3.5 w-3.5 text-ink-muted" />
               <span>备份目录</span>
@@ -2827,7 +2827,7 @@
               type="button"
               onclick={() => (savesExpanded = !savesExpanded)}
               aria-expanded={savesExpanded}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer"
             >
               {#if savesExpanded}
                 <ChevronUp class="h-3.5 w-3.5" />
@@ -2847,7 +2847,7 @@
               type="button"
               onclick={() => handleBackupSaves("all", null, "all")}
               disabled={busyBackupKey !== null}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Archive class="h-3.5 w-3.5" />
               <span>{busyBackupKey === "all" ? "正在打包全部存档…" : "一键备份全部存档"}</span>
@@ -2860,7 +2860,7 @@
                   mountedMicroSd &&
                   handleBackupSaves("all", deriveMicroSdBackupDir(mountedMicroSd), "all:microsd")}
                 disabled={busyBackupKey !== null}
-                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 title={`备份到 ${deriveMicroSdBackupDir(mountedMicroSd)}`}
               >
                 <HardDrive class="h-3.5 w-3.5 text-accent" />
@@ -2874,14 +2874,14 @@
               type="button"
               onclick={handlePickBackupZipForRestore}
               disabled={busyPickRestore || busyRestorePath !== null}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <ArchiveRestore class="h-3.5 w-3.5 text-accent" />
               <span>{busyPickRestore ? "选择中…" : "选择 ZIP 恢复存档"}</span>
             </button>
           </div>
 
-          <span class="text-[10px] text-ink-muted">
+          <span class="text-xs text-ink-muted">
             恢复前自动创建安全快照，误操作可随时回退
           </span>
         </div>
@@ -2891,7 +2891,7 @@
           <div
             class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 min-w-0"
           >
-            <div class="flex items-start gap-2 text-[11px] text-ink min-w-0 flex-1">
+            <div class="flex items-start gap-2 text-xs text-ink min-w-0 flex-1">
               <ArchiveRestore class="h-4 w-4 text-warn shrink-0 mt-0.5" />
               <div class="min-w-0 space-y-0.5">
                 <p class="font-semibold text-ink truncate" title={pendingExternalRestore.path}>
@@ -2909,7 +2909,7 @@
                   pendingExternalRestore &&
                   handleConfirmRestoreBackup(pendingExternalRestore.path)}
                 disabled={busyRestorePath !== null}
-                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw class="h-3 w-3" />
                 <span>{busyRestorePath ? "正在恢复…" : "确认恢复存档"}</span>
@@ -2918,7 +2918,7 @@
                 type="button"
                 onclick={() => (pendingExternalRestore = null)}
                 disabled={busyRestorePath !== null}
-                class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-ink-muted cursor-pointer disabled:opacity-50"
               >
                 取消
               </button>
@@ -2951,7 +2951,7 @@
                     role="tab"
                     aria-selected={activeSaveTab === tab.id}
                     onclick={() => (activeSaveTab = tab.id)}
-                    class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors {activeSaveTab === tab.id
+                    class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors {activeSaveTab === tab.id
                       ? 'ld-seg-active text-ink font-semibold'
                       : 'text-ink-muted hover:text-ink'}"
                   >
@@ -2964,7 +2964,7 @@
                 type="button"
                 onclick={() => refreshSaves(true)}
                 disabled={loadingSaves}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw class="h-3 w-3 {loadingSaves ? 'animate-spin' : ''}" />
                 <span>刷新存档</span>
@@ -2974,7 +2974,7 @@
             <!-- Tab 1: SAVEDATA Slots -->
             {#if activeSaveTab === "saves"}
               {#if !savesOverview || savesOverview.saves.length === 0}
-                <div class="rounded-lg border border-dashed border-border bg-panel/45 px-4 py-5 text-center text-[11px] text-ink-muted">
+                <div class="rounded-lg border border-dashed border-border bg-panel/45 px-4 py-5 text-center text-xs text-ink-muted">
                   暂无游戏存档（在 PSP 游戏内保存进度后，存档槽位会自动出现在此列表）。
                 </div>
               {:else}
@@ -2990,15 +2990,15 @@
                             {slot.title || slot.dir_name}
                           </span>
                           {#if slot.disc_id}
-                            <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-[10px] text-ink-muted shrink-0">
+                            <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-xs text-ink-muted shrink-0">
                               {slot.disc_id}
                             </span>
                           {/if}
-                          <span class="font-mono text-[10px] text-ink-subtle shrink-0 tabular-nums">
+                          <span class="font-mono text-xs text-ink-subtle shrink-0 tabular-nums">
                             {formatBytes(slot.size_bytes)} · {slot.file_count} 文件
                           </span>
                         </div>
-                        <p class="text-[10px] text-ink-subtle truncate" title={slot.path}>
+                        <p class="text-xs text-ink-subtle truncate" title={slot.path}>
                           {#if slot.subtitle}
                             <span>{slot.subtitle}</span>
                             <span class="mx-1">·</span>
@@ -3013,7 +3013,7 @@
                         type="button"
                         onclick={() => handleBackupSaves(slotKey, null, slotKey)}
                         disabled={busyBackupKey !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer shrink-0 disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
                       >
                         <Archive class="h-3 w-3 text-accent" />
                         <span>{busyBackupKey === slotKey ? "备份中…" : "单游戏备份"}</span>
@@ -3026,7 +3026,7 @@
             <!-- Tab 2: PPSSPP_STATE .ppst Savestates -->
             {:else if activeSaveTab === "states"}
               {#if !savesOverview || savesOverview.savestates.length === 0}
-                <div class="rounded-lg border border-dashed border-border bg-panel/45 px-4 py-5 text-center text-[11px] text-ink-muted">
+                <div class="rounded-lg border border-dashed border-border bg-panel/45 px-4 py-5 text-center text-xs text-ink-muted">
                   暂无即时存档（游戏中按 L2 或 L3+R3 呼出 PPSSPP 菜单即可随时保存即时存档）。
                 </div>
               {:else}
@@ -3041,20 +3041,20 @@
                             {st.file_name}
                           </span>
                           {#if st.disc_id}
-                            <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-[10px] text-ink-muted shrink-0">
+                            <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-xs text-ink-muted shrink-0">
                               {st.disc_id}
                             </span>
                           {/if}
                           {#if st.slot !== null}
-                            <span class="rounded border border-accent/30 bg-accent-soft px-1.5 py-0.2 font-mono text-[10px] font-medium text-accent shrink-0">
+                            <span class="rounded border border-accent/30 bg-accent-soft px-1.5 py-0.2 font-mono text-xs font-medium text-accent shrink-0">
                               槽位 #{st.slot}
                             </span>
                           {/if}
-                          <span class="font-mono text-[10px] text-ink-subtle shrink-0 tabular-nums">
+                          <span class="font-mono text-xs text-ink-subtle shrink-0 tabular-nums">
                             {formatBytes(st.size_bytes)}
                           </span>
                         </div>
-                        <p class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                        <p class="font-mono text-xs text-ink-subtle tabular-nums">
                           更新于 {formatTimeShort(st.modified_at)}
                         </p>
                       </div>
@@ -3066,7 +3066,7 @@
                             type="button"
                             onclick={() => handleConfirmDeleteSavestate(st.path)}
                             disabled={busyDeleteStatePath !== null}
-                            class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 class="h-3 w-3" />
                             <span>{busyDeleteStatePath === st.path ? "移除中…" : "确认移入回收站"}</span>
@@ -3075,7 +3075,7 @@
                             type="button"
                             onclick={() => (pendingDeleteStatePath = null)}
                             disabled={busyDeleteStatePath !== null}
-                            class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer disabled:opacity-50"
+                            class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-ink-muted cursor-pointer disabled:opacity-50"
                           >
                             取消
                           </button>
@@ -3084,7 +3084,7 @@
                             type="button"
                             onclick={() => (pendingDeleteStatePath = st.path)}
                             disabled={busyDeleteStatePath !== null}
-                            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 class="h-3 w-3" />
                             <span>移入回收站</span>
@@ -3099,7 +3099,7 @@
             <!-- Tab 3: Recent ZIP Backups -->
             {:else}
               {#if !savesOverview || savesOverview.backups.length === 0}
-                <div class="rounded-lg border border-dashed border-border bg-panel/45 px-4 py-5 text-center text-[11px] text-ink-muted">
+                <div class="rounded-lg border border-dashed border-border bg-panel/45 px-4 py-5 text-center text-xs text-ink-muted">
                   暂无历史备份，点击上方「一键备份全部存档」即可立即打包归档。
                 </div>
               {:else}
@@ -3113,17 +3113,17 @@
                           <span class="font-mono text-xs font-medium text-ink truncate" title={b.path}>
                             {b.file_name}
                           </span>
-                          <span class="rounded border border-border bg-panel px-1.5 py-0.2 text-[10px] text-ink-muted shrink-0">
+                          <span class="rounded border border-border bg-panel px-1.5 py-0.2 text-xs text-ink-muted shrink-0">
                             {b.location_label}
                           </span>
-                          <span class="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.2 text-[10px] font-medium text-ok shrink-0">
+                          <span class="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.2 text-xs font-medium text-ok shrink-0">
                             {backupScopeLabel(b.scope)}
                           </span>
-                          <span class="font-mono text-[10px] text-ink-subtle shrink-0 tabular-nums">
+                          <span class="font-mono text-xs text-ink-subtle shrink-0 tabular-nums">
                             {formatBytes(b.size_bytes)}
                           </span>
                         </div>
-                        <p class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                        <p class="font-mono text-xs text-ink-subtle tabular-nums">
                           创建于 {formatTimeShort(b.created_at)}
                         </p>
                       </div>
@@ -3131,12 +3131,12 @@
                       <!-- Inline 2-Click Restore Confirmation -->
                       <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                         {#if pendingRestorePath === b.path}
-                          <span class="text-[10px] text-warn">恢复前将自动创建安全快照</span>
+                          <span class="text-xs text-warn">恢复前将自动创建安全快照</span>
                           <button
                             type="button"
                             onclick={() => handleConfirmRestoreBackup(b.path)}
                             disabled={busyRestorePath !== null}
-                            class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                            class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                           >
                             <RotateCcw class="h-3 w-3" />
                             <span>{busyRestorePath === b.path ? "恢复中…" : "确认恢复"}</span>
@@ -3145,7 +3145,7 @@
                             type="button"
                             onclick={() => (pendingRestorePath = null)}
                             disabled={busyRestorePath !== null}
-                            class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] text-ink-muted cursor-pointer disabled:opacity-50"
+                            class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-ink-muted cursor-pointer disabled:opacity-50"
                           >
                             取消
                           </button>
@@ -3157,7 +3157,7 @@
                               pendingRestorePath = b.path;
                             }}
                             disabled={busyRestorePath !== null}
-                            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                            class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                           >
                             <ArchiveRestore class="h-3 w-3 text-accent" />
                             <span>恢复此备份</span>
@@ -3174,7 +3174,7 @@
       </div>
 
       <!-- Stage 3 Footer Quick Switch -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-ink-subtle">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-ink-subtle">
         <span>提示：游戏中按 L2 或 L3+R3 可随时呼出 PPSSPP 中文菜单（即时存档 / 切分辨率 / 退出）。</span>
         <button
           type="button"

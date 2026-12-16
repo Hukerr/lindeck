@@ -89,7 +89,7 @@
             <div class="text-xs font-semibold text-ink truncate" title={propsData.name}>
               {propsData.name}
             </div>
-            <div class="text-[11px] text-ink-muted mt-0.5">{propsData.type_label}</div>
+            <div class="text-xs text-ink-muted mt-0.5">{propsData.type_label}</div>
           </div>
         </div>
 
@@ -105,7 +105,7 @@
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">真实路径</span>
             <div class="flex items-center gap-1.5 min-w-0">
-              <span class="font-mono text-[11px] text-ink-muted truncate" title={propsData.path}>
+              <span class="font-mono text-xs text-ink-muted truncate" title={propsData.path}>
                 {propsData.path}
               </span>
               <button
@@ -121,7 +121,7 @@
 
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">占用大小</span>
-            <span class="font-mono text-[11px] font-semibold text-ink tabular-nums text-right">
+            <span class="font-mono text-xs font-semibold text-ink tabular-nums text-right">
               {formatBytes(propsData.size_bytes)}
               {#if propsData.scan_truncated}
                 <span class="font-normal text-ink-subtle">（已统计前 25,000 项）</span>
@@ -132,7 +132,7 @@
           {#if propsData.is_dir}
             <div class="px-3 py-2 flex items-center justify-between gap-3">
               <span class="text-ink-muted shrink-0">包含项目</span>
-              <span class="font-mono text-[11px] text-ink tabular-nums">
+              <span class="font-mono text-xs text-ink tabular-nums">
                 {propsData.contained_files} 个文件，{propsData.contained_folders} 个文件夹
               </span>
             </div>
@@ -140,14 +140,14 @@
 
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">修改时间</span>
-            <span class="font-mono text-[11px] text-ink tabular-nums">
+            <span class="font-mono text-xs text-ink tabular-nums">
               {propsData.modified_at ? formatTimeShort(propsData.modified_at) : "—"}
             </span>
           </div>
 
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">Linux 权限</span>
-            <span class="font-mono text-[11px] text-ink-muted">
+            <span class="font-mono text-xs text-ink-muted">
               {propsData.permissions_human} ({propsData.permissions_octal})
             </span>
           </div>
@@ -161,7 +161,7 @@
                 <ShieldCheck class="h-3.5 w-3.5 text-ok shrink-0" />
                 <span>允许作为程序运行 (u+x)</span>
               </div>
-              <div class="text-[10px] text-ink-muted mt-0.5">
+              <div class="text-xs text-ink-muted mt-0.5">
                 相当于 Windows 中信任可执行程序，开启后双击即可直接运行
               </div>
             </div>

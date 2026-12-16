@@ -134,12 +134,12 @@
             <h2 class="text-base font-semibold tracking-tight text-ink truncate">
               {spec.summary_title}
             </h2>
-            <span class="inline-flex items-center gap-1 rounded-md bg-ok/12 px-2 py-0.5 text-[10px] font-medium text-ok shrink-0">
+            <span class="inline-flex items-center gap-1 rounded-md bg-ok/12 px-2 py-0.5 text-xs font-medium text-ok shrink-0">
               <ShieldCheck class="h-3 w-3" />
               隐私已脱敏
             </span>
           </div>
-          <div class="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+          <div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span class="font-mono">{spec.platform_badge}</span>
             <span>·</span>
             <span>{spec.system.desktop_env} ({spec.system.display_server})</span>
@@ -192,7 +192,7 @@
             <CircuitBoard class="h-4 w-4 text-accent" />
             整机、主板与 BIOS
           </h3>
-          <span class="font-mono text-[10px] text-ink-subtle">{spec.system.arch}</span>
+          <span class="font-mono text-xs text-ink-subtle">{spec.system.arch}</span>
         </div>
         <div class="ld-sub-tile divide-y divide-border/60 text-xs">
           <div class="px-3 py-2 flex items-center justify-between gap-3">
@@ -203,7 +203,7 @@
           </div>
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">主板型号</span>
-            <span class="font-mono text-[11px] text-ink text-right truncate">
+            <span class="font-mono text-xs text-ink text-right truncate">
               {[spec.system.manufacturer, spec.system.board_name, spec.system.board_version && `Rev.${spec.system.board_version}`]
                 .filter(Boolean)
                 .join(" ") || "—"}
@@ -211,7 +211,7 @@
           </div>
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">BIOS 固件</span>
-            <span class="font-mono text-[11px] text-ink text-right truncate">
+            <span class="font-mono text-xs text-ink text-right truncate">
               {spec.system.bios_version
                 ? `${spec.system.bios_version}${spec.system.bios_date ? ` (${spec.system.bios_date})` : ""}`
                 : "—"}
@@ -219,7 +219,7 @@
           </div>
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">系统与内核</span>
-            <span class="font-mono text-[11px] text-ink text-right truncate" title={spec.system.kernel_version}>
+            <span class="font-mono text-xs text-ink text-right truncate" title={spec.system.kernel_version}>
               {spec.system.os_pretty} · {spec.system.kernel_version || "Linux"}
             </span>
           </div>
@@ -233,7 +233,7 @@
             <Cpu class="h-4 w-4 text-accent" />
             处理器 (CPU / APU)
           </h3>
-          <span class="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-accent tabular-nums">
+          <span class="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-xs font-semibold text-accent tabular-nums">
             {spec.cpu.physical_cores} 核 {spec.cpu.logical_threads} 线程
           </span>
         </div>
@@ -246,7 +246,7 @@
           </div>
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">频率规格</span>
-            <span class="font-mono text-[11px] text-ink tabular-nums text-right">
+            <span class="font-mono text-xs text-ink tabular-nums text-right">
               {#if spec.cpu.max_mhz}
                 最高 {(spec.cpu.max_mhz / 1000).toFixed(2)} GHz
                 {#if spec.cpu.current_mhz}
@@ -261,7 +261,7 @@
           </div>
           <div class="px-3 py-2 flex items-center justify-between gap-3">
             <span class="text-ink-muted shrink-0">缓存 / 调度</span>
-            <span class="font-mono text-[11px] text-ink text-right truncate">
+            <span class="font-mono text-xs text-ink text-right truncate">
               {spec.cpu.cache_summary || "—"}
               {spec.cpu.governor ? ` · ${spec.cpu.governor}` : ""}
             </span>
@@ -271,7 +271,7 @@
               <span class="text-ink-muted shrink-0">指令集支持</span>
               <div class="flex flex-wrap justify-end gap-1">
                 {#each spec.cpu.isa_highlights as flag}
-                  <span class="rounded bg-panel border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted">
+                  <span class="rounded bg-panel border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted">
                     {flag}
                   </span>
                 {/each}
@@ -288,7 +288,7 @@
             <Monitor class="h-4 w-4 text-accent" />
             图形处理器 (GPU) 与驱动栈
           </h3>
-          <span class="font-mono text-[10px] text-ink-subtle">
+          <span class="font-mono text-xs text-ink-subtle">
             {spec.gpus.length} 个图形设备
           </span>
         </div>
@@ -307,7 +307,7 @@
                 </div>
                 <div class="px-3 py-2 flex items-center justify-between gap-3">
                   <span class="text-ink-muted shrink-0">内核驱动 / 显存</span>
-                  <span class="font-mono text-[11px] text-ink tabular-nums text-right">
+                  <span class="font-mono text-xs text-ink tabular-nums text-right">
                     {gpu.driver || "默认驱动"}
                     {#if gpu.vram_total_bytes && gpu.vram_total_bytes > 0}
                       · 专用显存 {formatBytes(gpu.vram_total_bytes)}
@@ -317,7 +317,7 @@
                 {#if gpu.mesa_or_gl_version}
                   <div class="px-3 py-2 flex items-center justify-between gap-3">
                     <span class="text-ink-muted shrink-0">OpenGL / Mesa</span>
-                    <span class="font-mono text-[11px] text-ink text-right truncate" title={gpu.mesa_or_gl_version}>
+                    <span class="font-mono text-xs text-ink text-right truncate" title={gpu.mesa_or_gl_version}>
                       {gpu.mesa_or_gl_version}
                     </span>
                   </div>
@@ -325,7 +325,7 @@
                 {#if gpu.vulkan_driver}
                   <div class="px-3 py-2 flex items-center justify-between gap-3">
                     <span class="text-ink-muted shrink-0">Vulkan 驱动</span>
-                    <span class="font-mono text-[11px] text-ok text-right truncate">
+                    <span class="font-mono text-xs text-ok text-right truncate">
                       {gpu.vulkan_driver}
                     </span>
                   </div>
@@ -343,7 +343,7 @@
             <MemoryStick class="h-4 w-4 text-accent" />
             内存与硬盘 / microSD
           </h3>
-          <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+          <span class="font-mono text-xs text-ink-subtle tabular-nums">
             RAM {formatBytes(spec.memory.total_bytes)} · {spec.storage.length} 块盘
           </span>
         </div>
@@ -351,7 +351,7 @@
         <div class="ld-sub-tile px-3 py-2.5 space-y-1">
           <div class="flex items-center justify-between gap-2 text-xs">
             <span class="font-medium text-ink">系统内存 (RAM)</span>
-            <span class="font-mono text-[11px] font-semibold text-ink tabular-nums">
+            <span class="font-mono text-xs font-semibold text-ink tabular-nums">
               {formatBytes(spec.memory.total_bytes)}
               {#if spec.memory.swap_total_bytes > 0}
                 <span class="font-normal text-ink-subtle">
@@ -360,7 +360,7 @@
               {/if}
             </span>
           </div>
-          <div class="text-[11px] text-ink-muted">{spec.memory.detail_note}</div>
+          <div class="text-xs text-ink-muted">{spec.memory.detail_note}</div>
         </div>
 
         {#if spec.storage.length > 0}
@@ -373,7 +373,7 @@
                     <div class="text-xs font-medium text-ink truncate" title={disk.model}>
                       {disk.model}
                     </div>
-                    <div class="text-[10px] font-mono text-ink-subtle truncate">
+                    <div class="text-xs font-mono text-ink-subtle truncate">
                       {mediaKindLabel(disk.media_kind)} · /dev/{disk.name}
                       {disk.mount_points.length > 0 ? ` · ${disk.mount_points.join(", ")}` : ""}
                     </div>
@@ -395,7 +395,7 @@
             <Monitor class="h-4 w-4 text-accent" />
             屏幕与外接显示器
           </h3>
-          <span class="font-mono text-[10px] text-ink-subtle">
+          <span class="font-mono text-xs text-ink-subtle">
             {spec.displays.length} 台已连接
           </span>
         </div>
@@ -412,18 +412,18 @@
                   <div class="flex items-center gap-1.5">
                     <span class="text-xs font-medium text-ink truncate">{disp.friendly_name}</span>
                     {#if disp.primary}
-                      <span class="rounded bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent shrink-0">
+                      <span class="rounded bg-accent-soft px-1.5 py-0.2 text-xs font-medium text-accent shrink-0">
                         主屏
                       </span>
                     {/if}
                   </div>
-                  <div class="mt-0.5 text-[11px] font-mono text-ink-muted tabular-nums">
+                  <div class="mt-0.5 text-xs font-mono text-ink-muted tabular-nums">
                     {disp.resolution || "自动模式"}
                     {disp.refresh_hz ? ` @ ${disp.refresh_hz} Hz` : ""}
                     {disp.scale ? ` · 缩放 ${Math.round(disp.scale * 100)}%` : ""}
                   </div>
                 </div>
-                <span class="rounded-md bg-ok/12 px-2 py-0.5 text-[10px] font-medium text-ok shrink-0">
+                <span class="rounded-md bg-ok/12 px-2 py-0.5 text-xs font-medium text-ok shrink-0">
                   已连接
                 </span>
               </div>
@@ -456,7 +456,7 @@
                     {/if}
                     <span class="font-medium text-ink truncate" title={net.name}>{net.name}</span>
                   </div>
-                  <span class="font-mono text-[10px] text-ink-subtle shrink-0">
+                  <span class="font-mono text-xs text-ink-subtle shrink-0">
                     {net.driver || net.interface}
                   </span>
                 </div>
@@ -480,7 +480,7 @@
                     交流直供设备（无内置电池）
                   {/if}
                 </div>
-                <div class="text-[11px] text-ink-muted tabular-nums">
+                <div class="text-xs text-ink-muted tabular-nums">
                   {#if spec.power.battery_present}
                     {batteryStatusText(spec.power.status)}
                     {#if spec.power.energy_full_wh && spec.power.energy_design_wh}
@@ -495,7 +495,7 @@
             </div>
 
             {#if spec.power.battery_present && spec.power.health_pct != null}
-              <span class="rounded-md bg-ok/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-ok tabular-nums shrink-0">
+              <span class="rounded-md bg-ok/12 px-2 py-0.5 font-mono text-xs font-semibold text-ok tabular-nums shrink-0">
                 健康 {spec.power.health_pct.toFixed(1)}%
               </span>
             {/if}
@@ -520,7 +520,7 @@
       </button>
       {#if showPlainText}
         <div class="border-t border-border bg-panel-alt/60 p-3.5">
-          <pre class="font-mono text-[11px] leading-relaxed text-ink whitespace-pre-wrap select-text overflow-x-auto">{spec.plain_text_sheet}</pre>
+          <pre class="font-mono text-xs leading-relaxed text-ink whitespace-pre-wrap select-text overflow-x-auto">{spec.plain_text_sheet}</pre>
         </div>
       {/if}
     </section>

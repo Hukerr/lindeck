@@ -880,45 +880,41 @@
   }
 </script>
 
-<section class="ld-glass-card p-4 space-y-4 min-w-0">
-  <!-- ==================== Header & 4-Edition Switcher ==================== -->
-  <div class="flex flex-wrap items-start justify-between gap-3">
-    <div class="min-w-0 space-y-1">
-      <div class="flex flex-wrap items-center gap-3">
-        {#if coverUrl}
-          <div
-            class="h-12 w-22 sm:h-13 sm:w-24 rounded-xl overflow-hidden border border-border bg-black/30 shrink-0 shadow-sm"
-          >
-            <img src={coverUrl} alt="《原神》官方封面" class="h-full w-full object-cover object-center" />
-          </div>
-        {:else}
-          <span
-            class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent/25 shrink-0"
-          >
-            <Sparkles class="h-4 w-4" />
-          </span>
-        {/if}
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <h2 class="text-base font-semibold text-ink tracking-tight">《原神》</h2>
-            <span
-              class="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-ok"
-            >
-              <span class="h-1.5 w-1.5 rounded-full bg-ok"></span>
-              <span>Steam Deck 实机通关验证 · 零破解</span>
-            </span>
-          </div>
-          <p class="text-[11px] text-ink-muted">
-            按「前提检查 → 安装步骤 → 运行与更新」三阶段清晰分区，新手照顺序做即通关
-          </p>
+<section class="ld-glass-card p-4 space-y-3.5 min-w-0">
+  <!-- ==================== Single-Row Header & 4-Edition Switcher ==================== -->
+  <div class="flex flex-wrap items-center justify-between gap-2.5">
+    <div class="min-w-0 flex items-center gap-3">
+      {#if coverUrl}
+        <div
+          class="h-11 w-20 rounded-xl overflow-hidden border border-border bg-black/30 shrink-0 shadow-sm"
+        >
+          <img src={coverUrl} alt="《原神》官方封面" class="h-full w-full object-cover object-center" />
         </div>
+      {:else}
+        <span
+          class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent/25 shrink-0"
+        >
+          <Sparkles class="h-4 w-4" />
+        </span>
+      {/if}
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h2 class="ld-section-title whitespace-nowrap">《原神》</h2>
+          <span class="ld-pill bg-emerald-500/12 border border-emerald-500/30 text-ok">
+            <span class="h-1.5 w-1.5 rounded-full bg-ok"></span>
+            <span>实机通关</span>
+          </span>
+        </div>
+        <p class="text-xs text-ink-muted mt-0.5 truncate">
+          前提检查 → 4 步安装 → 运行与更新
+        </p>
       </div>
     </div>
 
     <!-- 4-Edition Segmented Switcher -->
     {#if genshinRecipe}
       <div
-        class="ld-seg inline-flex flex-wrap items-center gap-1 shrink-0"
+        class="ld-seg inline-flex items-center gap-0.5 shrink-0"
         role="tablist"
         aria-label="原神服务器与游玩方式切换"
       >
@@ -928,7 +924,7 @@
             role="tab"
             aria-selected={activeEditionId === ed.id}
             onclick={() => switchEdition(ed.id)}
-            class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeEditionId === ed.id
+            class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap {activeEditionId === ed.id
               ? 'ld-seg-active text-ink'
               : 'text-ink-muted hover:text-ink'}"
           >
@@ -945,14 +941,11 @@
               {ed.id === "cn-official"
                 ? "国服官服"
                 : ed.id === "cn-cloud"
-                  ? "《云·原神》"
+                  ? "云·原神"
                   : ed.id === "global"
                     ? "国际服"
                     : "B 服说明"}
             </span>
-            {#if ed.recommended}
-              <span class="rounded bg-accent-soft px-1 py-0.2 text-[9px] font-semibold text-accent">推荐</span>
-            {/if}
           </button>
         {/each}
       </div>
@@ -961,9 +954,9 @@
 
   <!-- ==================== Local Proton Editions: Clear 3-Stage Architecture ==================== -->
   {#if activeEdition && activeEdition.supports_proton_install}
-    <!-- 3-Stage Stepper Navigation Bar -->
+    <!-- 3-Stage Stepper Navigation Bar (Concise labels that NEVER truncate at 1280x800) -->
     <div
-      class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1"
+      class="grid grid-cols-1 sm:grid-cols-3 gap-3"
       role="tablist"
       aria-label="原神三阶段操作切换"
     >
@@ -973,14 +966,14 @@
         role="tab"
         aria-selected={activeStage === "prereq"}
         onclick={() => (activeStage = "prereq")}
-        class="text-left rounded-xl border p-3 transition-all cursor-pointer min-w-0 {activeStage === 'prereq'
-          ? 'border-accent/55 bg-accent-soft/55 shadow-sm'
+        class="text-left rounded-xl border p-3.5 transition-all cursor-pointer min-w-0 {activeStage === 'prereq'
+          ? 'border-accent/60 bg-accent-soft/60 shadow-sm'
           : 'border-border bg-panel-alt/55 hover:border-border-strong hover:bg-panel-alt'}"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             <span
-              class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 {activeStage === 'prereq'
+              class="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold shrink-0 {activeStage === 'prereq'
                 ? 'bg-accent text-accent-ink'
                 : prereqAllGreen
                   ? 'bg-emerald-500/20 text-ok border border-emerald-500/40'
@@ -988,19 +981,17 @@
             >
               1
             </span>
-            <span class="text-xs font-semibold text-ink truncate">前提检查</span>
+            <span class="text-sm font-semibold text-ink whitespace-nowrap">前提检查</span>
           </div>
           <span
-            class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {prereqAllGreen
+            class="rounded-md border px-2 py-0.5 text-xs font-medium shrink-0 whitespace-nowrap {prereqAllGreen
               ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
               : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
           >
-            {prereqAllGreen ? "条件就绪" : "装前体检"}
+            {prereqAllGreen ? "已就绪" : "装前体检"}
           </span>
         </div>
-        <p class="text-[11px] text-ink-muted mt-1 truncate">
-          磁盘空间 · 兼容层与运行时 · 当前运行模式
-        </p>
+        <p class="text-xs text-ink-muted mt-1.5">磁盘空间 · 兼容层 · 当前模式</p>
       </button>
 
       <!-- Stage 2: Installation Steps -->
@@ -1009,14 +1000,14 @@
         role="tab"
         aria-selected={activeStage === "setup"}
         onclick={() => (activeStage = "setup")}
-        class="text-left rounded-xl border p-3 transition-all cursor-pointer min-w-0 {activeStage === 'setup'
-          ? 'border-accent/55 bg-accent-soft/55 shadow-sm'
+        class="text-left rounded-xl border p-3.5 transition-all cursor-pointer min-w-0 {activeStage === 'setup'
+          ? 'border-accent/60 bg-accent-soft/60 shadow-sm'
           : 'border-border bg-panel-alt/55 hover:border-border-strong hover:bg-panel-alt'}"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             <span
-              class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 {activeStage === 'setup'
+              class="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold shrink-0 {activeStage === 'setup'
                 ? 'bg-accent text-accent-ink'
                 : cnReadyToPlay
                   ? 'bg-emerald-500/20 text-ok border border-emerald-500/40'
@@ -1024,19 +1015,17 @@
             >
               2
             </span>
-            <span class="text-xs font-semibold text-ink truncate">安装步骤</span>
+            <span class="text-sm font-semibold text-ink whitespace-nowrap">安装步骤</span>
           </div>
           <span
-            class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {cnReadyToPlay
+            class="rounded-md border px-2 py-0.5 text-xs font-medium shrink-0 whitespace-nowrap {cnReadyToPlay
               ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
               : 'bg-accent-soft border-accent/25 text-accent'}"
           >
-            {cnReadyToPlay ? "已完成部署" : "标准 4 步"}
+            {cnReadyToPlay ? "已部署" : "标准 4 步"}
           </span>
         </div>
-        <p class="text-[11px] text-ink-muted mt-1 truncate">
-          从零部署 4 步零踩坑流程（装镜像 → 下启动器 → 接入 → 切直启）
-        </p>
+        <p class="text-xs text-ink-muted mt-1.5">装镜像 → 下启动器 → 接入 → 直启</p>
       </button>
 
       <!-- Stage 3: Daily Run & Big-Version Update -->
@@ -1045,14 +1034,14 @@
         role="tab"
         aria-selected={activeStage === "runtime"}
         onclick={() => (activeStage = "runtime")}
-        class="text-left rounded-xl border p-3 transition-all cursor-pointer min-w-0 {activeStage === 'runtime'
-          ? 'border-accent/55 bg-accent-soft/55 shadow-sm'
+        class="text-left rounded-xl border p-3.5 transition-all cursor-pointer min-w-0 {activeStage === 'runtime'
+          ? 'border-accent/60 bg-accent-soft/60 shadow-sm'
           : 'border-border bg-panel-alt/55 hover:border-border-strong hover:bg-panel-alt'}"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             <span
-              class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 {activeStage === 'runtime'
+              class="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold shrink-0 {activeStage === 'runtime'
                 ? 'bg-accent text-accent-ink'
                 : primaryGenshinShortcut && !primaryGenshinShortcut.is_cloud_shortcut
                   ? 'bg-emerald-500/20 text-ok border border-emerald-500/40'
@@ -1060,10 +1049,10 @@
             >
               3
             </span>
-            <span class="text-xs font-semibold text-ink truncate">运行与更新</span>
+            <span class="text-sm font-semibold text-ink whitespace-nowrap">运行与更新</span>
           </div>
           <span
-            class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {currentShortcutMode === 'direct_game'
+            class="rounded-md border px-2 py-0.5 text-xs font-medium shrink-0 whitespace-nowrap {currentShortcutMode === 'direct_game'
               ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
               : currentShortcutMode === 'launcher' || currentShortcutMode === 'installer'
                 ? 'bg-amber-500/12 border-amber-500/30 text-warn'
@@ -1078,9 +1067,7 @@
                   : "装完使用"}
           </span>
         </div>
-        <p class="text-[11px] text-ink-muted mt-1 truncate">
-          大版本更新中心 · 日常启动切换 · 手柄与 60 帧实机指南
-        </p>
+        <p class="text-xs text-ink-muted mt-1.5">大版本更新 · 模式切换 · 手柄指南</p>
       </button>
     </div>
 
@@ -1088,84 +1075,85 @@
          STAGE 1: 前提检查（磁盘空间体检 · 兼容层与运行时 · 当前运行模式 · 120 GB 防丢铁律）
          ======================================================================== -->
     {#if activeStage === "prereq"}
-      <div class="rounded-xl border border-border bg-panel-alt/45 p-4 space-y-3.5 min-w-0">
+      <div class="space-y-4 min-w-0 pt-1">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <ClipboardCheck class="h-4 w-4 text-accent shrink-0" />
-            <h3 class="text-sm font-semibold text-ink">阶段一 · 装前前提与本机环境体检</h3>
+            <h3 class="ld-card-title">装前环境体检</h3>
           </div>
-          <span class="text-[11px] text-ink-subtle">确认以下 3 项前提无误后再开始安装，可避开 99% 常见坑</span>
+          <span class="text-xs text-ink-muted">确认以下 3 项前提即可避开 99% 常见坑</span>
         </div>
 
         <!-- 3-Tile Live Environment & Mode Strip -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 min-w-0">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5 min-w-0">
           <!-- Tile 1: Disk Space Health Check -->
-          <div class="ld-sub-tile p-3.5 space-y-2.5 min-w-0">
+          <div class="ld-sub-tile p-4 space-y-3 min-w-0">
             <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <HardDrive class="h-3.5 w-3.5 text-accent shrink-0" />
-                <span>磁盘空间体检（需 ≥ 140 GB）</span>
+              <div class="flex items-center gap-1.5 text-sm font-semibold text-ink whitespace-nowrap">
+                <HardDrive class="h-4 w-4 text-accent shrink-0" />
+                <span>磁盘空间（≥ 140 GB）</span>
               </div>
               {#if overview}
                 <span
-                  class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border {overview.any_volume_meets_genshin_req
+                  class="rounded-md px-2 py-0.5 text-xs font-medium border whitespace-nowrap shrink-0 {overview.any_volume_meets_genshin_req
                     ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                     : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                 >
-                  {overview.any_volume_meets_genshin_req ? "空间充足" : "建议云·原神"}
+                  {overview.any_volume_meets_genshin_req ? "充足" : "建议云·原神"}
                 </span>
               {/if}
             </div>
 
             {#if overview && overview.storage_volumes.length > 0}
-              <div class="space-y-1.5">
+              <div class="space-y-2">
                 {#each overview.storage_volumes.slice(0, 3) as vol}
-                  <div class="flex items-center justify-between gap-2 text-[11px] min-w-0">
+                  <div class="flex items-center justify-between gap-2 text-xs min-w-0">
                     <div class="flex items-center gap-1.5 min-w-0 truncate">
                       <span class="font-mono font-semibold text-ink shrink-0">{vol.letter}</span>
-                      <span class="text-ink-muted truncate" title={vol.label}>{vol.label}</span>
+                      <span class="text-ink-muted truncate" title={vol.label}>
+                        {vol.label.replace(/\s*\([^)]*\)/g, "")}
+                      </span>
                     </div>
-                    <div class="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                      <span class={vol.meets_genshin_req ? "text-ok font-medium" : "text-warn font-medium"}>
+                    <div class="flex items-center gap-1 shrink-0 font-mono tabular-nums">
+                      <span class={vol.meets_genshin_req ? "text-ok font-semibold" : "text-warn font-semibold"}>
                         余 {formatBytes(vol.available_bytes)}
                       </span>
                       {#if vol.meets_genshin_req}
-                        <CheckCircle2 class="h-3 w-3 text-ok" />
+                        <CheckCircle2 class="h-3.5 w-3.5 text-ok" />
                       {:else}
-                        <AlertTriangle class="h-3 w-3 text-warn" />
+                        <AlertTriangle class="h-3.5 w-3.5 text-warn" />
                       {/if}
                     </div>
                   </div>
                 {/each}
               </div>
             {:else}
-              <p class="text-[11px] text-ink-subtle">正在检测内置 SSD 与外置存储剩余空间…</p>
+              <p class="text-xs text-ink-subtle">正在检测磁盘剩余空间…</p>
             {/if}
           </div>
 
-          <!-- Tile 2: DW-Proton & Sniper Runtime Readiness -->
-          <div class="ld-sub-tile p-3.5 space-y-2.5 min-w-0">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <Cpu class="h-3.5 w-3.5 text-accent shrink-0" />
-                <span>兼容层与运行时</span>
-              </div>
-              <div class="flex flex-wrap items-center gap-1 text-[10px]">
-                <span
-                  class="rounded px-1.5 py-0.5 border {overview?.has_dwproton_installed
-                    ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
-                    : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
-                >
-                  {overview?.has_dwproton_installed ? "DW-Proton 已就绪" : "国服必装 DW-Proton"}
-                </span>
-                <span
-                  class="rounded px-1.5 py-0.5 border {overview?.sniper_runtime_installed
-                    ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
-                    : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
-                >
-                  {overview?.sniper_runtime_installed ? "Sniper 就绪" : "缺 Sniper"}
-                </span>
-              </div>
+          <!-- Tile 2: DW-Proton & Sniper Runtime Readiness (Clean stacked title -> pills, NEVER wraps mid-word) -->
+          <div class="ld-sub-tile p-4 space-y-2.5 min-w-0">
+            <div class="flex items-center gap-1.5 text-sm font-semibold text-ink whitespace-nowrap">
+              <Cpu class="h-4 w-4 text-accent shrink-0" />
+              <span>兼容层与运行时</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <span
+                class="rounded-md px-2 py-0.5 border font-medium whitespace-nowrap {overview?.has_dwproton_installed
+                  ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
+                  : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
+              >
+                {overview?.has_dwproton_installed ? "DW-Proton 就绪" : "国服必装 DW-Proton"}
+              </span>
+              <span
+                class="rounded-md px-2 py-0.5 border font-medium whitespace-nowrap {overview?.sniper_runtime_installed
+                  ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
+                  : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
+              >
+                {overview?.sniper_runtime_installed ? "Sniper 就绪" : "缺 Sniper"}
+              </span>
             </div>
 
             <select
@@ -1187,9 +1175,9 @@
                     type="button"
                     onclick={() => handleInstallRuntimeTool(1628350, "Steam Linux Runtime 3.0 (sniper)")}
                     disabled={busyInstallRuntimeId !== null}
-                    class="ld-btn-ghost rounded-md px-2 py-1 text-[10px] font-medium text-warn cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium text-warn cursor-pointer disabled:opacity-50"
                   >
-                    {busyInstallRuntimeId === 1628350 ? "拉起中…" : "一键安装 Sniper 运行时"}
+                    {busyInstallRuntimeId === 1628350 ? "拉起中…" : "安装 Sniper"}
                   </button>
                 {/if}
                 {#if overview.proton_logs_total_bytes > 1024 * 1024}
@@ -1197,100 +1185,103 @@
                     type="button"
                     onclick={handleCleanProtonLogs}
                     disabled={busyCleaningLogs}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
                     title="清理旧版调试留下的大体积 Proton 日志"
                   >
-                    <Trash2 class="h-3 w-3 text-warn" />
+                    <Trash2 class="h-3.5 w-3.5 text-warn" />
                     <span>
                       {busyCleaningLogs
                         ? "清理中…"
-                        : `清理旧日志 (${formatBytes(overview.proton_logs_total_bytes)})`}
+                        : `清理日志 (${formatBytes(overview.proton_logs_total_bytes)})`}
                     </span>
                   </button>
                 {/if}
               </div>
             {:else}
-              <p class="text-[10px] text-ink-subtle leading-snug">
-                国服必须使用含 crypt32 修复的开源 DW-Proton（可在「② 安装步骤」第 1 步国内镜像一键装）
+              <p class="text-xs text-ink-muted leading-snug">
+                国服须使用 DW-Proton（步骤 ② 可国内镜像一键安装）
               </p>
             {/if}
           </div>
 
           <!-- Tile 3: Current Genshin Installation Mode -->
-          <div class="ld-sub-tile p-3.5 space-y-2.5 min-w-0">
+          <div class="ld-sub-tile p-4 space-y-2.5 min-w-0">
             <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <Gamepad2 class="h-3.5 w-3.5 text-accent shrink-0" />
-                <span>当前《原神》运行模式</span>
+              <div class="flex items-center gap-1.5 text-sm font-semibold text-ink whitespace-nowrap">
+                <Gamepad2 class="h-4 w-4 text-accent shrink-0" />
+                <span>当前运行模式</span>
               </div>
               {#if currentShortcutMode === "direct_game"}
-                <span class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border bg-emerald-500/12 border-emerald-500/25 text-ok">
-                  日常直启 (YuanShen)
+                <span class="rounded-md px-2 py-0.5 text-xs font-medium border whitespace-nowrap bg-emerald-500/12 border-emerald-500/25 text-ok">
+                  本体直启
                 </span>
               {:else if currentShortcutMode === "launcher"}
-                <span class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border bg-amber-500/12 border-amber-500/30 text-warn">
-                  启动器更新模式
+                <span class="rounded-md px-2 py-0.5 text-xs font-medium border whitespace-nowrap bg-amber-500/12 border-amber-500/30 text-warn">
+                  启动器模式
                 </span>
               {:else if currentShortcutMode === "installer"}
-                <span class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border bg-amber-500/12 border-amber-500/30 text-warn">
+                <span class="rounded-md px-2 py-0.5 text-xs font-medium border whitespace-nowrap bg-amber-500/12 border-amber-500/30 text-warn">
                   安装器阶段
                 </span>
               {:else if currentShortcutMode === "cloud"}
-                <span class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border bg-accent-soft border-accent/25 text-accent">
-                  云·原神已就绪
+                <span class="rounded-md px-2 py-0.5 text-xs font-medium border whitespace-nowrap bg-accent-soft border-accent/25 text-accent">
+                  云·原神
                 </span>
               {:else}
-                <span class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+                <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 text-xs text-ink-muted whitespace-nowrap">
                   尚未接入
                 </span>
               {/if}
             </div>
 
             {#if primaryGenshinShortcut}
-              <p class="text-[11px] font-mono text-ink-muted truncate" title={primaryGenshinShortcut.exe_path}>
-                {primaryGenshinShortcut.app_name} · {primaryGenshinShortcut.proton_tool ?? "原生 Linux"}
+              <p class="text-xs text-ink-body truncate" title={primaryGenshinShortcut.exe_path}>
+                <strong class="text-ink font-medium">{primaryGenshinShortcut.app_name}</strong>
+                <span class="text-ink-subtle mx-1">·</span>
+                <span class="font-mono text-ink-muted">
+                  {(primaryGenshinShortcut.proton_tool ?? "原生 Linux").replace("proton_experimental", "Proton Exp")}
+                </span>
               </p>
-              <div class="flex flex-wrap items-center gap-1.5">
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
                   onclick={() => (activeStage = "runtime")}
-                  class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                  class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer"
                 >
-                  <Play class="h-3 w-3" />
+                  <Play class="h-3.5 w-3.5" />
                   <span>前往运行与更新</span>
                 </button>
                 <button
                   type="button"
                   onclick={onOpenShortcutsTab}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-muted cursor-pointer"
                 >
-                  <span>快捷方式管理</span>
+                  <span>快捷方式</span>
                 </button>
               </div>
             {:else}
-              <p class="text-[11px] text-ink-muted leading-snug">
-                当前 Steam 库尚未接入《原神》。请先确认左侧空间充足，再点下方按钮按标准 4 步部署。
+              <p class="text-xs text-ink-muted leading-relaxed">
+                尚未接入 Steam，确认左侧空间后请按「② 安装步骤」部署。
               </p>
             {/if}
           </div>
         </div>
 
-        <!-- Prerequisite Iron Rule: External Install Path (120 GB Data-Loss Prevention) -->
-        <div class="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 flex flex-wrap items-start justify-between gap-3">
-          <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <ShieldAlert class="h-4 w-4 text-danger shrink-0 mt-0.5" />
+        <!-- Prerequisite Iron Rule: External Install Path (Clean Left-Accented Callout) -->
+        <div class="ld-callout ld-callout-danger flex flex-wrap items-center justify-between gap-3.5">
+          <div class="flex items-start gap-3 min-w-0 flex-1">
+            <ShieldAlert class="h-5 w-5 text-danger shrink-0 mt-0.5" />
             <div class="min-w-0 space-y-1">
-              <p class="text-xs font-semibold text-danger">
-                装前必读铁律（防丢 120 GB）：安装时务必改为外置路径，严禁装在默认 C 盘！
+              <p class="text-sm font-semibold text-danger">
+                装前铁律（防丢 120 GB）：安装路径务必改到外置盘，不要装在默认 C 盘
               </p>
-              <p class="text-[11px] text-ink-muted leading-relaxed">
-                默认 <code class="font-mono text-ink">C:\Program Files</code> 位于 Steam
-                <code class="font-mono text-ink">compatdata/&lt;AppID&gt;</code> 内，删快捷方式会连同 120 GB 本体清空。请预先复制并改选：
-                <code class="font-mono font-semibold text-ink break-all">{recommendedWinePath}</code>
+              <p class="text-xs text-ink-body leading-relaxed">
+                默认 C 盘在 <code class="font-mono text-ink">compatdata</code> 内，删快捷方式会连同游戏本体一起清空。建议改选：
+                <code class="ml-1 inline-block rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono font-semibold text-ink break-all">{recommendedWinePath}</code>
               </p>
             </div>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             {#each overview?.storage_volumes.slice(0, 2) ?? [] as vol}
               <button
                 type="button"
@@ -1300,7 +1291,7 @@
                     vol.recommended_wine_install_path,
                     `${vol.letter} 推荐安装路径`,
                   )}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
                 title={vol.recommended_wine_install_path}
               >
                 {#if copiedKey === `wine-${vol.letter}`}
@@ -1314,31 +1305,31 @@
           </div>
         </div>
 
-        <!-- Stage 1 Footer CTA -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/70">
-          <span class="text-[11px] text-ink-muted">
+        <!-- Stage 1 Footer CTA (Single-row inline so buttons stay 100% above 800px fold!) -->
+        <div class="flex items-center justify-between gap-3 pt-2 border-t border-border/70">
+          <span class="text-xs text-ink-muted truncate min-w-0">
             {#if cnReadyToPlay}
-              本机已具备全部前提并已部署《原神》，可直接进入「运行与更新」启动或大版本更新。
+              前提已就绪并已部署《原神》，可直接进入「运行与更新」。
             {:else}
-              磁盘空间与路径铁律确认无误后，进入「② 安装步骤」按 1→2→3→4 顺序一键部署。
+              确认空间与外置路径后，进入「② 安装步骤」按顺序部署。
             {/if}
           </span>
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onclick={() => (activeStage = "setup")}
-              class="{cnReadyToPlay ? 'ld-btn-ghost' : 'ld-btn-pri'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+              class="{cnReadyToPlay ? 'ld-btn-ghost' : 'ld-btn-pri'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
-              <span>下一步：进入「② 安装步骤」</span>
+              <span>进入「② 安装步骤」</span>
               <ArrowRight class="h-3.5 w-3.5" />
             </button>
             {#if primaryGenshinShortcut && !primaryGenshinShortcut.is_cloud_shortcut}
               <button
                 type="button"
                 onclick={() => (activeStage = "runtime")}
-                class="{cnReadyToPlay ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                class="{cnReadyToPlay ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <span>直接进入「③ 运行与更新」</span>
+                <span>进入「③ 运行与更新」</span>
                 <ArrowRight class="h-3.5 w-3.5" />
               </button>
             {/if}
@@ -1356,20 +1347,20 @@
             <ListOrdered class="h-4 w-4 text-accent shrink-0" />
             <h3 class="text-sm font-semibold text-ink">阶段二 · 从零部署《原神》标准 4 步流程</h3>
             {#if cnReadyToPlay}
-              <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-ok">
+              <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok">
                 本机已完成部署
               </span>
             {/if}
           </div>
-          <div class="flex items-center gap-1.5 text-[11px] shrink-0">
+          <div class="flex items-center gap-1.5 text-xs shrink-0">
             <span class="text-ink-subtle hidden md:inline">安装路径：</span>
-            <code class="font-mono text-[10px] text-ink bg-panel border border-border rounded px-1.5 py-0.5 max-w-[240px] truncate" title={recommendedWinePath}>
+            <code class="font-mono text-xs text-ink bg-panel border border-border rounded px-1.5 py-0.5 max-w-[240px] truncate" title={recommendedWinePath}>
               {recommendedWinePath}
             </code>
             <button
               type="button"
               onclick={() => copyText("setup-wine-path", recommendedWinePath, "推荐安装路径")}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium cursor-pointer"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer"
             >
               {#if copiedKey === "setup-wine-path"}
                 <Check class="h-3 w-3 text-ok" />
@@ -1389,23 +1380,23 @@
             <div class="space-y-2 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                     1
                   </span>
                   <h4 class="text-xs font-semibold text-ink truncate">先装开源 DW-Proton 兼容层（避坑核心）</h4>
                 </div>
-                <span class="text-[10px] shrink-0 {overview?.has_dwproton_installed ? 'text-ok font-medium' : 'text-warn font-medium'}">
+                <span class="text-xs shrink-0 {overview?.has_dwproton_installed ? 'text-ok font-medium' : 'text-warn font-medium'}">
                   {overview?.has_dwproton_installed ? "已完成" : "国服必装"}
                 </span>
               </div>
-              <p class="text-[11px] text-ink-muted leading-relaxed">
+              <p class="text-sm text-ink-muted leading-relaxed">
                 <strong>直接跳过原版 Valve Proton（11 / Experimental / Hotfix）的 1 分钟闪退坑！</strong>
                 LinDeck 专属 GitCode 国内分片镜像（支持断点续传与逐片 SHA-256 校验）一键装好含
                 <code class="font-mono text-ink">crypt32</code> 补丁的开源 DW-Proton。
               </p>
 
               {#if dwProtonProgress && (busyInstallingDwProton || dwProtonProgress.stage === "done" || dwProtonProgress.stage === "error")}
-                <div class="rounded-lg border border-border bg-panel p-2.5 space-y-1.5 text-[11px]">
+                <div class="rounded-lg border border-border bg-panel p-2.5 space-y-1.5 text-xs">
                   <div class="flex items-start justify-between gap-2 min-w-0">
                     <span
                       class="font-medium {dwProtonProgress.stage === 'error'
@@ -1416,7 +1407,7 @@
                     >
                       {dwProtonProgress.message}
                     </span>
-                    <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                    <span class="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
                       {#if dwProtonProgress.part_count > 0 && dwProtonProgress.stage === "downloading"}
                         分片 {dwProtonProgress.part_index}/{dwProtonProgress.part_count} ·
                       {/if}
@@ -1456,15 +1447,15 @@
             <div class="space-y-2.5 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                     2
                   </span>
                   <h4 class="text-xs font-semibold text-ink truncate">免浏览器直下官方米哈游启动器</h4>
                 </div>
-                <span class="text-[10px] text-ink-subtle shrink-0">官方国内 CDN</span>
+                <span class="text-xs text-ink-subtle shrink-0">官方国内 CDN</span>
               </div>
 
-              <p class="text-[11px] text-ink-muted leading-relaxed">
+              <p class="text-sm text-ink-muted leading-relaxed">
                 跳过 SteamOS Discover 伪浏览器占位，直接从官方 CDN 下载最新 <code class="font-mono text-ink">.exe</code> 到
                 <code class="font-mono text-ink">~/Downloads</code>（校验 PE 文件头并自动填入步骤 3）。
               </p>
@@ -1486,7 +1477,7 @@
               </button>
 
               {#if downloadProgress && (busyDownloadingInstaller || downloadProgress.stage === "done" || downloadProgress.stage === "error")}
-                <div class="rounded-lg border border-border bg-panel-alt p-2 space-y-1.5 text-[11px]">
+                <div class="rounded-lg border border-border bg-panel-alt p-2 space-y-1.5 text-xs">
                   <div class="flex items-start justify-between gap-2 min-w-0">
                     <span
                       class="font-medium {downloadProgress.stage === 'error'
@@ -1500,7 +1491,7 @@
                         : downloadProgress.message}
                     </span>
                     {#if downloadProgress.total_bytes > 0}
-                      <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                      <span class="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
                         {downloadProgress.percent.toFixed(0)}%
                       </span>
                     {/if}
@@ -1518,18 +1509,18 @@
 
               {#if filteredInstallers.length > 0}
                 <div class="space-y-1">
-                  <span class="text-[10px] text-ink-subtle">已扫描 ~/Downloads 安装包（点选自动填入步骤 3）：</span>
+                  <span class="text-xs text-ink-subtle">已扫描 ~/Downloads 安装包（点选自动填入步骤 3）：</span>
                   {#each filteredInstallers.slice(0, 2) as inst}
                     <button
                       type="button"
                       onclick={() => pickDetectedBinaryForGenshin(inst)}
-                      class="w-full text-left rounded-lg border px-2.5 py-1 text-[11px] transition-colors cursor-pointer {genshinExePath === inst.path
+                      class="w-full text-left rounded-lg border px-2.5 py-1 text-xs transition-colors cursor-pointer {genshinExePath === inst.path
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-border bg-panel-alt text-ink-muted hover:text-ink'}"
                     >
                       <div class="flex items-center justify-between gap-2 min-w-0">
                         <span class="font-mono font-medium truncate" title={inst.path}>{inst.file_name}</span>
-                        <span class="text-[10px] text-ink-subtle shrink-0">{formatBytes(inst.size_bytes)}</span>
+                        <span class="text-xs text-ink-subtle shrink-0">{formatBytes(inst.size_bytes)}</span>
                       </div>
                     </button>
                   {/each}
@@ -1542,7 +1533,7 @@
                 type="button"
                 onclick={() => activeEdition && handleOpenOfficialUrl(activeEdition.id)}
                 disabled={busyOpeningUrl}
-                class="ld-btn-ghost flex-1 inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost flex-1 inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <ExternalLink class="h-3 w-3 text-accent" />
                 <span>浏览器打开官网</span>
@@ -1550,7 +1541,7 @@
               <button
                 type="button"
                 onclick={() => activeEdition && copyText("official-url", activeEdition.official_url, "官网链接")}
-                class="ld-btn-ghost inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-ghost inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer"
               >
                 {#if copiedKey === "official-url"}
                   <Check class="h-3 w-3 text-ok" />
@@ -1567,29 +1558,29 @@
             <div class="space-y-2.5 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                     3
                   </span>
                   <h4 class="text-xs font-semibold text-ink truncate">一键接入 Steam + 绑定 DW-Proton</h4>
                 </div>
-                <span class="text-[10px] text-ok shrink-0">自动备份 VDF</span>
+                <span class="text-xs text-ok shrink-0">自动备份 VDF</span>
               </div>
 
               <div class="space-y-2">
                 <label class="block space-y-1">
-                  <span class="text-[11px] text-ink-muted">安装包或已装程序 .exe 路径</span>
+                  <span class="text-xs text-ink-muted">安装包或已装程序 .exe 路径</span>
                   <div class="flex items-center gap-1.5">
                     <input
                       type="text"
                       bind:value={genshinExePath}
                       placeholder="/home/deck/Downloads/yuanshen_setup_20261027.exe"
-                      class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-[11px] text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+                      class="flex-1 min-w-0 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
                     />
                     <button
                       type="button"
                       onclick={() => handlePickExe("genshin")}
                       disabled={busyPickingExe}
-                      class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <FolderOpen class="h-3.5 w-3.5 text-accent" />
                       <span>浏览</span>
@@ -1598,7 +1589,7 @@
                 </label>
 
                 <label class="block space-y-1">
-                  <span class="text-[11px] text-ink-muted">Steam 库显示名称</span>
+                  <span class="text-xs text-ink-muted">Steam 库显示名称</span>
                   <input
                     type="text"
                     bind:value={genshinAppName}
@@ -1607,7 +1598,7 @@
                   />
                 </label>
 
-                <div class="space-y-1 text-[11px] text-ink-muted">
+                <div class="space-y-1 text-xs text-ink-muted">
                   <label class="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1650,46 +1641,46 @@
             <div class="space-y-2.5 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                  <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                     4
                   </span>
                   <h4 class="text-xs font-semibold text-ink truncate">装完本体切 YuanShen.exe 直启</h4>
                 </div>
-                <span class="text-[10px] text-ink-subtle shrink-0">保留原前缀</span>
+                <span class="text-xs text-ink-subtle shrink-0">保留原前缀</span>
               </div>
 
-              <p class="text-[11px] text-ink-muted leading-relaxed">
+              <p class="text-sm text-ink-muted leading-relaxed">
                 点下方按钮运行安装器，把启动器与 120 GB 本体装到外置路径后，点下方识别出的
                 <code class="font-mono text-ink">YuanShen.exe</code> 无损切换目标即可完成全部部署！
               </p>
 
               <div class="space-y-1.5">
-                <div class="flex items-center justify-between text-[11px]">
+                <div class="flex items-center justify-between text-xs">
                   <span class="text-ink-subtle">已扫描到的本机程序</span>
-                  <span class="font-mono text-[10px] text-ink-muted">{filteredInstallations.length} 个</span>
+                  <span class="font-mono text-xs text-ink-muted">{filteredInstallations.length} 个</span>
                 </div>
                 {#if filteredInstallations.length > 0}
                   <div class="space-y-1.5">
                     {#each filteredInstallations.slice(0, 3) as bin}
                       <div class="rounded-lg border border-border bg-panel-alt p-2 space-y-1 min-w-0">
                         <div class="flex items-center justify-between gap-2 min-w-0">
-                          <span class="text-[11px] font-medium text-ink truncate">{bin.label}</span>
+                          <span class="text-xs font-medium text-ink truncate">{bin.label}</span>
                           <button
                             type="button"
                             onclick={() => handleQuickRetargetGenshin(bin)}
-                            class="ld-btn-ghost shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium cursor-pointer text-accent"
+                            class="ld-btn-ghost shrink-0 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer text-accent"
                           >
                             {primaryGenshinShortcut ? "切换至此目标" : "填入步骤 3"}
                           </button>
                         </div>
-                        <p class="font-mono text-[10px] text-ink-subtle truncate" title={bin.path}>
+                        <p class="font-mono text-xs text-ink-subtle truncate" title={bin.path}>
                           {bin.path}
                         </p>
                       </div>
                     {/each}
                   </div>
                 {:else}
-                  <p class="rounded-lg border border-dashed border-border px-2.5 py-2 text-[11px] text-ink-subtle">
+                  <p class="rounded-lg border border-dashed border-border px-2.5 py-2 text-sm leading-relaxed text-ink-subtle">
                     装完后点右上角「刷新扫描」，自动识别 <code class="font-mono">launcher.exe</code> 与 <code class="font-mono">YuanShen.exe</code>。
                   </p>
                 {/if}
@@ -1713,7 +1704,7 @@
                 </span>
               </button>
             {:else}
-              <div class="rounded-lg bg-panel-alt border border-border px-2.5 py-1.5 text-[11px] text-ink-subtle text-center">
+              <div class="rounded-lg bg-panel-alt border border-border px-2.5 py-1.5 text-xs text-ink-subtle text-center">
                 完成步骤 3 后即可在此拉起安装器
               </div>
             {/if}
@@ -1734,7 +1725,7 @@
                     ? `已拉起 · ${smartLaunchReport.selected_proton_name ?? smartLaunchReport.selected_proton_tool}`
                     : "拉起未成功 · 已生成精准诊断"}
                 </span>
-                <p class="text-[11px] text-ink leading-relaxed">{smartLaunchReport.diagnosis_summary}</p>
+                <p class="text-sm text-ink leading-relaxed">{smartLaunchReport.diagnosis_summary}</p>
               </div>
               <button
                 type="button"
@@ -1749,12 +1740,12 @@
               <button
                 type="button"
                 onclick={() => (showSmartLaunchLogs = !showSmartLaunchLogs)}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
               >
                 <span>{showSmartLaunchLogs ? "收起日志" : "查看 Proton 日志"}</span>
               </button>
               {#if showSmartLaunchLogs}
-                <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/40 p-2.5 font-mono text-[10px] text-ink-muted whitespace-pre-wrap break-all">{smartLaunchReport.log_excerpt}</pre>
+                <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/40 p-2.5 font-mono text-xs text-ink-muted whitespace-pre-wrap break-all">{smartLaunchReport.log_excerpt}</pre>
               {/if}
             {/if}
           </div>
@@ -1793,7 +1784,7 @@
               <Info class="h-4 w-4 text-warn shrink-0 mt-0.5" />
               <div class="space-y-0.5 min-w-0">
                 <p class="text-xs font-semibold text-ink">当前尚未接入本地《原神》快捷方式</p>
-                <p class="text-[11px] text-ink-muted">
+                <p class="text-sm leading-relaxed text-ink-muted">
                   若你是首次在 Steam Deck 上安装《原神》，请先按「② 安装步骤」完成 4 步部署，再回到本页进行日常启动与大版本更新。
                 </p>
               </div>
@@ -1815,7 +1806,7 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-xs font-semibold text-ink">{primaryGenshinShortcut.app_name}</span>
                   <span
-                    class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border {currentShortcutMode === 'direct_game'
+                    class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium border {currentShortcutMode === 'direct_game'
                       ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                       : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                   >
@@ -1825,12 +1816,12 @@
                         ? "米哈游启动器模式"
                         : "安装器阶段"}
                   </span>
-                  <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-xs text-ink-muted">
                     {primaryGenshinShortcut.proton_tool ?? "未绑定兼容层"}
                   </span>
-                  <span class="font-mono text-[10px] text-ink-subtle">AppID {primaryGenshinShortcut.appid_u32}</span>
+                  <span class="font-mono text-xs text-ink-subtle">AppID {primaryGenshinShortcut.appid_u32}</span>
                 </div>
-                <p class="font-mono text-[11px] text-ink-muted truncate" title={primaryGenshinShortcut.exe_path}>
+                <p class="font-mono text-sm leading-relaxed text-ink-muted truncate" title={primaryGenshinShortcut.exe_path}>
                   {primaryGenshinShortcut.exe_path}
                 </p>
               </div>
@@ -1849,7 +1840,7 @@
                   type="button"
                   onclick={() => primaryGenshinShortcut && handleSmartProtonLaunch(primaryGenshinShortcut)}
                   disabled={busySmartLaunchAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Rocket class="h-3.5 w-3.5 text-accent" />
                   <span>{busySmartLaunchAppId === primaryGenshinShortcut.appid_u32 ? "拉起中…" : "桌面智能启动"}</span>
@@ -1858,7 +1849,7 @@
                   type="button"
                   onclick={() => primaryGenshinShortcut && handleCreateDesktopIcon(primaryGenshinShortcut)}
                   disabled={busyDesktopAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Monitor class="h-3.5 w-3.5" />
                   <span>{primaryGenshinShortcut.desktop_shortcut_exists ? "刷新桌面图标" : "生成桌面图标"}</span>
@@ -1874,7 +1865,7 @@
                     type="button"
                     onclick={() => primaryGenshinShortcut && handleRepairShortcut(primaryGenshinShortcut, false)}
                     disabled={busyRepairAppId === primaryGenshinShortcut.appid_u32}
-                    class="rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Wrench class="h-3 w-3" />
                     <span>
@@ -1888,7 +1879,7 @@
                   type="button"
                   onclick={() => primaryGenshinShortcut && handleApplyDisplayFix(primaryGenshinShortcut, true, null)}
                   disabled={busyDisplayFixAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                   title="向 Wine user.reg 写入 Decorated=N，消除桌面模式 KDE 标题栏裁切启动器顶部 30px"
                 >
                   {#if primaryGenshinShortcut.wine_borderless_applied}
@@ -1908,7 +1899,7 @@
                       !primaryGenshinShortcut.has_borderless_window_args,
                     )}
                   disabled={busyDisplayFixAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                   title="附加 -popupwindow -screen-fullscreen 0 -screen-width 1280 -screen-height 800（仅桌面模式需呼出键盘时开启）"
                 >
                   <span>
@@ -1920,7 +1911,7 @@
                 <button
                   type="button"
                   onclick={() => primaryGenshinShortcut && openRetargetModal(primaryGenshinShortcut)}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer"
                 >
                   <Wrench class="h-3 w-3" />
                   <span>手动改目标 EXE</span>
@@ -1929,7 +1920,7 @@
                   type="button"
                   onclick={() => primaryGenshinShortcut && handleDiagnoseCrashLogs(primaryGenshinShortcut)}
                   disabled={busyDiagnosingCrashAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                   title="读取当前前缀内《原神》Unity output_log.txt 自动分析闪退原因"
                 >
                   <Stethoscope class="h-3 w-3 text-accent" />
@@ -1939,7 +1930,7 @@
               <button
                 type="button"
                 onclick={onOpenShortcutsTab}
-                class="text-[11px] text-accent hover:underline cursor-pointer"
+                class="text-xs text-accent hover:underline cursor-pointer"
               >
                 快捷方式管理 →
               </button>
@@ -1961,11 +1952,11 @@
                   <h3 class="text-xs font-semibold text-ink">
                     大版本更新与模式切换中心（日常直启 ↔ 启动器更新）
                   </h3>
-                  <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-xs text-ink-muted">
                     复用原前缀 · 不丢配置 · 不重编着色器
                   </span>
                 </div>
-                <p class="text-[11px] text-ink-muted leading-relaxed">
+                <p class="text-sm text-ink-muted leading-relaxed">
                   日常保持 <code class="font-mono text-ink">YuanShen.exe</code> 游戏模式直启；每逢 6 周大版本更新，依次
                   <strong>同步兼容层 → 原前缀拉起米哈游启动器下更新包 → 确认直启后回游戏模式开玩</strong> 即可无痛完成。
                 </p>
@@ -1984,7 +1975,7 @@
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-semibold text-ink truncate">A. 兼容层同步（DW-Proton）</span>
                   <span
-                    class="text-[10px] font-medium shrink-0 {overview?.has_dwproton_installed && !primaryGenshinShortcut?.needs_dwproton_for_cn_genshin
+                    class="text-xs font-medium shrink-0 {overview?.has_dwproton_installed && !primaryGenshinShortcut?.needs_dwproton_for_cn_genshin
                       ? 'text-ok'
                       : 'text-warn'}"
                   >
@@ -1995,7 +1986,7 @@
                       : "国服必装"}
                   </span>
                 </div>
-                <p class="text-[11px] text-ink-muted leading-snug">
+                <p class="text-sm text-ink-muted leading-snug">
                   {#if overview?.has_dwproton_installed}
                     当前已装 <code class="font-mono text-ink">{overview.installed_dwproton_display_name ?? "DW-Proton"}</code>（含国服
                     <code class="font-mono text-ink">crypt32</code> 防闪退补丁）。大更前可检查拉取最新镜像。
@@ -2010,7 +2001,7 @@
                   type="button"
                   onclick={() => primaryGenshinShortcut && handleBindInstalledDwProton(primaryGenshinShortcut)}
                   disabled={busyProtonAppId === primaryGenshinShortcut.appid_u32}
-                  class="ld-btn-pri w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-pri w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <CheckCircle2 class="h-3.5 w-3.5" />
                   <span>{busyProtonAppId === primaryGenshinShortcut.appid_u32 ? "正在绑定…" : "一键绑定已装 DW-Proton"}</span>
@@ -2020,7 +2011,7 @@
                   type="button"
                   onclick={() => handleInstallDwProton(primaryGenshinShortcut?.appid_u32 ?? null)}
                   disabled={busyInstallingDwProton}
-                  class="ld-btn-pri w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-60"
+                  class="ld-btn-pri w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
                 >
                   <Download class="h-3.5 w-3.5 {busyInstallingDwProton ? 'animate-bounce' : ''}" />
                   <span>
@@ -2034,7 +2025,7 @@
                   type="button"
                   onclick={() => handleInstallDwProton(primaryGenshinShortcut?.appid_u32 ?? null)}
                   disabled={busyInstallingDwProton}
-                  class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw class="h-3 w-3 {busyInstallingDwProton ? 'animate-spin' : ''}" />
                   <span>{busyInstallingDwProton ? "检查更新中…" : "检查并更新 DW-Proton 镜像"}</span>
@@ -2047,13 +2038,13 @@
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-semibold text-ink truncate">B. 米哈游启动器下载更新</span>
-                  <span class="text-[10px] text-accent shrink-0">免改直启</span>
+                  <span class="text-xs text-accent shrink-0">免改直启</span>
                 </div>
-                <p class="text-[11px] text-ink-muted leading-snug">
+                <p class="text-sm text-ink-muted leading-snug">
                   直接复用现有前缀临时拉起无边框 <code class="font-mono text-ink">launcher.exe</code> 下载大版本，<strong>无需改动 Steam 快捷方式或重启 Steam</strong>。
                 </p>
                 {#if resolvedUpdaterExePath}
-                  <p class="font-mono text-[10px] text-ink-subtle truncate" title={resolvedUpdaterExePath}>
+                  <p class="font-mono text-xs text-ink-subtle truncate" title={resolvedUpdaterExePath}>
                     启动器：{resolvedUpdaterExePath}
                   </p>
                 {/if}
@@ -2065,7 +2056,7 @@
                     type="button"
                     onclick={handleLaunchUpdaterInPrefix}
                     disabled={busyUpdaterLaunch || !resolvedUpdaterExePath}
-                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Download class="h-3.5 w-3.5" />
                     <span>
@@ -2078,7 +2069,7 @@
                     type="button"
                     onclick={() => handlePickExe("updater")}
                     disabled={busyPickingExe}
-                    class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                     title="若自动扫描未找到 launcher.exe，可手动浏览选择"
                   >
                     <FolderOpen class="h-3.5 w-3.5 text-accent" />
@@ -2088,14 +2079,14 @@
                     type="button"
                     onclick={handleRepairLauncherOverlay}
                     disabled={busyUpdaterLaunch || busyDownloadingInstaller}
-                    class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
                     title="若启动器曾报 HYP.exe 2-0 找不到文件，可一键覆盖重装启动器核心（保留 120 GB 游戏本体）"
                   >
                     <Wrench class="h-3 w-3 text-accent" />
                     <span>报 2-0 找不到 HYP.exe？一键覆盖修复启动器（不删本体）</span>
                   </button>
                 {:else}
-                  <span class="text-[11px] text-ink-subtle">完成「② 安装步骤」后自动解锁</span>
+                  <span class="text-xs text-ink-subtle">完成「② 安装步骤」后自动解锁</span>
                 {/if}
               </div>
             </div>
@@ -2106,14 +2097,14 @@
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-semibold text-ink truncate">C. 切回直启 → 回游戏模式</span>
                   <span
-                    class="text-[10px] font-medium shrink-0 {currentShortcutMode === 'direct_game'
+                    class="text-xs font-medium shrink-0 {currentShortcutMode === 'direct_game'
                       ? 'text-ok'
                       : 'text-ink-subtle'}"
                   >
                     {currentShortcutMode === "direct_game" ? "已是直启" : "可一键切换"}
                   </span>
                 </div>
-                <p class="text-[11px] text-ink-muted leading-snug">
+                <p class="text-sm text-ink-muted leading-snug">
                   {#if currentShortcutMode === "direct_game"}
                     当前 Steam 快捷方式已锁定为 <code class="font-mono text-ink">YuanShen.exe</code> 直启。启动器更完关窗后，直接切回 <strong>游戏模式</strong> 开玩！
                   {:else if currentShortcutMode === "launcher"}
@@ -2134,7 +2125,7 @@
                         detectedGameExe &&
                         handleInstantSwitchTarget(primaryGenshinShortcut, detectedGameExe.path, "游戏本体直启")}
                       disabled={busyQuickSwitchAppId === primaryGenshinShortcut.appid_u32}
-                      class="ld-btn-pri w-full inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-pri w-full inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <ArrowLeftRight class="h-3.5 w-3.5" />
                       <span>
@@ -2151,7 +2142,7 @@
                         detectedLauncherExe &&
                         handleInstantSwitchTarget(primaryGenshinShortcut, detectedLauncherExe.path, "米哈游启动器")}
                       disabled={busyQuickSwitchAppId === primaryGenshinShortcut.appid_u32}
-                      class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                     >
                       <ArrowLeftRight class="h-3 w-3" />
                       <span>
@@ -2161,21 +2152,21 @@
                       </span>
                     </button>
                   {:else}
-                    <span class="inline-flex items-center gap-1 text-[11px] text-ok font-medium">
+                    <span class="inline-flex items-center gap-1 text-xs text-ok font-medium">
                       <CheckCircle2 class="h-3.5 w-3.5" />
                       <span>已是直启模式，直接回游戏模式开玩</span>
                     </span>
                   {/if}
                 </div>
               {:else}
-                <span class="text-[11px] text-ink-subtle">等待完成接入后自动启用双入口管理</span>
+                <span class="text-xs text-ink-subtle">等待完成接入后自动启用双入口管理</span>
               {/if}
             </div>
           </div>
 
           <!-- Live DW-Proton Mirror Progress Bar -->
           {#if dwProtonProgress && (busyInstallingDwProton || dwProtonProgress.stage === "done" || dwProtonProgress.stage === "error")}
-            <div class="rounded-lg border border-border bg-panel p-2.5 space-y-1.5 text-[11px]">
+            <div class="rounded-lg border border-border bg-panel p-2.5 space-y-1.5 text-xs">
               <div class="flex items-start justify-between gap-2 min-w-0">
                 <span
                   class="font-medium {dwProtonProgress.stage === 'error'
@@ -2186,7 +2177,7 @@
                 >
                   {dwProtonProgress.message}
                 </span>
-                <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                <span class="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
                   {#if dwProtonProgress.part_count > 0 && dwProtonProgress.stage === "downloading"}
                     分片 {dwProtonProgress.part_index}/{dwProtonProgress.part_count} ·
                   {/if}
@@ -2200,7 +2191,7 @@
                     style="width: {Math.max(4, Math.min(100, dwProtonProgress.percent))}%"
                   ></div>
                 </div>
-                <div class="flex items-center justify-between text-[10px] font-mono text-ink-subtle tabular-nums">
+                <div class="flex items-center justify-between text-xs font-mono text-ink-subtle tabular-nums">
                   <span>
                     {formatBytes(dwProtonProgress.downloaded_bytes)}{dwProtonProgress.total_bytes > 0
                       ? ` / ${formatBytes(dwProtonProgress.total_bytes)}`
@@ -2231,12 +2222,12 @@
                       : "拉起未成功 · 已生成精准诊断"}
                   </span>
                   {#if smartLaunchReport.used_sniper_runtime}
-                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 font-mono text-xs text-ink-muted">
                       SteamLinuxRuntime_sniper
                     </span>
                   {/if}
                 </div>
-                <p class="text-[11px] text-ink leading-relaxed">{smartLaunchReport.diagnosis_summary}</p>
+                <p class="text-sm text-ink leading-relaxed">{smartLaunchReport.diagnosis_summary}</p>
               </div>
               <button
                 type="button"
@@ -2249,7 +2240,7 @@
             </div>
 
             {#if smartLaunchReport.tried_tools.length > 0}
-              <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <div class="flex flex-wrap items-center gap-1.5 text-xs">
                 {#each smartLaunchReport.tried_tools as att}
                   <span
                     class="rounded-md border px-2 py-0.5 font-mono {att.status === 'failed'
@@ -2269,7 +2260,7 @@
                     type="button"
                     onclick={() => handleInstallRuntimeTool(1628350, "Steam Linux Runtime 3.0 (sniper)")}
                     disabled={busyInstallRuntimeId !== null}
-                    class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Download class="h-3.5 w-3.5" />
                     <span>一键安装 Sniper 运行时</span>
@@ -2280,7 +2271,7 @@
                     type="button"
                     onclick={() => primaryGenshinShortcut && handleRepairShortcut(primaryGenshinShortcut, true)}
                     disabled={busyRepairAppId === primaryGenshinShortcut.appid_u32}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Wrench class="h-3.5 w-3.5" />
                     <span>一键修复并重建损坏前缀（保护外置本体）</span>
@@ -2290,7 +2281,7 @@
                   <button
                     type="button"
                     onclick={() => (showSmartLaunchLogs = !showSmartLaunchLogs)}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                   >
                     <span>{showSmartLaunchLogs ? "收起日志" : "查看 Proton 日志"}</span>
                   </button>
@@ -2299,7 +2290,7 @@
             {/if}
 
             {#if showSmartLaunchLogs && smartLaunchReport.log_excerpt}
-              <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/40 p-2.5 font-mono text-[10px] text-ink-muted whitespace-pre-wrap break-all">{smartLaunchReport.log_excerpt}</pre>
+              <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/40 p-2.5 font-mono text-xs text-ink-muted whitespace-pre-wrap break-all">{smartLaunchReport.log_excerpt}</pre>
             {/if}
           </div>
         {/if}
@@ -2316,12 +2307,12 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <Stethoscope class="h-3.5 w-3.5 text-accent shrink-0" />
                   <span class="text-xs font-semibold text-ink">《原神》Unity 闪退日志诊断结果</span>
-                  <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  <span class="rounded bg-panel border border-border px-1.5 py-0.5 font-mono text-xs text-ink-muted">
                     {crashDiagnosisReport.detected_issue_code}
                   </span>
                 </div>
-                <p class="text-[11px] font-medium text-ink leading-relaxed">{crashDiagnosisReport.summary}</p>
-                <p class="text-[11px] text-ink-muted leading-relaxed">{crashDiagnosisReport.recommendation}</p>
+                <p class="text-sm font-medium text-ink leading-relaxed">{crashDiagnosisReport.summary}</p>
+                <p class="text-sm text-ink-muted leading-relaxed">{crashDiagnosisReport.recommendation}</p>
               </div>
               <button
                 type="button"
@@ -2339,7 +2330,7 @@
                   type="button"
                   onclick={() => handleInstallDwProton(crashDiagnosisReport?.appid_u32 ?? null)}
                   disabled={busyInstallingDwProton}
-                  class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Download class="h-3.5 w-3.5" />
                   <span>{busyInstallingDwProton ? "安装中…" : "一键国内直连安装并绑定 DW-Proton"}</span>
@@ -2349,7 +2340,7 @@
                 <button
                   type="button"
                   onclick={() => (showCrashExcerpt = !showCrashExcerpt)}
-                  class="ld-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                  class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
                 >
                   {showCrashExcerpt ? "收起原始崩溃栈" : "查看原始崩溃栈"}
                 </button>
@@ -2357,7 +2348,7 @@
             </div>
 
             {#if showCrashExcerpt && crashDiagnosisReport.excerpt}
-              <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/45 p-2.5 font-mono text-[10px] text-ink-muted whitespace-pre-wrap break-all">{crashDiagnosisReport.excerpt}</pre>
+              <pre class="max-h-44 overflow-auto rounded-lg border border-border bg-black/45 p-2.5 font-mono text-xs text-ink-muted whitespace-pre-wrap break-all">{crashDiagnosisReport.excerpt}</pre>
             {/if}
           </div>
         {/if}
@@ -2370,14 +2361,14 @@
                 <Gamepad2 class="h-4 w-4 text-accent shrink-0" />
                 <span>手柄解锁 & 护正面按键过剧情指南</span>
               </div>
-              <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted">
+              <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted">
                 实机验证
               </span>
             </div>
-            <ul class="space-y-1.5 text-[11px] text-ink-muted leading-relaxed">
+            <ul class="space-y-1.5 text-xs text-ink-muted leading-relaxed">
               {#each genshinRecipe?.gamepad_checklist ?? [] as tip, idx}
                 <li class="flex items-start gap-2">
-                  <span class="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft text-accent font-mono text-[10px] font-semibold shrink-0 mt-0.5">
+                  <span class="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft text-accent font-mono text-xs font-semibold shrink-0 mt-0.5">
                     {idx + 1}
                   </span>
                   <span>{tip}</span>
@@ -2392,11 +2383,11 @@
                 <ShieldCheck class="h-4 w-4 text-ok shrink-0" />
                 <span>60 帧实机画质 & 已内置防坑清单</span>
               </div>
-              <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-ok">
+              <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs text-ok">
                 零踩坑复用
               </span>
             </div>
-            <ul class="space-y-1.5 text-[11px] text-ink-muted leading-relaxed">
+            <ul class="space-y-1.5 text-xs text-ink-muted leading-relaxed">
               {#each genshinRecipe?.first_boot_checklist ?? [] as tip}
                 <li class="flex items-start gap-2">
                   <span class="h-1.5 w-1.5 rounded-full bg-ok shrink-0 mt-1.5"></span>
@@ -2404,7 +2395,7 @@
                 </li>
               {/each}
             </ul>
-            <div class="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2 text-[10px]">
+            <div class="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2 text-xs">
               <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-ink-muted">DW-Proton 优先绑定</span>
               <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-ink-muted">无 TF 卡防死挂载</span>
               <span class="rounded bg-panel-alt border border-border px-1.5 py-0.5 text-ink-muted">PYTHONHOME 强隔离</span>
@@ -2425,7 +2416,7 @@
             <Cloud class="h-4 w-4 text-accent shrink-0" />
             <h3 class="text-sm font-semibold text-ink">《云·原神》官方云游戏（免 120 GB 存储）</h3>
           </div>
-          <span class="rounded-md bg-accent-soft border border-accent/25 px-2 py-0.5 text-[10px] font-medium text-accent">
+          <span class="rounded-md bg-accent-soft border border-accent/25 px-2 py-0.5 text-xs font-medium text-accent">
             官服米哈游通行证
           </span>
         </div>
@@ -2435,7 +2426,7 @@
         <div class="flex flex-wrap items-center gap-1.5">
           {#each overview?.cloud_browsers ?? [] as browser}
             <span
-              class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium {browser.installed
+              class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium {browser.installed
                 ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                 : 'bg-panel-alt border-border text-ink-subtle'}"
             >
@@ -2447,14 +2438,14 @@
 
         <div class="space-y-2 pt-1">
           <label class="block space-y-1">
-            <span class="text-[11px] text-ink-muted">Steam 快捷方式名称</span>
+            <span class="text-xs text-ink-muted">Steam 快捷方式名称</span>
             <input
               type="text"
               bind:value={cloudDisplayName}
               class="w-full rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
             />
           </label>
-          <div class="flex flex-wrap items-center gap-4 text-[11px] text-ink-muted">
+          <div class="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
             <label class="flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" bind:checked={cloudRestartSteam} class="accent-accent rounded" />
               <span>自动重启 Steam 生效</span>
@@ -2499,7 +2490,7 @@
           <Info class="h-4 w-4 text-accent shrink-0" />
           <span>官方时长规则与 Steam Deck 手柄建议</span>
         </div>
-        <ul class="space-y-2 text-[11px] text-ink-muted leading-relaxed">
+        <ul class="space-y-2 text-xs text-ink-muted leading-relaxed">
           {#each activeEdition.caveats as tip}
             <li class="flex items-start gap-2">
               <span class="h-1.5 w-1.5 rounded-full bg-accent shrink-0 mt-1.5"></span>
@@ -2519,7 +2510,7 @@
           <div class="space-y-1.5 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="text-sm font-semibold text-ink">{activeEdition.label} — 原生 Proton 兼容限制说明</h3>
-              <span class="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-warn">
+              <span class="rounded-md bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-warn">
                 如实告知 · 不推荐原生 Proton
               </span>
             </div>
@@ -2537,7 +2528,7 @@
         </button>
       </div>
 
-      <ul class="space-y-1.5 text-[11px] text-ink-muted pl-7">
+      <ul class="space-y-1.5 text-xs text-ink-muted pl-7">
         {#each activeEdition.caveats as c}
           <li class="list-disc">{c}</li>
         {/each}

@@ -82,6 +82,7 @@
   } = $props();
 
   let activeSection = $state<SoftwareSectionTab>("apps");
+  let showRoadmap = $state<boolean>(false);
 
   interface RenderModeOption {
     id: RenderMode;
@@ -730,28 +731,9 @@
          ====================================================================== -->
     <div class="flex flex-wrap items-center justify-between gap-3 min-w-0">
       <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-lg font-semibold tracking-tight text-ink">软件专区</h1>
-          <span
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border bg-emerald-500/12 border-emerald-500/25 text-ok"
-          >
-            <ShieldCheck class="h-3 w-3" />
-            <span>官方直连</span>
-          </span>
-          <span
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border bg-accent-soft border-accent/25 text-accent"
-          >
-            <AppWindow class="h-3 w-3" />
-            <span>双模式托管</span>
-          </span>
-          <span
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium border bg-panel-alt border-border text-ink-muted"
-          >
-            <span>不改只读系统</span>
-          </span>
-        </div>
-        <p class="text-xs text-ink-muted mt-0.5">
-          常用桌面软件独立目录托管 · 中文输入法（Fcitx5 雾凇拼音）与手机扫码远程打字一站式管理
+        <h1 class="ld-page-title">软件专区</h1>
+        <p class="ld-page-desc">
+          常用桌面软件独立目录托管 · 中文输入法（Fcitx5 雾凇拼音）与手机扫码打字
         </p>
       </div>
 
@@ -807,44 +789,44 @@
         onStatusUpdated={() => void refreshHub(false)}
       />
     {:else}
-    <!-- Compact Environment Telemetry Strip -->
+    <!-- Compact Single-Row Environment Telemetry Strip -->
     {#if hub}
-      <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px] min-w-0">
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-          <span class="inline-flex items-center gap-1.5">
+      <div class="ld-sub-tile px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
             <Cpu class="h-3.5 w-3.5 {installedProtons.length > 0 ? 'text-ok' : 'text-warn'}" />
-            <span class="text-ink-muted">已检测 Proton：</span>
-            <span class="font-medium font-mono tabular-nums {installedProtons.length > 0 ? 'text-ink' : 'text-warn'}">
+            <span class="text-ink-muted">Proton：</span>
+            <span class="font-semibold font-mono tabular-nums {installedProtons.length > 0 ? 'text-ink' : 'text-warn'}">
               {installedProtons.length} 个
             </span>
           </span>
 
-          <span class="text-border hidden sm:inline">|</span>
+          <span class="text-border hidden sm:inline">·</span>
 
           <span class="inline-flex items-center gap-1.5 min-w-0">
             <Globe class="h-3.5 w-3.5 {installedBrowsers.length > 0 ? 'text-accent' : 'text-warn'} shrink-0" />
-            <span class="text-ink-muted shrink-0">首选浏览器：</span>
-            <span class="font-medium text-ink truncate max-w-[200px]" title={telemetryBrowserLabel}>
+            <span class="text-ink-muted shrink-0">浏览器：</span>
+            <span class="font-medium text-ink truncate max-w-[190px]" title={telemetryBrowserLabel}>
               {telemetryBrowserLabel}
             </span>
           </span>
 
-          <span class="text-border hidden sm:inline">|</span>
+          <span class="text-border hidden sm:inline">·</span>
 
-          <span class="inline-flex items-center gap-1.5">
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
             <Languages class="h-3.5 w-3.5 {hub.diagnostics.cjk_sans_font ? 'text-ok' : 'text-warn'}" />
-            <span class="text-ink-muted">中文字体：</span>
+            <span class="text-ink-muted">字体：</span>
             <span class="font-medium {hub.diagnostics.cjk_sans_font ? 'text-ok' : 'text-warn'}">
-              {hub.diagnostics.cjk_sans_font ? "已就绪" : "待检测"}
+              {hub.diagnostics.cjk_sans_font ? "就绪" : "待检"}
             </span>
           </span>
 
-          <span class="text-border hidden sm:inline">|</span>
+          <span class="text-border hidden sm:inline">·</span>
 
           <button
             type="button"
             onclick={() => (activeSection = "ime")}
-            class="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 -my-0.5 hover:bg-accent-soft transition-colors cursor-pointer"
+            class="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 -my-0.5 hover:bg-accent-soft transition-colors cursor-pointer whitespace-nowrap"
             title="点击前往输入法与远程键盘管理"
           >
             <span
@@ -857,10 +839,10 @@
           </button>
         </div>
 
-        <span class="inline-flex items-center gap-1.5 text-ink-muted shrink-0">
+        <span class="inline-flex items-center gap-1.5 text-ink-muted shrink-0 whitespace-nowrap">
           <HardDrive class="h-3.5 w-3.5 text-accent" />
-          <span>可用磁盘：</span>
-          <span class="font-mono font-medium text-ink tabular-nums">
+          <span>可用</span>
+          <span class="font-mono font-semibold text-ink tabular-nums">
             {formatBytes(hub.free_bytes)}
           </span>
         </span>
@@ -902,14 +884,14 @@
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/25"></div>
             <div class="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2">
               <span
-                class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/65 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white"
+                class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/65 backdrop-blur-md px-2.5 py-0.5 text-xs font-medium text-white"
               >
                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
                 <span>{app.windows.installer_version ?? "官方最新"} · 双轨隔离</span>
               </span>
               {#if app.profile.playback_verified}
                 <span
-                  class="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/20 backdrop-blur-md px-2 py-0.5 text-[10px] font-medium text-emerald-200"
+                  class="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/20 backdrop-blur-md px-2 py-0.5 text-xs font-medium text-emerald-200"
                 >
                   <CheckCircle2 class="h-3 w-3" />
                   <span>播放已验证</span>
@@ -918,26 +900,18 @@
             </div>
           </div>
 
-          <div class="p-4 flex flex-col justify-between gap-3.5 min-w-0">
+          <div class="p-5 flex flex-col justify-between gap-4 min-w-0">
             <div class="space-y-2 min-w-0">
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="text-base sm:text-lg font-semibold tracking-tight text-ink">
+                  <div class="flex flex-wrap items-baseline gap-2">
+                    <h2 class="text-lg font-bold tracking-tight text-ink">
                       {app.name}
                     </h2>
-                    <span class="font-mono text-xs text-ink-subtle">{app.english_name}</span>
-                    <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-muted">
-                      {app.category}
-                    </span>
-                    <span class="rounded-md border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-ok">
-                      官方来源
-                    </span>
-                    <span class="rounded-md border border-accent/25 bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
-                      双模式支持
-                    </span>
+                    <span class="font-mono text-xs text-ink-muted">{app.english_name}</span>
+                    <span class="text-xs text-ink-subtle">· {app.category} · 官方直连双模式</span>
                   </div>
-                  <p class="text-[11px] text-ink-muted mt-1 leading-relaxed">
+                  <p class="text-sm text-ink-body mt-1.5 leading-relaxed">
                     {app.summary}
                   </p>
                 </div>
@@ -945,22 +919,18 @@
                 <button
                   type="button"
                   onclick={() => openAppDetail(app.id, app.profile.default_mode === "webapp" ? "webapp" : "windows")}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-accent cursor-pointer shrink-0"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium text-accent cursor-pointer shrink-0"
                 >
                   <span>进入控制台</span>
                   <ArrowRight class="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              <p class="text-[10px] font-mono text-ink-subtle truncate" title={app.official_source_label}>
-                下载与来源：{app.official_source_label}
-              </p>
             </div>
 
-            <!-- Default Launch Mode Quick Pill Switcher -->
-            <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-border/75">
+            <!-- Default Launch Mode Quick Pill Switcher (Single Primary CTA in Hero, Clean Secondary Rows Below) -->
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/75">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
-                <span class="text-[11px] font-medium text-ink-muted shrink-0">默认启动方式</span>
+                <span class="text-xs font-medium text-ink-muted shrink-0">默认启动</span>
                 <div
                   class="ld-seg inline-flex items-center gap-0.5"
                   role="group"
@@ -976,11 +946,11 @@
                         "default_mode",
                         "已将「Windows 端」设为默认优先启动方式",
                       )}
-                    class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'windows'
+                    class="rounded-lg px-3 py-1 text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'windows'
                       ? 'ld-seg-active text-ink'
                       : 'text-ink-muted hover:text-ink'}"
                   >
-                    Windows 端优先
+                    Windows 端
                   </button>
                   <button
                     type="button"
@@ -992,39 +962,39 @@
                         "default_mode",
                         "已将「网页独立窗口」设为默认优先启动方式",
                       )}
-                    class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'webapp'
+                    class="rounded-lg px-3 py-1 text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'webapp'
                       ? 'ld-seg-active text-ink'
                       : 'text-ink-muted hover:text-ink'}"
                   >
-                    网页独立窗口优先
+                    网页独立窗口
                   </button>
                 </div>
+                {#if app.profile.last_launch_at}
+                  <span class="text-xs font-mono text-ink-subtle tabular-nums hidden xl:inline">
+                    上次启动 {formatTimeShort(app.profile.last_launch_at)}
+                  </span>
+                {/if}
               </div>
 
               <button
                 type="button"
                 onclick={() => launchDefault(app)}
                 disabled={busyLaunchWindows || busyLaunchInstaller || busyLaunchWebapp || busyProfileKey !== null}
-                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60 shrink-0"
               >
                 <Play class="h-3.5 w-3.5" />
                 {app.profile.default_mode === "webapp"
-                  ? (app.webapp.available ? "启动网页独立窗口" : "设置浏览器")
-                  : (app.windows.installed ? "启动 Windows 端" : "安装 Windows 端")}
+                  ? (app.webapp.available ? "启动哔哩哔哩（网页端）" : "设置浏览器")
+                  : (app.windows.installed ? "启动哔哩哔哩（Windows 端）" : "安装 Windows 端")}
               </button>
-              {#if app.profile.last_launch_at}
-                <span class="text-[10px] font-mono text-ink-subtle tabular-nums">
-                  上次请求启动：{formatTimeShort(app.profile.last_launch_at)}
-                </span>
-              {/if}
             </div>
           </div>
         </div>
 
         <!-- Two-Row Dual-Mode Action Rows -->
-        <div class="p-4 space-y-2.5 min-w-0">
+        <div class="p-4 space-y-3 min-w-0">
           <!-- Row 1: Windows Official Client -->
-          <div class="ld-sub-tile p-3.5 space-y-2.5 min-w-0">
+          <div class="ld-sub-tile p-4 space-y-2.5 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-3 min-w-0">
               <div class="flex items-start gap-3 min-w-0 flex-1">
                 <span
@@ -1033,77 +1003,60 @@
                   <Monitor class="h-4 w-4" />
                 </span>
                 <div class="min-w-0 space-y-1 flex-1">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <h3 class="text-xs sm:text-[13px] font-semibold text-ink">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-sm font-semibold text-ink">
                       Windows 官方客户端
                     </h3>
                     <span
-                      class="rounded-md border px-1.5 py-0.2 text-[10px] font-medium {app.windows.installed
+                      class="ld-pill border {app.windows.installed
                         ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                         : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                     >
                       {app.windows.installed ? "已安装" : "待安装"}
                     </span>
                     {#if app.profile.default_mode === "windows"}
-                      <span class="rounded-md border border-accent/30 bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">
-                        默认优先
-                      </span>
+                      <span class="text-xs font-medium text-accent">· 默认</span>
                     {/if}
                   </div>
-                  <p class="text-[11px] text-ink-muted">
-                    {app.windows.running_now ? "上次探测到该容器有进程运行" : "Proton 独立容器 · 本地缓存 · 官方直链"}
+                  <p class="text-xs text-ink-muted leading-relaxed font-mono">
+                    {[
+                      app.windows.installer_version,
+                      app.windows.selected_proton_name,
+                      app.windows.matched_runtime_name ? shortRuntimeTag(app.windows.matched_runtime_name) : null,
+                      app.windows.fonts_configured ? "中文字体已配" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "Proton 独立容器 · 本地缓存"}
                   </p>
-                  <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {#if app.windows.installer_version}
-                      <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-[10px] text-ink-muted">
-                        {app.windows.installer_version}
-                      </span>
-                    {/if}
-                    {#if app.windows.selected_proton_name}
-                      <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-[10px] text-ink-muted">
-                        {app.windows.selected_proton_name}
-                      </span>
-                    {/if}
-                    {#if app.windows.matched_runtime_name}
-                      <span class="rounded border border-border bg-panel px-1.5 py-0.2 font-mono text-[10px] text-ink-subtle">
-                        {shortRuntimeTag(app.windows.matched_runtime_name)}
-                      </span>
-                    {/if}
-                    {#if app.windows.fonts_configured}
-                      <span class="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.2 text-[10px] text-ok">
-                        中文字体已配
-                      </span>
-                    {/if}
-                  </div>
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
                 {#if app.windows.installed}
                   <button
                     type="button"
                     onclick={() => handleLaunchWindows(app)}
                     disabled={busyLaunchWindows || busyLaunchInstaller}
-                    class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+                    class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
                   >
-                    <Play class="h-3.5 w-3.5" />
-                    <span>{busyLaunchWindows ? "启动中…" : "启动客户端"}</span>
+                    <Play class="h-3.5 w-3.5 text-accent" />
+                    <span>{busyLaunchWindows ? "启动中…" : "直接启动"}</span>
                   </button>
                 {:else}
                   <button
                     type="button"
                     onclick={() => openAppDetail(app.id, "windows")}
-                    class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
+                    class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
                   >
                     <Download class="h-3.5 w-3.5" />
-                    <span>进入安装向导</span>
+                    <span>安装向导</span>
                   </button>
                 {/if}
 
                 <button
                   type="button"
                   onclick={() => openAppDetail(app.id, "windows")}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
                 >
                   <Wrench class="h-3.5 w-3.5 text-accent" />
                   <span>设置与排障</span>
@@ -1113,14 +1066,14 @@
                   type="button"
                   onclick={() => handleSyncShortcut(app, "windows", true)}
                   disabled={!app.windows.installed || busyShortcutKey !== null}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   {#if app.windows.shortcut.desktop_exists}
                     <Check class="h-3.5 w-3.5 text-ok" />
                     <span>已建桌面图标</span>
                   {:else}
                     <AppWindow class="h-3.5 w-3.5 text-ink-muted" />
-                    <span>{busyShortcutKey === "windows:sync" ? "生成中…" : "生成桌面图标"}</span>
+                    <span>{busyShortcutKey === "windows:sync" ? "生成中…" : "桌面图标"}</span>
                   {/if}
                 </button>
               </div>
@@ -1131,11 +1084,11 @@
               <div
                 class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
               >
-                <div class="flex items-start gap-2 text-[11px] text-ink min-w-0 flex-1">
+                <div class="flex items-start gap-2 text-xs text-ink min-w-0 flex-1">
                   <AlertTriangle class="h-4 w-4 text-warn shrink-0 mt-0.5" />
                   <div class="min-w-0 space-y-0.5">
                     <p class="font-medium break-words">{windowsLaunchAlert.message}</p>
-                    <p class="text-[10px] text-ink-muted">
+                    <p class="text-xs text-ink-muted">
                       {app.webapp.available ? "可以先用网页独立窗口观看视频。" : "请在控制台检查运行环境和浏览器设置。"}
                     </p>
                   </div>
@@ -1146,7 +1099,7 @@
                       type="button"
                       onclick={() => handleLaunchWebapp(app)}
                       disabled={busyLaunchWebapp}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-60"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-60"
                     >
                       <Globe class="h-3 w-3" />
                       <span>改用网页独立窗口打开</span>
@@ -1166,63 +1119,58 @@
           </div>
 
           <!-- Row 2: Native Linux WebApp Independent Window -->
-          <div class="ld-sub-tile p-3.5 flex flex-wrap items-center justify-between gap-3 min-w-0">
-            <div class="flex items-start gap-3 min-w-0 flex-1">
+          <div class="ld-sub-tile p-4 flex flex-wrap items-center justify-between gap-3 min-w-0">
+            <div class="flex items-start gap-3 min-w-[260px] flex-1">
               <span
                 class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/12 text-ok shrink-0 mt-0.5"
               >
                 <Globe class="h-4 w-4" />
               </span>
               <div class="min-w-0 space-y-1 flex-1">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <h3 class="text-xs sm:text-[13px] font-semibold text-ink">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-sm font-semibold text-ink">
                     网页独立窗口
                   </h3>
                   <span
-                    class="rounded-md border px-1.5 py-0.2 text-[10px] font-medium {app.webapp.available
+                    class="ld-pill border {app.webapp.available
                       ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                       : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
                   >
                     {app.webapp.available ? "即开即用" : "浏览器不可用"}
                   </span>
                   {#if app.profile.default_mode === "webapp"}
-                    <span class="rounded-md border border-accent/30 bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">
-                      默认优先
-                    </span>
+                    <span class="text-xs font-medium text-accent">· 默认</span>
                   {/if}
                 </div>
-                <p class="text-[11px] text-ink-muted">
-                  {app.webapp.selected_browser_label ?? "Microsoft Edge / Chromium"} · 原生 Linux · 支持硬件加速
-                </p>
-                <p class="text-[10px] text-ink-subtle">
-                  {app.webapp.running_now ? "上次探测到网页独立窗口的相关进程" : "使用浏览器私有隔离配置目录，登录态与主浏览器互不干扰"}
+                <p class="text-xs text-ink-muted leading-relaxed">
+                  {app.webapp.selected_browser_label ?? "Microsoft Edge"} · 原生硬件加速 · 独立登录态
                 </p>
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onclick={() => handleLaunchWebapp(app)}
                 disabled={!app.webapp.available || busyLaunchWebapp}
-                class="{app.profile.default_mode === 'webapp' ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
+                class="{app.profile.default_mode === 'webapp' ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <Play class="h-3.5 w-3.5 {app.profile.default_mode === 'webapp' ? '' : 'text-ok'}" />
-                <span>{busyLaunchWebapp ? "启动中…" : "启动独立窗口"}</span>
+                <span>{busyLaunchWebapp ? "启动中…" : "启动窗口"}</span>
               </button>
 
               <button
                 type="button"
                 onclick={() => handleSyncShortcut(app, "webapp", true)}
                 disabled={!app.webapp.available || busyShortcutKey !== null}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 {#if app.webapp.shortcut.desktop_exists}
                   <Check class="h-3.5 w-3.5 text-ok" />
-                  <span>已建桌面快捷方式</span>
+                  <span>已建图标</span>
                 {:else}
                   <AppWindow class="h-3.5 w-3.5 text-ink-muted" />
-                  <span>{busyShortcutKey === "webapp:sync" ? "创建中…" : "创建桌面快捷方式"}</span>
+                  <span>{busyShortcutKey === "webapp:sync" ? "创建中…" : "桌面图标"}</span>
                 {/if}
               </button>
 
@@ -1230,7 +1178,7 @@
                 type="button"
                 onclick={() => handleLaunchDiagnostics(app)}
                 disabled={!app.webapp.available || busyLaunchDiag}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <Stethoscope class="h-3.5 w-3.5 text-accent" />
                 <span>解码诊断</span>
@@ -1239,10 +1187,10 @@
               <button
                 type="button"
                 onclick={() => openAppDetail(app.id, "webapp")}
-                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
               >
                 <SlidersHorizontal class="h-3.5 w-3.5 text-ink-muted" />
-                <span>详细设置</span>
+                <span>设置</span>
               </button>
             </div>
           </div>
@@ -1250,62 +1198,48 @@
       </section>
     {/if}
 
-    <!-- Future Ecosystem Roadmap (Read-Only Quiet Strip) -->
+    <!-- Future Ecosystem Roadmap (Collapsible so active software owns the 1280x800 viewport!) -->
     {#if roadmapApps.length > 0}
-      <div class="space-y-2.5 pt-1 min-w-0">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <Sparkles class="h-4 w-4 text-accent" />
-            <h2 class="text-sm font-semibold text-ink">后续生态规划（只读）</h2>
+      <div class="ld-glass-card overflow-hidden min-w-0">
+        <button
+          type="button"
+          onclick={() => (showRoadmap = !showRoadmap)}
+          class="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-panel-alt/50 transition-colors"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <Sparkles class="h-4 w-4 text-accent shrink-0" />
+            <span class="text-sm font-semibold text-ink">后续生态规划（{roadmapApps.length} 款）</span>
+            <span class="text-xs text-ink-muted truncate hidden sm:inline">
+              {roadmapApps.map((r) => r.name).join(" · ")}
+            </span>
           </div>
-          <span class="text-[11px] text-ink-subtle">
-            延续官方直连与独立目录托管架构，成熟后逐项开放
+          <span class="text-xs font-medium text-accent shrink-0">
+            {showRoadmap ? "收起 ▲" : "展开查看 ▼"}
           </span>
-        </div>
+        </button>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 min-w-0">
-          {#each roadmapApps as item (item.id)}
-            <div class="ld-glass-card p-3.5 flex flex-col justify-between gap-3 min-w-0 opacity-90">
-              <div class="space-y-2 min-w-0">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <h3 class="text-xs font-semibold text-ink truncate">{item.name}</h3>
-                      <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-[9px] text-ink-muted shrink-0">
-                        {item.category}
-                      </span>
-                    </div>
-                    <p class="font-mono text-[10px] text-ink-subtle truncate mt-0.5">
-                      {item.english_name}
-                    </p>
-                  </div>
-                  <span
-                    class="rounded-full border border-border bg-panel-alt px-2 py-0.5 text-[10px] font-medium text-ink-subtle shrink-0"
-                  >
-                    规划中
-                  </span>
-                </div>
-
-                <p class="text-[11px] text-ink-muted leading-relaxed">
-                  {item.summary}
-                </p>
-              </div>
-
-              <div class="space-y-1.5 pt-2 border-t border-border/75">
-                <div class="flex flex-wrap items-center gap-1">
-                  {#each item.planned_modes as modeTag (`${item.id}-${modeTag}`)}
-                    <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-[10px] text-ink-muted">
-                      {modeTag}
+        {#if showRoadmap}
+          <div class="border-t border-border p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 min-w-0">
+            {#each roadmapApps as item (item.id)}
+              <div class="ld-sub-tile p-4 flex flex-col justify-between gap-3 min-w-0">
+                <div class="space-y-1.5 min-w-0">
+                  <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-semibold text-ink truncate">{item.name}</h3>
+                    <span class="rounded-md bg-panel-alt px-2 py-0.5 text-xs text-ink-muted shrink-0">
+                      {item.category}
                     </span>
-                  {/each}
+                  </div>
+                  <p class="text-xs text-ink-body leading-relaxed">
+                    {item.summary}
+                  </p>
                 </div>
-                <p class="text-[10px] text-ink-subtle truncate" title={item.official_source_label}>
-                  {item.official_source_label}
-                </p>
+                <div class="pt-2 border-t border-border/75 text-xs text-ink-subtle truncate">
+                  {item.planned_modes.join(" · ")}
+                </div>
               </div>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
     {/if}
@@ -1346,16 +1280,16 @@
                 <h2 class="text-base font-semibold tracking-tight text-ink">
                   {app.name} · 双模式控制中心
                 </h2>
-                <span class="rounded-full border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-ok">
+                <span class="rounded-full border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-ok">
                   官方直连 · 双模式隔离
                 </span>
                 {#if app.profile.playback_verified}
-                  <span class="rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
+                  <span class="rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
                     播放已验证
                   </span>
                 {/if}
               </div>
-              <p class="text-[11px] text-ink-muted">
+              <p class="text-sm leading-relaxed text-ink-muted">
                 Windows 客户端独立 Proton 容器与原生 Linux 网页独立窗口完全分离，按需使用、互不影响。
               </p>
             </div>
@@ -1378,7 +1312,7 @@
                   "detail_default_mode",
                   "默认启动方式已切换为 Windows 官方客户端",
                 )}
-              class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'windows'
+              class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'windows'
                 ? 'ld-seg-active text-ink'
                 : 'text-ink-muted hover:text-ink'}"
             >
@@ -1394,7 +1328,7 @@
                   "detail_default_mode",
                   "默认启动方式已切换为网页独立窗口",
                 )}
-              class="rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'webapp'
+              class="rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 {app.profile.default_mode === 'webapp'
                 ? 'ld-seg-active text-ink'
                 : 'text-ink-muted hover:text-ink'}"
             >
@@ -1418,7 +1352,7 @@
       {#if app.warnings.length > 0}
         <div class="rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 space-y-1">
           {#each app.warnings as warn, idx (`app-warn-${idx}`)}
-            <div class="flex items-start gap-2 text-[11px] text-ink-muted">
+            <div class="flex items-start gap-2 text-xs text-ink-muted">
               <AlertTriangle class="h-3.5 w-3.5 text-warn shrink-0 mt-0.5" />
               <span>{warn}</span>
             </div>
@@ -1450,14 +1384,14 @@
               <span class="text-xs font-semibold text-ink truncate">Windows 官方客户端</span>
             </div>
             <span
-              class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {app.windows.installed
+              class="rounded-md border px-1.5 py-0.5 text-xs font-medium shrink-0 {app.windows.installed
                 ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                 : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
             >
               {app.windows.installed ? "已安装" : "待安装"}
             </span>
           </div>
-          <p class="text-[11px] text-ink-muted mt-1 truncate">
+          <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
             {app.windows.running_now ? "上次探测到该容器有进程运行" : "官方直链下载 · Proton 与字体 · 4 档渲染排障"}
           </p>
         </button>
@@ -1480,14 +1414,14 @@
               <span class="text-xs font-semibold text-ink truncate">网页独立窗口</span>
             </div>
             <span
-              class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 {app.webapp.available
+              class="rounded-md border px-1.5 py-0.5 text-xs font-medium shrink-0 {app.webapp.available
                 ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                 : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
             >
               {app.webapp.available ? "即开即用" : "浏览器不可用"}
             </span>
           </div>
-          <p class="text-[11px] text-ink-muted mt-1 truncate">
+          <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
             {app.webapp.running_now ? "上次探测到网页独立窗口的相关进程" : "首选浏览器 · 独立隔离配置 · 解码诊断"}
           </p>
         </button>
@@ -1509,11 +1443,11 @@
               <HardDrive class="h-4 w-4 {detailTab === 'storage' ? 'text-accent' : 'text-ink-muted'} shrink-0" />
               <span class="text-xs font-semibold text-ink truncate">存储、备份与环境体检</span>
             </div>
-            <span class="rounded-md border border-border bg-panel px-1.5 py-0.5 font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+            <span class="rounded-md border border-border bg-panel px-1.5 py-0.5 font-mono text-xs text-ink-muted shrink-0 tabular-nums">
               {formatBytes(selectedAppWindowsTotalBytes + selectedAppWebappTotalBytes)}
             </span>
           </div>
-          <p class="text-[11px] text-ink-muted mt-1 truncate">
+          <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
             双模式独立体积 · 中文环境诊断 · 安全清理与卸载
           </p>
         </button>
@@ -1528,7 +1462,7 @@
           <div class="ld-sub-tile p-4 space-y-3 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                   1
                 </span>
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">
@@ -1536,7 +1470,7 @@
                 </h3>
               </div>
               <span
-                class="rounded-md border px-2 py-0.5 text-[10px] font-medium shrink-0 {app.windows.installer_downloaded
+                class="rounded-md border px-2 py-0.5 text-xs font-medium shrink-0 {app.windows.installer_downloaded
                   ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                   : 'bg-panel border-border text-ink-muted'}"
               >
@@ -1546,18 +1480,18 @@
               </span>
             </div>
 
-            <p class="text-[11px] text-ink-muted leading-relaxed">
+            <p class="text-sm text-ink-muted leading-relaxed">
               从哔哩哔哩官方 CDN 下载，检查安装包格式并记录 SHA-256。复用和启动前会对照这份本地记录检查文件是否发生变化。
             </p>
 
             {#if app.windows.installer_downloaded}
-              <div class="rounded-xl border border-border bg-panel p-3 space-y-1.5 text-[11px] min-w-0">
+              <div class="rounded-xl border border-border bg-panel p-3 space-y-1.5 text-xs min-w-0">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold text-ink">
                       版本：{app.windows.installer_version ?? "未知"}
                     </span>
-                    <span class="font-mono text-[10px] text-ink-muted tabular-nums">
+                    <span class="font-mono text-xs text-ink-muted tabular-nums">
                       体积：{formatBytes(app.windows.installer_size_bytes)}
                     </span>
                   </div>
@@ -1567,7 +1501,7 @@
                       onclick={() =>
                         app.windows.installer_sha256 &&
                         copyText("bili-sha256", app.windows.installer_sha256, "SHA-256 摘要")}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium cursor-pointer shrink-0"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer shrink-0"
                     >
                       {#if copiedKey === "bili-sha256"}
                         <Check class="h-3 w-3 text-ok" />
@@ -1580,18 +1514,18 @@
                   {/if}
                 </div>
                 {#if app.windows.installer_sha256}
-                  <p class="font-mono text-[10px] text-ink-subtle break-all">
+                  <p class="font-mono text-xs text-ink-subtle break-all">
                     SHA-256：{app.windows.installer_sha256}
                   </p>
                 {/if}
-                <p class="font-mono text-[10px] text-ink-subtle truncate" title={app.windows.installer_path}>
+                <p class="font-mono text-xs text-ink-subtle truncate" title={app.windows.installer_path}>
                   文件：{app.windows.installer_path}
                 </p>
               </div>
             {/if}
 
             {#if downloadProgress?.app_id === app.id && (busyDownload || downloadProgress.stage === "done" || downloadProgress.stage === "error")}
-              <div class="rounded-xl border border-border bg-panel p-3 space-y-1.5 text-[11px] min-w-0">
+              <div class="rounded-xl border border-border bg-panel p-3 space-y-1.5 text-xs min-w-0">
                 <div class="flex items-start justify-between gap-2 min-w-0">
                   <span
                     class="font-medium {downloadProgress.stage === 'error'
@@ -1602,7 +1536,7 @@
                   >
                     {downloadProgress.message}
                   </span>
-                  <span class="font-mono text-[10px] text-ink-muted shrink-0 tabular-nums">
+                  <span class="font-mono text-xs text-ink-muted shrink-0 tabular-nums">
                     {downloadProgress.percent.toFixed(0)}%
                   </span>
                 </div>
@@ -1614,7 +1548,7 @@
                     ></div>
                   </div>
                   {#if downloadProgress.total_bytes > 0}
-                    <div class="flex items-center justify-between text-[10px] font-mono text-ink-subtle tabular-nums">
+                    <div class="flex items-center justify-between text-xs font-mono text-ink-subtle tabular-nums">
                       <span>{downloadProgress.version ? `版本 ${downloadProgress.version}` : "官方 CDN 直连"}</span>
                       <span>
                         {formatBytes(downloadProgress.downloaded_bytes)} / {formatBytes(downloadProgress.total_bytes)}
@@ -1647,7 +1581,7 @@
                   type="button"
                   onclick={() => handleDownloadInstaller(app, true)}
                   disabled={busyDownload}
-                  class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw class="h-3.5 w-3.5 text-accent" />
                   <span>强制重新下载</span>
@@ -1658,7 +1592,7 @@
                 type="button"
                 onclick={() => handleOpenFolder(app, "downloads")}
                 disabled={busyOpenFolder !== null}
-                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <FolderOpen class="h-3.5 w-3.5 text-ink-muted" />
                 <span>打开下载目录</span>
@@ -1670,7 +1604,7 @@
           <div class="ld-sub-tile p-4 space-y-3 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                   2
                 </span>
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">
@@ -1678,7 +1612,7 @@
                 </h3>
               </div>
               <span
-                class="rounded-md border px-2 py-0.5 text-[10px] font-medium shrink-0 {app.windows.fonts_configured
+                class="rounded-md border px-2 py-0.5 text-xs font-medium shrink-0 {app.windows.fonts_configured
                   ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                   : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
               >
@@ -1690,7 +1624,7 @@
               <!-- Proton Selector + Auto-Matched Runtime -->
               <div class="rounded-xl border border-border bg-panel p-3 space-y-2.5 min-w-0">
                 <label class="block space-y-1.5">
-                  <span class="text-[11px] font-medium text-ink">选择已安装的 Proton 兼容层</span>
+                  <span class="text-xs font-medium text-ink">选择已安装的 Proton 兼容层</span>
                   <select
                     value={selectedAppProtonId}
                     disabled={busyProfileKey !== null || installedProtons.length === 0}
@@ -1723,7 +1657,7 @@
                   </select>
                 </label>
 
-                <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-panel-alt/70 px-2.5 py-2 text-[11px]">
+                <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-panel-alt/70 px-2.5 py-2 text-xs">
                   <div class="flex items-center gap-1.5 min-w-0">
                     <Cpu class="h-3.5 w-3.5 text-accent shrink-0" />
                     <span class="text-ink-muted shrink-0">自动匹配运行时：</span>
@@ -1732,7 +1666,7 @@
                     </span>
                   </div>
                   <span
-                    class="rounded px-1.5 py-0.2 text-[10px] font-medium shrink-0 {app.windows.matched_runtime_installed
+                    class="rounded px-1.5 py-0.2 text-xs font-medium shrink-0 {app.windows.matched_runtime_installed
                       ? 'bg-emerald-500/12 text-ok'
                       : 'bg-amber-500/12 text-warn'}"
                   >
@@ -1740,7 +1674,7 @@
                   </span>
                 </div>
 
-                <div class="flex items-start gap-1.5 text-[10px] text-ink-subtle leading-relaxed">
+                <div class="flex items-start gap-1.5 text-xs text-ink-subtle leading-relaxed">
                   <Info class="h-3.5 w-3.5 text-accent shrink-0 mt-0.5" />
                   <span>
                     提示：跨大版本切换 Proton（如 Proton 9.0 ↔ 10.0）前，建议先在「存储、备份与环境体检」中备份容器注册表，避免容器初始化兼容性变化。
@@ -1752,19 +1686,19 @@
               <div class="rounded-xl border border-border bg-panel p-3 flex flex-col justify-between gap-2.5 min-w-0">
                 <div class="space-y-1.5 min-w-0">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-semibold text-ink inline-flex items-center gap-1.5">
+                    <span class="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
                       <Languages class="h-3.5 w-3.5 text-accent" />
                       <span>容器中文字体映射</span>
                     </span>
-                    <span class="text-[10px] {app.windows.fonts_configured ? 'text-ok' : 'text-warn'} font-medium">
+                    <span class="text-xs {app.windows.fonts_configured ? 'text-ok' : 'text-warn'} font-medium">
                       {app.windows.fonts_configured ? "已配置" : "建议修复"}
                     </span>
                   </div>
-                  <p class="text-[11px] text-ink-muted leading-relaxed">
+                  <p class="text-sm text-ink-muted leading-relaxed">
                     优先使用 Noto CJK，也可使用系统中支持简体中文的其他字体。请先完全退出客户端和安装器，再修复字体映射。
                   </p>
                   {#if hub?.diagnostics.cjk_sans_font}
-                    <p class="text-[10px] font-mono text-ink-subtle truncate">
+                    <p class="text-xs font-mono text-ink-subtle truncate">
                       宿主机检测：{hub.diagnostics.cjk_sans_font}
                       {#if hub.diagnostics.cjk_serif_font}
                         · {hub.diagnostics.cjk_serif_font}
@@ -1796,7 +1730,7 @@
           <div class="ld-sub-tile p-4 space-y-3 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                   3
                 </span>
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">
@@ -1804,7 +1738,7 @@
                 </h3>
               </div>
               <span
-                class="rounded-md border px-2 py-0.5 text-[10px] font-medium shrink-0 {app.windows.installed && app.windows.exe_path
+                class="rounded-md border px-2 py-0.5 text-xs font-medium shrink-0 {app.windows.installed && app.windows.exe_path
                   ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                   : 'bg-amber-500/12 border-amber-500/30 text-warn'}"
               >
@@ -1812,17 +1746,17 @@
               </span>
             </div>
 
-            <p class="text-[11px] text-ink-muted leading-relaxed">
+            <p class="text-sm text-ink-muted leading-relaxed">
               在独立 Proton 容器中运行官方安装向导完成安装（使用默认路径即可）；安装完成后点击「重新自动扫描 Bilibili.exe」即可自动绑定主程序。
             </p>
 
             {#if app.windows.exe_path}
               <div class="rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 space-y-0.5 min-w-0">
-                <div class="flex items-center gap-1.5 text-[11px] font-medium text-ok">
+                <div class="flex items-center gap-1.5 text-xs font-medium text-ok">
                   <CheckCircle2 class="h-3.5 w-3.5 shrink-0" />
                   <span>当前已绑定主程序</span>
                 </div>
-                <p class="font-mono text-[10px] text-ink break-all">
+                <p class="font-mono text-xs text-ink break-all">
                   {app.windows.exe_path}
                 </p>
               </div>
@@ -1863,7 +1797,7 @@
             <!-- Multiple / Detected Candidate List -->
             {#if app.windows.candidates.length > 0}
               <div class="space-y-1.5 pt-1 min-w-0">
-                <div class="flex items-center justify-between text-[10px] text-ink-subtle">
+                <div class="flex items-center justify-between text-xs text-ink-subtle">
                   <span>扫描到的候选主程序（{app.windows.candidates.length} 个）</span>
                   {#if app.windows.candidates.length > 1}
                     <span>可一键切换绑定目标</span>
@@ -1873,29 +1807,29 @@
                   {#each app.windows.candidates as cand (cand.path)}
                     {@const isBound = app.windows.exe_path === cand.path}
                     <div
-                      class="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0 {isBound
+                      class="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0 {isBound
                         ? 'border-accent/45 bg-accent-soft/35'
                         : 'border-border bg-panel'}"
                     >
                       <div class="min-w-0 flex-1 space-y-0.5">
                         <div class="flex flex-wrap items-center gap-1.5">
                           <span class="font-semibold text-ink">{cand.file_name}</span>
-                          <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-[10px] text-ink-muted">
+                          <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-xs text-ink-muted">
                             {candidateSourceLabel(cand.source)}
                           </span>
                           {#if cand.size_bytes > 0}
-                            <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                            <span class="font-mono text-xs text-ink-subtle tabular-nums">
                               {formatBytes(cand.size_bytes)}
                             </span>
                           {/if}
                         </div>
-                        <p class="font-mono text-[10px] text-ink-subtle truncate" title={cand.path}>
+                        <p class="font-mono text-xs text-ink-subtle truncate" title={cand.path}>
                           {cand.path}
                         </p>
                       </div>
 
                       {#if isBound}
-                        <span class="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-ok shrink-0">
+                        <span class="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-ok shrink-0">
                           <Check class="h-3 w-3" />
                           <span>当前绑定</span>
                         </span>
@@ -1910,7 +1844,7 @@
                               `bind:${cand.path}`,
                               `已绑定主程序：${cand.file_name}`,
                             )}
-                          class="ld-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium text-accent cursor-pointer shrink-0 disabled:opacity-50"
+                          class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium text-accent cursor-pointer shrink-0 disabled:opacity-50"
                         >
                           一键绑定
                         </button>
@@ -1926,14 +1860,14 @@
           <div class="ld-sub-tile p-4 space-y-4 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-[11px] font-bold shrink-0">
+                <span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-ink text-xs font-bold shrink-0">
                   4
                 </span>
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">
                   4 档渲染兼容模式与启动控制
                 </h3>
               </div>
-              <span class="text-[11px] text-ink-subtle">
+              <span class="text-xs text-ink-subtle">
                 遇到黑屏、绿屏或花屏时按左到右依次切换排查
               </span>
             </div>
@@ -1963,13 +1897,13 @@
                         <CheckCircle2 class="h-3.5 w-3.5 text-accent shrink-0" />
                       {/if}
                     </div>
-                    <p class="text-[11px] text-ink-muted leading-relaxed">
+                    <p class="text-sm text-ink-muted leading-relaxed">
                       {opt.desc}
                     </p>
                   </div>
                   <div class="pt-1">
                     <span
-                      class="inline-flex items-center rounded-md border px-1.5 py-0.2 text-[10px] font-medium {active
+                      class="inline-flex items-center rounded-md border px-1.5 py-0.2 text-xs font-medium {active
                         ? 'border-accent/35 bg-accent/15 text-accent'
                         : 'border-border bg-panel-alt text-ink-subtle'}"
                     >
@@ -2014,7 +1948,7 @@
                     type="button"
                     onclick={() => handleRemoveShortcut(app, "windows")}
                     disabled={busyShortcutKey !== null}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                   >
                     <span>移除图标</span>
                   </button>
@@ -2023,7 +1957,7 @@
 
               <!-- Playback Verified Switch -->
               <div class="flex items-center gap-2.5 shrink-0">
-                <span class="text-[11px] font-medium text-ink-muted">标记播放已验证</span>
+                <span class="text-xs font-medium text-ink-muted">标记播放已验证</span>
                 <button
                   type="button"
                   role="switch"
@@ -2055,7 +1989,7 @@
               <div
                 class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
               >
-                <div class="flex items-start gap-2 text-[11px] text-ink min-w-0 flex-1">
+                <div class="flex items-start gap-2 text-xs text-ink min-w-0 flex-1">
                   <AlertTriangle class="h-4 w-4 text-warn shrink-0 mt-0.5" />
                   <span class="break-words">{windowsLaunchAlert.message}</span>
                 </div>
@@ -2064,7 +1998,7 @@
                     type="button"
                     onclick={() => handleLaunchWebapp(app)}
                     disabled={busyLaunchWebapp}
-                    class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer shrink-0 disabled:opacity-60"
+                    class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-60"
                   >
                     <Globe class="h-3 w-3" />
                     <span>改用网页独立窗口打开</span>
@@ -2083,7 +2017,7 @@
                 <div class="flex items-center gap-2 min-w-0">
                   <Wrench class="h-3.5 w-3.5 text-accent shrink-0" />
                   <span class="text-xs font-semibold text-ink">高级排障选项</span>
-                  <span class="text-[10px] text-ink-subtle truncate">
+                  <span class="text-xs text-ink-subtle truncate">
                     Fcitx5 XIM · PROTON_LOG 诊断日志 · Chromium GPU / Sandbox 参数
                   </span>
                 </div>
@@ -2100,7 +2034,7 @@
                   <div class="rounded-xl border border-border bg-panel p-3 flex flex-wrap items-center justify-between gap-3">
                     <div class="min-w-0 flex-1 space-y-0.5">
                       <div class="text-xs font-medium text-ink">Fcitx5 中文输入法 XIM 桥接</div>
-                      <p class="text-[11px] text-ink-muted">
+                      <p class="text-sm leading-relaxed text-ink-muted">
                         向 Windows 容器注入 <code class="font-mono text-ink">XMODIFIERS=@im=fcitx</code> 与 UTF-8 中文环境，改善搜索与发弹幕中文输入。
                       </p>
                     </div>
@@ -2133,12 +2067,12 @@
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="text-xs font-medium text-ink">PROTON_LOG=1 诊断日志</span>
                         {#if app.windows.latest_log_path}
-                          <span class="font-mono text-[10px] text-ink-subtle truncate max-w-[260px]" title={app.windows.latest_log_path}>
+                          <span class="font-mono text-xs text-ink-subtle truncate max-w-[260px]" title={app.windows.latest_log_path}>
                             最新：{app.windows.latest_log_path.split("/").pop()}
                           </span>
                         {/if}
                       </div>
-                      <p class="text-[11px] text-ink-muted">
+                      <p class="text-sm leading-relaxed text-ink-muted">
                         排障时开启以输出 Proton 运行日志；日常建议关闭，避免日志持续占用磁盘空间。
                       </p>
                     </div>
@@ -2147,7 +2081,7 @@
                         type="button"
                         onclick={() => handleOpenFolder(app, "logs")}
                         disabled={busyOpenFolder !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
                       >
                         <FolderOpen class="h-3.5 w-3.5 text-accent" />
                         <span>打开日志目录</span>
@@ -2183,11 +2117,11 @@
                     <div class="min-w-0 flex-1 space-y-0.5">
                       <div class="flex items-center gap-1.5">
                         <span class="text-xs font-medium text-ink font-mono">--in-process-gpu</span>
-                        <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-[10px] text-ink-subtle">
+                        <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-xs text-ink-subtle">
                           实验项
                         </span>
                       </div>
-                      <p class="text-[11px] text-ink-muted">
+                      <p class="text-sm leading-relaxed text-ink-muted">
                         将 Chromium GPU 线程合并至主进程，少数 Proton 版本下可改善 GPU 子进程崩溃。
                       </p>
                     </div>
@@ -2222,7 +2156,7 @@
                         <ShieldAlert class="h-3.5 w-3.5" />
                         仅本次关闭沙盒（--no-sandbox）
                       </span>
-                      <p class="text-[11px] text-ink-muted">
+                      <p class="text-sm leading-relaxed text-ink-muted">
                         仅用于排查沙盒报错。请先退出客户端，测试时勿登录或打开外部链接，结束后完全退出。此参数不会写入设置和快捷方式。
                       </p>
                     </div>
@@ -2230,7 +2164,7 @@
                       type="button"
                       disabled={!app.windows.installed || busyLaunchWindows || busyLaunchInstaller || busyProfileKey !== null}
                       onclick={() => handleLaunchWindows(app, true)}
-                      class="ld-btn-ghost rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-danger cursor-pointer disabled:opacity-50"
+                      class="ld-btn-ghost rounded-lg px-2.5 py-1.5 text-xs font-medium text-danger cursor-pointer disabled:opacity-50"
                     >
                       {busyLaunchWindows ? "启动中…" : "关闭沙盒并启动一次"}
                     </button>
@@ -2253,7 +2187,7 @@
                 <Globe class="h-4 w-4 text-accent shrink-0" />
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">首选浏览器选择</h3>
               </div>
-              <span class="text-[11px] text-ink-subtle">
+              <span class="text-xs text-ink-subtle">
                 优先推荐 Microsoft Edge (Flatpak)，同时兼容 Chrome / Chromium
               </span>
             </div>
@@ -2289,23 +2223,23 @@
                       </div>
                       <div class="flex flex-wrap items-center gap-1">
                         {#if browser.recommended}
-                          <span class="rounded border border-emerald-500/25 bg-emerald-500/12 px-1.5 py-0.2 text-[10px] font-medium text-ok">
+                          <span class="rounded border border-emerald-500/25 bg-emerald-500/12 px-1.5 py-0.2 text-xs font-medium text-ok">
                             推荐首选
                           </span>
                         {/if}
                         <span
-                          class="rounded border px-1.5 py-0.2 text-[10px] font-medium {browser.installed
+                          class="rounded border px-1.5 py-0.2 text-xs font-medium {browser.installed
                             ? 'border-border bg-panel-alt text-ink-muted'
                             : 'border-amber-500/25 bg-amber-500/10 text-warn'}"
                         >
                           {browser.installed ? "已安装" : "未安装"}
                         </span>
-                        <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 font-mono text-[10px] text-ink-subtle">
+                        <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 font-mono text-xs text-ink-subtle">
                           {browser.kind}
                         </span>
                       </div>
                     </div>
-                    <p class="font-mono text-[10px] text-ink-subtle truncate" title={browser.exec_hint}>
+                    <p class="font-mono text-xs text-ink-subtle truncate" title={browser.exec_hint}>
                       {browser.exec_hint}
                     </p>
                   </button>
@@ -2330,11 +2264,11 @@
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">
                   独立窗口启动与视频解码诊断
                 </h3>
-                <p class="text-[11px] text-ink-muted">
+                <p class="text-sm leading-relaxed text-ink-muted">
                   原生 Linux 浏览器应用窗口模式运行（支持硬件加速，无 Proton 转换层开销）。
                 </p>
               </div>
-              <span class="font-mono text-[10px] text-ink-subtle">{app.webapp.target_url}</span>
+              <span class="font-mono text-xs text-ink-subtle">{app.webapp.target_url}</span>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
@@ -2369,7 +2303,7 @@
                   type="button"
                   onclick={() => handleRemoveShortcut(app, "webapp")}
                   disabled={busyShortcutKey !== null}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                 >
                   <span>移除快捷方式</span>
                 </button>
@@ -2390,7 +2324,7 @@
             </div>
 
             <!-- Clear 1-line media-internals hint -->
-            <div class="rounded-xl border border-border bg-panel px-3 py-2 flex items-start gap-2 text-[11px] text-ink-muted">
+            <div class="rounded-xl border border-border bg-panel px-3 py-2 flex items-start gap-2 text-xs text-ink-muted">
               <Info class="h-3.5 w-3.5 text-accent shrink-0 mt-0.5" />
               <span>
                 解码核验方法：先在独立窗口播放任意视频，再点「打开解码诊断」，展开播放器条目查看
@@ -2403,11 +2337,11 @@
               <div class="min-w-0 flex-1 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="text-xs font-medium text-ink">实验性 VA-API 硬件解码兼容参数</span>
-                  <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-[10px] text-ink-subtle">
+                  <span class="rounded border border-border bg-panel-alt px-1.5 py-0.2 text-xs text-ink-subtle">
                     默认关闭
                   </span>
                 </div>
-                <p class="text-[11px] text-ink-muted">
+                <p class="text-sm leading-relaxed text-ink-muted">
                   仅当默认状态下经 <code class="font-mono text-ink">media-internals</code> 确认未走硬件解码时可尝试开启；不同浏览器版本行为可能变化，不保证所有编码规格均生效。
                 </p>
               </div>
@@ -2445,11 +2379,11 @@
                 <p class="text-xs font-semibold text-ink">
                   私有独立配置目录隔离 · 绝不干扰主浏览器登录与书签
                 </p>
-                <p class="text-[11px] text-ink-muted leading-relaxed">
+                <p class="text-sm text-ink-muted leading-relaxed">
                   哔哩哔哩网页独立窗口的所有登录态、弹幕偏好与缓存均保存在浏览器专属隔离目录中，与您日常使用的主浏览器完全分离，独立清理或移除也不会影响主浏览器数据。
                 </p>
                 {#if app.webapp.profile_dir}
-                  <p class="font-mono text-[10px] text-ink-subtle break-all">
+                  <p class="font-mono text-xs text-ink-subtle break-all">
                     配置目录：{app.webapp.profile_dir}
                   </p>
                 {/if}
@@ -2459,7 +2393,7 @@
               type="button"
               onclick={() => handleOpenFolder(app, "webapp")}
               disabled={busyOpenFolder !== null}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer shrink-0 disabled:opacity-50"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
             >
               <FolderOpen class="h-3.5 w-3.5 text-accent" />
               <span>打开配置目录</span>
@@ -2489,7 +2423,7 @@
                   </span>
                 </div>
 
-                <div class="space-y-1.5 text-[11px]">
+                <div class="space-y-1.5 text-xs">
                   <div class="rounded-lg border border-border bg-panel px-3 py-2 flex items-center justify-between gap-2">
                     <span class="text-ink-muted">官方安装包缓存</span>
                     <div class="flex items-center gap-2">
@@ -2501,7 +2435,7 @@
                         onclick={() => handleOpenFolder(app, "downloads")}
                         disabled={busyOpenFolder !== null}
                         title="打开安装包目录"
-                        class="text-accent hover:underline text-[10px] cursor-pointer disabled:opacity-50"
+                        class="text-accent hover:underline text-xs cursor-pointer disabled:opacity-50"
                       >
                         打开
                       </button>
@@ -2519,7 +2453,7 @@
                         onclick={() => handleOpenFolder(app, "prefix")}
                         disabled={busyOpenFolder !== null}
                         title="打开容器目录"
-                        class="text-accent hover:underline text-[10px] cursor-pointer disabled:opacity-50"
+                        class="text-accent hover:underline text-xs cursor-pointer disabled:opacity-50"
                       >
                         打开
                       </button>
@@ -2537,7 +2471,7 @@
                         onclick={() => handleOpenFolder(app, "logs")}
                         disabled={busyOpenFolder !== null}
                         title="打开日志目录"
-                        class="text-accent hover:underline text-[10px] cursor-pointer disabled:opacity-50"
+                        class="text-accent hover:underline text-xs cursor-pointer disabled:opacity-50"
                       >
                         打开
                       </button>
@@ -2555,7 +2489,7 @@
                         onclick={() => handleOpenFolder(app, "backups")}
                         disabled={busyOpenFolder !== null}
                         title="打开备份目录"
-                        class="text-accent hover:underline text-[10px] cursor-pointer disabled:opacity-50"
+                        class="text-accent hover:underline text-xs cursor-pointer disabled:opacity-50"
                       >
                         打开
                       </button>
@@ -2564,7 +2498,7 @@
                 </div>
               </div>
 
-              <div class="flex items-center justify-between pt-2 border-t border-border/75 text-[10px] text-ink-subtle">
+              <div class="flex items-center justify-between pt-2 border-t border-border/75 text-xs text-ink-subtle">
                 <span class="font-mono truncate" title={app.windows.prefix_dir}>
                   {app.windows.prefix_dir || "~/.local/share/lindeck/software/bilibili/prefix"}
                 </span>
@@ -2594,7 +2528,7 @@
                   </span>
                 </div>
 
-                <div class="space-y-1.5 text-[11px]">
+                <div class="space-y-1.5 text-xs">
                   <div class="rounded-lg border border-border bg-panel px-3 py-2 flex items-center justify-between gap-2">
                     <span class="text-ink-muted">私有配置与登录态（不含缓存）</span>
                     <span class="font-mono text-ink tabular-nums">
@@ -2623,7 +2557,7 @@
                 </div>
               </div>
 
-              <div class="flex items-center justify-between pt-2 border-t border-border/75 text-[10px] text-ink-subtle">
+              <div class="flex items-center justify-between pt-2 border-t border-border/75 text-xs text-ink-subtle">
                 <span class="font-mono truncate" title={app.webapp.profile_dir}>
                   {app.webapp.profile_dir || "独立浏览器配置目录"}
                 </span>
@@ -2649,7 +2583,7 @@
                   <h3 class="text-xs sm:text-sm font-semibold text-ink">宿主机中文与桌面环境体检</h3>
                 </div>
                 {#if diag.steamos_immutable}
-                  <span class="rounded-md border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-ok">
+                  <span class="rounded-md border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-ok">
                     SteamOS 只读根分区未改动
                   </span>
                 {/if}
@@ -2657,39 +2591,39 @@
 
               <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 min-w-0">
                 <div class="rounded-xl border border-border bg-panel p-3 space-y-1 min-w-0">
-                  <span class="text-[10px] text-ink-subtle">桌面会话协议</span>
+                  <span class="text-xs text-ink-subtle">桌面会话协议</span>
                   <div class="text-xs font-semibold font-mono text-ink uppercase">
                     {diag.session_type || "UNKNOWN"}
                   </div>
-                  <p class="text-[10px] text-ink-muted">KDE Plasma 桌面会话</p>
+                  <p class="text-xs text-ink-muted">KDE Plasma 桌面会话</p>
                 </div>
 
                 <div class="rounded-xl border border-border bg-panel p-3 space-y-1 min-w-0">
-                  <span class="text-[10px] text-ink-subtle">Fcitx5 中文输入法</span>
+                  <span class="text-xs text-ink-subtle">Fcitx5 中文输入法</span>
                   <div class="text-xs font-semibold {diag.fcitx5_running ? 'text-ok' : 'text-warn'}">
                     {diag.fcitx5_running ? "运行中" : "未运行"}
                   </div>
-                  <p class="text-[10px] text-ink-muted truncate" title={diag.fcitx5_status}>
+                  <p class="text-xs text-ink-muted truncate" title={diag.fcitx5_status}>
                     {diag.fcitx5_status}
                   </p>
                 </div>
 
                 <div class="rounded-xl border border-border bg-panel p-3 space-y-1 min-w-0">
-                  <span class="text-[10px] text-ink-subtle">UTF-8 语言环境</span>
+                  <span class="text-xs text-ink-subtle">UTF-8 语言环境</span>
                   <div class="text-xs font-semibold font-mono text-ink truncate">
                     {diag.effective_utf8_locale}
                   </div>
-                  <p class="text-[10px] text-ink-muted truncate">
+                  <p class="text-xs text-ink-muted truncate">
                     中文 Locale：{diag.available_zh_locale ?? "系统默认回退"}
                   </p>
                 </div>
 
                 <div class="rounded-xl border border-border bg-panel p-3 space-y-1 min-w-0">
-                  <span class="text-[10px] text-ink-subtle">中文字体</span>
+                  <span class="text-xs text-ink-subtle">中文字体</span>
                   <div class="text-xs font-semibold truncate {diag.cjk_sans_font ? 'text-ok' : 'text-warn'}">
                     {diag.cjk_sans_font ?? "未检测到中文字体"}
                   </div>
-                  <p class="text-[10px] text-ink-muted truncate">
+                  <p class="text-xs text-ink-muted truncate">
                     已发现 {diag.cjk_font_files.length} 个字体文件
                   </p>
                 </div>
@@ -2698,7 +2632,7 @@
               {#if diag.notes.length > 0}
                 <div class="space-y-1">
                   {#each diag.notes as note, idx (`diag-note-${idx}`)}
-                    <div class="flex items-start gap-2 text-[11px] text-ink-muted">
+                    <div class="flex items-start gap-2 text-xs text-ink-muted">
                       <FileCode2 class="h-3.5 w-3.5 text-ink-subtle shrink-0 mt-0.5" />
                       <span>{note}</span>
                     </div>
@@ -2713,7 +2647,7 @@
             <div class="space-y-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 class="text-xs sm:text-sm font-semibold text-ink">日常安全维护（保留登录与已装软件）</h3>
-                <span class="text-[11px] text-ink-subtle">双模式彼此隔离，维护互不影响</span>
+                <span class="text-xs text-ink-subtle">双模式彼此隔离，维护互不影响</span>
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
@@ -2769,7 +2703,7 @@
                 <div class="rounded-xl border border-border bg-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div class="min-w-0 flex-1 space-y-0.5">
                     <div class="text-xs font-medium text-ink">重置 Windows 容器</div>
-                    <p class="text-[11px] text-ink-muted">
+                    <p class="text-sm leading-relaxed text-ink-muted">
                       移除当前 Proton 容器、Windows 启动脚本和快捷方式，需重新安装。保留安装包和网页独立窗口数据。
                     </p>
                   </div>
@@ -2779,7 +2713,7 @@
                         type="button"
                         onclick={() => handleConfirmDangerAction(app, "reset_prefix")}
                         disabled={busyDangerAction !== null}
-                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
                         <RotateCcw class="h-3 w-3" />
                         <span>{busyDangerAction === "reset_prefix" ? "重置中…" : "确认重置容器"}</span>
@@ -2788,7 +2722,7 @@
                         type="button"
                         onclick={() => (pendingDangerAction = null)}
                         disabled={busyDangerAction !== null}
-                        class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost rounded-lg px-2 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
                       >
                         取消
                       </button>
@@ -2797,7 +2731,7 @@
                         type="button"
                         onclick={() => (pendingDangerAction = "reset_prefix")}
                         disabled={!app.windows.prefix_exists || busyDangerAction !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                       >
                         <RotateCcw class="h-3 w-3" />
                         <span>重置 Windows 容器</span>
@@ -2810,7 +2744,7 @@
                 <div class="rounded-xl border border-border bg-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div class="min-w-0 flex-1 space-y-0.5">
                     <div class="text-xs font-medium text-ink">独立卸载 Windows 客户端</div>
-                    <p class="text-[11px] text-ink-muted">
+                    <p class="text-sm leading-relaxed text-ink-muted">
                       移除 Windows 独立容器、安装包缓存、日志及 Windows 端桌面图标；<strong>网页独立窗口不受影响</strong>。
                     </p>
                   </div>
@@ -2820,7 +2754,7 @@
                         type="button"
                         onclick={() => handleConfirmDangerAction(app, "uninstall_windows")}
                         disabled={busyDownload || busyLaunchInstaller || busyDangerAction !== null}
-                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
                         <span>{busyDangerAction === "uninstall_windows" ? "卸载中…" : "确认卸载 Windows 端"}</span>
@@ -2829,7 +2763,7 @@
                         type="button"
                         onclick={() => (pendingDangerAction = null)}
                         disabled={busyDangerAction !== null}
-                        class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost rounded-lg px-2 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
                       >
                         取消
                       </button>
@@ -2838,7 +2772,7 @@
                         type="button"
                         onclick={() => (pendingDangerAction = "uninstall_windows")}
                         disabled={busyDownload || busyLaunchInstaller || busyDangerAction !== null || (!app.windows.prefix_exists && !app.storage.installer_cache_bytes && !app.storage.windows_logs_bytes && !app.windows.wrapper_exists && !app.windows.shortcut.menu_exists && !app.windows.shortcut.desktop_exists)}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
                         <span>独立卸载 Windows 客户端</span>
@@ -2851,10 +2785,10 @@
                 <div class="rounded-xl border border-border bg-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div class="min-w-0 flex-1 space-y-0.5">
                     <div class="text-xs font-medium text-ink">独立移除网页独立窗口</div>
-                    <p class="text-[11px] text-ink-muted">
+                    <p class="text-sm leading-relaxed text-ink-muted">
                       删除下方目录中的登录信息、缓存及该应用的网页快捷方式。保留主浏览器数据和 Windows 客户端。
                     </p>
-                    <p class="break-all text-[10px] font-mono text-ink-muted">
+                    <p class="break-all text-xs font-mono text-ink-muted">
                       {app.webapp.profile_dir || "未找到网页独立窗口配置目录"}
                     </p>
                   </div>
@@ -2864,7 +2798,7 @@
                         type="button"
                         onclick={() => handleConfirmDangerAction(app, "uninstall_webapp")}
                         disabled={busyDangerAction !== null}
-                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        class="rounded-lg border border-rose-500/45 bg-rose-500/18 hover:bg-rose-500/28 text-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
                         <span>{busyDangerAction === "uninstall_webapp" ? "移除中…" : "确认移除网页独立窗口"}</span>
@@ -2873,7 +2807,7 @@
                         type="button"
                         onclick={() => (pendingDangerAction = null)}
                         disabled={busyDangerAction !== null}
-                        class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] font-medium text-ink-muted cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost rounded-lg px-2 py-1 text-xs font-medium text-ink-muted cursor-pointer disabled:opacity-50"
                       >
                         取消
                       </button>
@@ -2885,7 +2819,7 @@
                           pendingDangerAction = "uninstall_webapp";
                         }}
                         disabled={!app.webapp.profile_dir || busyProfileKey !== null || (!app.webapp.profile_exists && !app.webapp.shortcut.desktop_exists && !app.webapp.shortcut.menu_exists) || busyDangerAction !== null}
-                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
+                        class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-muted hover:text-danger cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 class="h-3 w-3" />
                         <span>独立移除网页独立窗口</span>

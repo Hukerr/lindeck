@@ -120,13 +120,13 @@
                 {inspection?.archive_name ?? "正在读取压缩包..."}
               </h3>
               {#if inspection?.format}
-                <span class="rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent shrink-0">
+                <span class="rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-accent shrink-0">
                   {inspection.format}
                 </span>
               {/if}
             </div>
             {#if inspection}
-              <div class="text-[11px] text-ink-muted tabular-nums flex flex-wrap items-center gap-2 mt-0.5">
+              <div class="text-xs text-ink-muted tabular-nums flex flex-wrap items-center gap-2 mt-0.5">
                 <span>包大小 {formatBytes(inspection.archive_size_bytes)}</span>
                 <span>·</span>
                 <span>共 {inspection.file_count} 文件 / {inspection.dir_count} 文件夹</span>
@@ -164,7 +164,7 @@
         {:else if inspection}
           <!-- Smart Extract Advice Banner -->
           <div class="px-4 py-2.5 border-b border-border bg-panel-alt/55 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div class="flex items-center gap-2 min-w-0 text-[11px]">
+            <div class="flex items-center gap-2 min-w-0 text-xs">
               {#if inspection.can_extract}
                 <Sparkles class="h-3.5 w-3.5 text-accent shrink-0" />
                 <span class="text-ink leading-snug">{inspection.smart_hint}</span>
@@ -174,7 +174,7 @@
               {/if}
             </div>
             {#if inspection.can_extract}
-              <span class="inline-flex items-center gap-1 rounded-md bg-ok/12 px-1.5 py-0.5 text-[10px] text-ok shrink-0">
+              <span class="inline-flex items-center gap-1 rounded-md bg-ok/12 px-1.5 py-0.5 text-xs text-ok shrink-0">
                 <ShieldCheck class="h-3 w-3" />
                 安全校验通过 ({inspection.tool_name})
               </span>
@@ -192,7 +192,7 @@
                 <button
                   type="button"
                   onclick={() => (customPanelOpen = false)}
-                  class="text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                  class="text-xs text-ink-muted hover:text-ink cursor-pointer"
                 >
                   收起
                 </button>
@@ -203,7 +203,7 @@
                   <button
                     type="button"
                     onclick={() => (customDestPath = chip.path)}
-                    class="rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors {customDestPath === chip.path
+                    class="rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer transition-colors {customDestPath === chip.path
                       ? 'border-accent bg-accent text-white'
                       : 'border-border bg-panel text-ink-muted hover:text-ink'}"
                   >
@@ -230,7 +230,7 @@
                 </button>
               </div>
 
-              <label class="inline-flex items-center gap-2 text-[11px] text-ink-muted cursor-pointer select-none">
+              <label class="inline-flex items-center gap-2 text-xs text-ink-muted cursor-pointer select-none">
                 <input
                   type="checkbox"
                   bind:checked={customCreateSub}
@@ -254,7 +254,7 @@
                 class="w-full rounded-lg border border-border bg-panel-alt pl-8 pr-2.5 py-1 text-xs text-ink outline-none focus:border-accent"
               />
             </div>
-            <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+            <span class="font-mono text-xs text-ink-subtle tabular-nums">
               显示 {filteredEntries.length} / {inspection.total_entries} 项{inspection.truncated ? "（已截断前 500 项）" : ""}
             </span>
           </div>
@@ -275,11 +275,11 @@
                     {:else}
                       <File class="h-3.5 w-3.5 text-ink-muted shrink-0" />
                     {/if}
-                    <span class="truncate font-mono text-[11px] {item.is_dir ? 'font-semibold text-ink' : 'text-ink-muted'}" title={item.path}>
+                    <span class="truncate font-mono text-xs {item.is_dir ? 'font-semibold text-ink' : 'text-ink-muted'}" title={item.path}>
                       {item.path}
                     </span>
                   </div>
-                  <span class="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
+                  <span class="font-mono text-xs text-ink-subtle tabular-nums shrink-0">
                     {item.is_dir ? "文件夹" : formatBytes(item.size_bytes)}
                   </span>
                 </div>

@@ -1206,7 +1206,7 @@
 
 <svelte:window onclick={closeContextMenu} onkeydown={handleWindowKeydown} />
 
-<div class="h-[calc(100vh-64px)] min-h-[540px] flex flex-col gap-2.5 min-w-0">
+<div class="h-[calc(100vh-76px)] min-h-[520px] flex flex-col gap-3 min-w-0">
   <!-- ==================== Top Explorer Bar ==================== -->
   <header class="ld-glass-card px-2.5 py-2 flex items-center gap-2 shrink-0 min-w-0">
     <!-- History & Up & Refresh -->
@@ -1273,7 +1273,7 @@
             e.preventDefault();
             submitRawPath();
           }}
-          class="rounded-md bg-accent text-white px-2 py-0.5 text-[11px] font-medium cursor-pointer shrink-0 inline-flex items-center gap-1"
+          class="rounded-md bg-accent text-white px-2 py-0.5 text-xs font-medium cursor-pointer shrink-0 inline-flex items-center gap-1"
         >
           <CornerDownLeft class="h-3 w-3" />
           前往
@@ -1372,7 +1372,7 @@
     </div>
 
     <!-- Compact Inline Search Box -->
-    <div class="relative w-[178px] xl:w-[224px] shrink-0">
+    <div class="relative w-[195px] xl:w-[235px] shrink-0">
       <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
       <input
         type="text"
@@ -1380,7 +1380,7 @@
         onkeydown={(e) => {
           if (e.key === "Enter") runSearch();
         }}
-        placeholder="搜文件、Mod、AppImage..."
+        placeholder="搜当前目录文件…"
         class="w-full h-8 rounded-xl border border-border bg-panel-alt pl-8 pr-7 text-xs text-ink outline-none focus:border-accent"
       />
       {#if searchQuery || centerMode === "search"}
@@ -1447,7 +1447,7 @@
           <ClipboardPaste class="h-3.5 w-3.5" />
           <span>粘贴</span>
           {#if clipboard}
-            <span class="rounded-full bg-white/25 px-1.5 text-[10px] font-mono tabular-nums">
+            <span class="rounded-full bg-white/25 px-1.5 text-xs font-mono tabular-nums">
               {clipboard.paths.length}
             </span>
           {/if}
@@ -1554,7 +1554,7 @@
         type="button"
         onclick={toggleHiddenFiles}
         title="显示或隐藏 Linux .xxx 隐藏文件"
-        class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors {includeHidden
+        class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer transition-colors {includeHidden
           ? 'border-accent/50 bg-accent-soft text-accent'
           : 'border-border bg-panel-alt text-ink-muted hover:text-ink'}"
       >
@@ -1571,7 +1571,7 @@
           type="button"
           onclick={() => (viewMode = "list")}
           title="详细列表视图"
-          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-all {viewMode === 'list'
+          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer transition-all {viewMode === 'list'
             ? 'ld-seg-active text-ink'
             : 'text-ink-muted hover:text-ink'}"
         >
@@ -1582,7 +1582,7 @@
           type="button"
           onclick={() => (viewMode = "grid")}
           title="大图标网格视图"
-          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-all {viewMode === 'grid'
+          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer transition-all {viewMode === 'grid'
             ? 'ld-seg-active text-ink'
             : 'text-ink-muted hover:text-ink'}"
         >
@@ -1595,11 +1595,11 @@
 
   <!-- ==================== Split Explorer Workspace ==================== -->
   <div class="ld-glass-card flex-1 min-h-0 flex overflow-hidden min-w-0">
-    <!-- Left Navigation Rail (~196px) -->
-    <aside class="w-[196px] shrink-0 border-r border-border bg-panel-alt/35 overflow-y-auto p-2.5 space-y-3.5 select-none">
+    <!-- Left Navigation Rail (~222px for zero Chinese truncation) -->
+    <aside class="w-[222px] shrink-0 border-r border-border bg-panel-alt/35 overflow-y-auto p-2.5 space-y-2.5 select-none">
       <!-- Section 1: This PC (Virtual Drives) -->
       <div class="space-y-1.5">
-        <div class="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+        <div class="px-1.5 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
           此电脑（盘符）
         </div>
         <div class="space-y-1.5">
@@ -1619,22 +1619,22 @@
             >
               <div class="flex items-center gap-2 min-w-0">
                 <span
-                  class="h-6 w-6 rounded-lg flex items-center justify-center shrink-0 text-[11px] font-mono font-bold {d.is_removable
+                  class="h-6 w-6 rounded-lg flex items-center justify-center shrink-0 text-xs font-mono font-bold {d.is_removable
                     ? 'bg-amber-500/15 text-warn'
                     : 'bg-accent-soft text-accent'}"
                 >
                   {d.letter}
                 </span>
                 <div class="min-w-0 flex-1">
-                  <div class="text-[11px] font-semibold text-ink truncate">
-                    {d.is_removable ? d.label : "用户主盘 (SSD)"}
+                  <div class="text-xs font-semibold text-ink truncate" title={d.label}>
+                    {d.is_removable ? d.label.replace(/\s*\([^)]*\)/g, "") : "用户主盘 (SSD)"}
                   </div>
                   {#if d.total_bytes > 0}
-                    <div class="text-[10px] font-mono text-ink-subtle tabular-nums truncate">
+                    <div class="text-xs font-mono text-ink-subtle tabular-nums truncate">
                       {formatBytes(d.available_bytes)} 可用
                     </div>
                   {:else}
-                    <div class="text-[10px] text-ink-subtle truncate">
+                    <div class="text-xs text-ink-subtle truncate">
                       {d.is_removable ? "外置扩展盘" : "内置主目录"}
                     </div>
                   {/if}
@@ -1659,7 +1659,7 @@
 
       <!-- Section 2: Quick Access -->
       <div class="space-y-1">
-        <div class="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+        <div class="px-1.5 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
           快速访问
         </div>
         {#each quickAccessItems as place (place.id)}
@@ -1700,7 +1700,7 @@
 
       <!-- Section 3: Steam Games & Proton Saves -->
       <div class="space-y-1 border-t border-border/70 pt-2.5">
-        <div class="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+        <div class="px-1.5 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
           游戏与存档
         </div>
         <button
@@ -1720,7 +1720,7 @@
             <span class="truncate">Steam 游戏与存档</span>
           </span>
           <span
-            class="rounded-md px-1.5 py-0.2 font-mono text-[10px] shrink-0 {centerMode === 'games'
+            class="rounded-md px-1.5 py-0.2 font-mono text-xs shrink-0 {centerMode === 'games'
               ? 'bg-white/20 text-white'
               : 'bg-panel-alt text-ink-subtle'}"
           >
@@ -1763,7 +1763,7 @@
             </div>
             <div>
               <div class="text-xs font-semibold text-ink">此文件夹为空</div>
-              <div class="text-[11px] text-ink-subtle mt-0.5">
+              <div class="text-xs text-ink-subtle mt-0.5">
                 可以新建文件夹，或从其他目录复制文件粘贴到这里
               </div>
             </div>
@@ -1791,7 +1791,7 @@
         {:else if listing && viewMode === "list"}
           <!-- Sortable Table Header -->
           <div
-            class="grid items-center gap-2 px-3 py-1.5 border-b border-border bg-panel-alt/50 text-[11px] font-medium text-ink-subtle shrink-0 select-none {previewOpen
+            class="grid items-center gap-2 px-3 py-1.5 border-b border-border bg-panel-alt/50 text-xs font-medium text-ink-subtle shrink-0 select-none {previewOpen
               ? 'grid-cols-[24px_minmax(0,1fr)_74px]'
               : 'grid-cols-[24px_minmax(0,1fr)_126px_74px_76px]'}"
           >
@@ -1903,7 +1903,7 @@
                         handleChmodAppimage(entry, true);
                       }}
                       title="授予执行权限 (u+x) 并立即启动此 AppImage"
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium cursor-pointer shrink-0 ml-auto"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer shrink-0 ml-auto"
                     >
                       <Play class="h-2.5 w-2.5" />
                       赋权运行
@@ -1916,7 +1916,7 @@
                         openArchiveInspector(entry, false);
                       }}
                       title="内置预览压缩包并一键智能解压（Windows 风格）"
-                      class="rounded-md border border-accent/35 bg-accent-soft/80 px-2 py-0.5 text-[10px] font-medium text-accent hover:brightness-110 cursor-pointer shrink-0 ml-auto inline-flex items-center gap-1"
+                      class="rounded-md border border-accent/35 bg-accent-soft/80 px-2 py-0.5 text-xs font-medium text-accent hover:brightness-110 cursor-pointer shrink-0 ml-auto inline-flex items-center gap-1"
                     >
                       <FolderOutput class="h-2.5 w-2.5" />
                       解压
@@ -1929,7 +1929,7 @@
                         openPreview(entry);
                       }}
                       title="在右侧预览此文本/配置文件"
-                      class="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded-md border border-border bg-panel px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-accent hover:border-accent/40 cursor-pointer shrink-0 ml-auto transition-opacity"
+                      class="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded-md border border-border bg-panel px-1.5 py-0.5 text-xs text-ink-muted hover:text-accent hover:border-accent/40 cursor-pointer shrink-0 ml-auto transition-opacity"
                     >
                       预览
                     </button>
@@ -1937,15 +1937,15 @@
                 </div>
 
                 {#if !previewOpen}
-                  <div class="font-mono text-[11px] text-ink-subtle tabular-nums truncate">
+                  <div class="font-mono text-xs text-ink-subtle tabular-nums truncate">
                     {entry.modified_at ? formatTimeShort(entry.modified_at).slice(0, 16) : "—"}
                   </div>
-                  <div class="text-[11px] text-ink-subtle truncate">
+                  <div class="text-xs text-ink-subtle truncate">
                     {typeLabel(entry)}
                   </div>
                 {/if}
 
-                <div class="font-mono text-[11px] text-ink-muted tabular-nums text-right truncate">
+                <div class="font-mono text-xs text-ink-muted tabular-nums text-right truncate">
                   {entry.is_dir ? "—" : formatBytes(entry.size_bytes)}
                 </div>
               </div>
@@ -1996,11 +1996,11 @@
                     {@render entryIcon(entry, "h-6 w-6")}
                   </div>
 
-                  <div class="w-full text-[11px] font-medium text-ink line-clamp-2 break-all leading-snug" title={entry.name}>
+                  <div class="w-full text-xs font-medium text-ink line-clamp-2 break-all leading-snug" title={entry.name}>
                     {entry.name}
                   </div>
 
-                  <div class="text-[10px] font-mono text-ink-subtle tabular-nums">
+                  <div class="text-xs font-mono text-ink-subtle tabular-nums">
                     {entry.is_dir ? "文件夹" : formatBytes(entry.size_bytes)}
                   </div>
 
@@ -2011,7 +2011,7 @@
                         e.stopPropagation();
                         handleChmodAppimage(entry, true);
                       }}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium cursor-pointer"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer"
                     >
                       <Play class="h-2.5 w-2.5" />
                       赋权运行
@@ -2023,7 +2023,7 @@
                         e.stopPropagation();
                         openArchiveInspector(entry, false);
                       }}
-                      class="rounded-md border border-accent/35 bg-accent-soft/80 px-2 py-0.5 text-[10px] font-medium text-accent hover:brightness-110 cursor-pointer inline-flex items-center gap-1"
+                      class="rounded-md border border-accent/35 bg-accent-soft/80 px-2 py-0.5 text-xs font-medium text-accent hover:brightness-110 cursor-pointer inline-flex items-center gap-1"
                     >
                       <FolderOutput class="h-2.5 w-2.5" />
                       解压
@@ -2039,7 +2039,7 @@
         <div class="px-3.5 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-panel-alt/40 shrink-0">
           <div class="min-w-0">
             <div class="text-xs font-semibold text-ink">Steam 游戏本体 & Proton 模拟 C 盘存档</div>
-            <div class="text-[11px] text-ink-muted">
+            <div class="text-xs text-ink-muted">
               点击任意入口即可<strong>直接在 LinDeck 内置文件管理器</strong>打开浏览，打 Mod / 备份存档不用切出应用
             </div>
           </div>
@@ -2075,17 +2075,17 @@
                   <div class="flex flex-wrap items-center gap-2">
                     <Gamepad2 class="h-4 w-4 text-accent shrink-0" />
                     <span class="text-xs font-semibold text-ink truncate">{g.game_name}</span>
-                    <span class="font-mono text-[10px] text-ink-subtle">#{g.appid}</span>
-                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted">
+                    <span class="font-mono text-xs text-ink-subtle">#{g.appid}</span>
+                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted">
                       {g.is_removable_lib ? "D: microSD" : "C: 内置 SSD"}
                     </span>
                     {#if g.size_on_disk > 0}
-                      <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                      <span class="font-mono text-xs text-ink-subtle tabular-nums">
                         {formatBytes(g.size_on_disk)}
                       </span>
                     {/if}
                   </div>
-                  <div class="mt-1 font-mono text-[10px] text-ink-subtle truncate" title={g.install_path ?? g.library_path}>
+                  <div class="mt-1 font-mono text-xs text-ink-subtle truncate" title={g.install_path ?? g.library_path}>
                     {g.install_path ?? g.library_path}
                   </div>
                 </div>
@@ -2095,7 +2095,7 @@
                     <button
                       type="button"
                       onclick={() => navigateTo(g.install_path!)}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
                     >
                       <FolderOpen class="h-3 w-3 text-accent" />
                       浏览游戏本体
@@ -2105,7 +2105,7 @@
                     <button
                       type="button"
                       onclick={() => navigateTo(g.proton_saves_path!)}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer"
                     >
                       <Save class="h-3 w-3" />
                       浏览模拟 C 盘存档
@@ -2115,7 +2115,7 @@
                     <button
                       type="button"
                       onclick={() => navigateTo(g.proton_drive_c_path!)}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium cursor-pointer"
                     >
                       <HardDrive class="h-3 w-3 text-ink-muted" />
                       C 盘根
@@ -2135,7 +2135,7 @@
                 bind:value={searchScope}
                 onchange={() => runSearch()}
                 aria-label="搜索范围"
-                class="rounded-lg border border-border bg-panel px-2 py-1 text-[11px] text-ink outline-none focus:border-accent"
+                class="rounded-lg border border-border bg-panel px-2 py-1 text-xs text-ink outline-none focus:border-accent"
               >
                 <option value="all">全部盘符（C: + SD 卡）</option>
                 <option value="downloads">仅下载目录</option>
@@ -2148,7 +2148,7 @@
                 <button
                   type="button"
                   onclick={() => runSearch(cat.id)}
-                  class="rounded-md px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors {searchCategory === cat.id
+                  class="rounded-md px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors {searchCategory === cat.id
                     ? 'bg-accent text-white'
                     : 'bg-panel text-ink-muted hover:text-ink border border-border/60'}"
                 >
@@ -2159,14 +2159,14 @@
 
             <div class="flex items-center gap-2 shrink-0">
               {#if searchRes}
-                <span class="font-mono text-[10px] text-ink-subtle tabular-nums">
+                <span class="font-mono text-xs text-ink-subtle tabular-nums">
                   {searchRes.items.length} 项 · 扫描 {searchRes.scanned_entries.toLocaleString()} · {searchRes.elapsed_ms} ms
                 </span>
               {/if}
               <button
                 type="button"
                 onclick={clearSearch}
-                class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+                class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
               >
                 返回目录
               </button>
@@ -2199,17 +2199,17 @@
                   <div class="flex items-center gap-2 min-w-0">
                     <span class="shrink-0">{@render entryIcon(entry, "h-4 w-4")}</span>
                     <span class="font-semibold text-ink truncate" title={entry.name}>{entry.name}</span>
-                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.2 text-[10px] text-ink-muted shrink-0">
+                    <span class="rounded bg-panel-alt border border-border px-1.5 py-0.2 text-xs text-ink-muted shrink-0">
                       {entry.location_badge}
                     </span>
                     {#if entry.needs_chmod_x}
-                      <span class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 text-[10px] text-warn shrink-0">
+                      <span class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 text-xs text-warn shrink-0">
                         <ShieldCheck class="h-2.5 w-2.5" />
                         未赋权
                       </span>
                     {/if}
                   </div>
-                  <div class="mt-0.5 flex items-center gap-3 font-mono text-[10px] text-ink-subtle truncate">
+                  <div class="mt-0.5 flex items-center gap-3 font-mono text-xs text-ink-subtle truncate">
                     {#if !entry.is_dir}
                       <span class="tabular-nums text-ink-muted shrink-0">{formatBytes(entry.size_bytes)}</span>
                     {/if}
@@ -2225,7 +2225,7 @@
                         e.stopPropagation();
                         handleChmodAppimage(entry, true);
                       }}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium cursor-pointer"
                     >
                       <Play class="h-3 w-3" />
                       赋权运行
@@ -2238,7 +2238,7 @@
                         e.stopPropagation();
                         openArchiveInspector(entry, false);
                       }}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium cursor-pointer"
                     >
                       <FolderOutput class="h-3 w-3" />
                       解压
@@ -2251,7 +2251,7 @@
                         e.stopPropagation();
                         openPreview(entry);
                       }}
-                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] cursor-pointer"
+                      class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs cursor-pointer"
                     >
                       <FileText class="h-3 w-3" />
                       预览
@@ -2267,7 +2267,7 @@
                         navigateTo(entry.parent_dir, { selectPath: entry.path });
                       }
                     }}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium cursor-pointer"
                   >
                     <FolderOpen class="h-3 w-3 text-accent" />
                     在内置管理器打开
@@ -2291,13 +2291,13 @@
                 {previewData?.name ?? "文本预览"}
               </span>
               {#if previewData?.extension}
-                <span class="rounded bg-accent-soft px-1.5 py-0.2 font-mono text-[10px] text-accent uppercase shrink-0">
+                <span class="rounded bg-accent-soft px-1.5 py-0.2 font-mono text-xs text-accent uppercase shrink-0">
                   {previewData.extension}
                 </span>
               {/if}
             </div>
             {#if previewData}
-              <div class="text-[10px] font-mono text-ink-subtle tabular-nums mt-0.5">
+              <div class="text-xs font-mono text-ink-subtle tabular-nums mt-0.5">
                 {formatBytes(previewData.size_bytes)} · {previewData.line_count} 行
               </div>
             {/if}
@@ -2337,7 +2337,7 @@
         </div>
 
         {#if previewData?.truncated}
-          <div class="px-3 py-1 bg-amber-500/12 border-b border-amber-500/25 text-[10px] text-warn shrink-0">
+          <div class="px-3 py-1 bg-amber-500/12 border-b border-amber-500/25 text-xs text-warn shrink-0">
             文件较大，已安全截取前 64 KB 内容预览
           </div>
         {/if}
@@ -2348,7 +2348,7 @@
           {:else if previewError}
             <div class="p-4 text-xs text-warn leading-relaxed">{previewError}</div>
           {:else if previewData}
-            <div class="font-mono text-[11px] leading-relaxed text-ink">
+            <div class="font-mono text-xs leading-relaxed text-ink">
               {#each previewLines as line, lineIdx}
                 <div class="flex gap-2.5 hover:bg-panel/60 px-1 rounded">
                   <span class="w-7 text-right text-ink-subtle/70 select-none shrink-0 tabular-nums">
@@ -2365,7 +2365,7 @@
   </div>
 
   <!-- ==================== Bottom Status Bar ==================== -->
-  <footer class="ld-glass-card px-3 py-1.5 flex items-center justify-between gap-3 text-[11px] text-ink-muted shrink-0 min-w-0">
+  <footer class="ld-glass-card px-3 py-1.5 flex items-center justify-between gap-3 text-xs text-ink-muted shrink-0 min-w-0">
     <div class="flex items-center gap-2.5 min-w-0 truncate">
       {#if centerMode === "browser" && listing}
         <span class="tabular-nums shrink-0">
@@ -2386,21 +2386,21 @@
 
       {#if clipboard}
         <span class="text-border-strong hidden sm:inline">|</span>
-        <span class="rounded bg-accent-soft px-1.5 py-0.2 text-[10px] text-accent font-medium shrink-0 hidden sm:inline">
+        <span class="rounded bg-accent-soft px-1.5 py-0.2 text-xs text-accent font-medium shrink-0 hidden sm:inline">
           {clipboard.mode === "cut" ? "剪切板" : "已复制"} {clipboard.paths.length} 项
         </span>
       {/if}
     </div>
 
     <div class="flex items-center gap-2 min-w-0 max-w-[46%] shrink-0">
-      <span class="font-mono text-[10px] text-ink-subtle truncate" title={currentPath}>
+      <span class="font-mono text-xs text-ink-subtle truncate" title={currentPath}>
         {currentPath}
       </span>
       <button
         type="button"
         onclick={() => handleRevealDolphin(singleSelected?.path ?? currentPath)}
         title="在系统 KDE Dolphin 文件管理器中打开当前目录"
-        class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] text-ink-muted hover:text-ink cursor-pointer shrink-0"
+        class="ld-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0"
       >
         <ExternalLink class="h-2.5 w-2.5" />
         <span>Dolphin</span>
@@ -2419,7 +2419,7 @@
     style="left: {collapsedCrumbsMenu.x}px; top: {collapsedCrumbsMenu.y}px;"
     class="fixed z-50 w-[236px] max-h-[min(260px,calc(100vh-16px))] overflow-y-auto ld-popover p-1.5 space-y-0.5 text-xs select-none"
   >
-    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+    <div class="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
       中间路径 ({breadcrumbDisplay.collapsed.length} 级)
     </div>
     {#each breadcrumbDisplay.collapsed as seg (seg.path)}
@@ -2704,7 +2704,7 @@
 
       {#if modalKind === "mkdir" || modalKind === "rename"}
         <div class="space-y-2">
-          <div class="text-[11px] text-ink-muted truncate" title={currentPath}>
+          <div class="text-xs text-ink-muted truncate" title={currentPath}>
             {modalKind === "mkdir" ? `位置：${listing?.display_path ?? currentPath}` : `原名称：${modalTarget?.name ?? ""}`}
           </div>
           <input
@@ -2728,13 +2728,13 @@
           </p>
           <div class="rounded-xl border border-border bg-panel-alt/70 p-2.5 max-h-36 overflow-y-auto space-y-1">
             {#each modalTrashEntries.slice(0, 8) as t (t.path)}
-              <div class="flex items-center gap-2 text-[11px] text-ink truncate">
+              <div class="flex items-center gap-2 text-xs text-ink truncate">
                 <span class="shrink-0">{@render entryIcon(t, "h-3.5 w-3.5")}</span>
                 <span class="truncate font-medium">{t.name}</span>
               </div>
             {/each}
             {#if modalTrashEntries.length > 8}
-              <div class="text-[10px] text-ink-subtle pl-5">
+              <div class="text-xs text-ink-subtle pl-5">
                 ... 以及另外 {modalTrashEntries.length - 8} 个项目
               </div>
             {/if}
@@ -2743,7 +2743,7 @@
       {/if}
 
       {#if modalError}
-        <div class="rounded-lg bg-red-500/12 border border-danger/35 px-2.5 py-1.5 text-[11px] text-danger">
+        <div class="rounded-lg bg-red-500/12 border border-danger/35 px-2.5 py-1.5 text-xs text-danger">
           {modalError}
         </div>
       {/if}

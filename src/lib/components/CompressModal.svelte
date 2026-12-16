@@ -80,14 +80,14 @@
       </div>
 
       <div class="space-y-3 text-xs">
-        <div class="text-[11px] text-ink-muted truncate" title={destDisplayPath}>
+        <div class="text-xs text-ink-muted truncate" title={destDisplayPath}>
           保存位置：{destDisplayPath}
         </div>
 
         <!-- Selected items preview -->
         <div class="rounded-xl border border-border bg-panel-alt/65 p-2.5 max-h-28 overflow-y-auto space-y-1">
           {#each entries.slice(0, 6) as item (item.path)}
-            <div class="flex items-center gap-2 text-[11px] text-ink truncate">
+            <div class="flex items-center gap-2 text-xs text-ink truncate">
               {#if item.is_dir}
                 <Folder class="h-3.5 w-3.5 text-warn shrink-0" />
               {:else}
@@ -97,7 +97,7 @@
             </div>
           {/each}
           {#if entries.length > 6}
-            <div class="text-[10px] text-ink-subtle pl-5">
+            <div class="text-xs text-ink-subtle pl-5">
               ... 共 {entries.length} 个选中项目
             </div>
           {/if}
@@ -114,11 +114,11 @@
           >
             <div class="flex items-center justify-between">
               <span class="font-mono font-semibold text-xs">.ZIP</span>
-              <span class="rounded bg-accent/15 px-1.5 py-0.2 text-[9px] font-medium text-accent">
+              <span class="rounded bg-accent/15 px-1.5 py-0.2 text-xs font-medium text-accent">
                 推荐
               </span>
             </div>
-            <div class="mt-0.5 text-[10px] text-ink-muted">Windows / SteamOS 通用</div>
+            <div class="mt-0.5 text-xs text-ink-muted">Windows / SteamOS 通用</div>
           </button>
 
           <button
@@ -129,13 +129,13 @@
               : 'border-border bg-panel-alt/50 text-ink-muted hover:text-ink'}"
           >
             <div class="font-mono font-semibold text-xs">.TAR.GZ</div>
-            <div class="mt-0.5 text-[10px] text-ink-muted">Linux 标准压缩格式</div>
+            <div class="mt-0.5 text-xs text-ink-muted">Linux 标准压缩格式</div>
           </button>
         </div>
 
         <!-- Archive Name Input -->
         <div class="space-y-1">
-          <label for="compress-name-input" class="block text-[11px] font-medium text-ink-muted">
+          <label for="compress-name-input" class="block text-xs font-medium text-ink-muted">
             压缩包文件名
           </label>
           <div class="flex items-center gap-1.5">
@@ -161,7 +161,7 @@
       </div>
 
       {#if error}
-        <div class="rounded-lg bg-red-500/12 border border-danger/35 px-2.5 py-1.5 text-[11px] text-danger">
+        <div class="rounded-lg bg-red-500/12 border border-danger/35 px-2.5 py-1.5 text-xs text-danger">
           {error}
         </div>
       {/if}

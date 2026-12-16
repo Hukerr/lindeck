@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.13",
+    app_version: "0.9.14",
   };
 }
 
@@ -1239,20 +1239,20 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.13";
+  const latest = "0.9.14";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} Epic 登录体验大升级：Steam Deck 免复制粘贴一键自动登录`,
-    "• 零复制粘贴自动捕获登录：点击「一键登录 Epic 账号」在内置窗口完成登录后，系统在重定向瞬间自动捕获 authorizationCode、自动关闭窗口、完成 Legendary 认证并立即拉取全部游戏库，彻底告别掌机上框选/复制/粘贴 JSON 的痛苦。",
-    "• 精准诊断 Legendary 静默失败与账号兼容：修复 Legendary `auth --code` 认证失败仍返回退出码 0 导致吞掉真实报错的问题，自动识别授权码过期、网络/代理不通、Epic 条款验证等病因并给出中文提示；兼容无 displayName 的 Epic 账号 `user.json` 与一键切换账号。",
+    `### LinDeck v${latest} 全站排版与掌机易读性深度重构`,
+    "- **全局字体阶梯与三档阅读字号**：清空全站 1,341 处 9–11px 微小字号，建立面向 Steam Deck 7 寸 1280×800 屏幕的 `标准 / 舒适（默认）/ 超大` 三档无级字号切换，配合 WCAG AAA 高对比度深浅色阶。",
+    "- **全 10 大页面首屏减噪与重构**：精简侧边栏三分组导航并自动切页置顶滚动，压缩 Epic/原神/存储/插件商店/软件专区头部冗余，消除药丸标签堆砌与截断换行，内置结构化富文本更新日志渲染器。",
   ].join("\n");
 
   return {
-    current_version: "0.9.13",
+    current_version: "0.9.14",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

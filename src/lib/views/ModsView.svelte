@@ -492,52 +492,32 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="space-y-4 min-w-0">
-  <!-- Header & 3-Tab Switcher -->
+  <!-- Clean Single-Row Header & 3-Tab Switcher -->
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="min-w-0">
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold tracking-tight text-ink">模组管理</h1>
-        {#if overview}
-          <span class="inline-flex items-center gap-1 rounded-md bg-accent-soft border border-accent/25 px-2 py-0.5 font-mono text-[10px] font-medium text-accent tabular-nums">
-            已识别 {overview.total_games} 款游戏
-          </span>
-          <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 font-mono text-[10px] font-medium text-ok tabular-nums">
-            {overview.enabled_mods} / {overview.total_mods} 启用
-          </span>
-        {/if}
-      </div>
-      <p class="text-xs text-ink-muted mt-0.5">
-        傻瓜式自动识别压缩包与游戏引擎、硬链接零额外空间部署、原版无损备份，与游戏模式「LinDeck 助手」实时互通
-      </p>
+    <div class="min-w-0 flex flex-wrap items-center gap-2.5">
+      <h1 class="ld-page-title">模组管理</h1>
+      {#if overview}
+        <span class="ld-pill bg-accent-soft border border-accent/25 text-accent font-mono tabular-nums">
+          {overview.total_games} 款游戏 · {overview.enabled_mods}/{overview.total_mods} 启用
+        </span>
+      {/if}
     </div>
 
-    <div class="flex flex-wrap items-center gap-2 shrink-0">
-      <button
-        type="button"
-        disabled={loadingOverview}
-        onclick={() => refreshOverview(true)}
-        class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-      >
-        <RefreshCw class="h-3.5 w-3.5 {loadingOverview ? 'animate-spin' : ''}" />
-        <span>刷新</span>
-      </button>
-
-      <div class="ld-seg inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="模组管理功能切换">
+    <div class="flex items-center gap-2 shrink-0">
+      <div class="ld-seg inline-flex items-center gap-0.5" role="tablist" aria-label="模组管理功能切换">
         <button
           type="button"
           role="tab"
           aria-selected={subTab === "games"}
           onclick={() => switchSubTab("games")}
-          class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {subTab === 'games'
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap {subTab === 'games'
             ? 'ld-seg-active text-ink'
             : 'text-ink-muted hover:text-ink'}"
         >
           <PackageCheck class="h-3.5 w-3.5 {subTab === 'games' ? 'text-accent' : ''}" />
-          <span>我的游戏模组</span>
+          <span>游戏模组</span>
           {#if overview}
-            <span class="rounded-full bg-panel-alt px-1.5 font-mono text-[10px] text-ink-muted tabular-nums">
-              {overview.total_mods}
-            </span>
+            <span class="font-mono text-xs opacity-75 tabular-nums">{overview.total_mods}</span>
           {/if}
         </button>
 
@@ -546,14 +526,14 @@
           role="tab"
           aria-selected={subTab === "import"}
           onclick={() => switchSubTab("import")}
-          class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {subTab === 'import'
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap {subTab === 'import'
             ? 'ld-seg-active text-ink'
             : 'text-ink-muted hover:text-ink'}"
         >
           <Upload class="h-3.5 w-3.5 {subTab === 'import' ? 'text-accent' : ''}" />
-          <span>导入与自动识别</span>
+          <span>导入识别</span>
           {#if downloads.length > 0}
-            <span class="rounded-full bg-accent-soft px-1.5 font-mono text-[10px] font-semibold text-accent tabular-nums">
+            <span class="rounded-full bg-accent-soft px-1.5 font-mono text-xs font-semibold text-accent tabular-nums">
               {downloads.length}
             </span>
           {/if}
@@ -564,14 +544,24 @@
           role="tab"
           aria-selected={subTab === "sources"}
           onclick={() => switchSubTab("sources")}
-          class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {subTab === 'sources'
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap {subTab === 'sources'
             ? 'ld-seg-active text-ink'
             : 'text-ink-muted hover:text-ink'}"
         >
           <BookOpen class="h-3.5 w-3.5 {subTab === 'sources' ? 'text-accent' : ''}" />
-          <span>去哪找模组</span>
+          <span>模组来源</span>
         </button>
       </div>
+
+      <button
+        type="button"
+        disabled={loadingOverview}
+        onclick={() => refreshOverview(true)}
+        class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+      >
+        <RefreshCw class="h-3.5 w-3.5 {loadingOverview ? 'animate-spin' : ''}" />
+        <span>刷新</span>
+      </button>
     </div>
   </div>
 
@@ -585,18 +575,18 @@
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-semibold text-ink">游戏模式快捷开关联动 · LinDeck 助手</span>
           {#if overview?.decky_companion_installed}
-            <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.2 text-[10px] font-medium text-ok">
+            <span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.2 text-xs font-medium text-ok">
               <CheckCircle2 class="h-3 w-3" />
               已安装 Decky 伴侣插件
             </span>
           {:else}
-            <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/25 px-2 py-0.2 text-[10px] font-medium text-warn">
+            <span class="inline-flex items-center gap-1 rounded-md bg-amber-500/12 border border-amber-500/25 px-2 py-0.2 text-xs font-medium text-warn">
               可一键安装至游戏模式
             </span>
           {/if}
         </div>
-        <p class="text-[11px] text-ink-muted truncate">
-          桌面端用 LinDeck 一键识别导入，切回游戏模式按 <code class="font-mono text-ink">...</code> 打开「LinDeck 助手 → 模组开关」即可毫秒级启停模组（共享注册表与安全锁）。
+        <p class="mt-0.5 text-xs text-ink-muted leading-relaxed">
+          桌面端一键识别导入，切回游戏模式按 <code class="font-mono text-ink">...</code> 打开「LinDeck 助手 → 模组开关」即可毫秒级启停。
         </p>
       </div>
     </div>
@@ -611,7 +601,7 @@
         <span>前往插件商店</span>
       </button>
     {:else}
-      <span class="text-[11px] text-ink-subtle shrink-0">
+      <span class="text-xs text-ink-subtle shrink-0">
         在左侧「游戏模式与插件」安装 LinDeck 助手
       </span>
     {/if}
@@ -628,14 +618,14 @@
             <input
               type="text"
               bind:value={gameSearch}
-              placeholder="搜索已装游戏、中文名或 AppID..."
+              placeholder="搜游戏名或 AppID…"
               class="w-full rounded-xl bg-panel-alt border border-border pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
             />
           </div>
           <button
             type="button"
             onclick={() => (onlyModdedGames = !onlyModdedGames)}
-            class="rounded-xl px-2.5 py-1.5 text-[11px] font-medium border cursor-pointer shrink-0 transition-colors {onlyModdedGames
+            class="rounded-xl px-2.5 py-1.5 text-xs font-medium border cursor-pointer shrink-0 transition-colors {onlyModdedGames
               ? 'bg-accent-soft border-accent/40 text-accent'
               : 'bg-panel-alt border-border text-ink-muted hover:text-ink'}"
           >
@@ -650,7 +640,7 @@
         {:else if filteredGames.length === 0}
           <div class="ld-sub-tile p-6 text-center space-y-2">
             <p class="text-xs font-medium text-ink">未找到匹配的 Steam 游戏</p>
-            <p class="text-[11px] text-ink-muted">
+            <p class="text-sm leading-relaxed text-ink-muted">
               {onlyModdedGames ? "当前筛选下暂无已装模组的游戏，可取消「仅看有模组」或先导入模组。" : "请确认 Steam 游戏已安装或外置 microSD 卡已挂载。"}
             </p>
           </div>
@@ -675,18 +665,18 @@
                         {gameDisplayName(game)}
                       </span>
                       {#if game.is_running}
-                        <span class="rounded bg-amber-500/18 border border-amber-500/35 px-1.5 py-0.2 text-[10px] font-medium text-warn shrink-0">
+                        <span class="rounded bg-amber-500/18 border border-amber-500/35 px-1.5 py-0.2 text-xs font-medium text-warn shrink-0">
                           运行中
                         </span>
                       {/if}
                     </div>
                     {#if game.cn_name}
-                      <p class="text-[11px] text-ink-subtle truncate">{game.name}</p>
+                      <p class="text-sm leading-relaxed text-ink-subtle truncate">{game.name}</p>
                     {/if}
                   </div>
 
                   <span
-                    class="rounded-lg px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums shrink-0 border {game.enabled_mods > 0
+                    class="rounded-lg px-2 py-0.5 font-mono text-xs font-semibold tabular-nums shrink-0 border {game.enabled_mods > 0
                       ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                       : 'bg-panel-alt border-border text-ink-muted'}"
                   >
@@ -694,7 +684,7 @@
                   </span>
                 </div>
 
-                <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                   <span
                     class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 border {game.sd_card_unmounted
                       ? 'bg-rose-500/12 border-rose-500/30 text-danger'
@@ -742,34 +732,34 @@
           </div>
         {:else}
           {@const activeGame = selectedGame}
-          <!-- Game Header Card -->
+          <!-- Game Header Card (Single-Row Actions + Truncated Path, Zero Mid-Word Break!) -->
           <div class="ld-glass-card p-4 space-y-3 min-w-0">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="min-w-0">
+            <div class="flex items-start justify-between gap-3 min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-base font-semibold text-ink truncate">
+                  <h2 class="text-base font-bold text-ink truncate">
                     {gameDisplayName(activeGame)}
                   </h2>
-                  <span class="rounded-md bg-panel-alt border border-border px-2 py-0.5 font-mono text-[10px] text-ink-muted">
-                    AppID {activeGame.appid}
-                  </span>
-                  <span class="rounded-md bg-accent-soft border border-accent/25 px-2 py-0.5 text-[10px] font-medium text-accent">
-                    {activeGame.engine_label}
+                  <span class="text-xs font-mono text-ink-muted whitespace-nowrap">
+                    AppID {activeGame.appid} · {activeGame.engine_label}
                   </span>
                 </div>
-                <p class="text-[11px] text-ink-subtle font-mono mt-1 break-all">
+                <p
+                  class="text-xs text-ink-subtle font-mono mt-1 truncate"
+                  title={activeGame.default_mod_full_dir || activeGame.install_path}
+                >
                   {activeGame.default_mod_full_dir || activeGame.install_path}
                 </p>
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div class="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onclick={() => handleRevealFolder(activeGame.install_path, "游戏根目录")}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
                 >
                   <FolderOpen class="h-3.5 w-3.5" />
-                  <span>游戏目录</span>
+                  <span>游戏</span>
                 </button>
                 <button
                   type="button"
@@ -778,7 +768,7 @@
                       activeGame.default_mod_full_dir || activeGame.install_path,
                       "Mod 目录",
                     )}
-                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
                 >
                   <Folder class="h-3.5 w-3.5" />
                   <span>Mod 目录</span>
@@ -789,16 +779,16 @@
                     type="button"
                     onclick={() =>
                       handleOpenUrl(workshopUrl, `${gameDisplayName(activeGame)} 创意工坊`)}
-                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                    class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
                   >
                     <ExternalLink class="h-3.5 w-3.5 text-accent" />
-                    <span>创意工坊</span>
+                    <span>工坊</span>
                   </button>
                 {/if}
                 <button
                   type="button"
                   onclick={() => jumpToImportForGame(activeGame)}
-                  class="ld-btn-pri inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold cursor-pointer"
+                  class="ld-btn-pri inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
                   <Upload class="h-3.5 w-3.5" />
                   <span>导入模组</span>
@@ -816,7 +806,7 @@
 
             <!-- Missing Proton prefix notice -->
             {#if activeGame.missing_proton_prefix}
-              <div class="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 flex items-start gap-2 text-[11px] text-warn">
+              <div class="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 flex items-start gap-2 text-xs text-warn">
                 <Info class="h-4 w-4 shrink-0 mt-0.5" />
                 <span>尚未检测到该游戏的 Proton 兼容目录（drive_c），请先通过 Steam 启动一次游戏后再导入 AppData 类模组。</span>
               </div>
@@ -830,48 +820,48 @@
                   ? 'border-emerald-500/30'
                   : 'border-amber-500/35'}"
               >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-1.5 text-xs font-semibold {rec.is_configured_in_steam ? 'text-ok' : 'text-warn'}">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 text-xs font-semibold min-w-0 {rec.is_configured_in_steam ? 'text-ok' : 'text-warn'}">
                     {#if rec.is_configured_in_steam}
                       <CheckCircle2 class="h-4 w-4 shrink-0" />
-                      <span>Steam 启动选项已就绪（Proton 升级不丢失）</span>
+                      <span class="truncate">Steam 启动选项已就绪</span>
                     {:else}
                       <Wrench class="h-4 w-4 shrink-0" />
-                      <span>需添加 Steam 启动选项以加载钩子 DLL / 参数</span>
+                      <span class="truncate">需添加 Steam 启动选项</span>
                     {/if}
                   </div>
 
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onclick={() => (showLaunchGuide = !showLaunchGuide)}
-                      class="ld-btn-ghost rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+                      class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs cursor-pointer whitespace-nowrap"
                     >
-                      {showLaunchGuide ? "收起步骤" : "3 步教程"}
+                      {showLaunchGuide ? "收起" : "3 步教程"}
                     </button>
                     <button
                       type="button"
                       onclick={() =>
                         copyText(`launch-${activeGame.appid}`, rec.recommended_string, "Steam 启动选项")}
-                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
                     >
                       {#if copiedKey === `launch-${activeGame.appid}`}
                         <Check class="h-3 w-3" />
                         <span>已复制</span>
                       {:else}
                         <Copy class="h-3 w-3" />
-                        <span>一键复制启动项</span>
+                        <span>一键复制</span>
                       {/if}
                     </button>
                   </div>
                 </div>
 
-                <div class="rounded-lg bg-panel px-2.5 py-1.5 border border-border font-mono text-[11px] text-ink select-all break-all">
+                <div class="rounded-lg bg-panel px-2.5 py-1.5 border border-border font-mono text-xs text-ink select-all break-all">
                   {rec.recommended_string}
                 </div>
 
                 {#if !rec.is_configured_in_steam && rec.missing_items.length > 0}
-                  <div class="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+                  <div class="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
                     <span>Steam 当前未检测到：</span>
                     {#each rec.missing_items as miss}
                       <span class="rounded bg-amber-500/15 px-1.5 py-0.2 font-mono text-warn">
@@ -882,7 +872,7 @@
                 {/if}
 
                 {#if showLaunchGuide && rec.guide_steps.length > 0}
-                  <ol class="list-decimal list-inside space-y-1 text-[11px] text-ink-muted pt-1 border-t border-border">
+                  <ol class="list-decimal list-inside space-y-1 text-xs text-ink-muted pt-1 border-t border-border">
                     {#each rec.guide_steps as step}
                       <li>{step}</li>
                     {/each}
@@ -901,7 +891,7 @@
                   已安装模组 ({activeGame.enabled_mods} / {activeGame.total_mods} 已启用)
                 </h3>
               </div>
-              <span class="text-[11px] text-ink-subtle">
+              <span class="text-xs text-ink-subtle">
                 优先级数值越高，文件冲突时越优先覆盖（支持无损还原原版）
               </span>
             </div>
@@ -910,7 +900,7 @@
               <div class="ld-sub-tile p-7 text-center space-y-2.5">
                 <Archive class="h-7 w-7 text-ink-subtle mx-auto" />
                 <p class="text-xs font-medium text-ink">该游戏尚未通过 LinDeck 安装模组</p>
-                <p class="text-[11px] text-ink-muted">
+                <p class="text-sm leading-relaxed text-ink-muted">
                   从 Nexus / Thunderstore / 社区下载 .zip / .7z / .rar / .pak 后，即可自动识别并安全部署。
                 </p>
                 <div class="pt-1">
@@ -939,20 +929,20 @@
                           <span class="text-xs font-semibold text-ink break-words">
                             {mod.name}
                           </span>
-                          <span class="rounded bg-panel border border-border px-1.5 py-0.2 text-[10px] text-ink-muted">
+                          <span class="rounded bg-panel border border-border px-1.5 py-0.2 text-xs text-ink-muted">
                             {modTypeLabel(mod.mod_type)}
                           </span>
-                          <span class="rounded bg-panel border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-subtle">
+                          <span class="rounded bg-panel border border-border px-1.5 py-0.2 font-mono text-xs text-ink-subtle">
                             优先级 {mod.priority}
                           </span>
                           {#each mod.dll_overrides as dll}
-                            <span class="rounded bg-accent-soft border border-accent/25 px-1.5 py-0.2 font-mono text-[10px] text-accent">
+                            <span class="rounded bg-accent-soft border border-accent/25 px-1.5 py-0.2 font-mono text-xs text-accent">
                               {dll}.dll
                             </span>
                           {/each}
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
                           <span>{mod.file_count} 个文件 · {formatBytes(mod.total_bytes)}</span>
                           <span>{deployMethodLabel(mod.deploy_method)}</span>
                           <span class="truncate max-w-[260px]" title={mod.source_archive}>
@@ -961,11 +951,11 @@
                         </div>
 
                         {#if mod.notes}
-                          <p class="text-[11px] text-ink-subtle leading-snug">{mod.notes}</p>
+                          <p class="text-sm text-ink-subtle leading-snug">{mod.notes}</p>
                         {/if}
 
                         {#if mod.conflict_file_count > 0}
-                          <div class="inline-flex flex-wrap items-center gap-1 rounded-lg bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-[10px] text-warn">
+                          <div class="inline-flex flex-wrap items-center gap-1 rounded-lg bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-xs text-warn">
                             <AlertTriangle class="h-3 w-3 shrink-0" />
                             <span>
                               与 {mod.conflicting_mod_names.join("、")} 存在 {mod.conflict_file_count} 个同名文件冲突（可调优先级决定胜出方）
@@ -1046,7 +1036,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-xs font-semibold text-ink">选择本地模组压缩包、单文件或已解压文件夹</h2>
-            <p class="text-[11px] text-ink-muted">
+            <p class="text-sm leading-relaxed text-ink-muted">
               支持 .zip / .7z / .rar / .tar.gz / 散装 .pak / .dll / .archive / .esp 及文件夹，自动剥离套娃目录与 __MACOSX 垃圾
             </p>
           </div>
@@ -1104,7 +1094,7 @@
               type="button"
               disabled={loadingDownloads}
               onclick={() => refreshDownloads(true)}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
+              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs cursor-pointer disabled:opacity-50 shrink-0"
             >
               <RefreshCw class="h-3 w-3 {loadingDownloads ? 'animate-spin' : ''}" />
               <span>重新扫描</span>
@@ -1118,7 +1108,7 @@
           {:else if downloads.length === 0}
             <div class="ld-sub-tile p-5 text-center space-y-1.5">
               <p class="text-xs font-medium text-ink">下载目录暂未发现模组包</p>
-              <p class="text-[11px] text-ink-muted">
+              <p class="text-sm leading-relaxed text-ink-muted">
                 从浏览器下载 .zip / .7z / .rar / .pak 到 ~/Downloads 后点击「重新扫描」即可一键识别。
               </p>
             </div>
@@ -1138,11 +1128,11 @@
                     <span class="text-xs font-medium text-ink break-all leading-snug">
                       {cand.name}
                     </span>
-                    <span class="rounded bg-panel border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted shrink-0">
+                    <span class="rounded bg-panel border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted shrink-0">
                       {cand.is_dir ? "文件夹" : formatBytes(cand.size_bytes)}
                     </span>
                   </div>
-                  <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                     <span class="rounded bg-panel-alt border border-border px-1.5 py-0.2 text-ink-muted">
                       {cand.quick_hint}
                     </span>
@@ -1175,15 +1165,15 @@
                 </p>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-left pt-2">
-                <div class="rounded-xl bg-panel border border-border p-2.5 text-[11px]">
+                <div class="rounded-xl bg-panel border border-border p-2.5 text-xs">
                   <p class="font-semibold text-ink">1. 自动去套娃</p>
                   <p class="text-ink-muted mt-0.5">剥离外层无用目录与 __MACOSX，杜绝 ~mods/~mods</p>
                 </div>
-                <div class="rounded-xl bg-panel border border-border p-2.5 text-[11px]">
+                <div class="rounded-xl bg-panel border border-border p-2.5 text-xs">
                   <p class="font-semibold text-ink">2. 自动备份原版</p>
                   <p class="text-ink-muted mt-0.5">覆盖前自动保留原版文件，关闭或卸载一键还原</p>
                 </div>
-                <div class="rounded-xl bg-panel border border-border p-2.5 text-[11px]">
+                <div class="rounded-xl bg-panel border border-border p-2.5 text-xs">
                   <p class="font-semibold text-ink">3. 零空间硬链接</p>
                   <p class="text-ink-muted mt-0.5">同盘硬链接秒切，完美兼容 SSD 与 microSD 卡</p>
                 </div>
@@ -1198,15 +1188,15 @@
                   <h3 class="text-sm font-semibold text-ink break-all">
                     {inspection.source_name}
                   </h3>
-                  <span class="rounded-md border px-2 py-0.5 text-[10px] font-semibold {topConf.cls}">
+                  <span class="rounded-md border px-2 py-0.5 text-xs font-semibold {topConf.cls}">
                     {topConf.label}
                   </span>
                 </div>
-                <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                   <span>{inspection.file_count} 个文件 · {formatBytes(inspection.total_bytes)}</span>
                   <span>识别类型：{modTypeLabel(inspection.mod_type)}</span>
                   {#if inspection.strip_prefix}
-                    <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.2 font-mono text-[10px] text-ok">
+                    <span class="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.2 font-mono text-xs text-ok">
                       已自动剥离包装层：{inspection.strip_prefix}/
                     </span>
                   {/if}
@@ -1228,7 +1218,7 @@
               <div class="space-y-2">
                 {#each inspection.warnings as warn}
                   <div
-                    class="rounded-xl px-3 py-2 border flex items-start gap-2 text-[11px] {warn.level === 'danger'
+                    class="rounded-xl px-3 py-2 border flex items-start gap-2 text-xs {warn.level === 'danger'
                       ? 'bg-rose-500/12 border-rose-500/35 text-danger'
                       : warn.level === 'warn'
                         ? 'bg-amber-500/12 border-amber-500/35 text-warn'
@@ -1252,7 +1242,7 @@
 
             <!-- Match Reason -->
             {#if selectedCandidate?.match_reason}
-              <div class="ld-sub-tile px-3 py-2 text-[11px] text-ink-muted flex items-center gap-2">
+              <div class="ld-sub-tile px-3 py-2 text-xs text-ink-muted flex items-center gap-2">
                 <CheckCircle2 class="h-3.5 w-3.5 text-ok shrink-0" />
                 <span>{selectedCandidate.match_reason}</span>
               </div>
@@ -1261,7 +1251,7 @@
             <!-- Editable Target & Mod Metadata Form -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="space-y-1 min-w-0">
-                <label for="mod-target-game" class="text-[11px] font-medium text-ink-muted">
+                <label for="mod-target-game" class="text-xs font-medium text-ink-muted">
                   目标已装 Steam 游戏（支持手动改选）
                 </label>
                 <select
@@ -1284,7 +1274,7 @@
               </div>
 
               <div class="space-y-1 min-w-0">
-                <label for="mod-display-name" class="text-[11px] font-medium text-ink-muted">
+                <label for="mod-display-name" class="text-xs font-medium text-ink-muted">
                   模组显示名称
                 </label>
                 <input
@@ -1297,7 +1287,7 @@
 
               <div class="space-y-1 sm:col-span-2 min-w-0">
                 <div class="flex flex-wrap items-center justify-between gap-1.5">
-                  <label for="mod-target-rel" class="text-[11px] font-medium text-ink-muted">
+                  <label for="mod-target-rel" class="text-xs font-medium text-ink-muted">
                     相对部署子目录（留空则部署到目标根目录）
                   </label>
                   {#if selectedInstallGame}
@@ -1305,14 +1295,14 @@
                       <button
                         type="button"
                         onclick={() => applyTargetPreset("default")}
-                        class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-ink cursor-pointer"
+                        class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
                       >
                         默认目录
                       </button>
                       <button
                         type="button"
                         onclick={() => applyTargetPreset("game_root")}
-                        class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-ink cursor-pointer"
+                        class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
                       >
                         游戏根目录
                       </button>
@@ -1320,7 +1310,7 @@
                         <button
                           type="button"
                           onclick={() => applyTargetPreset("ue_mods")}
-                          class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-ink cursor-pointer"
+                          class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
                         >
                           UE ~mods
                         </button>
@@ -1329,7 +1319,7 @@
                         <button
                           type="button"
                           onclick={() => applyTargetPreset("proton_c")}
-                          class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-ink cursor-pointer"
+                          class="rounded-md bg-panel-alt border border-border px-1.5 py-0.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
                         >
                           Proton drive_c
                         </button>
@@ -1345,7 +1335,7 @@
                   class="w-full rounded-xl bg-panel-alt border border-border px-2.5 py-1.5 font-mono text-xs text-ink focus:outline-none focus:border-accent"
                 />
                 {#if installPreviewFullPath}
-                  <p class="text-[10px] font-mono text-ink-subtle break-all">
+                  <p class="text-xs font-mono text-ink-subtle break-all">
                     最终部署位置：{installPreviewFullPath}
                   </p>
                 {/if}
@@ -1354,18 +1344,18 @@
 
             <!-- File Tree Preview -->
             <div class="space-y-1.5">
-              <div class="flex items-center justify-between text-[11px]">
+              <div class="flex items-center justify-between text-xs">
                 <span class="font-medium text-ink-muted inline-flex items-center gap-1">
                   <FileCode class="h-3.5 w-3.5" />
                   文件预览（已清洗规范化，共 {inspection.file_count} 个文件）
                 </span>
                 {#if inspection.detected_dll_overrides.length > 0}
-                  <span class="font-mono text-[10px] text-accent">
+                  <span class="font-mono text-xs text-accent">
                     检测到 Hook DLL：{inspection.detected_dll_overrides.map((d) => `${d}.dll`).join(", ")}
                   </span>
                 {/if}
               </div>
-              <div class="ld-sub-tile p-2.5 max-h-36 overflow-y-auto font-mono text-[11px] text-ink-muted space-y-0.5">
+              <div class="ld-sub-tile p-2.5 max-h-36 overflow-y-auto font-mono text-xs text-ink-muted space-y-0.5">
                 {#each inspection.preview_files as f}
                   <div class="truncate" title={f}>• {f}</div>
                 {/each}
@@ -1431,7 +1421,7 @@
               >
                 <ExternalLink class="h-3.5 w-3.5 text-accent" />
                 <span>{gameDisplayName({ name: wg.game_name, cn_name: wg.cn_name })}</span>
-                <span class="font-mono text-[10px] text-ink-subtle">创意工坊</span>
+                <span class="font-mono text-xs text-ink-subtle">创意工坊</span>
               </button>
             {/each}
           </div>
@@ -1444,7 +1434,7 @@
           <ShieldAlert class="h-4 w-4 shrink-0" />
           <span>防踩坑与防木马安全守则（新手必看）</span>
         </div>
-        <ul class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-ink-muted">
+        <ul class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-ink-muted">
           {#each sourcesReport?.safety_rules ?? [] as rule}
             <li class="ld-sub-tile px-3 py-2 leading-relaxed">{rule}</li>
           {/each}
@@ -1464,7 +1454,7 @@
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <h3 class="text-sm font-semibold text-ink">{src.name}</h3>
                   <span
-                    class="rounded-md px-2 py-0.5 text-[10px] font-semibold border shrink-0 {src.category === 'official'
+                    class="rounded-md px-2 py-0.5 text-xs font-semibold border shrink-0 {src.category === 'official'
                       ? 'bg-emerald-500/12 border-emerald-500/25 text-ok'
                       : src.category === 'advanced'
                         ? 'bg-amber-500/12 border-amber-500/25 text-warn'
@@ -1474,14 +1464,14 @@
                   </span>
                 </div>
                 <p class="text-xs text-ink-muted leading-relaxed">{src.summary}</p>
-                <div class="ld-sub-tile p-2.5 space-y-1 text-[11px]">
+                <div class="ld-sub-tile p-2.5 space-y-1 text-xs">
                   <p class="text-ink"><span class="text-ink-subtle">适用游戏：</span>{src.best_for}</p>
                   <p class="text-ink-muted"><span class="text-ink-subtle">实用贴士：</span>{src.tips}</p>
                 </div>
               </div>
 
               <div class="flex items-center justify-between gap-2 pt-1">
-                <span class="font-mono text-[10px] text-ink-subtle truncate">{src.url}</span>
+                <span class="font-mono text-xs text-ink-subtle truncate">{src.url}</span>
                 <button
                   type="button"
                   onclick={() => handleOpenUrl(src.url, src.name)}
