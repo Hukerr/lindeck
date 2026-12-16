@@ -21,6 +21,13 @@
 
 use crate::core::db::Database;
 use crate::core::env::{resolve_data_dir, resolve_home_dir};
+#[cfg(target_os = "linux")]
+use crate::core::epic_zh_titles::ensure_legendary_zh_locale_config;
+use crate::core::epic_zh_titles::{
+    load_zh_titles_cache, lookup_cached_steam_appid, normalize_game_title_key,
+    resolve_authoritative_zh_title_online, resolve_cached_or_curated_zh_title,
+    save_zh_titles_cache,
+};
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::files::{build_virtual_drives, discover_removable_media_dirs};
 use crate::core::games::build_proton_launch_options_with_mounts;
@@ -323,6 +330,7 @@ pub struct LegendaryInstalledRecord {
 pub struct EpicGameEntry {
     pub app_name: String,
     pub app_title: String,
+    pub zh_title: Option<String>,
     pub namespace: String,
     pub catalog_item_id: String,
     pub developer: String,
@@ -567,6 +575,7 @@ pub struct EpicBatchSteamSyncResult {
 pub struct EpicCoverBatchItem {
     pub app_name: String,
     pub data_url: Option<String>,
+    pub zh_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1034,17 +1043,24 @@ fn extract_code_query_param(s: &str) -> Option<String> {
     None
 }
 
-/// Validate that a URL is an HTTPS-443 Epic CDN image host (prevents SSRF / arbitrary host fetching).
+/// Validate that a URL is an HTTPS-443 Epic/Steam CDN image host (prevents SSRF / arbitrary host fetching).
+/// Automatically percent-encodes literal spaces that Epic CDN filenames frequently contain.
 pub fn validate_epic_cdn_url(url: &str) -> CoreResult<String> {
     let trimmed = url.trim();
-    let rest = trimmed.strip_prefix("https://").ok_or_else(|| {
+    if trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains('\t') {
+        return Err(CoreError::SecurityViolation(
+            "封面链接包含非法控制字符".into(),
+        ));
+    }
+    let normalized = if trimmed.contains(' ') {
+        trimmed.replace(' ', "%20")
+    } else {
+        trimmed.to_string()
+    };
+    let rest = normalized.strip_prefix("https://").ok_or_else(|| {
         CoreError::SecurityViolation("仅允许从 HTTPS Epic 官方 CDN 下载游戏封面".into())
     })?;
-    if trimmed.contains('\0')
-        || trimmed.contains('\n')
-        || trimmed.contains('\r')
-        || trimmed.contains(char::is_whitespace)
-    {
+    if normalized.contains(char::is_whitespace) {
         return Err(CoreError::SecurityViolation(
             "封面链接包含非法空白或控制字符".into(),
         ));
@@ -1060,14 +1076,18 @@ pub fn validate_epic_cdn_url(url: &str) -> CoreResult<String> {
     let allowed = host == "epicgames.com"
         || host.ends_with(".epicgames.com")
         || host == "unrealengine.com"
-        || host.ends_with(".unrealengine.com");
+        || host.ends_with(".unrealengine.com")
+        || host == "epicgames.dev"
+        || host.ends_with(".epicgames.dev")
+        || host.ends_with(".akamaized.net")
+        || host.ends_with(".steamstatic.com");
     if !allowed {
         return Err(CoreError::SecurityViolation(format!(
             "封面链接域名 '{}' 不在 Epic 官方 CDN 白名单内",
             host
         )));
     }
-    Ok(trimmed.to_string())
+    Ok(normalized)
 }
 
 /// Validate a runtime download URL against strict HTTPS-443 GitCode/GitHub mirror & upstream hosts.
@@ -1409,20 +1429,50 @@ fn extract_epic_key_images(metadata: &Value) -> (Option<String>, Option<String>,
         None
     };
 
+    let find_any_non_logo = || -> Option<String> {
+        for img in images {
+            let kind = img
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if kind.contains("logo") || kind.contains("esrb") || kind.contains("rating") {
+                continue;
+            }
+            if let Some(url) = img.get("url").and_then(Value::as_str) {
+                if let Ok(valid) = validate_epic_cdn_url(url) {
+                    return Some(valid);
+                }
+            }
+        }
+        None
+    };
+
     let tall = find_first(&[
         "DieselGameBoxTall",
         "OfferImageTall",
-        "Thumbnail",
+        "OfferImage_Portrait",
         "DieselStoreFrontTall",
+        "Thumbnail",
+        "CodeRedemption_340x440",
         "DieselGameBox",
-    ]);
+        "OfferImageWide",
+        "OfferImage_Wide",
+        "DieselStoreFrontWide",
+        "FeaturedMedia",
+    ])
+    .or_else(find_any_non_logo);
     let wide = find_first(&[
         "DieselGameBox",
         "OfferImageWide",
+        "OfferImage_Wide",
         "DieselStoreFrontWide",
         "FeaturedMedia",
         "DieselGameBoxTall",
-    ]);
+        "OfferImageTall",
+        "Thumbnail",
+    ])
+    .or_else(find_any_non_logo);
     let logo = find_first(&["DieselGameBoxLogo", "ProductLogo"]);
 
     (tall, wide, logo)
@@ -2090,6 +2140,24 @@ fn load_installed_map(config_dir: &Path) -> HashMap<String, LegendaryInstalledRe
         .unwrap_or_default()
 }
 
+fn load_key_images_from_legendary_meta_file(
+    config_dir: &Path,
+    app_name: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let path = config_dir.join("metadata").join(format!("{}.json", app_name));
+    if !path.is_file() || ensure_not_symlink(&path).is_err() {
+        return (None, None, None);
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return (None, None, None);
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return (None, None, None);
+    };
+    let metadata = val.get("metadata").unwrap_or(&val);
+    extract_epic_key_images(metadata)
+}
+
 fn find_local_cover_file(covers_dir: &Path, app_name: &str, suffix: &str) -> Option<PathBuf> {
     let stem = safe_epic_file_stem(app_name);
     for ext in ["jpg", "png", "webp"] {
@@ -2242,8 +2310,9 @@ pub fn inspect_epic_hub_with_roots(
     let grid_dir = active_account
         .and_then(|a| steam_grid_dir_for_shortcuts(Path::new(&a.shortcuts_vdf_path)));
 
-    // Merge cached Epic library + installed.json + Steam shortcuts
+    // Merge cached Epic library + installed.json + Steam shortcuts + zh-CN mainstream titles
     let cache = load_library_cache(data_dir);
+    let zh_cache = load_zh_titles_cache(data_dir);
     let installed_map = load_installed_map(&config_dir);
     let covers_dir = epic_covers_dir(data_dir);
 
@@ -2327,11 +2396,26 @@ pub fn inspect_epic_hub_with_roots(
             }
         }
         let steam_shortcut_healthy = in_steam && steam_issues.is_empty();
-        let has_local_cover = find_local_cover_file(&covers_dir, &app_name, "tall").is_some();
+        let has_local_cover = find_local_cover_file(&covers_dir, &app_name, "tall").is_some()
+            || find_local_cover_file(&covers_dir, &app_name, "wide").is_some();
+        let zh_title = resolve_cached_or_curated_zh_title(&cat.app_title, &zh_cache);
+        let (cover_tall_url, cover_wide_url, cover_logo_url) = if cat.cover_tall_url.is_none()
+            || cat.cover_wide_url.is_none()
+        {
+            let (mt, mw, ml) = load_key_images_from_legendary_meta_file(&config_dir, &app_name);
+            (
+                cat.cover_tall_url.or(mt),
+                cat.cover_wide_url.or(mw),
+                cat.cover_logo_url.or(ml),
+            )
+        } else {
+            (cat.cover_tall_url, cat.cover_wide_url, cat.cover_logo_url)
+        };
 
         games.push(EpicGameEntry {
             app_name,
             app_title: cat.app_title,
+            zh_title,
             namespace: cat.namespace,
             catalog_item_id: cat.catalog_item_id,
             developer: cat.developer,
@@ -2347,9 +2431,9 @@ pub fn inspect_epic_hub_with_roots(
             executable_exists,
             can_run_offline: inst.map(|i| i.can_run_offline).unwrap_or(cat.can_run_offline),
             cloud_save_supported: cat.cloud_save_supported,
-            cover_tall_url: cat.cover_tall_url,
-            cover_wide_url: cat.cover_wide_url,
-            cover_logo_url: cat.cover_logo_url,
+            cover_tall_url,
+            cover_wide_url,
+            cover_logo_url,
             has_local_cover,
             in_steam,
             steam_appid_u32,
@@ -2584,7 +2668,8 @@ fn curl_download_file_allowlisted(
         let headers = String::from_utf8_lossy(&out.stdout);
         let status_code = headers
             .lines()
-            .next()
+            .filter(|l| l.starts_with("HTTP/"))
+            .last()
             .and_then(|l| l.split_whitespace().nth(1))
             .and_then(|c| c.parse::<u16>().ok())
             .unwrap_or(0);
@@ -3066,6 +3151,7 @@ fn build_legendary_command(data_dir: &Path) -> CoreResult<std::process::Command>
     }
     let cfg_dir = epic_legendary_config_dir(data_dir);
     ensure_private_config_dir(&cfg_dir)?;
+    let _ = ensure_legendary_zh_locale_config(&cfg_dir);
     let mut cmd = host_command(&bin);
     cmd.env("LEGENDARY_CONFIG_PATH", &cfg_dir);
     Ok(cmd)
@@ -3460,6 +3546,50 @@ pub fn refresh_epic_library(
 }
 
 #[cfg(target_os = "linux")]
+fn curl_download_epic_cover_once(url: &str, dest_path: &Path) -> CoreResult<Vec<u8>> {
+    let valid_url = validate_epic_cdn_url(url)?;
+    let max_bytes_str = MAX_EPIC_COVER_BYTES.to_string();
+    let dest_str = dest_path.to_string_lossy().to_string();
+    let mut cmd = host_command("curl");
+    cmd.args([
+        "-sSL",
+        "--fail",
+        "--proto",
+        "=https",
+        "--max-redirs",
+        "5",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        "--max-filesize",
+        max_bytes_str.as_str(),
+        "-A",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "-H",
+        "Accept: image/jpeg, image/png, image/webp;q=0.8, */*;q=0.5",
+        "-o",
+        dest_str.as_str(),
+        valid_url.as_str(),
+    ]);
+    let out = run_command_with_timeout(cmd, Duration::from_secs(18))
+        .map_err(|e| CoreError::CommandFailed(format!("封面下载超时或失败：{}", e)))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(dest_path);
+        return Err(CoreError::CommandFailed(format!(
+            "封面下载失败：{}",
+            concise_curl_stderr(&String::from_utf8_lossy(&out.stderr))
+        )));
+    }
+    let bytes = std::fs::read(dest_path)?;
+    if bytes.is_empty() || bytes.len() > MAX_EPIC_COVER_BYTES {
+        let _ = std::fs::remove_file(dest_path);
+        return Err(CoreError::InvalidInput("封面文件大小异常".into()));
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "linux")]
 fn download_and_cache_epic_image(
     covers_dir: &Path,
     app_name: &str,
@@ -3472,88 +3602,235 @@ fn download_and_cache_epic_image(
     let valid_url = validate_epic_cdn_url(url)?;
     std::fs::create_dir_all(covers_dir)?;
 
-    // Request compact JPEG/PNG resize on Epic CDN for fast UI covers while staying crisp
-    let download_url = if suffix == "tall" && !valid_url.contains('?') {
-        format!("{}?h=480&w=360&resize=1", valid_url)
-    } else {
-        valid_url
-    };
+    // Build candidate URLs: try compact Akamai resize first for tall UI covers, then raw unmodified URL.
+    let mut attempt_urls: Vec<String> = Vec::with_capacity(2);
+    if suffix == "tall"
+        && !valid_url.contains('?')
+        && (valid_url.contains("epicgames.com") || valid_url.contains("unrealengine.com"))
+    {
+        attempt_urls.push(format!("{}?h=480&w=360&resize=1", valid_url));
+    }
+    attempt_urls.push(valid_url);
 
-    let tmp = covers_dir.join(format!(
-        ".cover.{}.{}.tmp",
-        safe_epic_file_stem(app_name),
-        uuid::Uuid::new_v4().simple()
-    ));
-
-    let dl = curl_download_file_allowlisted(
-        &download_url,
-        &tmp,
-        MAX_EPIC_COVER_BYTES as u64,
-        20,
-        validate_epic_cdn_url,
-        None,
-        None,
-    );
-    if let Err(e) = dl {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+    let mut last_err: Option<CoreError> = None;
+    for candidate_url in attempt_urls {
+        let tmp = covers_dir.join(format!(
+            ".cover.{}.{}.tmp",
+            safe_epic_file_stem(app_name),
+            uuid::Uuid::new_v4().simple()
+        ));
+        match curl_download_epic_cover_once(&candidate_url, &tmp) {
+            Ok(bytes) => {
+                if let Some((_, ext)) = detect_image_mime_and_ext(&bytes) {
+                    let final_path =
+                        covers_dir.join(format!("{}_{}.{}", safe_epic_file_stem(app_name), suffix, ext));
+                    std::fs::rename(&tmp, &final_path)?;
+                    return Ok(final_path);
+                }
+                let _ = std::fs::remove_file(&tmp);
+                last_err = Some(CoreError::InvalidInput(
+                    "下载的封面图片不是有效的 JPEG/PNG/WebP".into(),
+                ));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                last_err = Some(e);
+            }
+        }
     }
 
-    let bytes = std::fs::read(&tmp)?;
-    let Some((_, ext)) = detect_image_mime_and_ext(&bytes) else {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(CoreError::InvalidInput("下载的封面图片不是有效的 JPEG/PNG/WebP".into()));
-    };
-    let final_path = covers_dir.join(format!("{}_{}.{}", safe_epic_file_stem(app_name), suffix, ext));
-    std::fs::rename(&tmp, &final_path)?;
-    Ok(final_path)
+    Err(last_err.unwrap_or_else(|| CoreError::CommandFailed("封面下载失败".into())))
 }
 
-/// Fetch or read locally cached tall covers for a batch of visible Epic games as CSP-safe `data:` URLs.
+/// Fetch or read locally cached covers AND resolve authoritative mainstream Chinese titles
+/// for a batch of visible Epic games in parallel (up to 6 concurrent workers).
 pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
     let data_dir = resolve_data_dir();
     let covers_dir = epic_covers_dir(&data_dir);
     let cache = load_library_cache(&data_dir);
-    let url_map: HashMap<String, String> = cache
-        .map(|c| {
-            c.games
-                .into_iter()
-                .filter_map(|g| g.cover_tall_url.map(|u| (g.app_name, u)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let zh_cache = load_zh_titles_cache(&data_dir);
 
-    let mut out = Vec::new();
+    struct BatchTarget {
+        app_name: String,
+        app_title: String,
+        tall_url: Option<String>,
+        wide_url: Option<String>,
+        existing_zh: Option<String>,
+        already_checked_online: bool,
+        cached_steam_appid: Option<u64>,
+    }
+
+    let catalog_map: HashMap<String, CachedEpicCatalogGame> = cache
+        .map(|c| c.games.into_iter().map(|g| (g.app_name.clone(), g)).collect())
+        .unwrap_or_default();
+    let cfg_dir = epic_legendary_config_dir(&data_dir);
+    let installed_map = load_installed_map(&cfg_dir);
+
+    let mut targets: Vec<BatchTarget> = Vec::new();
     for raw in app_names.iter().take(MAX_COVER_BATCH_SIZE) {
         let Ok(app_name) = validate_epic_app_name(raw) else {
             continue;
         };
-        let local_path = find_local_cover_file(&covers_dir, &app_name, "tall").or_else(|| {
-            #[cfg(target_os = "linux")]
-            {
-                url_map
-                    .get(&app_name)
-                    .and_then(|u| download_and_cache_epic_image(&covers_dir, &app_name, "tall", u).ok())
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                let _ = &url_map;
-                None
-            }
-        });
+        let cat = catalog_map.get(&app_name);
+        let app_title = cat
+            .map(|g| g.app_title.clone())
+            .or_else(|| installed_map.get(&app_name).map(|i| i.title.clone()))
+            .unwrap_or_else(|| app_name.clone());
+        let existing_zh = resolve_cached_or_curated_zh_title(&app_title, &zh_cache);
+        let title_key = normalize_game_title_key(&app_title);
+        let already_checked_online = existing_zh.is_some() || zh_cache.entries.contains_key(&title_key);
+        let cached_steam_appid = lookup_cached_steam_appid(&app_title, &zh_cache);
 
-        let data_url = local_path.and_then(|p| {
-            let bytes = std::fs::read(&p).ok()?;
-            if bytes.is_empty() || bytes.len() > MAX_EPIC_COVER_BYTES {
-                return None;
-            }
-            let (mime, _) = detect_image_mime_and_ext(&bytes)?;
-            Some(format!("data:{};base64,{}", mime, encode_base64(&bytes)))
-        });
+        let (meta_tall, meta_wide, _) = if cat
+            .map(|g| g.cover_tall_url.is_none() && g.cover_wide_url.is_none())
+            .unwrap_or(true)
+        {
+            load_key_images_from_legendary_meta_file(&cfg_dir, &app_name)
+        } else {
+            (None, None, None)
+        };
 
-        out.push(EpicCoverBatchItem { app_name, data_url });
+        targets.push(BatchTarget {
+            app_name,
+            app_title,
+            tall_url: cat.and_then(|g| g.cover_tall_url.clone()).or(meta_tall),
+            wide_url: cat.and_then(|g| g.cover_wide_url.clone()).or(meta_wide),
+            existing_zh,
+            already_checked_online,
+            cached_steam_appid,
+        });
     }
-    out
+
+    if targets.is_empty() {
+        return Vec::new();
+    }
+
+    let new_zh_entries = std::sync::Arc::new(Mutex::new(Vec::<(
+        String,
+        crate::core::epic_zh_titles::EpicZhTitleCacheEntry,
+    )>::new()));
+    let results = std::sync::Arc::new(Mutex::new(Vec::<(usize, EpicCoverBatchItem)>::with_capacity(
+        targets.len(),
+    )));
+    let next_idx = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let targets = std::sync::Arc::new(targets);
+
+    let worker_count = targets.len().min(6).max(1);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let targets_ref = std::sync::Arc::clone(&targets);
+            let results_ref = std::sync::Arc::clone(&results);
+            let zh_ref = std::sync::Arc::clone(&new_zh_entries);
+            let idx_ref = std::sync::Arc::clone(&next_idx);
+            let covers_ref = &covers_dir;
+
+            scope.spawn(move || loop {
+                let idx = idx_ref.fetch_add(1, Ordering::Relaxed);
+                let Some(t) = targets_ref.get(idx) else {
+                    break;
+                };
+
+                // 1. Resolve authoritative Chinese title (curated/cached -> online Steam CN / Wikidata)
+                let mut resolved_zh = t.existing_zh.clone();
+                let mut steam_appid = t.cached_steam_appid;
+                if !t.already_checked_online {
+                    let entry = resolve_authoritative_zh_title_online(&t.app_title);
+                    if entry.zh_title.is_some() {
+                        resolved_zh = entry.zh_title.clone();
+                    }
+                    if entry.steam_appid.is_some() {
+                        steam_appid = entry.steam_appid;
+                    }
+                    let key = normalize_game_title_key(&t.app_title);
+                    zh_ref.lock().push((key, entry));
+                }
+
+                // 2. Resolve cover image: local tall -> local wide -> Epic tall -> Epic wide -> Steam CDN fallback
+                let local_path = find_local_cover_file(covers_ref, &t.app_name, "tall")
+                    .or_else(|| find_local_cover_file(covers_ref, &t.app_name, "wide"))
+                    .or_else(|| {
+                        #[cfg(target_os = "linux")]
+                        {
+                            if let Some(ref u) = t.tall_url {
+                                if let Ok(p) =
+                                    download_and_cache_epic_image(covers_ref, &t.app_name, "tall", u)
+                                {
+                                    return Some(p);
+                                }
+                            }
+                            if let Some(ref u) = t.wide_url {
+                                if let Ok(p) =
+                                    download_and_cache_epic_image(covers_ref, &t.app_name, "wide", u)
+                                {
+                                    return Some(p);
+                                }
+                            }
+                            if let Some(aid) = steam_appid {
+                                for steam_url in [
+                                    format!(
+                                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900_2x.jpg",
+                                        aid
+                                    ),
+                                    format!(
+                                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
+                                        aid
+                                    ),
+                                ] {
+                                    if let Ok(p) = download_and_cache_epic_image(
+                                        covers_ref,
+                                        &t.app_name,
+                                        "tall",
+                                        &steam_url,
+                                    ) {
+                                        return Some(p);
+                                    }
+                                }
+                            }
+                            None
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        {
+                            let _ = (&t.tall_url, &t.wide_url, steam_appid);
+                            None
+                        }
+                    });
+
+                let data_url = local_path.and_then(|p| {
+                    let bytes = std::fs::read(&p).ok()?;
+                    if bytes.is_empty() || bytes.len() > MAX_EPIC_COVER_BYTES {
+                        return None;
+                    }
+                    let (mime, _) = detect_image_mime_and_ext(&bytes)?;
+                    Some(format!("data:{};base64,{}", mime, encode_base64(&bytes)))
+                });
+
+                results_ref.lock().push((
+                    idx,
+                    EpicCoverBatchItem {
+                        app_name: t.app_name.clone(),
+                        data_url,
+                        zh_title: resolved_zh,
+                    },
+                ));
+            });
+        }
+    });
+
+    // Persist any newly resolved online authoritative Chinese titles once
+    let newly_resolved = std::mem::take(&mut *new_zh_entries.lock());
+    if !newly_resolved.is_empty() {
+        let mut updated_cache = load_zh_titles_cache(&data_dir);
+        for (k, v) in newly_resolved {
+            if !k.is_empty() {
+                updated_cache.entries.insert(k, v);
+            }
+        }
+        let _ = save_zh_titles_cache(&data_dir, &updated_cache);
+    }
+
+    let mut ordered = std::mem::take(&mut *results.lock());
+    ordered.sort_by_key(|(idx, _)| *idx);
+    ordered.into_iter().map(|(_, item)| item).collect()
 }
 
 // ==================== Game Size Inspection, Download, Update, Verify, Uninstall & Cloud Saves ====================
@@ -4267,9 +4544,13 @@ pub fn sync_epic_game_to_steam_with_roots(
 
     let mut icon_path_for_vdf: Option<String> = None;
 
+    let zh_cache = load_zh_titles_cache(data_dir);
+    let display_title = resolve_cached_or_curated_zh_title(&inst.title, &zh_cache)
+        .unwrap_or_else(|| inst.title.clone());
+
     let mut params = UpsertShortcutParams {
         existing_appid_u32: existing_appid,
-        app_name: inst.title.clone(),
+        app_name: display_title.clone(),
         exe: exe_path.to_string_lossy().into_owned(),
         start_dir: inst.install_path.clone(),
         icon: None,
@@ -4344,7 +4625,7 @@ pub fn sync_epic_game_to_steam_with_roots(
     let steam_uri = format!("steam://rungameid/{}", entry.rungameid);
     Ok(EpicSteamSyncResult {
         app_name: valid_app,
-        app_title: inst.title.clone(),
+        app_title: display_title.clone(),
         appid_u32: entry.appid_u32,
         rungameid: entry.rungameid,
         steam_uri,
@@ -4353,7 +4634,7 @@ pub fn sync_epic_game_to_steam_with_roots(
         steam_restarted: false,
         message: format!(
             "已将《{}》添加到 Steam 游戏库（Proton: {}，写入 {} 项封面素材）",
-            inst.title, chosen_proton, artwork_files_written
+            display_title, chosen_proton, artwork_files_written
         ),
     })
 }
@@ -4363,8 +4644,23 @@ fn load_or_download_artwork_for_steam(
     app_name: &str,
 ) -> (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>) {
     let covers_dir = epic_covers_dir(data_dir);
+    let cfg_dir = epic_legendary_config_dir(data_dir);
     let cache = load_library_cache(data_dir);
     let entry = cache.and_then(|c| c.games.into_iter().find(|g| g.app_name == app_name));
+    let (meta_tall, meta_wide, meta_logo) =
+        load_key_images_from_legendary_meta_file(&cfg_dir, app_name);
+    let tall_url = entry
+        .as_ref()
+        .and_then(|g| g.cover_tall_url.clone())
+        .or(meta_tall);
+    let wide_url = entry
+        .as_ref()
+        .and_then(|g| g.cover_wide_url.clone())
+        .or(meta_wide);
+    let logo_url = entry
+        .as_ref()
+        .and_then(|g| g.cover_logo_url.clone())
+        .or(meta_logo);
 
     let fetch_slot = |suffix: &str, url: Option<&str>| -> Option<Vec<u8>> {
         let existing = find_local_cover_file(&covers_dir, app_name, suffix);
@@ -4387,18 +4683,10 @@ fn load_or_download_artwork_for_steam(
         }
     };
 
-    let tall = fetch_slot(
-        "tall",
-        entry.as_ref().and_then(|g| g.cover_tall_url.as_deref()),
-    );
-    let wide = fetch_slot(
-        "wide",
-        entry.as_ref().and_then(|g| g.cover_wide_url.as_deref()),
-    );
-    let logo = fetch_slot(
-        "logo",
-        entry.as_ref().and_then(|g| g.cover_logo_url.as_deref()),
-    );
+    let tall = fetch_slot("tall", tall_url.as_deref())
+        .or_else(|| fetch_slot("wide", wide_url.as_deref()));
+    let wide = fetch_slot("wide", wide_url.as_deref()).or_else(|| tall.clone());
+    let logo = fetch_slot("logo", logo_url.as_deref());
     (tall, wide, logo)
 }
 
@@ -4849,8 +5137,13 @@ mod tests {
         assert!(validate_epic_app_name("../escape").is_err());
         assert!(validate_epic_app_name("bad name").is_err());
 
-        // CDN URL allowlist
+        // CDN URL allowlist (including auto percent-encoding spaces in Epic CDN URLs & Steam CDN fallback)
         assert!(validate_epic_cdn_url("https://cdn1.epicgames.com/offer/abc/cover.jpg").is_ok());
+        assert_eq!(
+            validate_epic_cdn_url("https://cdn1.epicgames.com/offer/My Game Cover.jpg").unwrap(),
+            "https://cdn1.epicgames.com/offer/My%20Game%20Cover.jpg"
+        );
+        assert!(validate_epic_cdn_url("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1850570/header.jpg").is_ok());
         assert!(validate_epic_cdn_url("https://static-assets-prod.epicgames.com/x.png").is_ok());
         assert!(validate_epic_cdn_url("http://cdn1.epicgames.com/insecure.jpg").is_err());
         assert!(validate_epic_cdn_url("https://evil.example.com/cover.jpg").is_err());
@@ -5062,7 +5355,7 @@ mod tests {
         let shortcuts = read_shortcuts_file(&user_cfg.join("shortcuts.vdf")).unwrap();
         assert_eq!(shortcuts.len(), 1);
         assert_eq!(shortcuts[0].appid_u32, sync_res.appid_u32);
-        assert_eq!(shortcuts[0].app_name, "Control");
+        assert_eq!(shortcuts[0].app_name, "控制");
         assert!(shortcuts[0].launch_options.contains("\"Catnip\" -- %command%"));
         assert!(shortcuts[0].tags.iter().any(|t| t == "Epic Games"));
         assert!(shortcuts[0].allow_desktop_config);

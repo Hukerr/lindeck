@@ -4,6 +4,25 @@
 
 ---
 
+## [v0.9.13] - 2026-12-17
+
+### 新增「全能输入助手」· Epic 主流中文译名与封面全修复 · 原神启动器 HYP.exe 2-0 报错根治
+
+围绕 Steam Deck 掌机高频实机痛点，一次性交付三大核心能力与修复：
+
+- **软件专区新增「输入法与键盘」全能输入助手**：
+  - **手机扫码远程中文键盘 & 双向剪贴板**：纯局域网离线二维码直连（默认关闭、256-bit 一次性令牌、零外链 CDN），手机扫一下即可直接用手机搜狗 / 讯飞 / 微信输入法及**语音听写**实时上屏到 Steam Deck；内置回车、退格、方向键、`Ctrl+A/C/V/Z` 与 Konsole 终端粘贴模式（X11 下利用内置 `libX11`/`libXtst` 免装工具自动模拟按键，剪贴板优先走 KDE Klipper D-Bus 兼容 X11/Wayland），并支持一键把 Steam Deck 复制的内容拷回手机。
+  - **桌面模式一键替换 Fcitx5 + 雾凇拼音（Flatpak 沙盒）**：免密码安装 `org.fcitx.Fcitx5` + `Rime` 雾凇拼音（配套 GitCode `ime-assets` 国内直连镜像）或 `ChineseAddons` 中文拼音，不改 SteamOS 只读分区、系统更新不丢失；自动按 X11 / Plasma 6 Wayland 写入环境变量、开机自启与 KWin 绑定，默认配置**左 Shift 秒切中英文**与掌机适配候选框字号，并支持一键安装/唤起 `CoreKeyboard` 桌面悬浮软键盘与一键无痕还原。
+  - **游戏模式虚拟键盘联动与实操优化**：自动检测并一键联动内置 Decky 插件 `Better Keyboard`，附带掌机防遮挡（`Menu ☰` 秒挪上下位置）与两键位快切中英指南。
+- **Epic 游戏库：封面全链路修复 + 权威主流中文译名**：
+  - **修复封面全部不显示问题**：兼容含空格的 Epic CDN 图片链接（自动百分号编码）、补全 `OfferImage_Portrait`/`CodeRedemption_340x440` 等全类型 `keyImages` 识别并支持从 Legendary 本地 `metadata/*.json` 自动补齐旧缓存；改用代理友好、浏览器 UA、6 线程并发单次拉取引擎（带原图/横图/Steam CDN 多级回退）与前端「刷新本页封面」重试入口，同时同步修复 Steam 游戏模式 Grid 封面写入。
+  - **权威主流中文译名（绝不瞎翻译）**：内置 420+ 人工校对的主流 Epic/Steam 中文译名词典（支持导演剪辑版/终极版/年度版等版本后缀精准拼接），自动写入 Legendary `locale = zh-CN` 配置，对未收录游戏通过 Wikidata 视频游戏实体与 Steam 国区官方 API（带续作编号校验）在线查词并本地缓存；支持中英文双语搜索，加入 Steam 游戏库时直接以中文名展示，并附带 `PlayTime` 非 Steam 游戏时长统计说明。
+- **《原神》大版本更新中心：根治米哈游启动器 `HYP.EXE`「2-0 找不到文件」报错**：
+  - 修复跨 `compatdata` 前缀拉起 `launcher.exe` 导致虚拟 C 盘找不到 `C:\Program Files\miHoYo Launcher\1.20.1.392\HYP.EXE` 的核心缺陷：自动优先选用当前快捷方式同前缀启动器，或自动切换至启动器真实所属 `compatdata` 前缀运行。
+  - 自动注入中文 UTF-8 环境（`LANG`/`LC_CTYPE` 启用 Wine CP936 编码，防止含中文路径乱码）与 microSD `STEAM_COMPAT_MOUNTS`；当 `config.ini` 或 Wine 注册表指向过期版本目录时自动直连磁盘上真实存在的最新版本 `HYP.exe`；若目录内确已缺失 `HYP.exe`，提前给出中文诊断并在卡片内提供「一键覆盖修复启动器（不删 120 GB 本体）」入口。
+
+---
+
 ## [v0.9.12] - 2026-12-17
 
 ### Epic 游戏库登录体验重做：Steam Deck 一键自动登录（免复制粘贴）与认证诊断修复

@@ -1,0 +1,337 @@
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "./api";
+
+export interface LanIpCandidate {
+  iface: string;
+  ip: string;
+  kind: string;
+  label: string;
+}
+
+export interface ImeUserConfig {
+  engine: "rime_ice" | "pinyin" | string;
+  shift_toggle_mode: "commit_code" | "commit_text" | "disabled" | string;
+  candidate_page_size: number;
+  traditional_chinese: boolean;
+  enable_cloud_pinyin: boolean;
+  vertical_candidates: boolean;
+  font_size: number;
+  auto_paste_terminal_mode: boolean;
+}
+
+export interface ImeDiagnosticItem {
+  id: string;
+  severity: "ok" | "warn" | "info" | string;
+  title: string;
+  detail: string;
+}
+
+export interface ImeTaskProgress {
+  active: boolean;
+  task_id: string;
+  stage: string;
+  percent: number;
+  message: string;
+  error: string | null;
+  completed: boolean;
+  updated_at: string;
+}
+
+export interface RemoteInputHistoryItem {
+  preview: string;
+  mode: string;
+  injected: boolean;
+  received_at: string;
+}
+
+export interface RemoteInputStatus {
+  running: boolean;
+  port: number;
+  selected_ip: string | null;
+  url: string | null;
+  qr_size: number;
+  qr_svg_path: string;
+  available_ips: LanIpCandidate[];
+  clipboard_backend: string;
+  key_injection_backend: string;
+  key_injection_available: boolean;
+  sent_count: number;
+  recent_items: RemoteInputHistoryItem[];
+  last_error: string | null;
+}
+
+export interface ImeHubOverview {
+  session_type: string;
+  is_wayland: boolean;
+  is_steamos: boolean;
+  steamos_immutable: boolean;
+  flatpak_available: boolean;
+  flathub_scope: string | null;
+  flathub_url: string | null;
+  fcitx5_flatpak_installed: boolean;
+  fcitx5_flatpak_scope: string | null;
+  fcitx5_native_installed: boolean;
+  fcitx5_rime_addon_installed: boolean;
+  fcitx5_chinese_addons_installed: boolean;
+  rime_ice_installed: boolean;
+  rime_ice_version: string | null;
+  fcitx5_running: boolean;
+  fcitx5_state_label: string;
+  env_hook_configured: boolean;
+  env_hook_mode: string;
+  autostart_configured: boolean;
+  kwin_wayland_ime_configured: boolean;
+  corekeyboard_installed: boolean;
+  clipboard_backend: string;
+  key_injection_backend: string;
+  key_injection_available: boolean;
+  decky_installed: boolean;
+  better_keyboard_installed: boolean;
+  needs_relogin_hint: boolean;
+  config: ImeUserConfig;
+  diagnostics: ImeDiagnosticItem[];
+  task: ImeTaskProgress;
+  remote: RemoteInputStatus;
+}
+
+export interface ImeSetupRequest {
+  engine: "rime_ice" | "pinyin" | "both";
+  shift_toggle_mode?: "commit_code" | "commit_text" | "disabled";
+  install_corekeyboard: boolean;
+}
+
+export interface ImeActionResult {
+  ok: boolean;
+  message: string;
+  detail: string | null;
+}
+
+// ==================== Browser Preview Mock State ====================
+
+let mockConfig: ImeUserConfig = {
+  engine: "rime_ice",
+  shift_toggle_mode: "commit_code",
+  candidate_page_size: 7,
+  traditional_chinese: false,
+  enable_cloud_pinyin: false,
+  vertical_candidates: false,
+  font_size: 13,
+  auto_paste_terminal_mode: false,
+};
+
+let mockInstalled = false;
+let mockCoreKeyboard = false;
+let mockRemoteRunning = false;
+let mockClipboard = "欢迎使用 LinDeck 远程中文键盘";
+
+const MOCK_IPS: LanIpCandidate[] = [
+  { iface: "wlan0", ip: "192.168.1.108", kind: "wifi", label: "Wi-Fi (wlan0) · 192.168.1.108" },
+];
+
+function mockRemoteStatus(): RemoteInputStatus {
+  return {
+    running: mockRemoteRunning,
+    port: mockRemoteRunning ? 48721 : 0,
+    selected_ip: mockRemoteRunning ? "192.168.1.108" : null,
+    url: mockRemoteRunning ? "http://192.168.1.108:48721/?t=preview_token_demo" : null,
+    qr_size: mockRemoteRunning ? 29 : 0,
+    qr_svg_path: mockRemoteRunning
+      ? "M4,4h7v7h-7zM5,5h5v5h-5zM6,6h3v3h-3zM18,4h7v7h-7zM19,5h5v5h-5zM20,6h3v3h-3zM4,18h7v7h-7zM5,19h5v5h-5zM6,20h3v3h-3zM13,13h3v3h-3zM18,18h3v3h-3zM22,22h3v3h-3z"
+      : "",
+    available_ips: MOCK_IPS,
+    clipboard_backend: "KDE Klipper (D-Bus)",
+    key_injection_backend: "X11 XTest (免装工具直输)",
+    key_injection_available: true,
+    sent_count: mockRemoteRunning ? 2 : 0,
+    recent_items: mockRemoteRunning
+      ? [
+          {
+            preview: "艾尔登法环 黄金树幽影",
+            mode: "paste",
+            injected: true,
+            received_at: new Date().toISOString(),
+          },
+        ]
+      : [],
+    last_error: null,
+  };
+}
+
+function buildMockOverview(): ImeHubOverview {
+  return {
+    session_type: "x11",
+    is_wayland: false,
+    is_steamos: true,
+    steamos_immutable: true,
+    flatpak_available: true,
+    flathub_scope: "system",
+    flathub_url: "https://dl.flathub.org/repo/",
+    fcitx5_flatpak_installed: mockInstalled,
+    fcitx5_flatpak_scope: mockInstalled ? "system" : null,
+    fcitx5_native_installed: false,
+    fcitx5_rime_addon_installed: mockInstalled,
+    fcitx5_chinese_addons_installed: mockInstalled,
+    rime_ice_installed: mockInstalled,
+    rime_ice_version: mockInstalled ? "2026.12.17" : null,
+    fcitx5_running: mockInstalled,
+    fcitx5_state_label: mockInstalled ? "运行中（待命/英文态）" : "未运行",
+    env_hook_configured: mockInstalled,
+    env_hook_mode: mockInstalled ? "x11" : "none",
+    autostart_configured: mockInstalled,
+    kwin_wayland_ime_configured: false,
+    corekeyboard_installed: mockCoreKeyboard,
+    clipboard_backend: "KDE Klipper (D-Bus)",
+    key_injection_backend: "X11 XTest (免装工具直输)",
+    key_injection_available: true,
+    decky_installed: true,
+    better_keyboard_installed: false,
+    needs_relogin_hint: false,
+    config: { ...mockConfig },
+    diagnostics: [
+      {
+        id: "fcitx5_install",
+        severity: mockInstalled ? "ok" : "warn",
+        title: mockInstalled ? "Fcitx5 主框架已通过 Flatpak 安装" : "尚未安装 Fcitx5 中文输入法框架",
+        detail: mockInstalled
+          ? "作用域：system（SteamOS 系统升级不会丢失）"
+          : "点击上方一键安装即可免密码自动部署，不影响系统只读分区。",
+      },
+      {
+        id: "remote_backend",
+        severity: "ok",
+        title: "手机扫码打字通道：KDE Klipper (D-Bus) / X11 XTest (免装工具直输)",
+        detail: "支持手机直接输入中文并自动模拟粘贴上屏，同时支持方向键、回车、Ctrl+C 拷回手机。",
+      },
+    ],
+    task: {
+      active: false,
+      task_id: "",
+      stage: mockInstalled ? "done" : "",
+      percent: mockInstalled ? 100 : 0,
+      message: mockInstalled ? "Fcitx5 + 雾凇拼音已就绪（预览模式）" : "",
+      error: null,
+      completed: mockInstalled,
+      updated_at: new Date().toISOString(),
+    },
+    remote: mockRemoteStatus(),
+  };
+}
+
+// ==================== Public IPC API ====================
+
+export async function inspectImeHub(): Promise<ImeHubOverview> {
+  if (!isTauriRuntime()) return buildMockOverview();
+  return invoke<ImeHubOverview>("inspect_ime_hub");
+}
+
+export async function startImeSetup(req: ImeSetupRequest): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    mockInstalled = true;
+    if (req.install_corekeyboard) mockCoreKeyboard = true;
+    mockConfig.engine = req.engine === "pinyin" ? "pinyin" : "rime_ice";
+    return {
+      ok: true,
+      message: "已模拟完成 Fcitx5 + 雾凇拼音安装（预览模式）",
+      detail: "mock-task",
+    };
+  }
+  return invoke<ImeActionResult>("start_ime_setup", { req });
+}
+
+export async function getImeTaskProgress(): Promise<ImeTaskProgress> {
+  if (!isTauriRuntime()) {
+    return buildMockOverview().task;
+  }
+  return invoke<ImeTaskProgress>("get_ime_task_progress");
+}
+
+export async function applyImeConfig(config: ImeUserConfig): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    mockConfig = { ...config };
+    return { ok: true, message: "已保存输入法配置并热生效（预览模式）", detail: null };
+  }
+  return invoke<ImeActionResult>("apply_ime_config", { config });
+}
+
+export async function restartImeDaemon(): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    return { ok: true, message: "已重启 Fcitx5 守护进程（预览模式）", detail: null };
+  }
+  return invoke<ImeActionResult>("restart_ime_daemon");
+}
+
+export async function openFcitx5Configtool(): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    return { ok: true, message: "已打开 Fcitx5 高级设置（预览模式）", detail: null };
+  }
+  return invoke<ImeActionResult>("open_fcitx5_configtool");
+}
+
+export async function manageCorekeyboard(action: "install" | "launch"): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    if (action === "install") mockCoreKeyboard = true;
+    return {
+      ok: true,
+      message:
+        action === "install"
+          ? "CoreKeyboard 安装完成（预览模式）"
+          : "已唤起 CoreKeyboard 桌面悬浮软键盘（预览模式）",
+      detail: null,
+    };
+  }
+  return invoke<ImeActionResult>("manage_corekeyboard", { action });
+}
+
+export async function uninstallOrRestoreIme(
+  removeFlatpak: boolean,
+  removeRimeData: boolean,
+): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    if (removeFlatpak) mockInstalled = false;
+    return { ok: true, message: "已还原系统输入法钩子（预览模式）", detail: null };
+  }
+  return invoke<ImeActionResult>("uninstall_or_restore_ime", {
+    removeFlatpak,
+    removeRimeData,
+  });
+}
+
+export async function getRemoteInputStatus(): Promise<RemoteInputStatus> {
+  if (!isTauriRuntime()) return mockRemoteStatus();
+  return invoke<RemoteInputStatus>("get_remote_input_status");
+}
+
+export async function startRemoteInputServer(
+  preferredIp?: string | null,
+  terminalModeDefault?: boolean,
+): Promise<RemoteInputStatus> {
+  if (!isTauriRuntime()) {
+    mockRemoteRunning = true;
+    return mockRemoteStatus();
+  }
+  return invoke<RemoteInputStatus>("start_remote_input_server", {
+    preferredIp: preferredIp ?? null,
+    terminalModeDefault: terminalModeDefault ?? false,
+  });
+}
+
+export async function stopRemoteInputServer(): Promise<RemoteInputStatus> {
+  if (!isTauriRuntime()) {
+    mockRemoteRunning = false;
+    return mockRemoteStatus();
+  }
+  return invoke<RemoteInputStatus>("stop_remote_input_server");
+}
+
+export async function readDeckClipboard(): Promise<string> {
+  if (!isTauriRuntime()) return mockClipboard;
+  return invoke<string>("read_deck_clipboard");
+}
+
+export async function writeDeckClipboard(text: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    mockClipboard = text;
+    return "preview";
+  }
+  return invoke<string>("write_deck_clipboard", { text });
+}

@@ -15,7 +15,7 @@ use crate::core::files::{
     validate_single_entry_name,
 };
 #[cfg(target_os = "linux")]
-use crate::core::host_cmd::host_command;
+use crate::core::host_cmd::{host_command, run_command_with_timeout};
 use crate::core::steam::{compatdata_contains_protected_game_data, discover_steam_libraries};
 #[cfg(target_os = "linux")]
 use crate::core::updater::{
@@ -1355,6 +1355,7 @@ fn check_candidate_game_binary(
     let lower = fname.to_ascii_lowercase();
     let (kind, role_label) = match lower.as_str() {
         "launcher.exe" => ("launcher", "官方启动器 (launcher.exe)"),
+        "hyp.exe" => ("launcher", "官方启动器核心 (HYP.exe)"),
         "yuanshen.exe" => ("game_exe", "国服官服本体直启 (YuanShen.exe)"),
         "genshinimpact.exe" => ("game_exe", "国际服本体直启 (GenshinImpact.exe)"),
         _ => return,
@@ -1455,6 +1456,11 @@ pub fn scan_installed_genshin_binaries(
         "Program Files/Genshin Impact/Genshin Impact game",
         "Program Files (x86)/HoYoPlay",
         "Program Files/miHoYo Launcher",
+        "Program Files (x86)/miHoYo Launcher",
+        "Program Files/米哈游launcher",
+        "Program Files (x86)/米哈游launcher",
+        "Program Files/米哈游启动器",
+        "Program Files (x86)/米哈游启动器",
     ];
     for lib in steam_libraries {
         let compat_root = lib.join("steamapps/compatdata");
@@ -1469,17 +1475,20 @@ pub fn scan_installed_genshin_binaries(
             for sub in KNOWN_DRIVE_C_SUBPATHS {
                 let candidate_dir = drive_c.join(sub);
                 if candidate_dir.is_dir() {
-                    scan_dir_shallow_for_game_exes(&candidate_dir, 2, true, &mut seen, &mut out);
+                    scan_dir_shallow_for_game_exes(&candidate_dir, 3, true, &mut seen, &mut out);
                 }
             }
         }
     }
 
-    // Sort: external installs first, launcher.exe / YuanShen.exe prioritized
+    // Sort: external installs first, launcher.exe prioritized over versioned HYP.exe
     out.sort_by(|a, b| {
+        let a_is_hyp = a.file_name.eq_ignore_ascii_case("hyp.exe");
+        let b_is_hyp = b.file_name.eq_ignore_ascii_case("hyp.exe");
         a.inside_compatdata
             .cmp(&b.inside_compatdata)
             .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a_is_hyp.cmp(&b_is_hyp))
             .then_with(|| a.path.cmp(&b.path))
     });
     out
@@ -3712,6 +3721,312 @@ fn read_bounded_log_tail(path: &Path, max_bytes: usize) -> String {
     tail.join("\n")
 }
 
+/// Pure resolved launch plan for HoYoPlay / 米哈游启动器 (`launcher.exe` / `HYP.exe`),
+/// preventing Win32 `2-0 找不到文件` errors caused by cross-prefix `compatdata` mismatches,
+/// stale `config.ini` version folders, or missing `HYP.exe` core files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoYoPlayUpdaterLaunchPlan {
+    pub effective_exe: PathBuf,
+    pub effective_cwd: PathBuf,
+    pub effective_compat_dir: PathBuf,
+    pub switched_to_owning_prefix: bool,
+    pub resolved_direct_hyp_exe: bool,
+    pub note: Option<String>,
+    pub missing_hyp_error: Option<String>,
+}
+
+/// If `path` resides under `<steamlib>/steamapps/compatdata/<id>/pfx/...`, return `<steamlib>/steamapps/compatdata/<id>`.
+pub fn extract_compatdata_prefix_from_path(path: &Path) -> Option<PathBuf> {
+    let mut acc = PathBuf::new();
+    let comps: Vec<_> = path.components().collect();
+    for (idx, comp) in comps.iter().enumerate() {
+        acc.push(comp.as_os_str());
+        if comp
+            .as_os_str()
+            .to_str()
+            .map(|s| s.eq_ignore_ascii_case("compatdata"))
+            .unwrap_or(false)
+        {
+            if let Some(id_comp) = comps.get(idx + 1) {
+                let id_str = id_comp.as_os_str().to_string_lossy();
+                if !id_str.is_empty() && id_str.chars().all(|c| c.is_ascii_digit()) {
+                    let mut prefix = acc.clone();
+                    prefix.push(id_comp.as_os_str());
+                    return Some(prefix);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_dotted_version_key(name: &str) -> Option<Vec<u64>> {
+    let parts: Vec<&str> = name.trim().split('.').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut nums = Vec::with_capacity(parts.len());
+    for p in parts {
+        if p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        nums.push(p.parse::<u64>().ok()?);
+    }
+    Some(nums)
+}
+
+fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                if fname.to_ascii_lowercase() == target_lower {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Find the highest-version valid `HYP.exe` inside a HoYoPlay / 米哈游启动器 directory
+/// (checks versioned subfolders like `1.20.1.392/HYP.exe` and direct `HYP.exe`).
+pub fn find_hoyoplay_hyp_exe_in_dir(launcher_dir: &Path) -> Option<(Option<String>, PathBuf)> {
+    let mut versioned: Vec<(Vec<u64>, String, PathBuf)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(launcher_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(ver_key) = parse_dotted_version_key(&dir_name) {
+                if let Some(hyp) = find_case_insensitive_file(&p, "hyp.exe") {
+                    versioned.push((ver_key, dir_name, hyp));
+                }
+            }
+        }
+    }
+    versioned.sort_by(|a, b| b.0.cmp(&a.0));
+    if let Some((_, ver_name, hyp_path)) = versioned.into_iter().next() {
+        return Some((Some(ver_name), hyp_path));
+    }
+    find_case_insensitive_file(launcher_dir, "hyp.exe").map(|p| (None, p))
+}
+
+/// Read configured version from HoYoPlay `config.ini` (`version=` / `cur_version=` / `hyp_version=`).
+fn read_hoyoplay_config_ini_version(launcher_dir: &Path) -> Option<String> {
+    let cfg = find_case_insensitive_file(launcher_dir, "config.ini")?;
+    let raw = std::fs::read_to_string(cfg).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let kl = k.trim().to_ascii_lowercase();
+            if matches!(kl.as_str(), "version" | "cur_version" | "hyp_version" | "launcher_version") {
+                let val = v.trim().trim_matches('"');
+                if !val.is_empty() && parse_dotted_version_key(val).is_some() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_launcher_exe_inside_prefix(compat_dir: &Path) -> Option<PathBuf> {
+    let drive_c = compat_dir.join("pfx/drive_c");
+    if !drive_c.is_dir() {
+        return None;
+    }
+    const CANDIDATES: &[&str] = &[
+        "Program Files/miHoYo Launcher",
+        "Program Files/HoYoPlay",
+        "Program Files/米哈游launcher",
+        "Program Files/米哈游启动器",
+        "Program Files (x86)/miHoYo Launcher",
+        "Program Files (x86)/HoYoPlay",
+        "Program Files (x86)/米哈游launcher",
+        "Program Files (x86)/米哈游启动器",
+    ];
+    for rel in CANDIDATES {
+        let dir = drive_c.join(rel);
+        if dir.is_dir() {
+            if let Some(exe) = find_case_insensitive_file(&dir, "launcher.exe") {
+                return Some(exe);
+            }
+            if let Some((_, hyp)) = find_hoyoplay_hyp_exe_in_dir(&dir) {
+                return Some(hyp);
+            }
+        }
+    }
+    None
+}
+
+/// Check Wine `user.reg` / `system.reg` for a stale HoYoPlay `HYP.exe` version folder
+/// that no longer exists inside `launcher_dir` (e.g. `1.20.1.392\\HYP.exe` missing after update).
+fn wine_registry_points_to_missing_hyp_version(
+    compat_dir: &Path,
+    launcher_dir: &Path,
+) -> bool {
+    let pfx = compat_dir.join("pfx");
+    for reg_name in ["user.reg", "system.reg"] {
+        let reg_path = pfx.join(reg_name);
+        let Ok(raw) = std::fs::read_to_string(&reg_path) else {
+            continue;
+        };
+        let lower = raw.to_ascii_lowercase();
+        if !lower.contains("hyp.exe") && !lower.contains("mihoyo") {
+            continue;
+        }
+        for line in raw.lines() {
+            let line_lower = line.to_ascii_lowercase();
+            if let Some(pos) = line_lower.find("hyp.exe") {
+                let before = &line[..pos];
+                // Extract path segment immediately before `\HYP.exe` or `\\HYP.exe`
+                let trimmed = before.trim_end_matches(['\\', '/']);
+                if let Some(ver_seg) = trimmed.rsplit(['\\', '/']).next() {
+                    if parse_dotted_version_key(ver_seg).is_some()
+                        && find_case_insensitive_file(&launcher_dir.join(ver_seg), "hyp.exe").is_none()
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Resolve the safe effective executable, working directory, and `compatdata` prefix
+/// when launching HoYoPlay / 米哈游启动器 (`launcher.exe` / `HYP.exe`).
+pub fn resolve_hoyoplay_updater_launch_plan(
+    resolved_exe: &Path,
+    default_compat_dir: &Path,
+) -> HoYoPlayUpdaterLaunchPlan {
+    let mut effective_exe = resolved_exe.to_path_buf();
+    let mut effective_compat_dir = default_compat_dir.to_path_buf();
+    let mut switched_to_owning_prefix = false;
+    let mut resolved_direct_hyp_exe = false;
+    let mut notes: Vec<String> = Vec::new();
+
+    // 1. Cross-prefix trap detection: if `resolved_exe` lives inside `compatdata/<other_id>/pfx/drive_c/...`,
+    //    launching it under `default_compat_dir` makes `C:\Program Files\...\HYP.exe` return Win32 `2-0 找不到文件`!
+    if let Some(owner_prefix) = extract_compatdata_prefix_from_path(&effective_exe) {
+        if owner_prefix != default_compat_dir {
+            if let Some(local_launcher) = find_launcher_exe_inside_prefix(default_compat_dir) {
+                effective_exe = local_launcher;
+                notes.push("已自动改用当前原神快捷方式原前缀内的启动器，避免跨前缀报 2-0 找不到文件".into());
+            } else {
+                effective_compat_dir = owner_prefix;
+                switched_to_owning_prefix = true;
+                notes.push("已自动切换至启动器所属 compatdata 前缀拉起（修复跨前缀 C:\\Program Files\\...\\HYP.exe 报 2-0 找不到文件）".into());
+            }
+        }
+    }
+
+    let exe_lower = effective_exe
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut effective_cwd = effective_exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    // 2. When launching `launcher.exe`, inspect its directory for versioned `<ver>/HYP.exe` integrity!
+    if exe_lower == "launcher.exe" {
+        let launcher_dir = effective_cwd.clone();
+        let path_lower = launcher_dir.to_string_lossy().to_ascii_lowercase();
+        let looks_like_hoyo = path_lower.contains("mihoyo")
+            || path_lower.contains("hoyoplay")
+            || path_lower.contains("米哈游")
+            || find_case_insensitive_file(&launcher_dir, "config.ini").is_some();
+
+        let drive_c_root = effective_compat_dir.join("pfx/drive_c");
+        let inside_effective_drive_c = effective_exe.starts_with(&drive_c_root);
+        let cfg_version = read_hoyoplay_config_ini_version(&launcher_dir);
+        let cfg_version_missing_hyp = cfg_version
+            .as_deref()
+            .map(|v| find_case_insensitive_file(&launcher_dir.join(v), "hyp.exe").is_none())
+            .unwrap_or(false);
+        let reg_points_missing_hyp =
+            wine_registry_points_to_missing_hyp_version(&effective_compat_dir, &launcher_dir);
+
+        if let Some((found_ver, hyp_path)) = find_hoyoplay_hyp_exe_in_dir(&launcher_dir) {
+            // If `launcher.exe` sits outside effective `drive_c`, OR `config.ini` / Wine registry
+            // points to a missing/stale version folder (e.g. `1.20.1.392\HYP.exe`), launch the
+            // verified existing `<ver>/HYP.exe` directly so `launcher.exe` cannot throw `2-0`!
+            if !inside_effective_drive_c || cfg_version_missing_hyp || reg_points_missing_hyp {
+                effective_exe = hyp_path;
+                if let Some(parent) = effective_exe.parent() {
+                    effective_cwd = parent.to_path_buf();
+                }
+                resolved_direct_hyp_exe = true;
+                let ver_tag = found_ver.unwrap_or_else(|| "当前目录".into());
+                notes.push(format!(
+                    "已自动直连实际存在的启动器核心 {}/HYP.exe（绕过 launcher.exe 过期路径导致的 2-0 找不到文件）",
+                    ver_tag
+                ));
+            }
+        } else if looks_like_hoyo {
+            let ver_hint = cfg_version
+                .map(|v| format!("（配置期望版本目录：{}/HYP.exe）", v))
+                .unwrap_or_default();
+            return HoYoPlayUpdaterLaunchPlan {
+                effective_exe,
+                effective_cwd,
+                effective_compat_dir,
+                switched_to_owning_prefix,
+                resolved_direct_hyp_exe,
+                note: None,
+                missing_hyp_error: Some(format!(
+                    "启动器目录「{}」中缺少核心文件 HYP.exe{}，直接运行 launcher.exe 会弹出「2-0 找不到文件」。请点击卡片下方「重跑安装包修复启动器」覆盖修复启动器核心（不会删除 120 GB 原神游戏本体）。",
+                    launcher_dir.display(),
+                    ver_hint
+                )),
+            };
+        }
+    }
+
+    HoYoPlayUpdaterLaunchPlan {
+        effective_exe,
+        effective_cwd,
+        effective_compat_dir,
+        switched_to_owning_prefix,
+        resolved_direct_hyp_exe,
+        note: if notes.is_empty() {
+            None
+        } else {
+            Some(notes.join("；"))
+        },
+        missing_hyp_error: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn detect_preferred_zh_utf8_locale() -> String {
+    let mut cmd = host_command("locale");
+    cmd.arg("-a");
+    if let Ok(out) = run_command_with_timeout(cmd, std::time::Duration::from_secs(2)) {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                let t = line.trim();
+                let lower = t.to_ascii_lowercase();
+                if lower == "zh_cn.utf8" || lower == "zh_cn.utf-8" {
+                    return t.to_string();
+                }
+            }
+        }
+    }
+    std::env::var("LANG")
+        .ok()
+        .filter(|s| s.to_ascii_lowercase().contains("utf"))
+        .unwrap_or_else(|| "zh_CN.UTF-8".into())
+}
+
 #[cfg(target_os = "linux")]
 fn launch_exe_in_shortcut_prefix_linux(
     appid_u32: u32,
@@ -3833,18 +4148,78 @@ fn launch_exe_in_shortcut_prefix_linux(
     }
 
     // Prepare exact same Steam compatdata prefix directory & LinDeck Proton diagnostic log directory
-    let compat_dir = find_compatdata_dir(&steam_libs, appid_u32)
+    let default_compat_dir = find_compatdata_dir(&steam_libs, appid_u32)
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             steam_root
                 .join("steamapps/compatdata")
                 .join(appid_u32.to_string())
         });
+
+    let updater_plan = if override_exe_path.is_some() {
+        resolve_hoyoplay_updater_launch_plan(&resolved_exe, &default_compat_dir)
+    } else {
+        HoYoPlayUpdaterLaunchPlan {
+            effective_exe: resolved_exe.clone(),
+            effective_cwd: exe_dir.to_path_buf(),
+            effective_compat_dir: default_compat_dir.clone(),
+            switched_to_owning_prefix: false,
+            resolved_direct_hyp_exe: false,
+            note: None,
+            missing_hyp_error: None,
+        }
+    };
+
+    if let Some(missing_msg) = updater_plan.missing_hyp_error {
+        return Ok(SmartProtonLaunchResult {
+            appid_u32,
+            app_name: display_target,
+            exe_path: exe_str,
+            launched: false,
+            selected_proton_tool: None,
+            selected_proton_name: None,
+            used_sniper_runtime: sniper_entry.is_some(),
+            pid: None,
+            tried_tools: Vec::new(),
+            diagnosis_summary: missing_msg.clone(),
+            log_excerpt: String::new(),
+            log_path: None,
+            needs_proton_install: false,
+            needs_sniper_install: false,
+            recommended_steam_install_appid: None,
+            message: missing_msg,
+        });
+    }
+
+    let launch_exe = updater_plan.effective_exe;
+    let launch_cwd = updater_plan.effective_cwd;
+    let compat_dir = updater_plan.effective_compat_dir;
+    let plan_note = updater_plan.note;
+    let exe_str = launch_exe.to_string_lossy().into_owned();
     std::fs::create_dir_all(&compat_dir)?;
 
     if ensure_borderless {
         let _ = ensure_wine_borderless_in_prefix(&compat_dir);
     }
+
+    let zh_locale = detect_preferred_zh_utf8_locale();
+    let removable_mounts = discover_removable_media_dirs();
+    let compat_mounts_env: Option<String> = if !removable_mounts.is_empty() {
+        let mut parts: Vec<String> = removable_mounts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        if let Ok(existing) = std::env::var("STEAM_COMPAT_MOUNTS") {
+            for seg in existing.split(':').filter(|s| !s.trim().is_empty()) {
+                if !parts.iter().any(|p| p == seg) {
+                    parts.push(seg.to_string());
+                }
+            }
+        }
+        Some(parts.join(":"))
+    } else {
+        None
+    };
 
     let data_base = read_xdg_data_home_env().unwrap_or_else(|| home.join(".local/share"));
     let log_dir = data_base.join("lindeck/proton-logs");
@@ -3879,20 +4254,22 @@ fn launch_exe_in_shortcut_prefix_linux(
                 .arg("--")
                 .arg(&proton_bin)
                 .arg("waitforexitandrun")
-                .arg(&resolved_exe);
+                .arg(&launch_exe);
             c
         } else {
             let mut c = host_command(&proton_bin);
-            c.arg("waitforexitandrun").arg(&resolved_exe);
+            c.arg("waitforexitandrun").arg(&launch_exe);
             c
         };
 
-        cmd.current_dir(exe_dir)
+        cmd.current_dir(&launch_cwd)
             .env("STEAM_COMPAT_DATA_PATH", &compat_dir)
             .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", &steam_root)
             .env("STEAM_COMPAT_APP_ID", appid_u32.to_string())
             .env("SteamAppId", appid_u32.to_string())
             .env("SteamGameId", rungameid.to_string())
+            .env("LANG", &zh_locale)
+            .env("LC_CTYPE", &zh_locale)
             // Explicitly remove PROTON_LOG so long-running games/launchers NEVER dump tens of MB of Wine debug logs!
             .env_remove("PROTON_LOG")
             .env_remove("PROTON_LOG_DIR")
@@ -3900,6 +4277,9 @@ fn launch_exe_in_shortcut_prefix_linux(
             .stdin(Stdio::null())
             .stdout(Stdio::from(log_file_out))
             .stderr(Stdio::from(log_file_err));
+        if let Some(ref mounts) = compat_mounts_env {
+            cmd.env("STEAM_COMPAT_MOUNTS", mounts);
+        }
 
         let mut child = match cmd.spawn() {
             Ok(ch) => ch,
@@ -3965,10 +4345,14 @@ fn launch_exe_in_shortcut_prefix_linux(
                     String::new()
                 };
 
+                let plan_suffix = plan_note
+                    .as_deref()
+                    .map(|n| format!("（{}）", n))
+                    .unwrap_or_default();
                 let summary = if override_exe_path.is_some() {
                     format!(
-                        "已复用原前缀（AppID {}）通过 {} 拉起「{}」{}！更新完成后关闭启动器窗口即可直接切回【游戏模式】游玩新版本，无需修改快捷方式或重启 Steam。",
-                        appid_u32, cand.display_name, exe_leaf, fallback_note
+                        "已复用前缀通过 {} 拉起「{}」{}{}！更新完成后关闭启动器窗口即可直接切回【游戏模式】游玩新版本，无需修改快捷方式或重启 Steam。",
+                        cand.display_name, exe_leaf, fallback_note, plan_suffix
                     )
                 } else {
                     format!(
@@ -7410,6 +7794,69 @@ hrwxr-xr-x 0/0 0 2026-01-01 00:00 dwproton-11.0-18/files/bin/wine64-link link to
         assert!(sc_after.proton_tool.is_none());
         assert!(!sc_after.needs_auto_repair);
         assert!(sc_after.launch_issues.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hoyoplay_updater_plan_fixes_cross_prefix_stale_version_and_missing_hyp() {
+        let root = std::env::temp_dir().join(format!("lindeck-hoyo-plan-{}", uuid::Uuid::new_v4().simple()));
+        let prefix_a = root.join("steamapps/compatdata/111111");
+        let prefix_b = root.join("steamapps/compatdata/222222");
+
+        // Case 1: Cross-prefix trap (launcher lives in prefix_a, shortcut uses prefix_b)
+        let launcher_dir_a = prefix_a.join("pfx/drive_c/Program Files/miHoYo Launcher");
+        std::fs::create_dir_all(launcher_dir_a.join("1.20.1.392")).unwrap();
+        let launcher_a = launcher_dir_a.join("launcher.exe");
+        std::fs::write(&launcher_a, b"MZ").unwrap();
+        std::fs::write(launcher_dir_a.join("1.20.1.392/HYP.exe"), b"MZ").unwrap();
+        std::fs::create_dir_all(prefix_b.join("pfx/drive_c")).unwrap();
+
+        let plan1 = resolve_hoyoplay_updater_launch_plan(&launcher_a, &prefix_b);
+        assert!(plan1.missing_hyp_error.is_none());
+        assert!(plan1.switched_to_owning_prefix);
+        assert_eq!(plan1.effective_compat_dir, prefix_a);
+
+        // Case 2: Stale config.ini points to deleted 1.20.1.392 while 1.21.0.500/HYP.exe exists -> direct HYP.exe!
+        std::fs::remove_dir_all(launcher_dir_a.join("1.20.1.392")).unwrap();
+        std::fs::create_dir_all(launcher_dir_a.join("1.21.0.500")).unwrap();
+        let newer_hyp = launcher_dir_a.join("1.21.0.500/HYP.exe");
+        std::fs::write(&newer_hyp, b"MZ").unwrap();
+        std::fs::write(launcher_dir_a.join("config.ini"), "version=1.20.1.392\n").unwrap();
+
+        let plan2 = resolve_hoyoplay_updater_launch_plan(&launcher_a, &prefix_a);
+        assert!(plan2.missing_hyp_error.is_none());
+        assert!(plan2.resolved_direct_hyp_exe);
+        assert_eq!(plan2.effective_exe, newer_hyp);
+        assert_eq!(plan2.effective_cwd, launcher_dir_a.join("1.21.0.500"));
+
+        // Case 3: Wine user.reg points to stale 1.20.1.392\HYP.EXE even without config.ini -> direct HYP.exe!
+        std::fs::remove_file(launcher_dir_a.join("config.ini")).unwrap();
+        std::fs::write(
+            prefix_a.join("pfx/user.reg"),
+            "\"InstallPath\"=\"C:\\\\Program Files\\\\miHoYo Launcher\\\\1.20.1.392\\\\HYP.EXE\"\n",
+        )
+        .unwrap();
+        let plan3 = resolve_hoyoplay_updater_launch_plan(&launcher_a, &prefix_a);
+        assert!(plan3.resolved_direct_hyp_exe);
+        assert_eq!(plan3.effective_exe, newer_hyp);
+
+        // Case 4: External launcher.exe outside drive_c -> direct HYP.exe
+        let ext_dir = root.join("Games/miHoYo Launcher");
+        std::fs::create_dir_all(ext_dir.join("1.20.1.392")).unwrap();
+        let ext_launcher = ext_dir.join("launcher.exe");
+        let ext_hyp = ext_dir.join("1.20.1.392/HYP.exe");
+        std::fs::write(&ext_launcher, b"MZ").unwrap();
+        std::fs::write(&ext_hyp, b"MZ").unwrap();
+        let plan4 = resolve_hoyoplay_updater_launch_plan(&ext_launcher, &prefix_b);
+        assert!(plan4.resolved_direct_hyp_exe);
+        assert_eq!(plan4.effective_exe, ext_hyp);
+
+        // Case 5: Missing HYP.exe -> fails fast with actionable Chinese diagnosis
+        std::fs::remove_dir_all(ext_dir.join("1.20.1.392")).unwrap();
+        let plan5 = resolve_hoyoplay_updater_launch_plan(&ext_launcher, &prefix_b);
+        assert!(plan5.missing_hyp_error.is_some());
+        assert!(plan5.missing_hyp_error.unwrap().contains("HYP.exe"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

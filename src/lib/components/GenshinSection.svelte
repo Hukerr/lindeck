@@ -192,9 +192,21 @@
     filteredInstallations.find((b) => b.kind === "game_exe") ?? null,
   );
 
-  let detectedLauncherExe = $derived<DetectedGameBinary | null>(
-    filteredInstallations.find((b) => b.kind === "launcher") ?? null,
-  );
+  let detectedLauncherExe = $derived.by<DetectedGameBinary | null>(() => {
+    const launchers = filteredInstallations.filter((b) => b.kind === "launcher");
+    if (launchers.length === 0) return null;
+    const sc = primaryGenshinShortcut;
+    if (sc && !sc.is_cloud_shortcut && sc.appid_u32 > 0) {
+      const prefixNeedle = `/compatdata/${sc.appid_u32}/`;
+      const samePrefix = launchers.find(
+        (b) => b.path.includes(prefixNeedle) && b.file_name.toLowerCase() === "launcher.exe",
+      );
+      if (samePrefix) return samePrefix;
+      const samePrefixAny = launchers.find((b) => b.path.includes(prefixNeedle));
+      if (samePrefixAny) return samePrefixAny;
+    }
+    return launchers.find((b) => b.file_name.toLowerCase() === "launcher.exe") ?? launchers[0];
+  });
 
   let resolvedUpdaterExePath = $derived<string>(
     customUpdaterPath.trim() || detectedLauncherExe?.path || "",
@@ -644,6 +656,42 @@
       await refreshHub(false);
     } catch (e) {
       toast.error(`原前缀拉起米哈游启动器失败：${String(e)}`);
+    } finally {
+      busyUpdaterLaunch = false;
+    }
+  }
+
+  async function handleRepairLauncherOverlay() {
+    const sc = primaryGenshinShortcut;
+    if (!sc || busyUpdaterLaunch) return;
+    let installerPath = filteredInstallers[0]?.path ?? "";
+    if (!installerPath) {
+      await handleDownloadOfficialInstaller(
+        activeEditionId === "global" ? "global" : "cn-official",
+      );
+      installerPath = filteredInstallers[0]?.path ?? "";
+      if (!installerPath) return;
+    }
+    busyUpdaterLaunch = true;
+    showSmartLaunchLogs = false;
+    try {
+      const res = await launchGameUpdaterInPrefix({
+        appidU32: sc.appid_u32,
+        updaterExePath: installerPath,
+        preferredProton: overview?.installed_dwproton_tool_id ?? sc.proton_tool ?? selectedProtonTool,
+        accountId: selectedAccountId || null,
+        ensureBorderless: true,
+      });
+      smartLaunchReport = res;
+      if (res.launched) {
+        toast.ok("已拉起官方米哈游启动器安装包（覆盖修复 HYP.exe，不会删除原神 120 GB 本体）");
+      } else {
+        showSmartLaunchLogs = Boolean(res.log_excerpt);
+        toast.warn(res.diagnosis_summary || res.message);
+      }
+      await refreshHub(false);
+    } catch (e) {
+      toast.error(`拉起安装包修复启动器失败：${String(e)}`);
     } finally {
       busyUpdaterLaunch = false;
     }
@@ -2035,6 +2083,16 @@
                   >
                     <FolderOpen class="h-3.5 w-3.5 text-accent" />
                     <span>定位</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={handleRepairLauncherOverlay}
+                    disabled={busyUpdaterLaunch || busyDownloadingInstaller}
+                    class="ld-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                    title="若启动器曾报 HYP.exe 2-0 找不到文件，可一键覆盖重装启动器核心（保留 120 GB 游戏本体）"
+                  >
+                    <Wrench class="h-3 w-3 text-accent" />
+                    <span>报 2-0 找不到 HYP.exe？一键覆盖修复启动器（不删本体）</span>
                   </button>
                 {:else}
                   <span class="text-[11px] text-ink-subtle">完成「② 安装步骤」后自动解锁</span>

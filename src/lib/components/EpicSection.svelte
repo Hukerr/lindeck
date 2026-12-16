@@ -122,7 +122,18 @@
   let sortMode = $state<SortMode>("installed_first");
   let currentPage = $state<number>(1);
   let coverMap = $state<Record<string, string>>({});
+  let zhTitleMap = $state<Record<string, string>>({});
   let requestedCovers = new Set<string>();
+  let busyFetchCovers = $state<boolean>(false);
+
+  function resolveDisplayTitle(g: EpicGameEntry): string {
+    return zhTitleMap[g.app_name] || g.zh_title || g.app_title;
+  }
+
+  function hasDistinctZhTitle(g: EpicGameEntry): boolean {
+    const zh = zhTitleMap[g.app_name] || g.zh_title;
+    return Boolean(zh && zh.trim() && zh.trim() !== g.app_title.trim());
+  }
 
   // Install modal state
   let installModalGame = $state<EpicGameEntry | null>(null);
@@ -168,7 +179,9 @@
       if (filterTab === "updates" && !(g.installed && g.update_available)) return false;
       if (filterTab === "not_installed" && g.installed) return false;
       if (!q) return true;
+      const zh = resolveDisplayTitle(g).toLowerCase();
       return (
+        zh.includes(q) ||
         g.app_title.toLowerCase().includes(q) ||
         g.developer.toLowerCase().includes(q) ||
         g.app_name.toLowerCase().includes(q)
@@ -176,7 +189,9 @@
     });
     if (sortMode === "title_asc") {
       return [...list].sort((a, b) =>
-        a.app_title.toLowerCase().localeCompare(b.app_title.toLowerCase()),
+        resolveDisplayTitle(a)
+          .toLowerCase()
+          .localeCompare(resolveDisplayTitle(b).toLowerCase(), "zh-CN"),
       );
     }
     return list;
@@ -204,11 +219,11 @@
     refreshOverview(false);
   });
 
-  // Lazy-load local CSP-safe covers for visible page games
+  // Lazy-load local CSP-safe covers AND authoritative zh-CN titles for all visible page games
   $effect(() => {
     const visible = pagedGames;
     const toFetch = visible
-      .filter((g) => (g.cover_tall_url || g.has_local_cover) && !requestedCovers.has(g.app_name))
+      .filter((g) => !requestedCovers.has(g.app_name))
       .map((g) => g.app_name);
     if (toFetch.length > 0) {
       for (const name of toFetch) requestedCovers.add(name);
@@ -216,23 +231,52 @@
     }
   });
 
-  async function loadCoverBatch(appNames: string[]) {
+  async function loadCoverBatch(appNames: string[], showToast = false) {
+    if (appNames.length === 0) return;
+    busyFetchCovers = true;
     try {
       const items = await fetchEpicGameCovers(appNames);
-      let changed = false;
-      const next = { ...coverMap };
+      let coverChanged = false;
+      let zhChanged = false;
+      const nextCover = { ...coverMap };
+      const nextZh = { ...zhTitleMap };
+      let loadedCount = 0;
       for (const it of items) {
-        if (it.data_url && !next[it.app_name]) {
-          next[it.app_name] = it.data_url;
-          changed = true;
+        if (it.data_url) {
+          loadedCount += 1;
+          if (nextCover[it.app_name] !== it.data_url) {
+            nextCover[it.app_name] = it.data_url;
+            coverChanged = true;
+          }
+        }
+        if (it.zh_title && nextZh[it.app_name] !== it.zh_title) {
+          nextZh[it.app_name] = it.zh_title;
+          zhChanged = true;
         }
       }
-      if (changed) {
-        coverMap = next;
+      if (coverChanged) {
+        coverMap = nextCover;
+      }
+      if (zhChanged) {
+        zhTitleMap = nextZh;
+      }
+      if (showToast) {
+        toast.info(`已完成本页封面与主流中文译名刷新（加载封面 ${loadedCount}/${items.length} 款）`);
       }
     } catch {
-      // Fallback gradient placeholder remains visible
+      // Allow retry if network call threw
+      for (const name of appNames) requestedCovers.delete(name);
+    } finally {
+      busyFetchCovers = false;
     }
+  }
+
+  async function handleRetryVisibleCovers() {
+    if (busyFetchCovers) return;
+    const names = pagedGames.map((g) => g.app_name);
+    for (const n of names) requestedCovers.delete(n);
+    for (const n of names) requestedCovers.add(n);
+    await loadCoverBatch(names, true);
   }
 
   // ==================== Lifecycle & Polling ====================
@@ -498,6 +542,7 @@
       const res = await logoutEpicAccount();
       requestedCovers.clear();
       coverMap = {};
+      zhTitleMap = {};
       toast.ok(res.message);
       await refreshOverview(false);
     } catch (e) {
@@ -1418,10 +1463,20 @@
           <input
             type="text"
             bind:value={searchQuery}
-            placeholder="搜索 Epic 游戏或开发商…"
+            placeholder="搜索中文名 / 英文名 / 开发商…"
             class="rounded-xl border border-border bg-panel pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-subtle w-52 sm:w-64 focus:outline-none focus:border-accent"
           />
         </div>
+        <button
+          type="button"
+          onclick={handleRetryVisibleCovers}
+          disabled={busyFetchCovers || pagedGames.length === 0}
+          class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
+          title="重新拉取当前页的游戏封面与主流中文译名"
+        >
+          <Image class="h-3.5 w-3.5 text-accent" />
+          <span>{busyFetchCovers ? "加载封面…" : "刷新本页封面"}</span>
+        </button>
         <select
           bind:value={sortMode}
           aria-label="排序方式"
@@ -1431,6 +1486,16 @@
           <option value="title_asc">按名称 A→Z</option>
         </select>
       </div>
+    </div>
+
+    <!-- Playtime & Mainstream Chinese Title Info Strip -->
+    <div class="rounded-xl border border-border/75 bg-panel-alt/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+      <span>
+        已启用<b class="text-ink">主流中文译名</b>（优先采用官方/社区通行译名，无可靠中文译名时保留英文原名，绝不机翻）；添加到 Steam 后也会直接以中文名与封面展示。
+      </span>
+      <span class="text-ink-subtle">
+        时长说明：Steam 原生不记录非 Steam 游戏时长，开源 Legendary 亦不上报 Epic 云端；如需在游戏模式记录 Epic 时长，可在「游戏模式与插件」安装开源插件 <b class="text-ink">PlayTime</b>。
+      </span>
     </div>
 
     <!-- Games Grid -->
@@ -1492,7 +1557,7 @@
                     class="absolute inset-0 flex items-center justify-center p-4 text-center select-none pointer-events-none"
                   >
                     <span class="text-lg font-extrabold tracking-tight text-white/20 line-clamp-3">
-                      {game.app_title}
+                      {resolveDisplayTitle(game)}
                     </span>
                   </div>
                   <div
@@ -1547,11 +1612,16 @@
                 <div class="relative z-10 min-w-0 w-full">
                   <h4
                     class="text-sm font-bold text-white leading-tight line-clamp-2 drop-shadow-sm"
-                    title={game.app_title}
+                    title={hasDistinctZhTitle(game) ? `${resolveDisplayTitle(game)} (${game.app_title})` : game.app_title}
                   >
-                    {game.app_title}
+                    {resolveDisplayTitle(game)}
                   </h4>
-                  <div class="text-[10px] text-white/75 truncate mt-0.5">
+                  {#if hasDistinctZhTitle(game)}
+                    <div class="text-[10px] text-white/80 truncate mt-0.5 font-medium">
+                      {game.app_title}
+                    </div>
+                  {/if}
+                  <div class="text-[10px] text-white/65 truncate mt-0.5">
                     {game.developer || game.app_name}
                   </div>
                 </div>

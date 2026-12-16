@@ -198,6 +198,20 @@ use crate::core::software::{
     SoftwareDownloadProgress, SoftwareDownloadResult, SoftwareHubOverview, SoftwareLaunchResult,
     SoftwareProfile, SoftwareProfileUpdateReq, SoftwareShortcutInfo, SoftwareWindowsCandidate,
 };
+use crate::core::ime::{
+    apply_ime_config as core_apply_ime_config,
+    get_ime_task_progress as core_get_ime_task_progress,
+    inspect_ime_hub as core_inspect_ime_hub,
+    manage_corekeyboard as core_manage_corekeyboard,
+    open_fcitx5_configtool as core_open_fcitx5_configtool,
+    read_system_clipboard as core_read_system_clipboard,
+    restart_ime_daemon as core_restart_ime_daemon,
+    start_ime_setup as core_start_ime_setup,
+    uninstall_or_restore_ime as core_uninstall_or_restore_ime,
+    write_system_clipboard as core_write_system_clipboard,
+    ImeActionResult, ImeHubOverview, ImeSetupRequest, ImeTaskProgress, ImeUserConfig,
+    RemoteInputManager, RemoteInputStatus,
+};
 use crate::core::lan_drop::{LanDropManager, LanDropStatus};
 use crate::core::mods::{
     get_legitimate_mod_sources as core_get_legitimate_mod_sources,
@@ -242,6 +256,7 @@ pub struct AppState {
     pub telemetry: Arc<TelemetryCollector>,
     pub inhibit: Arc<InhibitManager>,
     pub lan_drop: Arc<LanDropManager>,
+    pub remote_input: Arc<RemoteInputManager>,
     pub tray_available: Arc<AtomicBool>,
     pub is_gamescope: bool,
 }
@@ -5877,6 +5892,156 @@ pub async fn open_epic_folder(
     })
     .await
     .map_err(map_err)?
+}
+
+// ==================== Input Method & Remote Phone Keyboard Hub ====================
+
+#[tauri::command]
+pub async fn inspect_ime_hub(state: State<'_, AppState>) -> Result<ImeHubOverview, String> {
+    let db = Arc::clone(&state.db);
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || Ok(core_inspect_ime_hub(&db, &remote)))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_ime_setup(
+    state: State<'_, AppState>,
+    req: ImeSetupRequest,
+) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || core_start_ime_setup(db, req).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub fn get_ime_task_progress() -> ImeTaskProgress {
+    core_get_ime_task_progress()
+}
+
+#[tauri::command]
+pub async fn apply_ime_config(
+    state: State<'_, AppState>,
+    config: ImeUserConfig,
+) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_apply_ime_config(&db, config, &remote).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn restart_ime_daemon(state: State<'_, AppState>) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_restart_ime_daemon(&db, &remote).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_fcitx5_configtool(state: State<'_, AppState>) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_open_fcitx5_configtool(&db, &remote).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn manage_corekeyboard(
+    state: State<'_, AppState>,
+    action: String,
+) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_manage_corekeyboard(&db, &action).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn uninstall_or_restore_ime(
+    state: State<'_, AppState>,
+    remove_flatpak: bool,
+    remove_rime_data: bool,
+) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_uninstall_or_restore_ime(&db, remove_flatpak, remove_rime_data).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_remote_input_status(
+    state: State<'_, AppState>,
+) -> Result<RemoteInputStatus, String> {
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || Ok(remote.status()))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_remote_input_server(
+    state: State<'_, AppState>,
+    preferred_ip: Option<String>,
+    terminal_mode_default: Option<bool>,
+) -> Result<RemoteInputStatus, String> {
+    let db = Arc::clone(&state.db);
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || {
+        let term_default = terminal_mode_default
+            .unwrap_or_else(|| crate::core::ime::load_ime_config(&db).auto_paste_terminal_mode);
+        let status = remote.start(preferred_ip, term_default).map_err(map_err)?;
+        let _ = db.record_audit(
+            "ime",
+            "remote_input_start",
+            status.selected_ip.as_deref().unwrap_or("lan"),
+            &format!("port={}", status.port),
+            0,
+            "ok",
+        );
+        Ok(status)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn stop_remote_input_server(
+    state: State<'_, AppState>,
+) -> Result<RemoteInputStatus, String> {
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || remote.stop().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn read_deck_clipboard() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| core_read_system_clipboard().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn write_deck_clipboard(text: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || core_write_system_clipboard(&text).map_err(map_err))
+        .await
+        .map_err(map_err)?
 }
 
 fn build_relaunch_waiter_script() -> &'static str {

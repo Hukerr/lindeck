@@ -18,6 +18,7 @@
     Globe,
     HardDrive,
     Info,
+    Keyboard,
     Languages,
     Monitor,
     Play,
@@ -35,6 +36,7 @@
     X,
   } from "lucide-svelte";
   import bilibiliCard from "../../assets/software/bilibili-card.svg";
+  import InputMethodSection from "../components/InputMethodSection.svelte";
   import { formatBytes, formatTimeShort } from "../format";
   import {
     applySoftwareCjkFonts,
@@ -69,8 +71,17 @@
   } from "../software_api";
   import { toast } from "../toast.svelte";
 
+  type SoftwareSectionTab = "apps" | "ime";
   type DetailTabId = "windows" | "webapp" | "storage";
   type DangerActionId = "reset_prefix" | "uninstall_windows" | "uninstall_webapp";
+
+  let {
+    onNavigateGameMode,
+  }: {
+    onNavigateGameMode?: () => void;
+  } = $props();
+
+  let activeSection = $state<SoftwareSectionTab>("apps");
 
   interface RenderModeOption {
     id: RenderMode;
@@ -740,21 +751,62 @@
           </span>
         </div>
         <p class="text-xs text-ink-muted mt-0.5">
-          常用桌面软件独立目录托管 · Windows 官方客户端与原生 Linux 独立窗口并存，随时一键切换
+          常用桌面软件独立目录托管 · 中文输入法（Fcitx5 雾凇拼音）与手机扫码远程打字一站式管理
         </p>
       </div>
 
-      <button
-        type="button"
-        onclick={() => refreshHub(true)}
-        disabled={loading}
-        class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
-      >
-        <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
-        <span>刷新探测</span>
-      </button>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div
+          class="ld-seg inline-flex items-center gap-0.5"
+          role="tablist"
+          aria-label="软件专区子板块切换"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "apps"}
+            onclick={() => (activeSection = "apps")}
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'apps'
+              ? 'ld-seg-active text-ink'
+              : 'text-ink-muted hover:text-ink'}"
+          >
+            <AppWindow class="h-3.5 w-3.5" />
+            <span>桌面软件</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "ime"}
+            onclick={() => (activeSection = "ime")}
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'ime'
+              ? 'ld-seg-active text-ink'
+              : 'text-ink-muted hover:text-ink'}"
+          >
+            <Keyboard class="h-3.5 w-3.5" />
+            <span>输入法与键盘</span>
+          </button>
+        </div>
+
+        {#if activeSection === "apps"}
+          <button
+            type="button"
+            onclick={() => refreshHub(true)}
+            disabled={loading}
+            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
+            <span>刷新探测</span>
+          </button>
+        {/if}
+      </div>
     </div>
 
+    {#if activeSection === "ime"}
+      <InputMethodSection
+        {onNavigateGameMode}
+        onStatusUpdated={() => void refreshHub(false)}
+      />
+    {:else}
     <!-- Compact Environment Telemetry Strip -->
     {#if hub}
       <div class="ld-glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px] min-w-0">
@@ -789,15 +841,20 @@
 
           <span class="text-border hidden sm:inline">|</span>
 
-          <span class="inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onclick={() => (activeSection = "ime")}
+            class="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 -my-0.5 hover:bg-accent-soft transition-colors cursor-pointer"
+            title="点击前往输入法与远程键盘管理"
+          >
             <span
               class="h-1.5 w-1.5 rounded-full {hub.diagnostics.fcitx5_running ? 'bg-ok' : 'bg-ink-subtle'}"
             ></span>
             <span class="text-ink-muted">Fcitx5：</span>
-            <span class="font-medium {hub.diagnostics.fcitx5_running ? 'text-ink' : 'text-ink-muted'}">
-              {hub.diagnostics.fcitx5_running ? "运行中" : "未运行"}
+            <span class="font-medium {hub.diagnostics.fcitx5_running ? 'text-ok' : 'text-accent'}">
+              {hub.diagnostics.fcitx5_running ? "运行中" : "去配置"}
             </span>
-          </span>
+          </button>
         </div>
 
         <span class="inline-flex items-center gap-1.5 text-ink-muted shrink-0">
@@ -1250,6 +1307,7 @@
           {/each}
         </div>
       </div>
+    {/if}
     {/if}
   {:else}
     <!-- ======================================================================

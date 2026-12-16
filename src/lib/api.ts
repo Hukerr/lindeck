@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.12",
+    app_version: "0.9.13",
   };
 }
 
@@ -1239,7 +1239,7 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.12";
+  const latest = "0.9.13";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
@@ -1252,7 +1252,7 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
   ].join("\n");
 
   return {
-    current_version: "0.9.12",
+    current_version: "0.9.13",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

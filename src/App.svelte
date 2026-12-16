@@ -48,7 +48,7 @@
   import StorageView from "./lib/views/StorageView.svelte";
 
   let activeTab = $state<NavTab>("overview");
-  let appVersion = $state("0.9.12");
+  let appVersion = $state("0.9.13");
   let trayAvailable = $state(false);
   let previewMode = $state(!isTauriRuntime());
 
@@ -92,7 +92,7 @@
     { id: "storage", label: "存储与 Steam", desc: "存储感知与一键清理" },
     { id: "gamemode", label: "游戏模式与插件", desc: "Decky 商店、汉化与恢复" },
     { id: "games", label: "游戏专区", desc: "非 Steam 游戏与快捷方式" },
-    { id: "software", label: "软件专区", desc: "桌面软件与双模式托管" },
+    { id: "software", label: "软件专区", desc: "桌面软件与中文输入法" },
     { id: "mods", label: "模组管理", desc: "自动识游戏 · 一键开关" },
     { id: "network", label: "网络与诊断", desc: "双通道 IP 与测速" },
     { id: "audit", label: "操作审计", desc: "SQLite 变更追溯" },
@@ -436,7 +436,7 @@
     {:else if activeTab === "games"}
       <GamesView />
     {:else if activeTab === "software"}
-      <SoftwareView />
+      <SoftwareView onNavigateGameMode={() => (activeTab = "gamemode")} />
     {:else if activeTab === "mods"}
       <ModsView onNavigateGameMode={() => (activeTab = "gamemode")} />
     {:else if activeTab === "network"}

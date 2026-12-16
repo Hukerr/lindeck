@@ -2077,22 +2077,7 @@ pub fn collect_host_diagnostics(_home_dir: &Path) -> SoftwareHostDiagnostics {
             .map(|c| crate::core::env::parse_os_release(&c).2)
             .unwrap_or(false);
 
-        let (fcitx5_running, fcitx5_status) = {
-            let cmd = host_command("fcitx5-remote");
-            match run_command_with_timeout(cmd, std::time::Duration::from_secs(3)) {
-                Ok(out) if out.status.success() => {
-                    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    let status = match code.as_str() {
-                        "1" => "running (inactive)".to_string(),
-                        "2" => "running (active)".to_string(),
-                        _ => "running".to_string(),
-                    };
-                    (true, status)
-                }
-                Ok(_) => (false, "not_running".to_string()),
-                Err(_) => (false, "unavailable".to_string()),
-            }
-        };
+        let (fcitx5_running, fcitx5_status) = crate::core::ime::probe_fcitx5_runtime_status();
 
         let (available_zh_locale, effective_utf8_locale) = {
             let mut cmd = host_command("locale");

@@ -34,6 +34,7 @@ export interface EpicStorageOption {
 export interface EpicGameEntry {
   app_name: string;
   app_title: string;
+  zh_title: string | null;
   namespace: string;
   catalog_item_id: string;
   developer: string;
@@ -215,6 +216,7 @@ export interface EpicBatchSteamSyncResult {
 export interface EpicCoverBatchItem {
   app_name: string;
   data_url: string | null;
+  zh_title: string | null;
 }
 
 export interface EpicActionResult {
@@ -292,6 +294,7 @@ let mockGames: EpicGameEntry[] = [
   {
     app_name: "Catnip",
     app_title: "Control Ultimate Edition",
+    zh_title: "控制：终极合辑",
     namespace: "calluna",
     catalog_item_id: "catnip-001",
     developer: "Remedy Entertainment",
@@ -323,6 +326,7 @@ let mockGames: EpicGameEntry[] = [
   {
     app_name: "Min",
     app_title: "Hades",
+    zh_title: "黑帝斯",
     namespace: "min",
     catalog_item_id: "min-002",
     developer: "Supergiant Games",
@@ -354,6 +358,7 @@ let mockGames: EpicGameEntry[] = [
   {
     app_name: "9d2d0eb64d5c44529cece33fe2a46482",
     app_title: "Grand Theft Auto V",
+    zh_title: "侠盗猎车手 V（GTA 5）",
     namespace: "9d2d0eb64d5c44529cece33fe2a46482",
     catalog_item_id: "gtav-003",
     developer: "Rockstar Games",
@@ -385,6 +390,7 @@ let mockGames: EpicGameEntry[] = [
   {
     app_name: "f698d5d792654ac99f47d67e93916bef",
     app_title: "Death Stranding Director's Cut",
+    zh_title: "死亡搁浅：导演剪辑版",
     namespace: "dsdc",
     catalog_item_id: "ds-004",
     developer: "KOJIMA PRODUCTIONS",
@@ -669,7 +675,10 @@ export async function fetchEpicGameCovers(appNames: string[]): Promise<EpicCover
   if (isTauriRuntime()) {
     return invoke<EpicCoverBatchItem[]>("fetch_epic_game_covers", { appNames });
   }
-  return appNames.map((app_name) => ({ app_name, data_url: null }));
+  return appNames.map((app_name) => {
+    const found = mockGames.find((g) => g.app_name === app_name);
+    return { app_name, data_url: null, zh_title: found?.zh_title ?? null };
+  });
 }
 
 export async function inspectEpicGameSize(

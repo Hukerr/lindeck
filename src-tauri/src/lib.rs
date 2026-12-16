@@ -4,6 +4,7 @@ pub mod core;
 use crate::commands::AppState;
 use crate::core::db::Database;
 use crate::core::env::{is_gamescope_session, resolve_data_dir};
+use crate::core::ime::RemoteInputManager;
 use crate::core::lan_drop::LanDropManager;
 use crate::core::proc_sys::TelemetryCollector;
 use crate::core::system_ops::InhibitManager;
@@ -44,6 +45,7 @@ fn setup_tray(app: &tauri::App, is_gamescope: bool) -> bool {
                 if let Some(st) = app.try_state::<AppState>() {
                     st.inhibit.release();
                     let _ = st.lan_drop.stop();
+                    let _ = st.remote_input.stop();
                 }
                 app.exit(0);
             }
@@ -178,6 +180,7 @@ pub fn run() {
     let telemetry = Arc::new(TelemetryCollector::new());
     let inhibit = Arc::new(InhibitManager::new());
     let lan_drop = Arc::new(LanDropManager::new());
+    let remote_input = Arc::new(RemoteInputManager::new());
     let tray_available = Arc::new(AtomicBool::new(false));
     let is_gamescope = is_gamescope_session();
 
@@ -186,12 +189,14 @@ pub fn run() {
         telemetry,
         inhibit: Arc::clone(&inhibit),
         lan_drop: Arc::clone(&lan_drop),
+        remote_input: Arc::clone(&remote_input),
         tray_available: Arc::clone(&tray_available),
         is_gamescope,
     };
 
     let inhibit_on_exit = Arc::clone(&inhibit);
     let lan_drop_on_exit = Arc::clone(&lan_drop);
+    let remote_input_on_exit = Arc::clone(&remote_input);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -227,6 +232,7 @@ pub fn run() {
                     }
                     st.inhibit.release();
                     let _ = st.lan_drop.stop();
+                    let _ = st.remote_input.stop();
                 }
             }
         })
@@ -431,6 +437,19 @@ pub fn run() {
             commands::update_epic_settings,
             commands::pick_epic_install_dir,
             commands::open_epic_folder,
+            commands::inspect_ime_hub,
+            commands::start_ime_setup,
+            commands::get_ime_task_progress,
+            commands::apply_ime_config,
+            commands::restart_ime_daemon,
+            commands::open_fcitx5_configtool,
+            commands::manage_corekeyboard,
+            commands::uninstall_or_restore_ime,
+            commands::get_remote_input_status,
+            commands::start_remote_input_server,
+            commands::stop_remote_input_server,
+            commands::read_deck_clipboard,
+            commands::write_deck_clipboard,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");
@@ -439,6 +458,7 @@ pub fn run() {
         if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
             inhibit_on_exit.release();
             let _ = lan_drop_on_exit.stop();
+            let _ = remote_input_on_exit.stop();
         }
     });
 }

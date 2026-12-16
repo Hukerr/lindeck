@@ -1,0 +1,75 @@
+name: Sync Open-Source IME Vocabulary Mirror (rime-ice)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Optional iDvel/rime-ice git ref/branch/commit override (default: main)'
+        required: false
+        default: 'main'
+        type: string
+  schedule:
+    - cron: '0 8 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-ime-assets
+  cancel-in-progress: false
+
+jobs:
+  sync-ime-assets:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Python mirror syntax check & unit tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/sync_rime_ice.py
+          python3 -m unittest scripts/test_sync_rime_ice.py -v
+
+      - name: Download, validate, and stage iDvel/rime-ice vocabulary archive
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RIME_REF: ${{ inputs.ref || 'main' }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_rime_ice.py \
+            --output-dir dist-ime \
+            --ref "${RIME_REF}" \
+            --gitcode-repo "${GITCODE_REPO}" \
+            --github-repo "${GITHUB_REPOSITORY}"
+          ls -lh dist-ime/
+          cat dist-ime/IME_SHA256SUMS.txt
+          cat dist-ime/ime-assets.json
+
+      - name: Publish ime-assets prerelease to GitCode (CN mirror)
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$GITCODE_TOKEN" ]; then
+            python3 scripts/sync_rime_ice.py \
+              --output-dir dist-ime \
+              --upload-only \
+              --sync-gitcode "$GITCODE_REPO"
+          else
+            echo "GITCODE_TOKEN secret is not set; skipping GitCode sync."
+          fi
+
+      - name: Publish ime-assets prerelease to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_rime_ice.py \
+            --output-dir dist-ime \
+            --upload-only \
+            --sync-github "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}"
