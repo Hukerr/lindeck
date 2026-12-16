@@ -10,6 +10,7 @@ pub mod decky_i18n;
 pub mod desktop_shortcut;
 pub mod emulators;
 pub mod env;
+pub mod epic;
 pub mod error;
 pub mod files;
 pub mod gamemode;

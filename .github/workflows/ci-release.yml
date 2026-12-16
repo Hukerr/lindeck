@@ -104,8 +104,8 @@ jobs:
 
       - name: Run Python CI/sync unit tests
         run: |
-          python3 -m py_compile scripts/sync_proton_runtimes.py scripts/sync_decky_plugins.py scripts/sync_emulator_runtimes.py scripts/sync_gitcode_release.py scripts/extract_changelog.py
-          python3 -m unittest scripts/test_sync_proton_runtimes.py scripts/test_sync_decky_plugins.py scripts/test_sync_emulator_runtimes.py -v
+          python3 -m py_compile scripts/sync_proton_runtimes.py scripts/sync_decky_plugins.py scripts/sync_emulator_runtimes.py scripts/sync_epic_runtime.py scripts/sync_gitcode_release.py scripts/extract_changelog.py
+          python3 -m unittest scripts/test_sync_proton_runtimes.py scripts/test_sync_decky_plugins.py scripts/test_sync_emulator_runtimes.py scripts/test_sync_epic_runtime.py -v
 
       - name: Run Rust unit tests (Linux)
         working-directory: src-tauri

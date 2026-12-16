@@ -34,9 +34,11 @@
     type BloodborneHubOverview,
   } from "../bloodborne_api";
   import BloodborneSection from "../components/BloodborneSection.svelte";
+  import EpicSection from "../components/EpicSection.svelte";
   import GenshinSection from "../components/GenshinSection.svelte";
   import PspSection from "../components/PspSection.svelte";
   import { inspectPspHub, type PspHubOverview } from "../emulators_api";
+  import { inspectEpicHub, type EpicHubOverview } from "../epic_api";
   import { formatBytes } from "../format";
   import {
     applyGameDisplayFix,
@@ -61,7 +63,7 @@
   import { portal } from "../portal";
   import { toast } from "../toast.svelte";
 
-  type GameHubSectionId = "non-steam" | "emulators" | "shortcuts" | "generic";
+  type GameHubSectionId = "non-steam" | "epic" | "emulators" | "shortcuts" | "generic";
   type InteractiveGameId = "genshin-impact" | "bloodborne";
   type InteractiveEmulatorId = "psp";
 
@@ -151,6 +153,7 @@
   let overview = $state<GameHubOverview | null>(null);
   let pspOverview = $state<PspHubOverview | null>(null);
   let bloodborneOverview = $state<BloodborneHubOverview | null>(null);
+  let epicOverview = $state<EpicHubOverview | null>(null);
   let loading = $state<boolean>(true);
   let loadingPspOverview = $state<boolean>(false);
   let loadingBloodborneOverview = $state<boolean>(false);
@@ -158,6 +161,7 @@
   let hubReqSeq = 0;
   let pspReqSeq = 0;
   let bbReqSeq = 0;
+  let epicReqSeq = 0;
 
   // Generic Windows Game importer state
   let customAppName = $state<string>("");
@@ -302,16 +306,34 @@
     }
   }
 
+  async function refreshEpicOverview() {
+    const seq = ++epicReqSeq;
+    try {
+      const requestedAccountId = selectedAccountId.trim() || null;
+      const data = await inspectEpicHub(requestedAccountId);
+      if (seq !== epicReqSeq) return;
+      epicOverview = data;
+    } catch {
+      if (seq !== epicReqSeq) return;
+    }
+  }
+
   onMount(() => {
     refreshHub(false);
     refreshPspOverview();
     refreshBloodborneOverview();
+    refreshEpicOverview();
   });
 
   function openNonSteamGallery() {
     activeSection = "non-steam";
     selectedGameId = null;
     refreshBloodborneOverview();
+  }
+
+  function openEpicSection() {
+    activeSection = "epic";
+    refreshEpicOverview();
   }
 
   function openGameCardDetail(id: InteractiveGameId) {
@@ -890,7 +912,7 @@
         {/if}
       </div>
       <p class="text-xs text-ink-muted mt-0.5">
-        SteamOS 分类游戏控制中心 · 非 Steam 游戏、经典模拟器专区与快捷方式托管
+        SteamOS 分类游戏控制中心 · 非 Steam 游戏、Epic 游戏库、经典模拟器专区与快捷方式托管
       </p>
     </div>
 
@@ -904,6 +926,7 @@
               refreshHub(false);
               refreshPspOverview();
               refreshBloodborneOverview();
+              refreshEpicOverview();
             }}
             aria-label="选择 Steam 账号"
             class="rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
@@ -923,6 +946,7 @@
           refreshHub(true);
           refreshPspOverview();
           refreshBloodborneOverview();
+          refreshEpicOverview();
         }}
         disabled={loading}
         class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
@@ -953,6 +977,24 @@
         <span>非 Steam 游戏</span>
         <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
           {FEATURED_GAME_CARDS.length}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeSection === "epic"}
+        onclick={openEpicSection}
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'epic'
+          ? 'ld-seg-active text-ink'
+          : 'text-ink-muted hover:text-ink'}"
+      >
+        <Gamepad2 class="h-3.5 w-3.5 {activeSection === 'epic' ? 'text-accent' : ''}" />
+        <span>Epic 游戏库</span>
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-[10px] text-ink-muted tabular-nums">
+          {epicOverview?.account.logged_in
+            ? epicOverview.library_total_count
+            : "未登录"}
         </span>
       </button>
 
@@ -1003,7 +1045,7 @@
     </div>
 
     <span class="text-[11px] text-ink-subtle hidden md:inline">
-      按大类分板块扩展 · 覆盖非 Steam、经典模拟器与通用导入
+      按大类分板块扩展 · 覆盖非 Steam、Epic 游戏库、经典模拟器与通用导入
     </span>
   </div>
 
@@ -1344,6 +1386,16 @@
       />
     {/if}
 
+  {:else if activeSection === "epic"}
+    <!-- ==================== Section 2: Epic Games Library (Legendary Engine) ==================== -->
+    <EpicSection
+      {selectedAccountId}
+      onMutated={() => {
+        refreshHub(false);
+        refreshEpicOverview();
+      }}
+    />
+
   {:else if activeSection === "emulators"}
     <!-- ==================== Section 2: Classic Emulators (Card Gallery -> Detail View) ==================== -->
     {#if selectedEmulatorId === null}
@@ -1635,6 +1687,15 @@
                       <span class="rounded bg-emerald-500/12 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-ok">
                         原生 Linux
                       </span>
+                    {/if}
+                    {#if sc.recipe_id === "epic-games"}
+                      <button
+                        type="button"
+                        onclick={openEpicSection}
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:underline cursor-pointer"
+                      >
+                        Epic Games · 游戏模式直启
+                      </button>
                     {/if}
                     {#if sc.recipe_id === "bloodborne-linux"}
                       <button

@@ -2268,6 +2268,169 @@ pub fn launch_steam_rungameid(_rungameid: u64) -> CoreResult<String> {
     ))
 }
 
+// ==================== Steam Custom Grid Artwork (`userdata/<uid>/config/grid/`) ====================
+
+/// Maximum accepted image payload for a single Steam custom Grid artwork asset (12 MiB).
+pub const MAX_STEAM_GRID_ARTWORK_BYTES: usize = 12 * 1024 * 1024;
+
+/// Supported Steam Non-Steam shortcut Grid artwork slots under `userdata/<uid>/config/grid/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteamGridSlot {
+    /// Vertical capsule poster shown in Steam Deck Gaming Mode library (`<appid>p.<ext>`).
+    Portrait,
+    /// Horizontal grid / recent played cover (`<appid>.<ext>`).
+    Landscape,
+    /// Hero header background banner (`<appid>_hero.<ext>`).
+    Hero,
+    /// Transparent game title logo overlay (`<appid>_logo.<ext>`).
+    Logo,
+    /// Square icon asset (`<appid>_icon.<ext>`).
+    Icon,
+}
+
+impl SteamGridSlot {
+    pub fn filename(self, appid_u32: u32, ext: &str) -> String {
+        match self {
+            SteamGridSlot::Portrait => format!("{}p.{}", appid_u32, ext),
+            SteamGridSlot::Landscape => format!("{}.{}", appid_u32, ext),
+            SteamGridSlot::Hero => format!("{}_hero.{}", appid_u32, ext),
+            SteamGridSlot::Logo => format!("{}_logo.{}", appid_u32, ext),
+            SteamGridSlot::Icon => format!("{}_icon.{}", appid_u32, ext),
+        }
+    }
+
+    pub const ALL: &'static [SteamGridSlot] = &[
+        SteamGridSlot::Portrait,
+        SteamGridSlot::Landscape,
+        SteamGridSlot::Hero,
+        SteamGridSlot::Logo,
+        SteamGridSlot::Icon,
+    ];
+}
+
+/// Detect Steam-compatible image format (`"jpg"` or `"png"`) strictly from magic bytes.
+pub fn detect_steam_grid_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
+    }
+    if bytes.len() >= 8 && bytes[0..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Some("png");
+    }
+    None
+}
+
+/// Derive `userdata/<uid>/config/grid/` from a `shortcuts.vdf` file path.
+pub fn steam_grid_dir_for_shortcuts(shortcuts_vdf_path: &Path) -> Option<PathBuf> {
+    shortcuts_vdf_path.parent().map(|cfg| cfg.join("grid"))
+}
+
+/// Atomically write a validated JPEG/PNG image into Steam's `userdata/<uid>/config/grid/` slot,
+/// removing any stale file with the opposite extension (`.jpg` vs `.png`) so Steam never shows
+/// outdated artwork. Rejects symlinks and oversized payloads.
+pub fn write_steam_grid_artwork_file(
+    grid_dir: &Path,
+    appid_u32: u32,
+    slot: SteamGridSlot,
+    image_bytes: &[u8],
+) -> CoreResult<PathBuf> {
+    if image_bytes.is_empty() || image_bytes.len() > MAX_STEAM_GRID_ARTWORK_BYTES {
+        return Err(CoreError::InvalidInput(format!(
+            "Steam 封面图片体积异常（{} 字节，限制 1..={} 字节）",
+            image_bytes.len(),
+            MAX_STEAM_GRID_ARTWORK_BYTES
+        )));
+    }
+    let ext = detect_steam_grid_image_ext(image_bytes).ok_or_else(|| {
+        CoreError::InvalidInput("Steam 封面图片仅支持有效的 JPEG 或 PNG 文件头".into())
+    })?;
+
+    if grid_dir.exists() {
+        let meta = std::fs::symlink_metadata(grid_dir)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝向符号链接或非目录写入 Steam 封面目录：{}",
+                grid_dir.display()
+            )));
+        }
+    } else {
+        std::fs::create_dir_all(grid_dir)?;
+    }
+
+    let target = grid_dir.join(slot.filename(appid_u32, ext));
+    if target.exists() {
+        let meta = std::fs::symlink_metadata(&target)?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝覆盖符号链接 Steam 封面文件：{}",
+                target.display()
+            )));
+        }
+    }
+
+    let tmp_name = format!(
+        ".{}.lindeck.{}.tmp",
+        slot.filename(appid_u32, ext),
+        uuid::Uuid::new_v4().simple()
+    );
+    let tmp_path = grid_dir.join(tmp_name);
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(image_bytes)?;
+        f.sync_all()?;
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, &target) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+
+    // Remove opposite extension if present (non-symlink only)
+    let other_ext = if ext == "jpg" { "png" } else { "jpg" };
+    let stale = grid_dir.join(slot.filename(appid_u32, other_ext));
+    if let Ok(meta) = std::fs::symlink_metadata(&stale) {
+        if meta.file_type().is_file() {
+            let _ = std::fs::remove_file(&stale);
+        }
+    }
+
+    Ok(target)
+}
+
+/// Check whether Steam Grid portrait artwork (`<appid>p.jpg` or `<appid>p.png`) exists for `appid_u32`.
+pub fn has_steam_grid_portrait(grid_dir: &Path, appid_u32: u32) -> bool {
+    ["jpg", "png"].iter().any(|ext| {
+        grid_dir
+            .join(SteamGridSlot::Portrait.filename(appid_u32, ext))
+            .is_file()
+    })
+}
+
+/// Remove all LinDeck-written custom Steam Grid artwork files for `appid_u32` (never follows symlinks).
+pub fn remove_steam_grid_artwork(grid_dir: &Path, appid_u32: u32) -> CoreResult<usize> {
+    if !grid_dir.is_dir() {
+        return Ok(0);
+    }
+    let meta = std::fs::symlink_metadata(grid_dir)?;
+    if meta.file_type().is_symlink() {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝清理符号链接 Steam 封面目录：{}",
+            grid_dir.display()
+        )));
+    }
+    let mut removed = 0usize;
+    for &slot in SteamGridSlot::ALL {
+        for ext in ["jpg", "png"] {
+            let p = grid_dir.join(slot.filename(appid_u32, ext));
+            if let Ok(m) = std::fs::symlink_metadata(&p) {
+                if m.file_type().is_file() && std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    Ok(removed)
+}
+
 // ==================== Pure-Rust Unit Tests ====================
 
 #[cfg(test)]
@@ -3052,6 +3215,66 @@ mod tests {
 
         // Idempotent re-run on disk
         assert!(!remove_shortcut_in_file(&sc_path, first.appid_u32).unwrap());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn steam_grid_artwork_writes_replaces_and_cleans_all_slots() {
+        let root = std::env::temp_dir().join(format!("lindeck_grid_{}", Uuid::new_v4()));
+        let grid_dir = root.join("config/grid");
+        let appid: u32 = 0x9123_4567;
+
+        let fake_jpg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+        let fake_png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+
+        assert_eq!(detect_steam_grid_image_ext(&fake_jpg), Some("jpg"));
+        assert_eq!(detect_steam_grid_image_ext(&fake_png), Some("png"));
+        assert_eq!(detect_steam_grid_image_ext(b"RIFF\x00\x00\x00\x00WEBP"), None);
+        assert!(!has_steam_grid_portrait(&grid_dir, appid));
+
+        // Reject invalid header
+        assert!(write_steam_grid_artwork_file(
+            &grid_dir,
+            appid,
+            SteamGridSlot::Portrait,
+            b"not-an-image",
+        )
+        .is_err());
+
+        // Write JPEG portrait, then replace with PNG and verify stale .jpg is removed
+        let p_jpg = write_steam_grid_artwork_file(
+            &grid_dir,
+            appid,
+            SteamGridSlot::Portrait,
+            &fake_jpg,
+        )
+        .unwrap();
+        assert!(p_jpg.ends_with(format!("{}p.jpg", appid)));
+        assert!(has_steam_grid_portrait(&grid_dir, appid));
+
+        let p_png = write_steam_grid_artwork_file(
+            &grid_dir,
+            appid,
+            SteamGridSlot::Portrait,
+            &fake_png,
+        )
+        .unwrap();
+        assert!(p_png.ends_with(format!("{}p.png", appid)));
+        assert!(!p_jpg.exists());
+
+        let hero = write_steam_grid_artwork_file(
+            &grid_dir,
+            appid,
+            SteamGridSlot::Hero,
+            &fake_jpg,
+        )
+        .unwrap();
+        assert!(hero.ends_with(format!("{}_hero.jpg", appid)));
+
+        let removed = remove_steam_grid_artwork(&grid_dir, appid).unwrap();
+        assert_eq!(removed, 2);
+        assert!(!has_steam_grid_portrait(&grid_dir, appid));
 
         let _ = std::fs::remove_dir_all(&root);
     }

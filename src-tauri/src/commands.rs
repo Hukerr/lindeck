@@ -72,6 +72,37 @@ use crate::core::emulators::{
     SyncPspShortcutRequest, SyncPspShortcutResult,
 };
 use crate::core::env::{collect_environment_info, EnvironmentInfo};
+use crate::core::epic::{
+    cancel_epic_game_task as core_cancel_epic_game_task,
+    cancel_epic_runtime_install as core_cancel_epic_runtime_install,
+    fetch_epic_game_covers as core_fetch_epic_game_covers,
+    get_epic_game_task_progress as core_get_epic_game_task_progress,
+    get_epic_runtime_install_progress as core_get_epic_runtime_install_progress,
+    import_existing_epic_session as core_import_existing_epic_session,
+    inspect_epic_game_size as core_inspect_epic_game_size,
+    inspect_epic_hub as core_inspect_epic_hub,
+    launch_epic_game_via_steam as core_launch_epic_game_via_steam,
+    login_epic_with_code as core_login_epic_with_code,
+    logout_epic_account as core_logout_epic_account,
+    open_epic_folder as core_open_epic_folder,
+    open_epic_login_in_browser as core_open_epic_login_in_browser,
+    pick_epic_install_dir as core_pick_epic_install_dir,
+    refresh_epic_library as core_refresh_epic_library,
+    remove_epic_game_from_steam as core_remove_epic_game_from_steam,
+    repair_epic_runtime as core_repair_epic_runtime,
+    start_epic_game_install as core_start_epic_game_install,
+    start_epic_game_maintenance as core_start_epic_game_maintenance,
+    start_epic_runtime_install as core_start_epic_runtime_install,
+    sync_all_installed_epic_to_steam as core_sync_all_installed_epic_to_steam,
+    sync_epic_game_saves as core_sync_epic_game_saves,
+    sync_epic_game_to_steam as core_sync_epic_game_to_steam,
+    uninstall_epic_game as core_uninstall_epic_game,
+    update_epic_settings as core_update_epic_settings, EpicActionResult, EpicBatchSteamSyncResult,
+    EpicCoverBatchItem, EpicGameSizeInfo, EpicGameTaskProgress, EpicHubOverview,
+    EpicInstallGameReq, EpicLibraryRefreshResult, EpicLoginResult, EpicPersistedConfig,
+    EpicRuntimeInstallProgress, EpicSettingsUpdateReq, EpicSteamSyncRequest, EpicSteamSyncResult,
+    EPIC_OFFICIAL_LOGIN_URL,
+};
 use crate::core::files::{
     copy_or_move_entries, create_directory_in, get_entry_properties, list_directory_contents,
     list_virtual_drives, load_file_finder_bootstrap, make_appimage_executable, open_path_default,
@@ -5236,6 +5267,466 @@ pub async fn open_bloodborne_folder(
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
         core_open_bloodborne_folder(&db, &kind).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+// ==================== Epic Games Hub (Legendary) Commands ====================
+
+#[tauri::command]
+pub async fn inspect_epic_hub(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> Result<EpicHubOverview, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(core_inspect_epic_hub(&db, account_id.as_deref()))
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_epic_runtime_install(
+    state: State<'_, AppState>,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_start_epic_runtime_install();
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "install_runtime", "legendary", &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_epic_runtime_install_progress() -> Result<EpicRuntimeInstallProgress, String> {
+    Ok(core_get_epic_runtime_install_progress())
+}
+
+#[tauri::command]
+pub async fn cancel_epic_runtime_install() -> Result<EpicActionResult, String> {
+    Ok(core_cancel_epic_runtime_install())
+}
+
+#[tauri::command]
+pub async fn repair_epic_runtime(state: State<'_, AppState>) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_repair_epic_runtime();
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "repair_runtime", "legendary", &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_epic_login_in_browser() -> Result<EpicActionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || core_open_epic_login_in_browser().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_epic_login_window(app: AppHandle) -> Result<EpicActionResult, String> {
+    use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+
+    let url = Url::parse(EPIC_OFFICIAL_LOGIN_URL)
+        .map_err(|e| format!("解析 Epic 登录链接失败：{}", e))?;
+
+    if let Some(existing) = app.get_webview_window("epic-login") {
+        let _ = existing.navigate(url);
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(EpicActionResult {
+            ok: true,
+            message: "已唤起应用内 Epic 官方登录窗口，登录成功后请复制页面里的 authorizationCode 或整段 JSON".into(),
+        });
+    }
+
+    WebviewWindowBuilder::new(&app, "epic-login", WebviewUrl::External(url))
+        .title("Epic Games 官方登录 — 成功后复制页面中的 authorizationCode 或整段 JSON")
+        .inner_size(980.0, 740.0)
+        .min_inner_size(760.0, 560.0)
+        .center()
+        .build()
+        .map_err(|e| format!("创建 Epic 登录窗口失败：{}", e))?;
+
+    Ok(EpicActionResult {
+        ok: true,
+        message: "已打开应用内 Epic 安全登录窗口，登录完成后复制页面中的 authorizationCode 或整段 JSON 粘贴即可".into(),
+    })
+}
+
+#[tauri::command]
+pub async fn login_epic_with_code(
+    state: State<'_, AppState>,
+    raw_input: String,
+) -> Result<EpicLoginResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        // NEVER record raw_input / authorizationCode in audit logs!
+        let res = core_login_epic_with_code(&db, &raw_input);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "epic",
+                    "login",
+                    &done.display_name,
+                    &format!("games={} installed={}", done.library_count, done.installed_count),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit("epic", "login", "epic_account", &e.to_string(), 0, "error");
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn import_existing_epic_session(
+    state: State<'_, AppState>,
+) -> Result<EpicLoginResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_import_existing_epic_session(&db);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "epic",
+                    "import_session",
+                    &done.display_name,
+                    &format!("games={} installed={}", done.library_count, done.installed_count),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit(
+                    "epic",
+                    "import_session",
+                    "heroic_or_legendary",
+                    &e.to_string(),
+                    0,
+                    "error",
+                );
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn logout_epic_account(state: State<'_, AppState>) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_logout_epic_account();
+        let _ = db.record_audit("epic", "logout", "epic_account", "signed out", 0, "ok");
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn refresh_epic_library(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<EpicLibraryRefreshResult, String> {
+    let db = Arc::clone(&state.db);
+    let force = force_refresh.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_refresh_epic_library(&db, account_id.as_deref(), force).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn fetch_epic_game_covers(
+    app_names: Vec<String>,
+) -> Result<Vec<EpicCoverBatchItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(core_fetch_epic_game_covers(&app_names)))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn inspect_epic_game_size(
+    state: State<'_, AppState>,
+    app_name: String,
+    install_base_dir: Option<String>,
+) -> Result<EpicGameSizeInfo, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_epic_game_size(&db, &app_name, install_base_dir.as_deref()).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_epic_game_install(
+    state: State<'_, AppState>,
+    req: EpicInstallGameReq,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    let app_name = req.app_name.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_start_epic_game_install(Arc::clone(&db), req);
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "install_game", &app_name, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_epic_game_task_progress() -> Result<EpicGameTaskProgress, String> {
+    Ok(core_get_epic_game_task_progress())
+}
+
+#[tauri::command]
+pub async fn cancel_epic_game_task() -> Result<EpicActionResult, String> {
+    Ok(core_cancel_epic_game_task())
+}
+
+#[tauri::command]
+pub async fn start_epic_game_maintenance(
+    state: State<'_, AppState>,
+    app_name: String,
+    mode: String,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_start_epic_game_maintenance(&app_name, &mode);
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", &format!("game_{}", mode), &app_name, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_epic_game_saves(
+    state: State<'_, AppState>,
+    app_name: String,
+    account_id: Option<String>,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_sync_epic_game_saves(&db, &app_name, account_id.as_deref());
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "sync_saves", &app_name, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn uninstall_epic_game(
+    state: State<'_, AppState>,
+    app_name: String,
+    remove_steam_shortcut: bool,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_uninstall_epic_game(
+            &db,
+            &app_name,
+            remove_steam_shortcut,
+            account_id.as_deref(),
+            restart_steam,
+        );
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "uninstall_game", &app_name, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_epic_game_to_steam(
+    state: State<'_, AppState>,
+    req: EpicSteamSyncRequest,
+) -> Result<EpicSteamSyncResult, String> {
+    let db = Arc::clone(&state.db);
+    let app_name = req.app_name.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_sync_epic_game_to_steam(&db, &req);
+        match &res {
+            Ok(done) => {
+                let _ = db.record_audit(
+                    "epic",
+                    "sync_to_steam",
+                    &done.app_title,
+                    &format!(
+                        "appid={} proton={} art={}",
+                        done.appid_u32, done.proton_tool, done.artwork_files_written
+                    ),
+                    0,
+                    "ok",
+                );
+            }
+            Err(e) => {
+                let _ = db.record_audit("epic", "sync_to_steam", &app_name, &e.to_string(), 0, "error");
+            }
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_all_installed_epic_to_steam(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    proton_tool: Option<String>,
+    restart_steam: bool,
+) -> Result<EpicBatchSteamSyncResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_sync_all_installed_epic_to_steam(
+            &db,
+            account_id.as_deref(),
+            proton_tool.as_deref(),
+            restart_steam,
+        );
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "batch_sync_to_steam", "all_installed", &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn remove_epic_game_from_steam(
+    state: State<'_, AppState>,
+    app_name: String,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_remove_epic_game_from_steam(&db, &app_name, account_id.as_deref(), restart_steam);
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "remove_from_steam", &app_name, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_epic_game_via_steam(
+    state: State<'_, AppState>,
+    app_name: String,
+    account_id: Option<String>,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_launch_epic_game_via_steam(&db, &app_name, account_id.as_deref());
+        let status = if res.is_ok() { "ok" } else { "error" };
+        let detail = match &res {
+            Ok(r) => r.message.clone(),
+            Err(e) => e.to_string(),
+        };
+        let _ = db.record_audit("epic", "launch_via_steam", &app_name, &detail, 0, status);
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn update_epic_settings(
+    state: State<'_, AppState>,
+    req: EpicSettingsUpdateReq,
+) -> Result<EpicPersistedConfig, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = core_update_epic_settings(&db, &req);
+        if res.is_ok() {
+            let _ = db.record_audit("epic", "update_settings", "epic_config", "updated", 0, "ok");
+        }
+        res.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn pick_epic_install_dir(current_dir: Option<String>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_pick_epic_install_dir(current_dir.as_deref()).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_epic_folder(
+    state: State<'_, AppState>,
+    target: String,
+    app_name: Option<String>,
+) -> Result<EpicActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_open_epic_folder(&target, app_name.as_deref(), &db).map_err(map_err)
     })
     .await
     .map_err(map_err)?

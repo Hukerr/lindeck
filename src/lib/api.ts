@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.10",
+    app_version: "0.9.11",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.10";
+  const latest = "0.9.11";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 《血源诅咒》专区稳定性深度审计修复`,
-    "• 供应链与回滚安全加固：云端定时任务按版本号自然排序并强制校验历史清单 Ed25519 签名，彻底杜绝自动降级并将签名续签与重建分离；重复安装或修复损坏运行器时完整保留上一健康回滚版本，补齐运行器切换失败后的全量事务回滚。",
-    "• 存档与跨区恢复加固：升级前备份不再吞掉真实磁盘/I/O 错误或未挂载自定义目录异常；存档恢复改用目标存储同盘 SPRJ0005 目录级事务替换与失败回滚，杜绝新旧角色存档混合；外部兼容 ZIP 导档支持按当前游戏有效存档 ID 自动匹配与跨区确认。",
-    "• 路径与诊断体验修正：完整对齐上游 bbport_launcher.py 的 extra_env / user_dir / BB_USER_DIR 优先级，统一备份与恢复 ZIP 安全上限与写后校验，收紧 Steam 快捷方式归属识别，修复动态体积展示、日志误报（balanced/.prx/.dcx/CSV）及上游启动器运行期并发写保护。",
+    `### LinDeck v${latest} 新增「Epic Games 游戏库」全流程板块`,
+    "• 托管开源 Legendary 核心引擎：内置 GitCode 国内镜像优先、GitHub 自动兜底的一键部署与 ELF64/SHA-256 校验，零 /usr 写入，免疫 SteamOS 系统更新。",
+    "• 桌面端无障碍登录与全库拉取：内置零 IPC 独立安全登录窗口（未装浏览器也能登录）、系统浏览器打开与已有 Heroic/Legendary 会话一键复用；智能提取 authorizationCode，本地 0600 隔离保存凭据，分页懒加载本地封面图。",
+    "• 下载即入 Steam 库、游戏模式直启：支持内置 SSD / microSD 卡断点续传下载、自动写入 Steam shortcuts.vdf + Proton 兼容层 + Steam Grid 竖版/横版/英雄封面图，启动时通过包装脚本自动刷新票据（断网自动回退离线模式），支持更新、校验、云存档同步与卸载。",
   ].join("\n");
 
   return {
-    current_version: "0.9.10",
+    current_version: "0.9.11",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

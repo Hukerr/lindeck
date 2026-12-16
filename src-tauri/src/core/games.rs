@@ -1606,6 +1606,15 @@ pub(crate) fn classify_shortcut_recipe(
         return (recipe_id, edition_id, false, true);
     }
 
+    if has_tag("Epic Games") || launch_lower.contains("launch-epic-game.sh") {
+        return (
+            Some("epic-games".into()),
+            Some("legendary".into()),
+            false,
+            false,
+        );
+    }
+
     let is_genshin = entry.app_name.contains("原神")
         || combined.contains("yuanshen")
         || combined.contains("genshin")

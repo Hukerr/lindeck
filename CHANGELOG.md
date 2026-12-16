@@ -4,6 +4,33 @@
 
 ---
 
+## [v0.9.11] - 2026-12-17
+
+### 新增「Epic Games 游戏库」板块：桌面端登录、下载安装并一键入库 Steam 游戏模式直启
+
+在「游戏专区」新增独立大类标签页 **「Epic 游戏库」**，复用 LinDeck 既有的 Steam VDF、Proton、存储卷探测与安全下载底座，集成开源 GPL-3.0 `Heroic-Games-Launcher/legendary` 独立引擎，打通桌面端登录 Epic 账号 → 获取全量游戏库 → 下载至内置 SSD / microSD 卡 → 自动写入 Steam 快捷方式、Proton 兼容层与全套封面图 → 游戏模式直接打开游玩的完整闭环：
+
+- **托管开源 Epic 核心引擎（Legendary）与双源镜像流水线**：
+  - 支持从 **GitCode 国内镜像**（GitHub 镜像与官方 `Heroic-Games-Launcher/legendary` 自动兜底）一键下载独立单文件 `legendary_linux_x86_64`，强制校验 ELF64 x86_64 文件头与常量时间 SHA-256，部署于 `<data_dir>/runtimes/epic/`（零 `/usr` 写入、免疫 SteamOS 更新），并提供一键权限与启动脚本修复。
+  - 新增 `scripts/sync_epic_runtime.py`、配套单元测试与 `.github/workflows/sync-epic-runtime.yml` 定时镜像工作流。
+
+- **桌面端多方式安全登录与 Heroic 会话一键复用**：
+  - 新增 **应用内安全登录窗口**（独立零 IPC 权限 WebView，即使全新 SteamOS 未安装桌面浏览器也能完成 Epic 官方登录），同步支持系统浏览器打开（防 Discover 陷阱）与复制登录链接。
+  - 智能解析粘贴内容，直接粘贴整段 JSON、回调 URL 或纯 `authorizationCode` 均可自动提取；凭证严格存放于 `0700` / `0600` 本地私有目录，绝不写入 SQLite 或操作审计日志。
+  - 自动探测本机已有的 **Heroic Games Launcher（原生 / Flatpak）或 Legendary** 登录配置，支持一键复用免重登并合并已装游戏路径。
+
+- **Epic 全库浏览、本地封面缓存、断点续传下载与维护**：
+  - 拉取账号下全部正版 Windows Epic 游戏（自动过滤 DLC 与 UE 资产），支持本地缓存秒开、关键词搜索、状态筛选（全部 / 已下载 / 已在 Steam / 可更新 / 未安装）与分页懒加载本地封面图（严格遵循现有 CSP，不放宽外部图片域名）。
+  - 下载前自动探测所需下载体积、安装占用与目标盘剩余空间；支持内置 SSD、microSD（TF 卡）与自定义目录安装，实时展示进度百分比、速率、已下载/已写入体积与剩余时间，支持随时暂停与断点续传；同时支持一键更新、文件校验修复、关联 Steam Proton 前缀同步 Epic 云存档及安全卸载。
+
+- **Steam 游戏库深度集成、封面图自动写入与游戏模式直启**：
+  - 在 `core/steam_vdf.rs` 新增通用的 `userdata/<uid>/config/grid/` 封面原子写入与清理引擎，同步 Epic 游戏至 Steam 时自动写入竖版封面（`<appid>p`）、横版封面（`<appid>`）、英雄背景（`<appid>_hero`）、Logo（`<appid>_logo`）与快捷方式图标。
+  - 将游戏真实 `.exe` 写入 `shortcuts.vdf` 并自动绑定最优 Proton（优先 `Proton Experimental` / `GE-Proton` / `Proton 10`），外置 TF 卡游戏自动注入安全 `STEAM_COMPAT_MOUNTS`；通过 `launch-epic-game.sh "<app_name>" -- %command%` 包装脚本在游戏模式启动时自动刷新单次 Epic 换票凭据（断网自动回退 `--offline` 离线模式），原生兼容 Steam Input 手柄、性能浮层与 Steam 属性内自由切换 Proton；支持下载完成自动入库与一键批量同步全部已装游戏。
+
+- **全链路质量验证**：纯核心架构门禁通过、Rust 全量核心单测 **257/257** 通过（0 警告）、`svelte-check` 0 错误 0 警告、`vite build` 与全量 Python 镜像脚本单测通过。
+
+---
+
 ## [v0.9.10] - 2026-12-15
 
 ### 《血源诅咒》原生专版稳定性深度审计修复（P1 / P2 / P3 全量加固）
