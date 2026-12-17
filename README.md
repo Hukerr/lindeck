@@ -100,7 +100,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.17/LinDeck-0.9.17-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.18/LinDeck-0.9.18-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -109,7 +109,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.17/LinDeck-0.9.17-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.18/LinDeck-0.9.18-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

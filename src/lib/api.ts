@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.17",
+    app_version: "0.9.18",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.17";
+  const latest = "0.9.18";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手、Decky 入口修复和经典原生移植`,
-    "- **原神跑图助手 v0.2.0**。在原神详情页安装或更新插件。视觉导航为实验功能，每次游戏需手动开启。",
-    "- **找回小插头**。按检测结果修复 Decky 服务、开机自启和 Steam 调试标记。",
-    "- **经典原生移植**。支持《时之笛》和《暗黑破坏神 1》的素材导入、存档备份和 Steam 快捷方式管理。",
+    `### LinDeck v${latest} 跑图助手安装检查与 Steam 中文软键盘排障`,
+    "- **原神跑图助手**。安装前检查 Decky 服务目录和权限。助手文件已写入时，可在原神详情页直接检查 Decky 修复方案。",
+    "- **Steam + X 中文键盘**。看到「加入预览通道」时，在桌面输入法页点击「检查 Steam 软键盘」，按结果处理 IBus 拼音或兼容接口冲突。",
+    "- **桌面输入法**。保留 Fcitx5 附加组件设置，KWin 接管时仅热重载。",
   ].join("\n");
 
   return {
-    current_version: "0.9.17",
+    current_version: "0.9.18",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
