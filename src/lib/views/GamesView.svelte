@@ -362,7 +362,6 @@
 
   function openEpicSection() {
     activeSection = "epic";
-    refreshEpicOverview();
   }
 
   function openNativePortsSection(portId: NativePortId | null = null) {
@@ -1435,9 +1434,13 @@
     <!-- ==================== Section 2: Epic Games Library (Legendary Engine) ==================== -->
     <EpicSection
       {selectedAccountId}
+      initialOverview={epicOverview}
+      onInspected={(data) => {
+        ++epicReqSeq;
+        epicOverview = data;
+      }}
       onMutated={() => {
         refreshHub(false);
-        refreshEpicOverview();
       }}
     />
 

@@ -76,7 +76,6 @@ use crate::core::epic::{
     cancel_epic_game_task as core_cancel_epic_game_task,
     cancel_epic_runtime_install as core_cancel_epic_runtime_install,
     extract_epic_callback_code_from_url as core_extract_epic_callback_code_from_url,
-    fetch_epic_game_covers as core_fetch_epic_game_covers,
     get_epic_auto_login_status as core_get_epic_auto_login_status,
     get_epic_game_task_progress as core_get_epic_game_task_progress,
     get_epic_runtime_install_progress as core_get_epic_runtime_install_progress,
@@ -100,12 +99,13 @@ use crate::core::epic::{
     start_epic_game_install as core_start_epic_game_install,
     start_epic_game_maintenance as core_start_epic_game_maintenance,
     start_epic_runtime_install as core_start_epic_runtime_install,
+    stream_epic_cards as core_stream_epic_cards,
     sync_all_installed_epic_to_steam as core_sync_all_installed_epic_to_steam,
     sync_epic_game_saves as core_sync_epic_game_saves,
     sync_epic_game_to_steam as core_sync_epic_game_to_steam,
     uninstall_epic_game as core_uninstall_epic_game,
     update_epic_settings as core_update_epic_settings, EpicActionResult, EpicAutoLoginStatus,
-    EpicBatchSteamSyncResult, EpicCoverBatchItem, EpicGameSizeInfo, EpicGameTaskProgress,
+    EpicBatchSteamSyncResult, EpicCardEvent, EpicGameSizeInfo, EpicGameTaskProgress,
     EpicHubOverview, EpicInstallGameReq, EpicLibraryRefreshResult, EpicLoginResult,
     EpicPersistedConfig, EpicRuntimeInstallProgress, EpicSettingsUpdateReq, EpicSteamSyncRequest,
     EpicSteamSyncResult, EPIC_OFFICIAL_LOGIN_URL, EPIC_SWITCH_ACCOUNT_LOGIN_URL,
@@ -5676,17 +5676,45 @@ pub async fn refresh_epic_library(
     .map_err(map_err)?
 }
 
+// Track each IPC channel independently. Rapid page changes can schedule
+// adjacent requests out of order, and an older one cannot cancel a newer page.
+static EPIC_CARD_CHANNELS: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
+
 #[tauri::command]
-pub async fn fetch_epic_game_covers(
+pub fn cancel_epic_cards(channel_id: u32) {
+    EPIC_CARD_CHANNELS.lock().retain(|&id| id != channel_id);
+}
+
+#[tauri::command]
+pub async fn stream_epic_cards(
     app_names: Vec<String>,
-    force: Option<bool>,
-) -> Result<Vec<EpicCoverBatchItem>, String> {
-    let force_retry = force.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || {
-        Ok(core_fetch_epic_game_covers(&app_names, force_retry))
+    cached_covers: Vec<String>,
+    force: bool,
+    on_event: tauri::ipc::Channel<EpicCardEvent>,
+) -> Result<(), String> {
+    let id = on_event.id();
+    EPIC_CARD_CHANNELS.lock().push(id);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let failed = AtomicBool::new(false);
+        core_stream_epic_cards(
+            &app_names,
+            &cached_covers,
+            force,
+            || !failed.load(Ordering::Relaxed) && EPIC_CARD_CHANNELS.lock().contains(&id),
+            |event| {
+                if on_event.send(event).is_err() {
+                    failed.store(true, Ordering::Relaxed);
+                }
+            },
+        );
+        if failed.load(Ordering::Relaxed) {
+            return Err("Epic 游戏资料传输失败".to_string());
+        }
+        Ok(())
     })
-    .await
-    .map_err(map_err)?
+    .await;
+    cancel_epic_cards(id);
+    result.map_err(map_err)?
 }
 
 #[tauri::command]

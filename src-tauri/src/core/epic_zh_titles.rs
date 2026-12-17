@@ -1222,7 +1222,7 @@ pub fn ensure_legendary_zh_locale_config(config_dir: &Path) -> CoreResult<()> {
 // ==================== Authoritative Online Lookup (Steam CN + Wikidata) ====================
 
 #[cfg(any(target_os = "linux", test))]
-fn url_encode_query(s: &str) -> String {
+pub(super) fn url_encode_query(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 2);
     for b in s.as_bytes() {
         match b {
@@ -1260,7 +1260,7 @@ fn is_video_game_wikidata_description(desc: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn curl_get_json_simple(url: &str, timeout_secs: u64) -> Option<serde_json::Value> {
+pub(super) fn curl_get_json_simple(url: &str, timeout_secs: u64) -> Option<serde_json::Value> {
     let timeout_str = timeout_secs.to_string();
     let mut cmd = host_command("curl");
     cmd.args([
@@ -1274,6 +1274,8 @@ fn curl_get_json_simple(url: &str, timeout_secs: u64) -> Option<serde_json::Valu
         "6",
         "--max-time",
         timeout_str.as_str(),
+        "--max-filesize",
+        "2097152",
         "-A",
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         url,
@@ -1436,18 +1438,9 @@ pub fn lookup_steam_appid_online(raw_title: &str) -> Option<u64> {
 /// Strictly requires an exact normalized English title match before trusting a Steam AppID or CN title,
 /// preventing Epic-exclusive titles from falsely binding to unrelated Steam games.
 #[cfg(target_os = "linux")]
-fn lookup_steam_cn_official(base_title: &str) -> (Option<String>, Option<u64>) {
+fn lookup_steam_cn_official(base_title: &str, known_appid: Option<u64>) -> (Option<String>, Option<u64>) {
     let q = url_encode_query(base_title);
-    let en_url = format!(
-        "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US",
-        q
-    );
-    let verified_appid = curl_get_json_simple(&en_url, 8)
-        .and_then(|v| {
-            v.get("items")
-                .and_then(|arr| arr.as_array())
-                .and_then(|items| match_steam_search_english_appid(items, base_title))
-        });
+    let verified_appid = known_appid.or_else(|| lookup_steam_appid_online(base_title));
 
     let Some(appid) = verified_appid else {
         return (None, None);
@@ -1538,11 +1531,14 @@ fn lookup_wikidata_zh_title(base_title: &str) -> Option<String> {
 }
 
 /// Resolve authoritative Chinese title online (Steam CN + Wikidata) and update local cache entry.
-pub fn resolve_authoritative_zh_title_online(raw_title: &str) -> EpicZhTitleCacheEntry {
+pub fn resolve_authoritative_zh_title_online(
+    raw_title: &str,
+    known_appid: Option<u64>,
+) -> EpicZhTitleCacheEntry {
     if let Some(zh) = lookup_curated_epic_zh_title(raw_title) {
         return EpicZhTitleCacheEntry {
             zh_title: Some(zh),
-            steam_appid: None,
+            steam_appid: known_appid,
             source: "curated".into(),
             checked_at: Utc::now().to_rfc3339(),
         };
@@ -1558,7 +1554,7 @@ pub fn resolve_authoritative_zh_title_online(raw_title: &str) -> EpicZhTitleCach
             base_norm
         };
 
-        let (steam_zh, steam_appid) = lookup_steam_cn_official(&query_str);
+        let (steam_zh, steam_appid) = lookup_steam_cn_official(&query_str, known_appid);
         // Prefer exact-entity Wikidata consensus title first (avoids Steam search ranking sequels #1),
         // then fall back to sequel-verified Steam Store CN official title!
         if let Some(mut wd_zh) = lookup_wikidata_zh_title(&query_str) {
@@ -1601,7 +1597,7 @@ pub fn resolve_authoritative_zh_title_online(raw_title: &str) -> EpicZhTitleCach
     {
         EpicZhTitleCacheEntry {
             zh_title: None,
-            steam_appid: None,
+            steam_appid: known_appid,
             source: "offline".into(),
             checked_at: Utc::now().to_rfc3339(),
         }
