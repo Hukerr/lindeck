@@ -16,6 +16,7 @@ use crate::core::error::CoreResult;
 use crate::core::host_cmd::{host_command, run_command_with_timeout};
 use crate::core::save_archive::ensure_not_symlink;
 use chrono::Utc;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -1074,6 +1075,12 @@ pub fn load_zh_titles_cache(data_dir: &Path) -> EpicZhTitleCacheFile {
         .unwrap_or_default()
 }
 
+static ZH_TITLES_CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn zh_titles_cache_lock() -> &'static Mutex<()> {
+    ZH_TITLES_CACHE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
 pub fn save_zh_titles_cache(data_dir: &Path, cache: &EpicZhTitleCacheFile) -> CoreResult<()> {
     let path = epic_zh_titles_cache_path(data_dir);
     if let Some(parent) = path.parent() {
@@ -1084,6 +1091,18 @@ pub fn save_zh_titles_cache(data_dir: &Path, cache: &EpicZhTitleCacheFile) -> Co
     std::fs::write(&tmp, &bytes)?;
     std::fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+/// Process-wide serialized read-modify-write for `zh-titles-cache.json`, preventing parallel
+/// lost-update races across concurrent cover fetches and batch Steam artwork workers.
+pub fn update_zh_titles_cache_atomic<F>(data_dir: &Path, mutator: F) -> CoreResult<()>
+where
+    F: FnOnce(&mut EpicZhTitleCacheFile),
+{
+    let _guard = zh_titles_cache_lock().lock();
+    let mut cache = load_zh_titles_cache(data_dir);
+    mutator(&mut cache);
+    save_zh_titles_cache(data_dir, &cache)
 }
 
 /// Resolve a game's mainstream Chinese title instantaneously from offline sources
@@ -1742,6 +1761,47 @@ mod tests {
             checked_at: (now - chrono::Duration::days(30)).to_rfc3339(),
         };
         assert!(!is_zh_cache_entry_stale(&valid_resolved, now));
+    }
+
+    #[test]
+    fn atomic_zh_cache_updates_preserve_all_parallel_writes() {
+        let root = std::env::temp_dir().join(format!(
+            "lindeck_zh_cache_race_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+
+        std::thread::scope(|scope| {
+            for i in 0..8usize {
+                let dir_ref = &root;
+                scope.spawn(move || {
+                    update_zh_titles_cache_atomic(dir_ref, |cache| {
+                        cache.entries.insert(
+                            format!("parallel game {}", i),
+                            EpicZhTitleCacheEntry {
+                                zh_title: Some(format!("并行游戏 {}", i)),
+                                steam_appid: Some(1000 + i as u64),
+                                source: "steam_cn".into(),
+                                checked_at: Utc::now().to_rfc3339(),
+                            },
+                        );
+                    })
+                    .unwrap();
+                });
+            }
+        });
+
+        let final_cache = load_zh_titles_cache(&root);
+        assert_eq!(final_cache.entries.len(), 8);
+        for i in 0..8usize {
+            let entry = final_cache
+                .entries
+                .get(&format!("parallel game {}", i))
+                .expect("parallel entry must not be lost");
+            assert_eq!(entry.steam_appid, Some(1000 + i as u64));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

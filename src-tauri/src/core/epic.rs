@@ -26,7 +26,7 @@ use crate::core::epic_zh_titles::ensure_legendary_zh_locale_config;
 use crate::core::epic_zh_titles::{
     is_zh_cache_entry_stale, load_zh_titles_cache, lookup_cached_steam_appid,
     normalize_game_title_key, resolve_authoritative_zh_title_online,
-    resolve_cached_or_curated_zh_title, save_zh_titles_cache,
+    resolve_cached_or_curated_zh_title, update_zh_titles_cache_atomic,
 };
 #[cfg(target_os = "linux")]
 use crate::core::epic_zh_titles::lookup_steam_appid_online;
@@ -35,6 +35,7 @@ use crate::core::files::{build_virtual_drives, discover_removable_media_dirs};
 use crate::core::games::build_proton_launch_options_with_mounts;
 #[cfg(target_os = "linux")]
 use crate::core::host_cmd::{host_command, run_command_with_timeout};
+use crate::core::lan_drop::generate_qr_svg_path;
 use crate::core::runtime_download::validate_elf64_x86_64_file;
 #[cfg(target_os = "linux")]
 use crate::core::runtime_download::{compute_file_sha256_hex, ct_eq_sha256};
@@ -54,7 +55,6 @@ use crate::core::steam_vdf::{
 use crate::core::updater::{concise_curl_stderr, parse_http_redirect_header};
 use chrono::Utc;
 use parking_lot::Mutex;
-use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -420,7 +420,8 @@ pub struct EpicHubOverview {
 
     pub account: EpicAccountStatus,
     pub epic_login_url: String,
-    pub epic_login_qr_svg: String,
+    pub epic_login_qr_size: usize,
+    pub epic_login_qr_svg_path: String,
 
     pub install_base_dir: String,
     pub storage_options: Vec<EpicStorageOption>,
@@ -703,29 +704,6 @@ fn acquire_game_busy_guard(busy_msg: &str) -> CoreResult<GameBusyGuard> {
         return Err(CoreError::InvalidInput(busy_msg.into()));
     }
     Ok(GameBusyGuard)
-}
-
-/// Render an offline high-contrast SVG QR code for the Epic login URL so Steam Deck users can
-/// scan with their phone when an embedded WebView hits CAPTCHA or third-party OAuth popups.
-pub fn render_epic_login_qr_svg(url: &str) -> String {
-    let Ok(qr) = QrCode::encode_text(url, QrCodeEcc::Low) else {
-        return String::new();
-    };
-    let size = qr.size();
-    let border = 3;
-    let dim = size + border * 2;
-    let mut path = String::with_capacity((size * size) as usize * 6);
-    for y in 0..size {
-        for x in 0..size {
-            if qr.get_module(x, y) {
-                use std::fmt::Write;
-                let _ = write!(path, "M{},{}h1v1h-1z", x + border, y + border);
-            }
-        }
-    }
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" shape-rendering="crispEdges" role="img" aria-label="Epic 官方登录二维码"><rect width="100%" height="100%" fill="#ffffff"/><path d="{path}" fill="#0f172a"/></svg>"##
-    )
 }
 
 fn auto_login_status_lock() -> &'static Mutex<EpicAutoLoginStatus> {
@@ -2665,6 +2643,9 @@ pub fn inspect_epic_hub_with_roots(
     let in_steam_count = games.iter().filter(|g| g.in_steam).count();
     let library_total_count = games.len();
 
+    let (epic_login_qr_size, epic_login_qr_svg_path) =
+        generate_qr_svg_path(EPIC_OFFICIAL_LOGIN_URL).unwrap_or((0, String::new()));
+
     EpicHubOverview {
         checked_at: Utc::now().to_rfc3339(),
         runtime_health,
@@ -2678,7 +2659,8 @@ pub fn inspect_epic_hub_with_roots(
         system_legendary_path,
         account,
         epic_login_url: EPIC_OFFICIAL_LOGIN_URL.into(),
-        epic_login_qr_svg: render_epic_login_qr_svg(EPIC_OFFICIAL_LOGIN_URL),
+        epic_login_qr_size,
+        epic_login_qr_svg_path,
         install_base_dir: active_install_str,
         storage_options,
         auto_add_to_steam: cfg.auto_add_to_steam,
@@ -4154,16 +4136,16 @@ pub fn fetch_epic_game_covers(app_names: &[String], force: bool) -> Vec<EpicCove
         }
     });
 
-    // Persist any newly resolved online authoritative Chinese titles once
+    // Persist any newly resolved online authoritative Chinese titles atomically (race-free)
     let newly_resolved = std::mem::take(&mut *new_zh_entries.lock());
     if !newly_resolved.is_empty() {
-        let mut updated_cache = load_zh_titles_cache(&data_dir);
-        for (k, v) in newly_resolved {
-            if !k.is_empty() {
-                updated_cache.entries.insert(k, v);
+        let _ = update_zh_titles_cache_atomic(&data_dir, |updated_cache| {
+            for (k, v) in newly_resolved {
+                if !k.is_empty() {
+                    updated_cache.entries.insert(k, v);
+                }
             }
-        }
-        let _ = save_zh_titles_cache(&data_dir, &updated_cache);
+        });
     }
 
     let mut ordered = std::mem::take(&mut *results.lock());
@@ -5181,33 +5163,34 @@ fn load_or_download_artwork_for_steam(
     // Steam CDN fallback whenever any key Steam Grid slot (portrait / landscape / hero / logo) is missing
     #[cfg(target_os = "linux")]
     if tall.is_none() || wide.is_none() || hero.is_none() || logo.is_none() {
-        let mut zh_cache = load_zh_titles_cache(data_dir);
+        let zh_cache = load_zh_titles_cache(data_dir);
         let mut steam_appid = lookup_cached_steam_appid(&raw_title, &zh_cache);
         if steam_appid.is_none() {
             if let Some(found) = lookup_steam_appid_online(&raw_title) {
                 steam_appid = Some(found);
                 let key = normalize_game_title_key(&raw_title);
-                let existing_zh = resolve_cached_or_curated_zh_title(&raw_title, &zh_cache);
-                zh_cache
-                    .entries
-                    .entry(key)
-                    .and_modify(|e| {
-                        e.steam_appid = Some(found);
-                        if e.zh_title.is_none() {
-                            e.zh_title = existing_zh.clone();
-                        }
-                    })
-                    .or_insert_with(|| crate::core::epic_zh_titles::EpicZhTitleCacheEntry {
-                        zh_title: existing_zh.clone(),
-                        steam_appid: Some(found),
-                        source: if existing_zh.is_some() {
-                            "curated".into()
-                        } else {
-                            "none".into()
-                        },
-                        checked_at: Utc::now().to_rfc3339(),
-                    });
-                let _ = save_zh_titles_cache(data_dir, &zh_cache);
+                let _ = update_zh_titles_cache_atomic(data_dir, |cache| {
+                    let existing_zh = resolve_cached_or_curated_zh_title(&raw_title, cache);
+                    cache
+                        .entries
+                        .entry(key)
+                        .and_modify(|e| {
+                            e.steam_appid = Some(found);
+                            if e.zh_title.is_none() {
+                                e.zh_title = existing_zh.clone();
+                            }
+                        })
+                        .or_insert_with(|| crate::core::epic_zh_titles::EpicZhTitleCacheEntry {
+                            zh_title: existing_zh.clone(),
+                            steam_appid: Some(found),
+                            source: if existing_zh.is_some() {
+                                "curated".into()
+                            } else {
+                                "none".into()
+                            },
+                            checked_at: Utc::now().to_rfc3339(),
+                        });
+                });
             }
         }
         if let Some(aid) = steam_appid {
@@ -6021,7 +6004,8 @@ mod tests {
         assert_eq!(ov.in_steam_count, 1);
         assert!(ov.games[0].in_steam);
         assert!(ov.games[0].steam_artwork_synced);
-        assert!(ov.epic_login_qr_svg.contains("<svg"));
+        assert!(ov.epic_login_qr_size > 20);
+        assert!(ov.epic_login_qr_svg_path.starts_with('M'));
 
         // Now remove from Steam and verify clean removal of Epic shortcut while preserving seed shortcut
         remove_epic_game_from_steam_with_roots(&db, &home, "Catnip", Some("12345678")).unwrap();
@@ -6092,10 +6076,10 @@ mod tests {
 
     #[test]
     fn renders_qr_restores_user_json_resets_login_status_and_summarizes_cloud_saves() {
-        let svg = render_epic_login_qr_svg(EPIC_OFFICIAL_LOGIN_URL);
-        assert!(svg.starts_with("<svg "));
-        assert!(svg.contains("shape-rendering=\"crispEdges\""));
-        assert!(svg.contains("<path d=\"M"));
+        let (qr_size, qr_path) = generate_qr_svg_path(EPIC_OFFICIAL_LOGIN_URL).unwrap();
+        assert!(qr_size > 20);
+        assert!(qr_path.starts_with('M'));
+        assert!(qr_path.contains("h1v1h-1z"));
 
         // Backup & restore user.json preserves identity cleanly
         let root = std::env::temp_dir().join(format!("lindeck_restore_user_{}", Uuid::new_v4()));

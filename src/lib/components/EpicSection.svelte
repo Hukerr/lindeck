@@ -1297,12 +1297,25 @@
               备用第 1 步 · 手机扫码或外部浏览器打开登录页
             </div>
             <div class="flex items-start gap-3.5">
-              {#if overview.epic_login_qr_svg}
+              {#if overview.epic_login_qr_svg_path && overview.epic_login_qr_size > 0}
                 <div
-                  class="w-28 h-28 rounded-xl bg-white p-1.5 border border-border shadow-sm shrink-0 overflow-hidden [&>svg]:w-full [&>svg]:h-full"
+                  class="w-28 h-28 rounded-xl bg-white p-1.5 border border-border shadow-sm shrink-0"
                   title="手机微信 / 浏览器扫码直达 Epic 官方登录页"
                 >
-                  {@html overview.epic_login_qr_svg}
+                  <svg
+                    viewBox={`0 0 ${overview.epic_login_qr_size} ${overview.epic_login_qr_size}`}
+                    shape-rendering="crispEdges"
+                    class="w-full h-full block"
+                    role="img"
+                    aria-label="Epic 官方登录二维码"
+                  >
+                    <rect
+                      width={overview.epic_login_qr_size}
+                      height={overview.epic_login_qr_size}
+                      fill="#ffffff"
+                    />
+                    <path d={overview.epic_login_qr_svg_path} fill="#0f172a" />
+                  </svg>
                 </div>
               {/if}
               <div class="min-w-0 flex-1 space-y-2.5">

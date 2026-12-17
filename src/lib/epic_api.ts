@@ -78,7 +78,8 @@ export interface EpicHubOverview {
 
   account: EpicAccountStatus;
   epic_login_url: string;
-  epic_login_qr_svg: string;
+  epic_login_qr_size: number;
+  epic_login_qr_svg_path: string;
 
   install_base_dir: string;
   storage_options: EpicStorageOption[];
@@ -253,8 +254,9 @@ export interface EpicInstallGameReq {
 const MOCK_EPIC_LOGIN_URL =
   "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
 
-const MOCK_EPIC_LOGIN_QR_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges" role="img" aria-label="Epic 官方登录二维码"><rect width="100%" height="100%" fill="#ffffff"/><path d="M3,3h7v7h-7zM4,4v5h5v-5zM5,5h3v3h-3zM19,3h7v7h-7zM20,4v5h5v-5zM21,5h3v3h-3zM3,19h7v7h-7zM4,20v5h5v-5zM5,21h3v3h-3zM12,4h2v2h-2zM15,5h2v3h-2zM12,9h4v2h-4zM4,12h3v2h-3zM9,12h4v3h-4zM15,12h3v2h-3zM20,12h5v2h-5zM13,16h3v3h-3zM18,16h3v4h-3zM23,16h3v3h-3zM12,21h3v4h-3zM17,22h4v3h-4zM23,21h3v5h-3z" fill="#0f172a"/></svg>';
+const MOCK_EPIC_LOGIN_QR_SIZE = 29;
+const MOCK_EPIC_LOGIN_QR_SVG_PATH =
+  "M3,3h7v7h-7zM4,4v5h5v-5zM5,5h3v3h-3zM19,3h7v7h-7zM20,4v5h5v-5zM21,5h3v3h-3zM3,19h7v7h-7zM4,20v5h5v-5zM5,21h3v3h-3zM12,4h2v2h-2zM15,5h2v3h-2zM12,9h4v2h-4zM4,12h3v2h-3zM9,12h4v3h-4zM15,12h3v2h-3zM20,12h5v2h-5zM13,16h3v3h-3zM18,16h3v4h-3zM23,16h3v3h-3zM12,21h3v4h-3zM17,22h4v3h-4zM23,21h3v5h-3z";
 
 function makeMockCoverDataUrl(c1: string, c2: string, accent: string, monogram: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient><radialGradient id="gl" cx="75%" cy="22%" r="58%"><stop offset="0%" stop-color="${accent}" stop-opacity="0.52"/><stop offset="100%" stop-color="${accent}" stop-opacity="0"/></radialGradient></defs><rect width="600" height="900" fill="url(#bg)"/><rect width="600" height="900" fill="url(#gl)"/><circle cx="450" cy="210" r="150" fill="none" stroke="${accent}" stroke-opacity="0.28" stroke-width="2"/><path d="M0 610 L600 470 L600 900 L0 900 Z" fill="#050811" fill-opacity="0.32"/><text x="300" y="390" text-anchor="middle" font-family="system-ui,sans-serif" font-size="112" font-weight="800" letter-spacing="10" fill="#ffffff" fill-opacity="0.16">${monogram}</text></svg>`;
@@ -525,7 +527,8 @@ function buildMockOverview(): EpicHubOverview {
       heroic_session_source: !mockLoggedIn ? "Heroic Games Launcher (Flatpak)" : null,
     },
     epic_login_url: MOCK_EPIC_LOGIN_URL,
-    epic_login_qr_svg: MOCK_EPIC_LOGIN_QR_SVG,
+    epic_login_qr_size: MOCK_EPIC_LOGIN_QR_SIZE,
+    epic_login_qr_svg_path: MOCK_EPIC_LOGIN_QR_SVG_PATH,
     install_base_dir: mockInstallBaseDir,
     storage_options: [
       {
