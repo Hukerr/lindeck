@@ -4,6 +4,27 @@
 
 ---
 
+## [v0.9.15] - 2026-12-17
+
+### Epic 游戏库与全能输入助手深度打磨：Steam 封面与隔离启动加固 · Plasma 6 Wayland / X11 Fcitx5+Rime 与手机远程键盘全面升级
+
+针对 Steam Deck 实机高频使用场景，对 **「Epic 游戏库」** 与 **「输入法与键盘」** 两大模块进行了多轮内核审计、Linux/SteamOS 兼容性加固与 `1280×800` 掌机体验精修：
+
+- **Epic 游戏库：Steam 封面同步、启动隔离、掌机登录与中文译名全面加固**：
+  - **Steam 游戏模式封面与快捷方式保真度提升**：强制请求 JPEG/PNG 并规范 2:3 竖版封面尺寸，同步 Steam Grid 时自动忽略并清理旧版 `.webp` 缓存，补全 Steam CDN（竖图 / 横图 / 英雄图 / Logo）多级回退与多线程预抓取；批量入库改为合并单次原子写入 `shortcuts.vdf`（完整保留 `.lindeck.bak` 备份）并序列化中文译名缓存写入，消除并发覆盖竞态。
+  - **包装脚本环境隔离与健康巡检**：新版 `launch-epic-game.sh` 启动 Legendary/Python 时主动清除 Steam `LD_LIBRARY_PATH` / `LD_PRELOAD` 污染并固定 UTF-8 编码，联网换票增加 12 秒超时后自动回退 `--offline` 离线启动，拦截可能破坏 Proton 的环境变量覆盖并落盘脱敏启动日志；健康检查自动识别旧版脚本并提供一键「修复 Steam 快捷方式」。
+  - **掌机登录体验与安全加固**：内置自动登录窗口适配掌机 `860×660` 视口并兼容 `epicgames.com` / `www.epicgames.com` 回调，自动处理空授权码与报错重试；认证过程加互斥锁并在失败时自动回滚原有 `user.json`；备用登录区新增纯离线原生矢量二维码方便手机扫码授权。
+  - **安装、云存档与卸载防呆**：支持按是否勾选 DLC 实时重算安装体积，拦阻向未挂载 `/run/media/*` 路径盲写；云存档同步严格绑定目标游戏真实 Steam `compatdata/<appid>/pfx` 前缀并汇总同步结果，防止误落 `~/.wine`；卸载任务加并发互斥保护。
+  - **主流中文译名去重与 1280×800 交互精修**：去重校对 **845 条**核心中文译名词典（支持多轮版本后缀剥离与 Steam 英文原名严格核验防误匹配，失败记录 24 小时冷却并支持「刷封面」强制重查）；升级为 1280×800 友好 3 列布局，新增按体积降序排列、单游戏 Proton 切换抽屉与一键清理筛选。
+
+- **输入法与键盘：SteamOS Plasma 6 Wayland/X11 Fcitx5+Rime 实机兼容与手机远程键盘升级**：
+  - **SteamOS Plasma 6 Wayland / X11 与 Flatpak 作用域修复**：Wayland 下精准绑定 `kwinrc [Wayland] InputMethod[$e]`、触发 `KWin.reconfigure` 并清理冲突自启项，防止 KWin 虚拟输入法套接字竞争；同步写入 `environment.d/90-lindeck-fcitx5.conf` 覆盖 `systemd --user` 与 Flatpak 应用；修复安装中 `--user` 回退时 Fcitx5 本体与 Rime 插件跨作用域分裂的问题。
+  - **Rime 雾凇拼音真实自动部署、左 Shift 切换与候选框定位修复**：改为调用上游真实 D-Bus `org.fcitx.Fcitx.Controller1.SetConfig` 触发 Rime 词库部署（附 `busctl` 回退与页面「重新部署词库」按钮），动态解析繁简转换开关索引；生成 `conf/rime.conf` 真实上游配置项（`PreeditMode` / `InputState=No` / `PreeditCursorPositionAtBeginning=True`）消除候选框跳动；禁用全局 Shift 时显式写入空 `AltTriggerKeys=` 杜绝与 Rime 左 Shift 双重触发，并将向前切换快捷键调整为 `Ctrl+Alt+Space` 消除与 Konsole `Ctrl+Shift+V` 的冲突。
+  - **Chromium / Electron / Flatpak Wayland 输入法一键适配与下载安全加固**：新增可逆的 Chromium/Electron/Flatpak Wayland IME 启动参数配置及常见应用排查指南；雾凇词库下载改为逐跳校验 HTTPS 443 白名单域名（支持 GitCode 直连），解压脚本增加实时解压字节上限与符号链接拦截。
+  - **手机扫码远程键盘安全性与移动端手感全面升级**：补全 Wayland `ydotool` 按键映射与 `ydotoold` 探测，为 `wl-copy`/`xclip`/`xsel` 加超时保护；服务端强制校验内网来源、请求体上限与 `X-LinDeck-Token` 请求头（加载后自动剥离地址栏令牌），实时刷新局域网网卡并过滤虚拟网卡，支持一键轮换令牌、清空历史与从 Deck 主动推送剪贴板；移动端网页修复 iOS Safari 明文 HTTP 复制、新增 Shift 切换、Konsole `Ctrl+Shift+C/V`、回车发送与本地可编辑常用短语；桌面端已装 Fcitx5 时自动折叠安装区，使核心调优与实时打字测试框直接呈现在首屏，并完善 CoreKeyboard 安装/启动/卸载与还原弹窗交互。
+
+---
+
 ## [v0.9.14] - 2026-12-17
 
 ### 全站排版与视觉易读性深度重构（专为 Steam Deck 7 寸 1280×800 精调）
