@@ -76,9 +76,15 @@
   let { selectedAccountId, onMutated }: Props = $props();
 
   type FilterTab = "all" | "installed" | "in_steam" | "updates" | "not_installed";
-  type SortMode = "installed_first" | "title_asc";
+  type SortMode = "installed_first" | "size_desc" | "title_asc";
 
   const PAGE_SIZE = 24;
+
+  // Semantic danger/warn secondary button classes (avoid .ld-btn-ghost unlayered color override)
+  const BTN_DANGER_SOFT =
+    "border border-danger/35 bg-danger/10 text-danger hover:bg-danger/18 hover:border-danger/55 transition-colors";
+  const BTN_WARN_SOFT =
+    "border border-warn/35 bg-warn/10 text-warn hover:bg-warn/18 hover:border-warn/55 transition-colors";
 
   // ==================== Core State ====================
 
@@ -89,6 +95,7 @@
   // Runtime installation state
   let runtimeProgress = $state<EpicRuntimeInstallProgress | null>(null);
   let busyRuntime = $state<boolean>(false);
+  let busyCancelRuntime = $state<boolean>(false);
   let runtimePollTimer: ReturnType<typeof setInterval> | null = null;
 
   // Authentication state
@@ -110,10 +117,12 @@
   let busyRemoveSteamApp = $state<string | null>(null);
   let busyPickDir = $state<boolean>(false);
   let expandedMoreApp = $state<string | null>(null);
+  let perGameProtonDrafts = $state<Record<string, string>>({});
 
   // Active download / maintenance task state
   let gameProgress = $state<EpicGameTaskProgress | null>(null);
   let showFinishedBanner = $state<boolean>(false);
+  let busyCancelGame = $state<boolean>(false);
   let gamePollTimer: ReturnType<typeof setInterval> | null = null;
 
   // Library browsing, filtering & cover art cache
@@ -148,10 +157,36 @@
     return Boolean(zh && zh.trim() && zh.trim() !== g.app_title.trim());
   }
 
+  function normalizeSearchText(raw: string): string {
+    return raw.toLowerCase().replace(/[\s\-_:：'’".,!?()（）\[\]·/]+/g, "");
+  }
+
+  function isProtonInstalled(toolId: string | null | undefined): boolean {
+    if (!toolId) return false;
+    return installedProtonTools.some((p) => p.tool_id === toolId);
+  }
+
+  function preferredValidProtonForGame(g: EpicGameEntry): string {
+    const draft = perGameProtonDrafts[g.app_name];
+    if (draft && (installedProtonTools.length === 0 || isProtonInstalled(draft))) {
+      return draft;
+    }
+    if (g.steam_proton_tool && isProtonInstalled(g.steam_proton_tool)) {
+      return g.steam_proton_tool;
+    }
+    return (
+      overview?.preferred_proton_tool ||
+      overview?.recommended_proton_tool ||
+      "proton_experimental"
+    );
+  }
+
   // Install modal state
   let installModalGame = $state<EpicGameEntry | null>(null);
   let installSizeInfo = $state<EpicGameSizeInfo | null>(null);
+  let installSizeError = $state<string | null>(null);
   let loadingInstallSize = $state<boolean>(false);
+  let installSizeReqSeq = 0;
   let installTargetDir = $state<string>("");
   let installWithDlcs = $state<boolean>(false);
   let installAutoAddSteam = $state<boolean>(true);
@@ -186,6 +221,7 @@
   let filteredGames = $derived.by(() => {
     const games = overview?.games ?? [];
     const q = searchQuery.trim().toLowerCase();
+    const qNorm = normalizeSearchText(q);
     const list = games.filter((g) => {
       if (filterTab === "installed" && !g.installed) return false;
       if (filterTab === "in_steam" && !g.in_steam) return false;
@@ -193,13 +229,28 @@
       if (filterTab === "not_installed" && g.installed) return false;
       if (!q) return true;
       const zh = resolveDisplayTitle(g).toLowerCase();
+      const titleLower = g.app_title.toLowerCase();
       return (
         zh.includes(q) ||
-        g.app_title.toLowerCase().includes(q) ||
+        titleLower.includes(q) ||
         g.developer.toLowerCase().includes(q) ||
-        g.app_name.toLowerCase().includes(q)
+        g.app_name.toLowerCase().includes(q) ||
+        (qNorm.length > 0 &&
+          (normalizeSearchText(zh).includes(qNorm) ||
+            normalizeSearchText(titleLower).includes(qNorm)))
       );
     });
+    if (sortMode === "size_desc") {
+      return [...list].sort((a, b) => {
+        if (b.install_size_bytes !== a.install_size_bytes) {
+          return b.install_size_bytes - a.install_size_bytes;
+        }
+        if (a.installed !== b.installed) return a.installed ? -1 : 1;
+        return resolveDisplayTitle(a)
+          .toLowerCase()
+          .localeCompare(resolveDisplayTitle(b).toLowerCase(), "zh-CN");
+      });
+    }
     if (sortMode === "title_asc") {
       return [...list].sort((a, b) =>
         resolveDisplayTitle(a)
@@ -218,11 +269,18 @@
     return filteredGames.slice(start, start + PAGE_SIZE);
   });
 
-  // Reset page when filter/search changes
+  // Reset page & collapse open management drawer when filter/search/sort changes
   $effect(() => {
     const _deps = [searchQuery, filterTab, sortMode];
     void _deps;
     currentPage = 1;
+    expandedMoreApp = null;
+  });
+
+  $effect(() => {
+    const _page = currentPage;
+    void _page;
+    expandedMoreApp = null;
   });
 
   // Re-inspect when Steam account changes in parent GamesView
@@ -240,15 +298,15 @@
       .map((g) => g.app_name);
     if (toFetch.length > 0) {
       for (const name of toFetch) requestedCovers.add(name);
-      loadCoverBatch(toFetch);
+      loadCoverBatch(toFetch, false, false);
     }
   });
 
-  async function loadCoverBatch(appNames: string[], showToast = false) {
+  async function loadCoverBatch(appNames: string[], showToast = false, force = false) {
     if (appNames.length === 0) return;
     busyFetchCovers = true;
     try {
-      const items = await fetchEpicGameCovers(appNames);
+      const items = await fetchEpicGameCovers(appNames, force);
       let coverChanged = false;
       let zhChanged = false;
       const nextCover = { ...coverMap };
@@ -289,7 +347,7 @@
     const names = pagedGames.map((g) => g.app_name);
     for (const n of names) requestedCovers.delete(n);
     for (const n of names) requestedCovers.add(n);
-    await loadCoverBatch(names, true);
+    await loadCoverBatch(names, true, true);
   }
 
   // ==================== Lifecycle & Polling ====================
@@ -301,6 +359,23 @@
       const data = await inspectEpicHub(selectedAccountId.trim() || null);
       if (seq !== loadSeq) return;
       overview = data;
+
+      // Sync per-game Proton drafts for installed games (replacing missing/uninstalled Proton with default)
+      const installedIds = new Set(
+        data.proton_tools.filter((p) => p.installed).map((p) => p.tool_id),
+      );
+      const fallbackProton =
+        data.preferred_proton_tool || data.recommended_proton_tool || "proton_experimental";
+      const nextDrafts: Record<string, string> = {};
+      for (const g of data.games) {
+        if (g.installed) {
+          const cur = g.steam_proton_tool;
+          nextDrafts[g.app_name] =
+            cur && (installedIds.size === 0 || installedIds.has(cur)) ? cur : fallbackProton;
+        }
+      }
+      perGameProtonDrafts = nextDrafts;
+
       if (showToast) {
         toast.ok(
           `Epic 板块状态已更新（库内 ${data.library_total_count} 款 · 已装 ${data.installed_count} 款 · 已入 Steam ${data.in_steam_count} 款）`,
@@ -391,6 +466,7 @@
           requestedCovers.clear();
           toast.ok(st.message || "Epic 账号自动登录成功！");
           await refreshOverview(false);
+          onMutated?.();
         } else if (st.stage === "error") {
           stopAutoLoginPolling();
           toast.error(st.error || st.message || "自动登录失败");
@@ -476,6 +552,55 @@
     }
   }
 
+  async function handleCancelRuntimeInstall() {
+    if (busyCancelRuntime) return;
+    busyCancelRuntime = true;
+    try {
+      const res = await cancelEpicRuntimeInstall();
+      toast.info(res.message || "已请求取消 Epic 引擎安装");
+    } catch (e) {
+      toast.error(`取消安装失败：${String(e)}`);
+    } finally {
+      busyCancelRuntime = false;
+    }
+  }
+
+  async function handleCancelGameTask() {
+    if (busyCancelGame) return;
+    busyCancelGame = true;
+    try {
+      const res = await cancelEpicGameTask();
+      toast.info(res.message || "已暂停当前任务，断点数据已保留");
+    } catch (e) {
+      toast.error(`暂停/取消任务失败：${String(e)}`);
+    } finally {
+      busyCancelGame = false;
+    }
+  }
+
+  function handleRetryFailedTask() {
+    if (!gameProgress || gameProgress.active) return;
+    const target = (overview?.games ?? []).find((g) => g.app_name === gameProgress?.app_name);
+    if (!target) {
+      toast.warn("未在当前库中找到对应游戏，请先刷新游戏库");
+      return;
+    }
+    if (gameProgress.operation === "update" || gameProgress.operation === "verify") {
+      handleMaintenance(target, gameProgress.operation);
+    } else {
+      openInstallModal(target);
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== "Escape") return;
+    if (installModalGame && !busyStartInstall) {
+      installModalGame = null;
+    } else if (uninstallModalGame && !busyUninstall) {
+      uninstallModalGame = null;
+    }
+  }
+
   async function handleOpenLoginWindow(forceLogout = false) {
     try {
       const res = await openEpicLoginWindow(forceLogout);
@@ -487,6 +612,7 @@
       } else if (st.stage === "success") {
         requestedCovers.clear();
         await refreshOverview(false);
+        onMutated?.();
       }
     } catch (e) {
       toast.error(`打开内置登录窗口失败：${String(e)}`);
@@ -526,6 +652,7 @@
       requestedCovers.clear();
       toast.ok(res.message);
       await refreshOverview(false);
+      onMutated?.();
     } catch (e) {
       toast.error(`登录失败：${String(e)}`);
     } finally {
@@ -541,6 +668,7 @@
       requestedCovers.clear();
       toast.ok(res.message);
       await refreshOverview(false);
+      onMutated?.();
     } catch (e) {
       toast.error(`复用已有会话失败：${String(e)}`);
     } finally {
@@ -556,8 +684,10 @@
       requestedCovers.clear();
       coverMap = {};
       zhTitleMap = {};
+      autoLoginStatus = null;
       toast.ok(res.message);
       await refreshOverview(false);
+      onMutated?.();
     } catch (e) {
       toast.error(`退出账号失败：${String(e)}`);
     } finally {
@@ -573,6 +703,7 @@
       requestedCovers.clear();
       toast.ok(res.message);
       await refreshOverview(false);
+      onMutated?.();
     } catch (e) {
       toast.error(`刷新游戏库失败：${String(e)}`);
     } finally {
@@ -625,23 +756,36 @@
     }
   }
 
+  async function probeInstallSize(appName: string, targetDir: string, withDlcs: boolean) {
+    const seq = ++installSizeReqSeq;
+    loadingInstallSize = true;
+    installSizeError = null;
+    try {
+      const info = await inspectEpicGameSize(appName, targetDir || null, withDlcs);
+      if (seq !== installSizeReqSeq) return;
+      installSizeInfo = info;
+    } catch (e) {
+      if (seq !== installSizeReqSeq) return;
+      installSizeInfo = null;
+      installSizeError = String(e);
+    } finally {
+      if (seq === installSizeReqSeq) {
+        loadingInstallSize = false;
+      }
+    }
+  }
+
   async function openInstallModal(game: EpicGameEntry) {
     installModalGame = game;
     installSizeInfo = null;
+    installSizeError = null;
     installTargetDir = overview?.install_base_dir ?? "";
     installWithDlcs = false;
     installAutoAddSteam = overview?.auto_add_to_steam ?? true;
     installProtonTool =
       overview?.preferred_proton_tool || overview?.recommended_proton_tool || "proton_experimental";
     installRestartSteam = restartSteamOnSync;
-    loadingInstallSize = true;
-    try {
-      installSizeInfo = await inspectEpicGameSize(game.app_name, installTargetDir || null);
-    } catch {
-      installSizeInfo = null;
-    } finally {
-      loadingInstallSize = false;
-    }
+    await probeInstallSize(game.app_name, installTargetDir, false);
   }
 
   async function handleConfirmStartInstall() {
@@ -693,19 +837,16 @@
     }
   }
 
-  async function handleSyncToSteam(game: EpicGameEntry) {
+  async function handleSyncToSteam(game: EpicGameEntry, overrideProton?: string) {
     if (busySyncApp) return;
     busySyncApp = game.app_name;
     expandedMoreApp = null;
     try {
+      const chosenProton = overrideProton || preferredValidProtonForGame(game);
       const res = await syncEpicGameToSteam({
         app_name: game.app_name,
         account_id: selectedAccountId.trim() || overview?.active_steam_account_id || null,
-        proton_tool:
-          game.steam_proton_tool ||
-          overview?.preferred_proton_tool ||
-          overview?.recommended_proton_tool ||
-          null,
+        proton_tool: chosenProton,
         restart_steam: restartSteamOnSync,
         sync_artwork: true,
       });
@@ -845,6 +986,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <div class="space-y-4">
   <!-- ==================== 1. Sleek Compact Epic Header & Inline KPIs ==================== -->
   <div class="ld-glass-card px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -936,7 +1079,7 @@
           disabled={busyLogout}
           onclick={handleLogout}
           title="退出当前 Epic 账号（保留已下载游戏）"
-          class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs text-ink-muted hover:text-danger cursor-pointer disabled:opacity-60"
+          class="{BTN_DANGER_SOFT} inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-60"
         >
           <LogOut class="h-3.5 w-3.5" />
           <span>退出</span>
@@ -991,10 +1134,11 @@
               {#if runtimeProgress.active}
                 <button
                   type="button"
-                  onclick={() => cancelEpicRuntimeInstall()}
-                  class="ld-btn-ghost rounded-lg px-2 py-0.5 text-xs text-ink-muted hover:text-danger cursor-pointer"
+                  disabled={busyCancelRuntime}
+                  onclick={handleCancelRuntimeInstall}
+                  class="{BTN_DANGER_SOFT} rounded-lg px-2.5 py-0.5 text-xs font-medium cursor-pointer disabled:opacity-60"
                 >
-                  取消
+                  {busyCancelRuntime ? "取消中…" : "取消"}
                 </button>
               {/if}
             </div>
@@ -1057,8 +1201,8 @@
 
       <!-- Primary Zero-Copy-Paste Auto-Capture Login Card (Steam Deck Handheld Optimized) -->
       <div class="ld-sub-tile p-4 sm:p-5 space-y-3.5">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="space-y-1 max-w-2xl">
+        <div class="space-y-2.5">
+          <div class="space-y-1">
             <div class="flex items-center gap-2">
               <Sparkles class="h-4 w-4 text-accent shrink-0" />
               <span class="text-sm font-bold text-ink">
@@ -1066,12 +1210,12 @@
               </span>
             </div>
             <p class="text-xs text-ink-muted leading-relaxed">
-              点击右侧按钮将打开应用内 Epic 官方登录页。你只需正常输入账号密码登录——
-              <strong class="text-ink">登录成功瞬间系统会自动捕获授权并自动关闭窗口、拉取全部 Epic 游戏库</strong>，完全不需要在掌机上框选、复制或粘贴任何代码！
+              点击下方「一键登录」将打开应用内 Epic 官方登录页，正常输入账号密码即可——
+              <strong class="text-ink">登录成功瞬间自动捕获授权、关闭窗口并同步全部 Epic 游戏库</strong>，完全免去掌机框选与复制粘贴。
             </p>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2.5 pt-0.5">
             <button
               type="button"
               disabled={autoLoginStatus?.stage === "logging_in"}
@@ -1090,11 +1234,14 @@
               type="button"
               disabled={autoLoginStatus?.stage === "logging_in"}
               onclick={() => handleOpenLoginWindow(true)}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-medium cursor-pointer disabled:opacity-60"
               title="若窗口记住了旧 Epic 账号，点此先退出再登录新账号"
             >
               <span>切换其他账号</span>
             </button>
+            <span class="text-xs text-ink-subtle">
+              掌机输入时可按 <code class="font-mono text-ink">Steam + X</code> 唤起虚拟键盘
+            </span>
           </div>
         </div>
 
@@ -1142,31 +1289,45 @@
         </div>
       </div>
 
-      <!-- Optional Collapsed Manual Fallback (for phone browser or external browser edge cases) -->
+      <!-- Optional Collapsed Manual Fallback (for phone QR scan or external browser edge cases) -->
       {#if showManualFallback}
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div class="ld-sub-tile p-4 space-y-3">
-            <div class="text-xs font-semibold text-ink">备用第 1 步 · 外部浏览器打开登录页</div>
-            <p class="text-sm text-ink-muted leading-relaxed">
-              仅在内置登录窗口遇网络或验证码异常时使用。注意：Epic 授权码仅几分钟有效且单次有效，复制后请立即粘贴提交。
-            </p>
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onclick={handleOpenLoginBrowser}
-                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
-              >
-                <ExternalLink class="h-3.5 w-3.5" />
-                <span>系统浏览器打开</span>
-              </button>
-              <button
-                type="button"
-                onclick={handleCopyLoginUrl}
-                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
-              >
-                <Copy class="h-3.5 w-3.5" />
-                <span>复制登录链接</span>
-              </button>
+            <div class="text-xs font-semibold text-ink">
+              备用第 1 步 · 手机扫码或外部浏览器打开登录页
+            </div>
+            <div class="flex items-start gap-3.5">
+              {#if overview.epic_login_qr_svg}
+                <div
+                  class="w-28 h-28 rounded-xl bg-white p-1.5 border border-border shadow-sm shrink-0 overflow-hidden [&>svg]:w-full [&>svg]:h-full"
+                  title="手机微信 / 浏览器扫码直达 Epic 官方登录页"
+                >
+                  {@html overview.epic_login_qr_svg}
+                </div>
+              {/if}
+              <div class="min-w-0 flex-1 space-y-2.5">
+                <p class="text-xs text-ink-muted leading-relaxed">
+                  若内置窗口遇到人机验证或第三方登录弹窗受限，直接用手机扫码登录（支持面容/密码管理器）或在系统浏览器打开；Epic 授权码单次有效，复制后请立即粘贴到右侧提交。
+                </p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onclick={handleOpenLoginBrowser}
+                    class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
+                  >
+                    <ExternalLink class="h-3.5 w-3.5" />
+                    <span>系统浏览器</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={handleCopyLoginUrl}
+                    class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
+                  >
+                    <Copy class="h-3.5 w-3.5" />
+                    <span>复制链接</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1238,13 +1399,24 @@
           {#if gameProgress.active}
             <button
               type="button"
-              onclick={() => cancelEpicGameTask()}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-warn hover:text-danger cursor-pointer"
+              disabled={busyCancelGame}
+              onclick={handleCancelGameTask}
+              class="{BTN_WARN_SOFT} inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-60"
             >
               <PauseCircle class="h-3.5 w-3.5" />
-              <span>暂停 / 取消</span>
+              <span>{busyCancelGame ? "暂停中…" : "暂停 / 取消"}</span>
             </button>
           {:else}
+            {#if gameProgress.stage === "error"}
+              <button
+                type="button"
+                onclick={handleRetryFailedTask}
+                class="ld-btn-pri inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw class="h-3.5 w-3.5" />
+                <span>重试</span>
+              </button>
+            {/if}
             <button
               type="button"
               onclick={() => (showFinishedBanner = false)}
@@ -1428,7 +1600,7 @@
           </button>
         </div>
 
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <div class="relative">
             <Search
               class="h-3.5 w-3.5 text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1437,15 +1609,30 @@
               type="text"
               bind:value={searchQuery}
               placeholder="搜中文 / 英文名…"
-              class="rounded-xl border border-border bg-panel-alt pl-8 pr-2.5 py-1 text-xs text-ink placeholder:text-ink-subtle w-36 sm:w-44 focus:outline-none focus:border-accent"
+              class="rounded-xl border border-border bg-panel-alt pl-8 pr-7 py-1 text-xs text-ink placeholder:text-ink-subtle w-40 sm:w-48 focus:outline-none focus:border-accent"
             />
+            {#if searchQuery}
+              <button
+                type="button"
+                onclick={() => (searchQuery = "")}
+                aria-label="清空搜索"
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-ink-subtle hover:text-ink cursor-pointer"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            {/if}
           </div>
+          {#if searchQuery.trim()}
+            <span class="font-mono text-xs text-ink-muted tabular-nums whitespace-nowrap">
+              {filteredGames.length}/{overview.library_total_count}
+            </span>
+          {/if}
           <button
             type="button"
             onclick={handleRetryVisibleCovers}
             disabled={busyFetchCovers || pagedGames.length === 0}
             class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            title="重新拉取当前页的游戏封面与主流中文译名"
+            title="重新拉取当前页的游戏封面与主流中文译名（绕过失败缓存）"
           >
             <Image class="h-3.5 w-3.5 text-accent" />
             <span>{busyFetchCovers ? "加载…" : "刷封面"}</span>
@@ -1456,6 +1643,7 @@
             class="rounded-xl border border-border bg-panel-alt px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent"
           >
             <option value="installed_first">已安装优先</option>
+            <option value="size_desc">体积从大到小</option>
             <option value="title_asc">名称 A→Z</option>
           </select>
           <button
@@ -1511,14 +1699,17 @@
         {/if}
       </div>
     {:else}
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {#each pagedGames as game (game.app_name)}
           {@const coverSrc = coverMap[game.app_name]}
           {@const isTaskTarget = gameProgress?.active && gameProgress.app_name === game.app_name}
           <div
-            class="ld-glass-card overflow-hidden flex flex-col justify-between transition-all hover:border-border-strong"
+            class="ld-glass-card overflow-hidden flex flex-col justify-between transition-all hover:border-border-strong {game.in_steam &&
+            !game.steam_shortcut_healthy
+              ? 'border-warn/45'
+              : ''}"
           >
-            <!-- Cover Art Header (3:4 portrait aspect capped cleanly for compact Steam Deck viewing) -->
+            <!-- Cover Art Header (cleanly framed for 3-col Steam Deck 1280x800 viewing) -->
             <div>
               <div
                 class="relative h-48 w-full overflow-hidden flex items-end p-3"
@@ -1527,54 +1718,63 @@
                 {#if coverSrc}
                   <img
                     src={coverSrc}
-                    alt={game.app_title}
+                    alt={resolveDisplayTitle(game)}
                     loading="lazy"
                     class="absolute inset-0 h-full w-full object-cover"
                   />
                   <div
-                    class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/15"
+                    class="absolute inset-0 bg-gradient-to-t from-black/88 via-black/28 to-black/15"
                   ></div>
                 {:else}
                   <div
-                    class="absolute inset-0 flex items-center justify-center pb-8 select-none pointer-events-none"
+                    class="absolute inset-0 flex items-center justify-center pb-8 select-none pointer-events-none {busyFetchCovers
+                      ? 'animate-pulse'
+                      : ''}"
                   >
-                    <div class="h-14 w-14 rounded-2xl bg-white/8 border border-white/12 flex items-center justify-center">
-                      <Gamepad2 class="h-7 w-7 text-white/30" />
+                    <div class="h-14 w-14 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
+                      <Gamepad2 class="h-7 w-7 text-white/35" />
                     </div>
                   </div>
                   <div
-                    class="absolute inset-0 bg-gradient-to-t from-black/82 via-black/20 to-black/15"
+                    class="absolute inset-0 bg-gradient-to-t from-black/84 via-black/22 to-black/15"
                   ></div>
                 {/if}
 
                 <!-- Top status badges -->
                 <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5">
-                  {#if game.in_steam}
+                  {#if game.in_steam && !game.steam_shortcut_healthy}
                     <span
-                      class="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 text-black px-2 py-0.5 text-xs font-bold shadow-sm"
+                      class="inline-flex items-center gap-1 rounded-full bg-amber-400/95 text-black px-2.5 py-0.5 text-xs font-bold shadow-sm whitespace-nowrap"
                     >
-                      <CheckCircle2 class="h-3 w-3" />
+                      <AlertTriangle class="h-3 w-3 shrink-0" />
+                      Steam 待修复
+                    </span>
+                  {:else if game.in_steam}
+                    <span
+                      class="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 text-black px-2.5 py-0.5 text-xs font-bold shadow-sm whitespace-nowrap"
+                    >
+                      <CheckCircle2 class="h-3 w-3 shrink-0" />
                       已在 Steam 库
                     </span>
                   {:else if game.installed}
                     <span
-                      class="inline-flex items-center gap-1 rounded-full bg-sky-500/90 text-white px-2 py-0.5 text-xs font-bold shadow-sm"
+                      class="inline-flex items-center gap-1 rounded-full bg-sky-500/90 text-white px-2.5 py-0.5 text-xs font-bold shadow-sm whitespace-nowrap"
                     >
-                      <HardDrive class="h-3 w-3" />
+                      <HardDrive class="h-3 w-3 shrink-0" />
                       已下载 · 待入库
                     </span>
                   {:else}
                     <span
-                      class="inline-flex items-center gap-1 rounded-full bg-black/60 text-white/85 border border-white/15 px-2 py-0.5 text-xs font-medium backdrop-blur-sm"
+                      class="inline-flex items-center gap-1 rounded-full bg-black/60 text-white/90 border border-white/15 px-2.5 py-0.5 text-xs font-medium backdrop-blur-sm whitespace-nowrap"
                     >
                       云端库中
                     </span>
                   {/if}
 
-                  <div class="flex items-center gap-1">
+                  <div class="flex items-center gap-1 shrink-0">
                     {#if game.installed && game.update_available}
                       <span
-                        class="rounded-full bg-amber-500/90 text-black px-2 py-0.5 text-xs font-bold"
+                        class="rounded-full bg-amber-400/95 text-black px-2 py-0.5 text-xs font-bold whitespace-nowrap"
                       >
                         可更新
                       </span>
@@ -1582,9 +1782,9 @@
                     {#if game.cloud_save_supported}
                       <span
                         title="支持 Epic 云存档"
-                        class="h-5 w-5 rounded-full bg-black/55 border border-white/15 text-white/90 flex items-center justify-center backdrop-blur-sm"
+                        class="h-6 w-6 rounded-full bg-black/60 border border-white/15 text-white/90 flex items-center justify-center backdrop-blur-sm"
                       >
-                        <Cloud class="h-3 w-3" />
+                        <Cloud class="h-3.5 w-3.5" />
                       </span>
                     {/if}
                   </div>
@@ -1626,6 +1826,8 @@
                   {/if}
                   {#if game.in_steam && game.steam_artwork_synced}
                     <span class="text-ok shrink-0">封面已同步</span>
+                  {:else if game.in_steam}
+                    <span class="text-warn shrink-0">封面待同步</span>
                   {:else if game.can_run_offline}
                     <span class="shrink-0">支持离线</span>
                   {:else}
@@ -1667,19 +1869,40 @@
                     type="button"
                     disabled={busySyncApp === game.app_name}
                     onclick={() => handleSyncToSteam(game)}
-                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
-                    <Plus class="h-3.5 w-3.5" />
-                    <span>{busySyncApp === game.app_name ? "写入 Steam 中…" : "添加到 Steam 游戏库"}</span>
+                    <Plus class="h-3.5 w-3.5 shrink-0" />
+                    <span>{busySyncApp === game.app_name ? "写入中…" : "添加到 Steam"}</span>
                   </button>
                   <button
                     type="button"
                     onclick={() =>
                       (expandedMoreApp = expandedMoreApp === game.app_name ? null : game.app_name)}
-                    class="ld-btn-ghost rounded-xl px-2.5 py-2 text-xs text-ink-muted cursor-pointer"
+                    class="ld-btn-ghost rounded-xl px-2.5 py-2 text-xs text-ink-muted cursor-pointer whitespace-nowrap"
                     title="更多管理操作"
                   >
                     更多
+                  </button>
+                </div>
+              {:else if !game.steam_shortcut_healthy}
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busySyncApp === game.app_name}
+                    onclick={() => handleSyncToSteam(game)}
+                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Wrench class="h-3.5 w-3.5 shrink-0" />
+                    <span>{busySyncApp === game.app_name ? "修复中…" : "一键修复 Steam"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() =>
+                      (expandedMoreApp = expandedMoreApp === game.app_name ? null : game.app_name)}
+                    class="ld-btn-ghost rounded-xl px-2.5 py-2 text-xs text-ink-muted cursor-pointer whitespace-nowrap"
+                    title="切换 Proton、更新、封面、存档与卸载"
+                  >
+                    管理
                   </button>
                 </div>
               {:else}
@@ -1688,17 +1911,17 @@
                     type="button"
                     disabled={busyLaunchApp === game.app_name}
                     onclick={() => handleLaunchViaSteam(game)}
-                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    class="ld-btn-pri flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
-                    <Play class="h-3.5 w-3.5" />
+                    <Play class="h-3.5 w-3.5 shrink-0" />
                     <span>{busyLaunchApp === game.app_name ? "启动中…" : "通过 Steam 启动"}</span>
                   </button>
                   <button
                     type="button"
                     onclick={() =>
                       (expandedMoreApp = expandedMoreApp === game.app_name ? null : game.app_name)}
-                    class="ld-btn-ghost rounded-xl px-2.5 py-2 text-xs text-ink-muted cursor-pointer"
-                    title="更新、封面、存档与卸载"
+                    class="ld-btn-ghost rounded-xl px-2.5 py-2 text-xs text-ink-muted cursor-pointer whitespace-nowrap"
+                    title="切换 Proton、更新、封面、存档与卸载"
                   >
                     管理
                   </button>
@@ -1707,72 +1930,100 @@
 
               <!-- Expandable per-game management drawer -->
               {#if expandedMoreApp === game.app_name && game.installed}
-                <div class="ld-sub-tile p-2 grid grid-cols-2 gap-1.5 text-xs">
-                  {#if game.update_available}
+                <div class="ld-sub-tile p-2.5 space-y-2 text-xs">
+                  <!-- Per-game Proton selector -->
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-2 text-xs text-ink-muted">
+                      <span class="inline-flex items-center gap-1 font-medium text-ink">
+                        <Cpu class="h-3.5 w-3.5 text-accent" />
+                        单游戏 Proton 兼容层
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <select
+                        bind:value={perGameProtonDrafts[game.app_name]}
+                        aria-label="此游戏的 Proton 兼容层"
+                        class="flex-1 min-w-0 rounded-lg border border-border bg-panel px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent"
+                      >
+                        {#if installedProtonTools.length === 0}
+                          <option value="proton_experimental">Proton Experimental</option>
+                        {:else}
+                          {#each installedProtonTools as p}
+                            <option value={p.tool_id}>{p.display_name}</option>
+                          {/each}
+                        {/if}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busySyncApp === game.app_name}
+                        onclick={() =>
+                          handleSyncToSteam(game, perGameProtonDrafts[game.app_name])}
+                        class="ld-btn-pri rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {busySyncApp === game.app_name ? "同步中…" : "应用并同步"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-border/70">
+                    {#if game.update_available}
+                      <button
+                        type="button"
+                        disabled={Boolean(gameProgress?.active)}
+                        onclick={() => handleMaintenance(game, "update")}
+                        class="ld-btn-pri col-span-2 rounded-lg px-2 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        立即更新到最新版本
+                      </button>
+                    {/if}
                     <button
                       type="button"
                       disabled={Boolean(gameProgress?.active)}
-                      onclick={() => handleMaintenance(game, "update")}
-                      class="ld-btn-pri col-span-2 rounded-lg px-2 py-1.5 text-xs font-semibold cursor-pointer"
+                      onclick={() => handleMaintenance(game, "verify")}
+                      class="ld-btn-ghost rounded-lg px-2 py-1.5 text-xs cursor-pointer"
                     >
-                      立即更新到最新版本
+                      校验修复文件
                     </button>
-                  {/if}
-                  <button
-                    type="button"
-                    disabled={busySyncApp === game.app_name}
-                    onclick={() => handleSyncToSteam(game)}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
-                  >
-                    刷新 Steam 封面/配置
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(gameProgress?.active)}
-                    onclick={() => handleMaintenance(game, "verify")}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
-                  >
-                    校验修复文件
-                  </button>
-                  {#if game.cloud_save_supported}
+                    {#if game.cloud_save_supported}
+                      <button
+                        type="button"
+                        disabled={busySaveSyncApp === game.app_name}
+                        onclick={() => handleSyncCloudSaves(game)}
+                        class="ld-btn-ghost rounded-lg px-2 py-1.5 text-xs cursor-pointer"
+                      >
+                        {busySaveSyncApp === game.app_name ? "同步存档…" : "同步云存档"}
+                      </button>
+                    {/if}
                     <button
                       type="button"
-                      disabled={busySaveSyncApp === game.app_name}
-                      onclick={() => handleSyncCloudSaves(game)}
-                      class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
+                      onclick={() => handleOpenFolder("game", game.app_name)}
+                      class="ld-btn-ghost rounded-lg px-2 py-1.5 text-xs cursor-pointer"
                     >
-                      {busySaveSyncApp === game.app_name ? "同步存档…" : "同步 Epic 云存档"}
+                      打开安装目录
                     </button>
-                  {/if}
-                  <button
-                    type="button"
-                    onclick={() => handleOpenFolder("game", game.app_name)}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs cursor-pointer"
-                  >
-                    打开安装目录
-                  </button>
-                  {#if game.in_steam}
+                    {#if game.in_steam}
+                      <button
+                        type="button"
+                        disabled={busyRemoveSteamApp === game.app_name}
+                        onclick={() => handleRemoveFromSteam(game)}
+                        class="{BTN_WARN_SOFT} rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
+                      >
+                        仅移出 Steam 库
+                      </button>
+                    {/if}
                     <button
                       type="button"
-                      disabled={busyRemoveSteamApp === game.app_name}
-                      onclick={() => handleRemoveFromSteam(game)}
-                      class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-warn cursor-pointer"
+                      onclick={() => {
+                        expandedMoreApp = null;
+                        uninstallModalGame = game;
+                        uninstallRemoveSteam = game.in_steam;
+                        uninstallRestartSteam = restartSteamOnSync;
+                      }}
+                      class="{BTN_DANGER_SOFT} rounded-lg px-2 py-1.5 text-xs font-medium cursor-pointer"
                     >
-                      仅移出 Steam 库
+                      卸载游戏
                     </button>
-                  {/if}
-                  <button
-                    type="button"
-                    onclick={() => {
-                      expandedMoreApp = null;
-                      uninstallModalGame = game;
-                      uninstallRemoveSteam = game.in_steam;
-                      uninstallRestartSteam = restartSteamOnSync;
-                    }}
-                    class="ld-btn-ghost rounded-lg px-2 py-1 text-xs text-danger cursor-pointer"
-                  >
-                    卸载游戏
-                  </button>
+                  </div>
                 </div>
               {/if}
             </div>
@@ -1836,23 +2087,31 @@
     <button
       type="button"
       aria-label="关闭安装弹窗"
-      onclick={() => (installModalGame = null)}
+      onclick={() => {
+        if (!busyStartInstall) installModalGame = null;
+      }}
       class="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
     ></button>
 
-    <div class="ld-glass-card relative z-10 w-full max-w-lg p-5 space-y-4">
+    <div class="ld-glass-card relative z-10 w-full max-w-lg max-h-[88vh] overflow-y-auto p-5 space-y-4">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <h3 class="text-sm font-bold text-ink">下载并安装《{installModalGame.app_title}》</h3>
-          <p class="text-sm leading-relaxed text-ink-muted mt-0.5 font-mono truncate">
-            {installModalGame.developer || installModalGame.app_name}
+          <h3 class="text-sm font-bold text-ink">
+            下载并安装《{resolveDisplayTitle(installModalGame)}》
+          </h3>
+          <p class="text-xs leading-relaxed text-ink-muted mt-0.5 truncate">
+            {#if hasDistinctZhTitle(installModalGame)}
+              <span>{installModalGame.app_title} · </span>
+            {/if}
+            <span class="font-mono">{installModalGame.developer || installModalGame.app_name}</span>
           </p>
         </div>
         <button
           type="button"
+          disabled={busyStartInstall}
           onclick={() => (installModalGame = null)}
           aria-label="关闭"
-          class="rounded-lg p-1 text-ink-subtle hover:text-ink cursor-pointer"
+          class="rounded-lg p-1 text-ink-subtle hover:text-ink cursor-pointer disabled:opacity-50"
         >
           <X class="h-4 w-4" />
         </button>
@@ -1897,11 +2156,16 @@
             </div>
           </div>
           {#if !installSizeInfo.space_sufficient}
-            <div class="text-xs text-danger flex items-center gap-1 pt-1">
-              <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+            <div class="text-xs text-danger flex items-start gap-1.5 pt-1">
+              <AlertTriangle class="h-3.5 w-3.5 shrink-0 mt-0.5" />
               <span>{installSizeInfo.message}</span>
             </div>
           {/if}
+        {:else if installSizeError}
+          <div class="text-xs text-warn flex items-start gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0 mt-0.5" />
+            <span>体积预检未成功（{installSizeError}）。请确认磁盘剩余空间充足后再开始下载。</span>
+          </div>
         {:else}
           <div class="text-xs text-ink-muted">
             将使用 Legendary 分片断点续传下载；随时可暂停并保留进度。
@@ -1919,17 +2183,11 @@
               onclick={async () => {
                 installTargetDir = opt.install_base_dir;
                 if (installModalGame) {
-                  loadingInstallSize = true;
-                  try {
-                    installSizeInfo = await inspectEpicGameSize(
-                      installModalGame.app_name,
-                      installTargetDir,
-                    );
-                  } catch {
-                    // ignore
-                  } finally {
-                    loadingInstallSize = false;
-                  }
+                  await probeInstallSize(
+                    installModalGame.app_name,
+                    installTargetDir,
+                    installWithDlcs,
+                  );
                 }
               }}
               class="rounded-lg px-2.5 py-1.5 text-xs font-medium border cursor-pointer {installTargetDir ===
@@ -1944,7 +2202,7 @@
             </button>
           {/each}
         </div>
-        <div class="font-mono text-xs text-ink-subtle truncate">
+        <div class="font-mono text-xs text-ink-subtle truncate" title={installTargetDir}>
           安装路径：{installTargetDir}
         </div>
       </div>
@@ -1981,27 +2239,45 @@
         {/if}
 
         <label class="flex items-center gap-2 text-xs text-ink-muted cursor-pointer pt-1 border-t border-border">
-          <input type="checkbox" bind:checked={installWithDlcs} class="accent-accent" />
-          <span>同时下载已拥有的 DLC 扩展包</span>
+          <input
+            type="checkbox"
+            bind:checked={installWithDlcs}
+            onchange={() => {
+              if (installModalGame) {
+                probeInstallSize(installModalGame.app_name, installTargetDir, installWithDlcs);
+              }
+            }}
+            class="accent-accent"
+          />
+          <span>同时下载已拥有的 DLC 扩展包（切换将自动重算体积）</span>
         </label>
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
+          disabled={busyStartInstall}
           onclick={() => (installModalGame = null)}
-          class="ld-btn-ghost rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer"
+          class="ld-btn-ghost rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
         >
           取消
         </button>
         <button
           type="button"
-          disabled={busyStartInstall}
+          disabled={busyStartInstall ||
+            loadingInstallSize ||
+            Boolean(installSizeInfo && !installSizeInfo.space_sufficient)}
           onclick={handleConfirmStartInstall}
-          class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+          class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
         >
           <Download class="h-3.5 w-3.5" />
-          <span>{busyStartInstall ? "正在启动…" : "开始下载安装"}</span>
+          <span>
+            {busyStartInstall
+              ? "正在启动…"
+              : installSizeInfo && !installSizeInfo.space_sufficient
+                ? "空间不足 · 请换盘"
+                : "开始下载安装"}
+          </span>
         </button>
       </div>
     </div>
@@ -2020,21 +2296,33 @@
     <button
       type="button"
       aria-label="关闭卸载弹窗"
-      onclick={() => (uninstallModalGame = null)}
+      onclick={() => {
+        if (!busyUninstall) uninstallModalGame = null;
+      }}
       class="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
     ></button>
 
-    <div class="ld-glass-card relative z-10 w-full max-w-md p-5 space-y-4">
+    <div class="ld-glass-card relative z-10 w-full max-w-md max-h-[88vh] overflow-y-auto p-5 space-y-4">
       <div class="flex items-start justify-between gap-3">
-        <div class="flex items-center gap-2">
-          <Trash2 class="h-4 w-4 text-danger shrink-0" />
-          <h3 class="text-sm font-bold text-ink">卸载《{uninstallModalGame.app_title}》</h3>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <Trash2 class="h-4 w-4 text-danger shrink-0" />
+            <h3 class="text-sm font-bold text-ink truncate">
+              卸载《{resolveDisplayTitle(uninstallModalGame)}》
+            </h3>
+          </div>
+          {#if hasDistinctZhTitle(uninstallModalGame)}
+            <p class="text-xs text-ink-muted mt-0.5 pl-6 truncate">
+              {uninstallModalGame.app_title}
+            </p>
+          {/if}
         </div>
         <button
           type="button"
+          disabled={busyUninstall}
           onclick={() => (uninstallModalGame = null)}
           aria-label="关闭"
-          class="rounded-lg p-1 text-ink-subtle hover:text-ink cursor-pointer"
+          class="rounded-lg p-1 text-ink-subtle hover:text-ink cursor-pointer disabled:opacity-50"
         >
           <X class="h-4 w-4" />
         </button>

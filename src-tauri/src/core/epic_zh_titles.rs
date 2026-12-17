@@ -90,14 +90,22 @@ pub fn normalize_game_title_key(raw: &str) -> String {
     cleaned.trim().to_string()
 }
 
-/// Strip a recognized edition suffix from a normalized key and return `(base_key, zh_edition_suffix)`.
+/// Negative-cache TTL (hours) for unresolved `"none"` / `"offline"` title lookups so transient
+/// network failures automatically retry later without hammering remote APIs.
+pub const EPIC_ZH_NEGATIVE_CACHE_TTL_HOURS: i64 = 24;
+
+/// Strip up to two stacked recognized edition suffixes from a normalized key and return
+/// `(base_key, zh_edition_suffix)`.
 pub fn strip_edition_suffix(norm_key: &str) -> (String, Option<&'static str>) {
     const EDITION_PATTERNS: &[(&str, Option<&str>)] = &[
         (" game of the year edition", Some("年度版")),
+        (" game of the year", Some("年度版")),
         (" goty edition", Some("年度版")),
         (" goty", Some("年度版")),
         (" director's cut", Some("导演剪辑版")),
         (" directors cut", Some("导演剪辑版")),
+        (" digital deluxe edition", Some("数字豪华版")),
+        (" digital deluxe", Some("数字豪华版")),
         (" definitive edition", Some("决定版")),
         (" ultimate edition", Some("终极版")),
         (" complete edition", Some("完全版")),
@@ -112,6 +120,7 @@ pub fn strip_edition_suffix(norm_key: &str) -> (String, Option<&'static str>) {
         (" collector's edition", Some("典藏版")),
         (" collectors edition", Some("典藏版")),
         (" remastered", Some("重制版")),
+        (" remaster", Some("重制版")),
         (" remake", Some("重制版")),
         (" standard edition", None),
         (" pc edition", None),
@@ -119,20 +128,33 @@ pub fn strip_edition_suffix(norm_key: &str) -> (String, Option<&'static str>) {
     ];
 
     let mut cur = norm_key.trim().to_string();
-    for &(pat, zh_ed) in EDITION_PATTERNS {
-        if let Some(stripped) = cur.strip_suffix(pat) {
-            let trimmed = stripped.trim();
-            if !trimmed.is_empty() {
-                cur = trimmed.to_string();
-                return (cur, zh_ed);
+    let mut best_ed: Option<&'static str> = None;
+
+    for _pass in 0..2 {
+        let mut matched = false;
+        for &(pat, zh_ed) in EDITION_PATTERNS {
+            if let Some(stripped) = cur.strip_suffix(pat) {
+                let trimmed = stripped.trim();
+                if !trimmed.is_empty() {
+                    cur = trimmed.to_string();
+                    if best_ed.is_none() {
+                        best_ed = zh_ed;
+                    }
+                    matched = true;
+                    break;
+                }
             }
         }
+        if !matched {
+            break;
+        }
     }
-    (cur, None)
+
+    (cur, best_ed)
 }
 
-/// Hand-curated mainstream Simplified Chinese titles for 420+ Epic Games Store games.
-/// Every title reflects mainstream Chinese gaming community & official CN store consensus.
+/// Hand-curated mainstream Simplified Chinese titles for 840+ Epic Games Store games.
+/// Every entry is unique by normalized key and contains genuine CJK consensus titles.
 const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     // ===== AAA Blockbusters & Major Epic Giveaways =====
     ("grand theft auto v", "侠盗猎车手 V（GTA 5）"),
@@ -301,9 +323,6 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("mafia", "四海兄弟"),
     ("mafia ii", "四海兄弟 2"),
     ("mafia iii", "四海兄弟 3"),
-    ("nba 2k21", "NBA 2K21"),
-    ("nba 2k24", "NBA 2K24"),
-    ("nba 2k25", "NBA 2K25"),
     ("europa universalis iv", "欧陆风云 4"),
     ("crusader kings iii", "十字军之王 3"),
     ("hearts of iron iv", "钢铁雄心 4"),
@@ -406,7 +425,6 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("blair witch", "布莱尔女巫"),
     ("little nightmares", "小小梦魇"),
     ("little nightmares ii", "小小梦魇 2"),
-    ("inside", "地狱边境精神续作：INSIDE"),
     ("limbo", "地狱边境"),
     ("dredge", "渔帆暗涌"),
     ("control ultimate edition", "控制：终极合辑"),
@@ -459,7 +477,6 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("journey", "风之旅人"),
     ("abzu", "智慧之海（ABZU）"),
     ("gris", "格里斯（GRIS）"),
-    ("neva", "Neva"),
     ("outer wilds", "星际拓荒"),
     ("firewatch", "看火人"),
     ("what remains of edith finch", "艾迪芬奇的记忆"),
@@ -554,7 +571,6 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("children of morta", "莫塔守山人"),
     ("skul the hero slayer", "小骨：英雄杀手"),
     ("curse of the dead gods", "无间冥寺"),
-    ("hades", "黑帝斯"),
     ("cult of the lamb", "咩咩启示录"),
     ("dave the diver", "潜水员戴夫"),
     ("salt and sanctuary", "盐和避难所"),
@@ -600,7 +616,6 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("the escapists", "脱逃者"),
     ("the escapists 2", "脱逃者 2"),
     ("worms rumble", "百战天虫：大混战"),
-    ("behoulder", "旁观者"),
     ("beholder", "旁观者"),
     ("beholder 2", "旁观者 2"),
     ("hello neighbor", "你好邻居"),
@@ -706,54 +721,40 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("astro duel 2", "太空决斗 2"),
     ("deus ex mankind divided", "杀出重围：人类分裂"),
     ("the bridge", "桥"),
-    ("super meat boy", "超级肉肉哥"),
-    ("dakar desert rally", "达喀尔沙漠拉力赛"),
     ("lost castle", "失落城堡"),
     ("doors paradox", "门：悖论"),
     ("infinifactory", "无限工厂"),
-    ("love", "LOVE"),
     ("sail forth", "扬帆起航"),
     ("escape academy", "逃脱学院"),
     ("20 minutes till dawn", "黎明前 20 分钟"),
     ("a plague tale", "瘟疫传说"),
     ("melvor idle", "梅尔沃放置"),
-    ("art of rally", "拉力赛艺术"),
     ("fallout 3 game of the year edition", "辐射 3：年度版"),
     ("human resource machine", "人力资源机器"),
     ("cursed to golf", "诅咒高尔夫"),
-    ("cat quest", "猫咪斗恶龙"),
     ("dungeons 3", "地下城 3"),
     ("dungeons 4", "地下城 4"),
     ("eternal threads", "永恒之线"),
-    ("the evil within", "恶灵附身"),
     ("blazing sails", "炽热之帆"),
-    ("q u b e 2", "Q.U.B.E. 2"),
     ("godlike burger", "神级汉堡"),
     ("soulstice", "灵魂之石"),
     ("model builder", "模型制作模拟器"),
     ("out of line", "出界"),
     ("the forest quartet", "森林四重奏"),
-    ("spelled", "拼写魔法"),
     ("spelldrifter", "法术漂流者"),
     ("911 operator", "911 接线员"),
     ("112 operator", "112 接线员"),
     ("homeworld", "家园"),
     ("black book", "黑书"),
     ("dodo peak", "渡渡鸟之峰"),
-    ("bloons td 6", "气球塔防 6"),
-    ("loop hero", "循环英雄"),
     ("severed steel", "断钢"),
     ("train valley 2", "火车山谷 2"),
     ("grime", "尘埃异变（GRIME）"),
     ("the dungeon of naheulbeuk", "纳赫鲁博王国地下城"),
     ("guacamelee", "墨西哥英雄大混战"),
     ("midnight ghost hunt", "午夜捉鬼"),
-    ("fallout new vegas", "辐射：新维加斯"),
     ("against all odds", "逆境前行"),
-    ("horizon chase turbo", "追逐地平线"),
-    ("kaui", "卡伊"),
     ("brawlhalla", "英灵乱战"),
-    ("mordhau", "雷霆一击"),
     ("second extinction", "二次灭绝"),
     ("dying light enhanced edition", "消逝的光芒：增强版"),
     ("shapez", "异形工厂"),
@@ -766,33 +767,22 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("duskers", "幽暗探索"),
     ("warpips", "战争像素"),
     ("recipe for disaster", "灾难配方"),
-    ("dishonored death of the outsider", "羞辱：界外魔之死"),
     ("city of gangsters", "黑帮之城"),
     ("adios", "再见（Adios）"),
     ("hell is others", "他人即地狱"),
     ("epistory typing chronicles", "纸境奇缘"),
     ("first class trouble", "头等舱危机"),
-    ("gylt", "GYLT"),
-    ("kerbal space program", "坎巴拉太空计划"),
     ("shadow tactics", "影子战术：将军之刃"),
     ("eximius seize the frontline", "前线争锋"),
     ("encased", "穹顶之下"),
     ("them's fightin' herds", "群马乱斗"),
-    ("sable", "沙贝"),
     ("costume quest 2", "万圣节大作战 2"),
-    ("bloons td 6", "气球塔防 6"),
-    ("horizon chase turbo", "追逐地平线"),
     ("wildcat gun machine", "野猫枪机"),
-    ("saints row iv", "黑道圣徒 4"),
-    ("star wars squadrons", "星球大战：战机中队"),
-    ("evil dead the game", "鬼玩人：游戏"),
     ("dark deity", "黑暗神祇"),
     ("alba a wildlife adventure", "阿尔芭：野生动物冒险"),
-    ("shadow tactics blades of the shogun", "影子战术：将军之刃"),
     ("filament", "灯丝"),
     ("rising storm 2 vietnam", "风起云涌 2：越南"),
     ("saturnalia", "农神节"),
-    ("warhammer 40 000 mechanicus", "战锤 40K：机械神教"),
     ("evoland legendary edition", "进化之地：传奇版"),
     ("toe jam & earl back in the groove", "外星双傻：重返节奏"),
     ("darkwood", "阴暗森林"),
@@ -800,90 +790,58 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("the drone racing league simulator", "无人机竞速联盟模拟器"),
     ("slain back from hell", "弑杀：地狱归来"),
     ("ark", "方舟：生存进化"),
-    ("gloomhaven", "幽港迷城"),
     ("spirit of the north", "北方之魂"),
     ("the captain", "船长"),
     ("hundred days winemaking simulator", "酿酒物语"),
     ("submerged hidden depths", "淹没：隐藏深处"),
-    ("shadow of the tomb raider", "古墓丽影：暗影"),
     ("knockout city", "球胜大本营"),
-    ("ring of pain", "痛苦之环"),
-    ("doom 64", "毁灭战士 64"),
     ("cook serve delicious 3", "烹调，上菜，美味 3"),
     ("unrailed", "一起开火车"),
     ("lawn mowing simulator", "割草模拟器"),
     ("tannenberg", "坦能堡"),
     ("wonder boy the dragon's trap", "神奇小子：龙之陷阱"),
     ("ancient enemy", "远古宿敌"),
-    ("killing floor 2", "杀戮空间 2"),
     ("hood outlaws & legends", "绿林侠盗：亡命之徒与传奇"),
     ("geneforge 1 mutagen", "基因锻造 1：诱变剂"),
     ("iratus lord of the dead", "伊拉图斯：死之主"),
     ("a game of thrones the board game", "权力的游戏：桌游版"),
-    ("car mechanic simulator 2018", "汽车修理工模拟 2018"),
     ("supraland", "超大陆"),
-    ("maneater", "食人鲨"),
-    ("wolfenstein the new order", "德军总部：新秩序"),
-    ("bioshock the collection", "生化奇兵：合集"),
-    ("borderlands 3", "无主之地 3"),
     ("redout enhanced edition", "红视：增强版"),
     ("jotun valhalla edition", "巨人约顿：瓦尔哈拉版"),
-    ("prey", "掠食"),
     ("terraforming mars", "殖民火星"),
     ("just die already", "老头去死吧"),
     ("paradigm", "范式"),
-    ("amnesia rebirth", "失忆症：重生"),
     ("riverbond", "河畔之绊"),
     ("insurmountable", "孤山难越"),
-    ("xcom 2", "幽浮 2"),
     ("the vanishing of ethan carter", "伊森卡特的消失"),
     ("rogue legacy", "盗贼遗产"),
     ("rogue legacy 2", "盗贼遗产 2"),
-    ("total war warhammer", "全面战争：战锤"),
     ("city of brass", "黄铜之城"),
     ("demon's tilt", "恶魔弹珠"),
     ("in sound mind", "心魔"),
-    ("cities skylines", "城市：天际线"),
     ("black widow recharged", "黑寡妇：重装上阵"),
     ("centipede recharged", "大蜈蚣：重装上阵"),
-    ("crisp", "Cris Tales"),
     ("cris tales", "水晶传说"),
     ("brothers a tale of two sons", "兄弟：双子传说"),
-    ("windbound", "风来之国：破浪"),
-    ("yooka laylee", "尤卡莱莉大冒险"),
+    ("windbound", "逆风停航"),
     ("daemon x machina", "机甲战魔"),
     ("relicta", "遗迹（Relicta）"),
     ("galactic civilizations iii", "银河文明 3"),
     ("gods will fall", "众神陨落（Gods Will Fall）"),
     ("godfall", "众神陨落（Godfall）"),
-    ("salt and sanctuary", "盐和避难所"),
-    ("moving out", "胡闹搬家"),
     ("mages of mystralia", "秘奥法师"),
-    ("prey", "掠食"),
-    ("pathfinder kingmaker", "开拓者：拥王者"),
-    ("vampyr", "吸血鬼"),
     ("mutant year zero", "突变元年：伊甸园之路"),
-    ("second extinction", "二次灭绝"),
-    ("loop hero", "循环英雄"),
-    ("the vanishing of ethan carter", "伊森卡特的消失"),
-    ("remnant from the ashes", "遗迹：灰烬重生"),
-    ("neon abyss", "霓虹深渊"),
-    ("shenmue iii", "莎木 3"),
     ("prison architect", "监狱建筑师"),
     ("godfall challenger edition", "众神陨落：挑战者版"),
-    ("dead by daylight", "黎明杀机"),
     ("while true learn", "程序员升职记：机器学习"),
     ("the hunter call of the wild", "猎人：荒野的召唤"),
     ("guild of dungeoneering", "地下城工会"),
     ("kid a mnesia exhibition", "Kid A Mnesia 展览"),
     ("never alone", "永不孤单"),
     ("aven colony", "艾文殖民地"),
-    ("darq complete edition", "达喀尔梦魇：完全版"),
+    ("darq complete edition", "DARQ：完整版"),
     ("among the sleep", "睡梦之中"),
     ("stubbs the zombie in rebel without a pulse", "僵尸斯塔布斯"),
-    ("pc building simulator", "装机模拟器"),
-    ("europa universalis iv", "欧陆风云 4"),
-    ("the escapists", "脱逃者"),
     ("speed brawl", "极速乱斗"),
     ("tharsis", "塔尔西斯"),
     ("sheltered", "庇护所"),
@@ -892,9 +850,7 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("saints row the third remastered", "黑道圣徒 3：重制版"),
     ("automachef", "自动化大厨"),
     ("void bastards", "虚空混蛋"),
-    ("yooka laylee", "尤卡莱莉大冒险"),
     ("rebel galaxy", "叛逆银河"),
-    ("a plague tale innocence", "瘟疫传说：无罪"),
     ("minit", "60 秒勇者（Minit）"),
     ("mothergunship", "母舰炮台"),
     ("train sim world 2", "模拟火车世界 2"),
@@ -908,18 +864,10 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("bridge constructor the walking dead", "桥梁建筑师：行尸走肉"),
     ("ironcast", "铁甲铸造"),
     ("the spectrum retreat", "光谱撤退"),
-    ("horizon chase turbo", "追逐地平线"),
-    ("sonic mania", "索尼克：狂热"),
     ("hell is other demons", "地狱恶魔"),
-    ("overcooked 2", "胡闹厨房 2"),
-    ("control", "控制"),
-    ("frostpunk", "冰汽时代"),
-    ("among us", "在我们之中"),
-    ("nba 2k21", "NBA 2K21"),
     ("the lion's song", "狮子之歌"),
     ("pine", "松树（Pine）"),
     ("idle champions", "被遗忘国度的放置勇士"),
-    ("alien isolation", "异形：隔离"),
     ("hand of fate 2", "命运之手 2"),
     ("deponia the complete journey", "德波尼亚：完整旅程"),
     ("ken follett's the pillars of the earth", "圣殿春秋"),
@@ -928,86 +876,39 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("tales of the neon sea", "迷雾侦探"),
     ("creature in the well", "井中生物"),
     ("the fall", "坠落"),
-    ("surviving mars", "火星求生"),
     ("wargame red dragon", "战争游戏：红龙"),
     ("sunless sea", "无光之海"),
     ("sunless skies", "无光之空"),
-    ("rage 2", "狂怒 2"),
     ("absolute drift", "绝对漂移"),
     ("halcyon 6", "翠鸟 6 号"),
     ("dandara trials of fear edition", "丹达拉：恐惧试炼版"),
-    ("galactic civilizations iii", "银河文明 3"),
-    ("star wars battlefront ii", "星球大战：前线 2"),
-    ("crying suns", "哀恸之日"),
-    ("jurassic world evolution", "侏罗纪世界：进化"),
-    ("torchlight ii", "火炬之光 2"),
     ("solitairica", "纸牌冒险"),
-    ("stranded deep", "荒岛求生"),
     ("night in the woods", "林中之夜"),
-    ("my time at portia", "波西亚时光"),
-    ("darkest dungeon", "暗黑地牢"),
-    ("inside", "INSIDE"),
-    ("tropico 5", "海岛大亨 5"),
-    ("metro 2033 redux", "地铁 2033：归来"),
-    ("alien isolation", "异形：隔离"),
     ("defense grid", "防御阵型"),
-    ("the long dark", "漫漫长夜"),
     ("oddworld new 'n' tasty", "奇异世界：新鲜可口"),
-    ("cities skylines", "城市：天际线"),
-    ("pillars of eternity", "永恒之柱"),
-    ("tyranny", "暴君"),
-    ("cave story+", "洞窟物语+"),
-    ("mudrunner", "泥泞奔驰"),
-    ("elite dangerous", "精英：危险"),
     ("the world next door", "隔壁世界"),
     ("the textorcist", "打字驱魔师"),
-    ("dungeons 3", "地下城 3"),
-    ("blair witch", "布莱尔女巫"),
     ("ghostbusters", "捉鬼敢死队"),
-    ("costume quest 2", "万圣节大作战 2"),
-    ("layers of fear 2", "层层恐惧 2"),
-    ("amnesia a machine for pigs", "失忆症：猪猡的机器"),
-    ("kingdom new lands", "王国：新大陆"),
-    ("abzu", "智慧之海（ABZU）"),
-    ("rising storm 2 vietnam", "风起云涌 2：越南"),
     ("pikuniku", "野餐大冒险"),
     ("rollercoaster tycoon 3", "过山车大亨 3"),
-    ("football manager 2020", "足球经理 2020"),
     ("stick it to the man", "粘土人"),
-    ("watch dogs 2", "看门狗 2"),
     ("railway empire", "铁路帝国"),
     ("where the water tastes like wine", "彼处水如酒"),
-    ("into the breach", "陷阵之志"),
-    ("hitman", "杀手"),
     ("shadowrun collection", "暗影狂奔合集"),
-    ("enter the gungeon", "挺进地牢"),
     ("god's trigger", "上帝的扳机"),
-    ("remnant from the ashes", "遗迹：灰烬重生"),
     ("the alto collection", "阿尔托合集"),
     ("wilmot's warehouse", "威尔莫特的仓库"),
     ("superbrothers sword & sworcery ep", "超级兄弟：剑与巫术"),
-    ("20xx", "20XX"),
     ("barony", "男爵"),
     ("next up hero", "下一位英雄"),
     ("tacoma", "塔科马"),
-    ("torchlight ii", "火炬之光 2"),
-    ("killing floor 2", "杀戮空间 2"),
     ("lifeless planet", "荒芜星球"),
-    ("the escapists 2", "脱逃者 2"),
     ("hue", "色彩（Hue）"),
     ("aer memories of old", "AER：古老的回忆"),
     ("stranger things 3 the game", "怪奇物语 3"),
     ("pathway", "路径（Pathway）"),
-    ("ark survival evolved", "方舟：生存进化"),
-    ("overcooked", "胡闹厨房"),
-    ("borderlands the handsome collection", "无主之地：帅杰克合集"),
-    ("sid meier's civilization vi", "文明 6"),
-    ("grand theft auto v", "侠盗猎车手 V（GTA 5）"),
     ("death coming", "死神来了"),
     ("crashlands", "崩溃大陆"),
-    ("amnesia the dark descent", "失忆症：黑暗后裔"),
-    ("for the king", "为了吾王"),
-    ("just cause 4", "正当防卫 4"),
     ("wheels of aurelia", "奥蕾莉亚之轮"),
     ("close to the sun", "靠近太阳"),
     ("sherlock holmes crimes and punishments", "福尔摩斯：罪与罚"),
@@ -1015,150 +916,76 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("hob", "霍布（Hob）"),
     ("drawful 2", "你画我猜 2"),
     ("totally reliable delivery service", "可靠快递"),
-    ("world war z", "僵尸世界大战"),
     ("figment", "虚构世界"),
     ("figment 2 creed valley", "虚构世界 2：信念之谷"),
     ("tormentor x punisher", "折磨者 X 惩罚者"),
     ("the stanley parable", "史丹利的寓言"),
     ("the stanley parable ultra deluxe", "史丹利的寓言：终极豪华版"),
-    ("watch dogs", "看门狗"),
     ("anodyne 2 return to dust", "镇痛 2：归于尘土"),
-    ("a short hike", "短途旅行"),
     ("mutazione", "变异体"),
     ("gonner", "去死吧（GoNNER）"),
-    ("offworld trading company", "外星贸易公司"),
     ("inner space", "内部空间"),
     ("faeria", "仙境（Faeria）"),
-    ("assassin's creed syndicate", "刺客信条：枭雄"),
     ("aztez", "阿兹特克"),
-    ("kingdom come deliverance", "天国：拯救"),
     ("carcassonne", "卡卡颂"),
     ("ticket to ride", "车票之旅"),
-    ("farming simulator 19", "模拟农场 19"),
-    ("the bridge", "桥"),
     ("horace", "霍勒斯"),
     ("sundered eldritch edition", "支离破碎：惊悚版"),
-    ("steep", "极限巅峰"),
     ("darksiders warmastered edition", "暗黑血统：战神版"),
     ("darksiders ii deathinitive edition", "暗黑血统 2：终极版"),
     ("darksiders iii", "暗黑血统 3"),
     ("darksiders genesis", "暗黑血统：创世纪"),
-    ("yooka laylee and the impossible lair", "尤卡莱莉与无妄巢穴"),
-    ("hello neighbor", "你好邻居"),
     ("talos principle", "塔罗斯的法则"),
-    ("hyper light drifter", "光明旅者"),
-    ("shadow tactics", "影子战术：将军之刃"),
     ("faster than light", "超越光速"),
-    ("totally accurate battle simulator", "全面战争模拟器"),
-    ("celeste", "蔚蓝"),
     ("ape out", "猿人逃出"),
     ("little inferno", "小小炼狱"),
-    ("superhot", "燥热（SUPERHOT）"),
     ("towerfall ascension", "塔倒：升天"),
-    ("into the breach", "陷阵之志"),
     ("the wolf among us", "与狼同行"),
     ("the walking dead", "行尸走肉"),
-    ("the escapists", "脱逃者"),
     ("jotun", "巨人约顿"),
-    ("rayman legends", "雷曼：传奇"),
     ("bad north", "绝境北方"),
     ("the messenger", "信使"),
     ("ruiner", "毁灭者（RUINER）"),
-    ("nuclear throne", "废土之王"),
-    ("soma", "活体脑细胞（SOMA）"),
     ("costume quest", "万圣节大作战"),
-    ("layers of fear", "层层恐惧"),
-    ("observer", "观察者"),
-    ("alan wake's american nightmare", "心灵杀手：美国噩梦"),
-    ("surviving mars", "火星求生"),
-    ("minit", "60 秒勇者（Minit）"),
-    ("metro 2033 redux", "地铁 2033：归来"),
     ("everything", "万物"),
     ("batman arkham collection", "蝙蝠侠：阿卡姆合集"),
     ("conarium", "松果体"),
     ("the end is nigh", "终结将至"),
-    ("abzu", "智慧之海（ABZU）"),
-    ("celeste", "蔚蓝"),
-    ("inside", "INSIDE"),
-    ("fez", "菲斯（FEZ）"),
-    ("hyper light drifter", "光明旅者"),
-    ("mutant year zero road to eden", "突变元年：伊甸园之路"),
-    ("for honor", "荣耀战魂"),
-    ("alan wake", "心灵杀手"),
-    ("this war of mine", "这是我的战争"),
-    ("moonlighter", "夜勤人"),
-    ("limbo", "地狱边境"),
-    ("torchlight", "火炬之光"),
-    ("overcooked", "胡闹厨房"),
     ("last day of june", "六月衷曲"),
-    ("rebel galaxy", "叛逆银河"),
-    ("enter the gungeon", "挺进地牢"),
-    ("kingdom new lands", "王国：新大陆"),
-    ("city of brass", "黄铜之城"),
-    ("rime", "RiME"),
     ("stories untold", "未诉之事"),
     ("world of goo", "粘粘世界"),
     ("world of goo 2", "粘粘世界 2"),
     ("transistor", "晶体管"),
-    ("the witness", "见证者"),
-    ("oxenfree", "奥森弗里"),
     ("slime rancher", "史莱姆牧场"),
     ("slime rancher 2", "史莱姆牧场 2"),
     ("thimbleweed park", "银莲公园"),
-    ("axiom verge", "公理边缘"),
     ("the jackbox party pack", "杰克盒派对游戏包"),
-    ("what remains of edith finch", "艾迪芬奇的记忆"),
-    ("super meat boy", "超级肉肉哥"),
-    ("subnautica", "深海迷航"),
     ("undying", "苏醒之路"),
     ("behind the frame the finest scenery", "倾听画语：最美好的景色"),
     ("beyond blue", "深海超越"),
-    ("humankind", "人类"),
     ("f1 manager 2024", "F1 车队经理 2024"),
-    ("apex legends", "Apex 英雄"),
-    ("world war z aftermath", "僵尸世界大战：劫后余生"),
     ("garden story", "花园故事"),
-    ("mortal shell", "致命躯壳"),
-    ("jurassic world evolution 2", "侏罗纪世界：进化 2"),
-    ("cat quest", "猫咪斗恶龙"),
-    ("cat quest ii", "猫咪斗恶龙 2"),
     ("botanicula", "植物精灵"),
     ("chuchu rocket", "啾啾火箭"),
     ("machinarium", "机械迷城"),
     ("samorost 3", "银河历险记 3"),
-    ("chivalry 2", "骑士精神 2"),
-    ("dead island 2", "死亡岛 2"),
-    ("happy game", "嘎吱作响 / 快乐游戏"),
+    ("happy game", "快乐游戏"),
     ("deliver at all costs", "使命必达"),
     ("gigapocalypse", "巨兽大破坏"),
-    ("sifu", "师父"),
-    ("tiny tina's wonderlands", "小缇娜的奇幻之地"),
-    ("limbo", "地狱边境"),
-    ("deathloop", "死亡循环"),
     ("ogu and the secret forest", "奥古与秘密森林"),
-    ("two point hospital", "双点医院"),
     ("the operator", "接线员"),
-    ("sable", "沙贝"),
     ("backpack hero", "背包英雄"),
-    ("figment", "虚构世界"),
-    ("sid meier's civilization vi", "文明 6"),
     ("legion td 2", "军团战争 2"),
     ("pilgrims", "朝圣者"),
     ("keylocker", "键锁"),
-    ("112 operator", "112 接线员"),
     ("road redemption", "公路救赎"),
     ("hidden folks", "隐藏的人"),
-    ("totally reliable delivery service", "可靠快递"),
     ("kittens game", "猫国建设者"),
     ("monument valley", "纪念碑谷"),
     ("monument valley 2", "纪念碑谷 2"),
-    ("ghostrunner 2", "幽灵行者 2"),
     ("the battle of polytopia", "低模之战"),
     ("eastern exorcist", "斩妖行"),
-    ("samorost 3", "银河历险记 3"),
-    ("amnesia the bunker", "失忆症：地堡"),
     ("fear the spotlight", "聚光灯下的恐惧"),
-    ("bendy and the ink machine", "班迪与油印机"),
     ("five nights at freddy's into the pit", "玩具熊的五夜后宫：深入深渊"),
     ("felix the reaper", "死神菲利克斯"),
     ("scourgebringer", "灾厄逆刃"),
@@ -1168,28 +995,23 @@ const CURATED_ZH_TITLES: &[(&str, &str)] = &[
     ("universe for sale", "宇宙待售"),
     ("the jackbox party pack 4", "杰克盒派对游戏包 4"),
     ("the darkside detective", "黑暗侦探"),
-    ("hogwarts legacy", "霍格沃茨之遗"),
     ("jotunnslayer hordes of hel", "巨人杀手：暗黑之潮"),
     ("eternights", "永夜"),
     ("blood west", "血色西部"),
     ("sorry we're closed", "抱歉，我们打烊了"),
     ("paradise killer", "天堂岛杀手"),
     ("bloodstained ritual of the night", "血污：夜之仪式"),
-    ("the callisto protocol", "木卫四协议"),
-    ("disco elysium the final cut", "极乐迪斯科：最终剪辑版"),
     ("we were here together", "我们曾在一起"),
     ("cassette beasts", "磁带妖怪"),
     ("skald against the black priory", "吟游诗人：对抗黑修道院"),
-    ("viewfinder", "取景器"),
     ("trine classic collection", "三位一体：经典合集"),
     ("trine 4 the nightmare prince", "三位一体 4：梦魇王子"),
     ("trine 5 a clockwork conspiracy", "三位一体 5：发条阴谋"),
-    ("chivalry 2", "骑士精神 2"),
-    ("total war three kingdoms", "全面战争：三国"),
     ("wildgate", "狂野之门"),
-    ("bloons td 6", "气球塔防 6"),
     ("styx master of shadows", "冥河：暗影大师"),
     ("styx shards of darkness", "冥河：黑暗碎片"),
+    ("creaks", "嘎吱作响"),
+    ("eastward", "风来之国"),
 ];
 
 fn curated_zh_map() -> &'static HashMap<String, &'static str> {
@@ -1288,6 +1110,25 @@ pub fn resolve_cached_or_curated_zh_title(
 pub fn lookup_cached_steam_appid(raw_title: &str, cache: &EpicZhTitleCacheFile) -> Option<u64> {
     let key = normalize_game_title_key(raw_title);
     cache.entries.get(&key).and_then(|e| e.steam_appid)
+}
+
+/// Return `true` if a cached negative lookup (`source == "none"` or `"offline"`) has exceeded
+/// [`EPIC_ZH_NEGATIVE_CACHE_TTL_HOURS`] and should be retried online.
+pub fn is_zh_cache_entry_stale(
+    entry: &EpicZhTitleCacheEntry,
+    now: chrono::DateTime<Utc>,
+) -> bool {
+    let has_cjk_title = entry.zh_title.as_deref().map(contains_cjk).unwrap_or(false);
+    if has_cjk_title && !matches!(entry.source.as_str(), "none" | "offline") {
+        return false;
+    }
+    if has_cjk_title {
+        return false;
+    }
+    match chrono::DateTime::parse_from_rfc3339(&entry.checked_at) {
+        Ok(ts) => (now - ts.with_timezone(&Utc)).num_hours() >= EPIC_ZH_NEGATIVE_CACHE_TTL_HOURS,
+        Err(_) => true,
+    }
 }
 
 // ==================== Legendary `locale = zh-CN` Config Helper ====================
@@ -1463,64 +1304,169 @@ fn extract_sequel_number(title: &str) -> Option<u8> {
     }
 }
 
-/// Query Steam Store official CN search API (`l=schinese&cc=CN`) for `(Option<zh_title>, Option<steam_appid>)`.
-/// Strictly validates title relevance and sequel-number agreement, and ONLY returns `zh_title` when Steam
-/// returns a genuine CJK title.
-#[cfg(target_os = "linux")]
-fn lookup_steam_cn_official(base_title: &str) -> (Option<String>, Option<u64>) {
-    let q = url_encode_query(base_title);
-    let url = format!(
-        "https://store.steampowered.com/api/storesearch/?term={}&l=schinese&cc=CN",
-        q
-    );
-    let Some(val) = curl_get_json_simple(&url, 8) else {
-        return (None, None);
-    };
-    let Some(items) = val.get("items").and_then(|v| v.as_array()) else {
-        return (None, None);
-    };
-    let target_norm = normalize_game_title_key(base_title);
-    let target_seq = extract_sequel_number(base_title);
-    let mut best_appid: Option<u64> = None;
-    let mut best_zh: Option<String> = None;
+/// Return `true` if a Steam search candidate looks like a non-game DLC/soundtrack/demo entry.
+#[cfg(any(target_os = "linux", test))]
+fn is_steam_non_game_candidate(name: &str) -> bool {
+    let lower_name = name.to_ascii_lowercase();
+    lower_name.contains("soundtrack")
+        || lower_name.contains("artbook")
+        || lower_name.contains("art book")
+        || lower_name.contains("demo")
+        || lower_name.contains("upgrade")
+        || lower_name.contains("season pass")
+        || lower_name.contains("原声")
+        || lower_name.contains("试玩")
+        || lower_name.contains("美术集")
+}
 
-    for (idx, item) in items.iter().take(6).enumerate() {
+/// Pure matcher over Steam Store `l=english` search items: ONLY returns an `appid` when an item's
+/// normalized English title (or edition-stripped base title) strictly matches `target_title` AND
+/// sequel numbers agree. Prevents Epic-exclusive games from falsely binding to unrelated Steam games.
+#[cfg(any(target_os = "linux", test))]
+fn match_steam_search_english_appid(
+    items: &[serde_json::Value],
+    target_title: &str,
+) -> Option<u64> {
+    let target_norm = normalize_game_title_key(target_title);
+    let (target_base, _) = strip_edition_suffix(&target_norm);
+    let target_seq = extract_sequel_number(target_title);
+
+    for item in items.iter().take(10) {
         let Some(name) = item.get("name").and_then(|v| v.as_str()) else {
             continue;
         };
-        let lower_name = name.to_ascii_lowercase();
-        if lower_name.contains("soundtrack")
-            || lower_name.contains("artbook")
-            || lower_name.contains("demo")
-            || lower_name.contains("upgrade")
-            || lower_name.contains("原声")
-            || lower_name.contains("试玩")
-            || lower_name.contains("美术集")
-        {
+        if is_steam_non_game_candidate(name) {
             continue;
         }
-        let appid = item.get("id").and_then(|v| v.as_u64());
+        let Some(appid) = item.get("id").and_then(|v| v.as_u64()) else {
+            continue;
+        };
         let item_norm = normalize_game_title_key(name);
         let (item_base, _) = strip_edition_suffix(&item_norm);
         let item_seq = extract_sequel_number(name);
 
-        if item_norm == target_norm || item_base == target_norm {
-            best_appid = appid;
-            if contains_cjk(name) {
-                best_zh = Some(name.trim().to_string());
-                break;
-            }
-        } else if idx == 0 && item_seq == target_seq && target_norm.len() >= 4 {
-            if best_appid.is_none() {
-                best_appid = appid;
-            }
-            if best_zh.is_none() && contains_cjk(name) {
-                best_zh = Some(name.trim().to_string());
-            }
+        if item_seq != target_seq {
+            continue;
+        }
+        if item_norm == target_norm || item_base == target_norm || item_base == target_base {
+            return Some(appid);
         }
     }
+    None
+}
 
-    (best_zh, best_appid)
+/// Extract the verified Simplified Chinese title for an already-verified `appid` from Steam Store
+/// `l=schinese` search items (requiring genuine CJK text and sequel-number agreement).
+#[cfg(any(target_os = "linux", test))]
+fn extract_steam_cn_title_for_appid(
+    items: &[serde_json::Value],
+    verified_appid: u64,
+    target_title: &str,
+) -> Option<String> {
+    let target_seq = extract_sequel_number(target_title);
+    for item in items.iter().take(10) {
+        let Some(id) = item.get("id").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        if id != verified_appid {
+            continue;
+        }
+        let Some(name) = item.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let trimmed = name.trim();
+        if contains_cjk(trimmed) && extract_sequel_number(trimmed) == target_seq {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+/// Look up a strictly verified Steam AppID online using Steam Store `l=english` search.
+/// Useful for Steam CDN cover art fallback even when a game's Chinese title came from the curated dictionary.
+pub fn lookup_steam_appid_online(raw_title: &str) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let norm = normalize_game_title_key(raw_title);
+        let (base_norm, _) = strip_edition_suffix(&norm);
+        let query_str = if base_norm.is_empty() {
+            raw_title.trim().to_string()
+        } else {
+            base_norm
+        };
+        if query_str.is_empty() {
+            return None;
+        }
+        let q = url_encode_query(&query_str);
+        let en_url = format!(
+            "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US",
+            q
+        );
+        let en_val = curl_get_json_simple(&en_url, 8)?;
+        let en_items = en_val.get("items")?.as_array()?;
+        match_steam_search_english_appid(en_items, &query_str)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = raw_title;
+        None
+    }
+}
+
+/// Query Steam Store official English + CN search APIs for `(Option<zh_title>, Option<steam_appid>)`.
+/// Strictly requires an exact normalized English title match before trusting a Steam AppID or CN title,
+/// preventing Epic-exclusive titles from falsely binding to unrelated Steam games.
+#[cfg(target_os = "linux")]
+fn lookup_steam_cn_official(base_title: &str) -> (Option<String>, Option<u64>) {
+    let q = url_encode_query(base_title);
+    let en_url = format!(
+        "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US",
+        q
+    );
+    let verified_appid = curl_get_json_simple(&en_url, 8)
+        .and_then(|v| {
+            v.get("items")
+                .and_then(|arr| arr.as_array())
+                .and_then(|items| match_steam_search_english_appid(items, base_title))
+        });
+
+    let Some(appid) = verified_appid else {
+        return (None, None);
+    };
+
+    let cn_url = format!(
+        "https://store.steampowered.com/api/storesearch/?term={}&l=schinese&cc=CN",
+        q
+    );
+    let cn_from_search = curl_get_json_simple(&cn_url, 8).and_then(|v| {
+        v.get("items")
+            .and_then(|arr| arr.as_array())
+            .and_then(|items| extract_steam_cn_title_for_appid(items, appid, base_title))
+    });
+    if cn_from_search.is_some() {
+        return (cn_from_search, Some(appid));
+    }
+
+    // Fallback to exact `appdetails?appids=<id>&l=schinese&cc=CN` when CN search ranking differs
+    let details_url = format!(
+        "https://store.steampowered.com/api/appdetails?appids={}&l=schinese&cc=CN&filters=basic",
+        appid
+    );
+    let cn_from_details = curl_get_json_simple(&details_url, 8).and_then(|v| {
+        let appid_key = appid.to_string();
+        let entry = v.get(appid_key.as_str())?;
+        if !entry.get("success").and_then(|b| b.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        let name = entry.get("data")?.get("name")?.as_str()?.trim();
+        if contains_cjk(name) && extract_sequel_number(name) == extract_sequel_number(base_title) {
+            Some(name.to_string())
+        } else {
+            None
+        }
+    });
+
+    (cn_from_details, Some(appid))
 }
 
 /// Query Wikidata official API for exact video-game entity `zh-cn` / `zh-hans` consensus title.
@@ -1682,8 +1628,120 @@ mod tests {
             lookup_curated_epic_zh_title("黑神话：悟空").as_deref(),
             Some("黑神话：悟空")
         );
+        // Verified fixes for previously erroneous/blurb entries
+        assert_eq!(
+            lookup_curated_epic_zh_title("Windbound").as_deref(),
+            Some("逆风停航")
+        );
+        assert_eq!(
+            lookup_curated_epic_zh_title("Happy Game").as_deref(),
+            Some("快乐游戏")
+        );
+        assert_eq!(
+            lookup_curated_epic_zh_title("DARQ: Complete Edition").as_deref(),
+            Some("DARQ：完整版")
+        );
+        assert_eq!(
+            lookup_curated_epic_zh_title("Creaks").as_deref(),
+            Some("嘎吱作响")
+        );
+        assert_eq!(
+            lookup_curated_epic_zh_title("Eastward").as_deref(),
+            Some("风来之国")
+        );
+        // Non-CJK titles like INSIDE stay English rather than carrying blurbs
+        assert_eq!(lookup_curated_epic_zh_title("INSIDE"), None);
+        // Stacked edition suffixes peel cleanly
+        assert_eq!(
+            lookup_curated_epic_zh_title("Death Stranding Director's Cut Standard Edition")
+                .as_deref(),
+            Some("死亡搁浅：导演剪辑版")
+        );
+        assert_eq!(
+            lookup_curated_epic_zh_title("Cyberpunk 2077 Digital Deluxe Edition").as_deref(),
+            Some("赛博朋克 2077：数字豪华版")
+        );
         // Never fabricates random translation for unknown titles
         assert_eq!(lookup_curated_epic_zh_title("Obscure Unknown Indie XYZ 999"), None);
+    }
+
+    #[test]
+    fn curated_dictionary_has_zero_duplicates_and_all_cjk_values() {
+        let mut seen = std::collections::HashSet::new();
+        for &(en, zh) in CURATED_ZH_TITLES {
+            let norm = normalize_game_title_key(en);
+            assert!(
+                seen.insert(norm.clone()),
+                "Duplicate normalized key in CURATED_ZH_TITLES: '{}' (norm='{}')",
+                en,
+                norm
+            );
+            assert!(
+                contains_cjk(zh) && zh == zh.trim(),
+                "Curated entry '{}' must have trimmed CJK value, got '{}'",
+                en,
+                zh
+            );
+        }
+    }
+
+    #[test]
+    fn steam_english_verification_rejects_epic_exclusive_mismatches() {
+        let alan_wake_2_search = vec![
+            serde_json::json!({ "id": 108710, "name": "Alan Wake" }),
+            serde_json::json!({ "id": 202750, "name": "Alan Wake's American Nightmare" }),
+        ];
+        assert_eq!(
+            match_steam_search_english_appid(&alan_wake_2_search, "Alan Wake 2"),
+            None
+        );
+
+        let hades_search = vec![
+            serde_json::json!({ "id": 1145361, "name": "Hades Original Soundtrack" }),
+            serde_json::json!({ "id": 1145360, "name": "Hades" }),
+        ];
+        assert_eq!(
+            match_steam_search_english_appid(&hades_search, "Hades"),
+            Some(1145360)
+        );
+
+        let cn_items = vec![
+            serde_json::json!({ "id": 1145360, "name": "黑帝斯" }),
+            serde_json::json!({ "id": 1145350, "name": "黑帝斯 2" }),
+        ];
+        assert_eq!(
+            extract_steam_cn_title_for_appid(&cn_items, 1145360, "Hades").as_deref(),
+            Some("黑帝斯")
+        );
+    }
+
+    #[test]
+    fn negative_zh_cache_entries_expire_after_ttl() {
+        let now = Utc::now();
+        let fresh_none = EpicZhTitleCacheEntry {
+            zh_title: None,
+            steam_appid: None,
+            source: "none".into(),
+            checked_at: (now - chrono::Duration::hours(2)).to_rfc3339(),
+        };
+        assert!(!is_zh_cache_entry_stale(&fresh_none, now));
+
+        let stale_none = EpicZhTitleCacheEntry {
+            zh_title: None,
+            steam_appid: None,
+            source: "none".into(),
+            checked_at: (now - chrono::Duration::hours(EPIC_ZH_NEGATIVE_CACHE_TTL_HOURS + 1))
+                .to_rfc3339(),
+        };
+        assert!(is_zh_cache_entry_stale(&stale_none, now));
+
+        let valid_resolved = EpicZhTitleCacheEntry {
+            zh_title: Some("黑帝斯".into()),
+            steam_appid: Some(1145360),
+            source: "steam_cn".into(),
+            checked_at: (now - chrono::Duration::days(30)).to_rfc3339(),
+        };
+        assert!(!is_zh_cache_entry_stale(&valid_resolved, now));
     }
 
     #[test]

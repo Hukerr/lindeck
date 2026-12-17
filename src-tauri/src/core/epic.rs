@@ -24,10 +24,12 @@ use crate::core::env::{resolve_data_dir, resolve_home_dir};
 #[cfg(target_os = "linux")]
 use crate::core::epic_zh_titles::ensure_legendary_zh_locale_config;
 use crate::core::epic_zh_titles::{
-    load_zh_titles_cache, lookup_cached_steam_appid, normalize_game_title_key,
-    resolve_authoritative_zh_title_online, resolve_cached_or_curated_zh_title,
-    save_zh_titles_cache,
+    is_zh_cache_entry_stale, load_zh_titles_cache, lookup_cached_steam_appid,
+    normalize_game_title_key, resolve_authoritative_zh_title_online,
+    resolve_cached_or_curated_zh_title, save_zh_titles_cache,
 };
+#[cfg(target_os = "linux")]
+use crate::core::epic_zh_titles::lookup_steam_appid_online;
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::files::{build_virtual_drives, discover_removable_media_dirs};
 use crate::core::games::build_proton_launch_options_with_mounts;
@@ -39,18 +41,20 @@ use crate::core::runtime_download::{compute_file_sha256_hex, ct_eq_sha256};
 use crate::core::save_archive::ensure_not_symlink;
 use crate::core::steam::discover_steam_libraries;
 use crate::core::steam_vdf::{
-    detect_steam_grid_image_ext, discover_proton_tools, discover_steam_accounts,
-    find_primary_steam_root, has_steam_grid_portrait, is_dwproton_tool_id, is_steam_running,
-    launch_steam_rungameid, read_compat_tool_mapping_file, read_shortcuts_file,
-    relaunch_steam_silent, remove_compat_tool_mapping_file, remove_shortcut_in_file,
-    remove_steam_grid_artwork, shutdown_steam_gracefully, steam_grid_dir_for_shortcuts,
-    upsert_compat_tool_mapping_file, upsert_shortcut_file, write_steam_grid_artwork_file,
-    ProtonToolOption, SteamAccountInfo, SteamGridSlot, UpsertShortcutParams,
+    compute_shortcut_appid, detect_steam_grid_image_ext, discover_proton_tools,
+    discover_steam_accounts, find_primary_steam_root, has_steam_grid_portrait,
+    is_dwproton_tool_id, is_steam_running, launch_steam_rungameid,
+    read_compat_tool_mapping_file, read_shortcuts_file, relaunch_steam_silent,
+    remove_compat_tool_mapping_file, remove_shortcut_in_file, remove_steam_grid_artwork,
+    shutdown_steam_gracefully, steam_grid_dir_for_shortcuts, upsert_compat_tool_mapping_file,
+    upsert_shortcut_file, write_steam_grid_artwork_file, ProtonToolOption, SteamAccountInfo,
+    SteamGridSlot, UpsertShortcutParams,
 };
 #[cfg(target_os = "linux")]
 use crate::core::updater::{concise_curl_stderr, parse_http_redirect_header};
 use chrono::Utc;
 use parking_lot::Mutex;
+use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -119,7 +123,7 @@ pub const EPIC_LIBRARY_CACHE_FILENAME: &str = "library-cache.json";
 ///    with Epic launch arguments appended — ZERO token logging, ZERO shell injection.
 pub const EPIC_WRAPPER_SCRIPT: &str = r#"#!/usr/bin/env bash
 set -uo pipefail
-# LinDeck Epic Games Steam Proton Wrapper (Gaming Mode & Desktop Mode)
+# LinDeck Epic Games Steam Proton Wrapper v2 (Gaming Mode & Desktop Mode)
 # Usage: launch-epic-game.sh <epic_app_name> -- %command%
 
 APP_NAME="${1:-}"
@@ -136,22 +140,47 @@ fi
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 LEGENDARY_BIN="${LINDECK_LEGENDARY_BIN:-$SCRIPT_DIR/legendary}"
-export LEGENDARY_CONFIG_PATH="${LINDECK_EPIC_CONFIG:-${XDG_DATA_HOME:-$HOME/.local/share}/lindeck/epic/legendary-config}"
+EPIC_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/lindeck/epic"
+export LEGENDARY_CONFIG_PATH="${LINDECK_EPIC_CONFIG:-$EPIC_DATA_DIR/legendary-config}"
+LAUNCH_LOG="${LINDECK_EPIC_LOG:-$EPIC_DATA_DIR/last-launch.log}"
 
-# Prevent any accidental AppImage env leakage into Legendary or Steam Proton
-unset PYTHONHOME PYTHONPATH PYTHONUSERBASE APPIMAGE APPDIR
+# Prevent AppImage leakage into Steam/Proton while preserving Steam's LD_LIBRARY_PATH / LD_PRELOAD for exec "$@"
+unset APPIMAGE APPDIR
+
+# Run host Legendary / Python 3 isolated from Steam Linux Runtime LD_* & Python env pollution
+run_clean() {
+  env -u LD_LIBRARY_PATH -u LD_PRELOAD -u PYTHONHOME -u PYTHONPATH -u PYTHONUSERBASE -u APPIMAGE -u APPDIR -u ORIG_LD_LIBRARY_PATH PYTHONUTF8=1 PYTHONIOENCODING=utf-8 "$@"
+}
+
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    run_clean timeout "${secs}s" "$@"
+  else
+    run_clean "$@"
+  fi
+}
 
 EXTRA_ARGS=()
 WORKDIR=""
+LAUNCH_MODE="direct"
 
 if [ -x "$LEGENDARY_BIN" ] && command -v python3 >/dev/null 2>&1; then
-  DRY_JSON="$("$LEGENDARY_BIN" launch "$APP_NAME" --dry-run --json 2>/dev/null || true)"
-  if [ -z "$DRY_JSON" ] || [[ "$DRY_JSON" != *"{"* ]]; then
-    DRY_JSON="$("$LEGENDARY_BIN" launch "$APP_NAME" --offline --dry-run --json 2>/dev/null || true)"
+  DRY_JSON="$(run_with_timeout 12 "$LEGENDARY_BIN" launch "$APP_NAME" --dry-run --json 2>/dev/null || true)"
+  if [ -n "$DRY_JSON" ] && [[ "$DRY_JSON" == *"{"* ]]; then
+    LAUNCH_MODE="online"
+  else
+    DRY_JSON="$(run_with_timeout 8 "$LEGENDARY_BIN" launch "$APP_NAME" --offline --dry-run --json 2>/dev/null || true)"
+    if [ -n "$DRY_JSON" ] && [[ "$DRY_JSON" == *"{"* ]]; then
+      LAUNCH_MODE="offline"
+    else
+      LAUNCH_MODE="fallback_no_auth"
+    fi
   fi
 
   if [ -n "$DRY_JSON" ] && [[ "$DRY_JSON" == *"{"* ]]; then
-    WORKDIR="$(printf '%s' "$DRY_JSON" | python3 -c '
+    WORKDIR="$(printf '%s' "$DRY_JSON" | run_clean python3 -c '
 import json, sys
 try:
     raw = sys.stdin.read()
@@ -167,7 +196,7 @@ except Exception:
 
     while IFS= read -r -d '' arg; do
       EXTRA_ARGS+=("$arg")
-    done < <(printf '%s' "$DRY_JSON" | python3 -c '
+    done < <(printf '%s' "$DRY_JSON" | run_clean python3 -c '
 import json, sys
 try:
     raw = sys.stdin.read()
@@ -190,8 +219,14 @@ except Exception:
       if [[ "$KEY" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
         export "$KEY=$VAL"
       fi
-    done < <(printf '%s' "$DRY_JSON" | python3 -c '
+    done < <(printf '%s' "$DRY_JSON" | run_clean python3 -c '
 import json, sys
+BLOCKED_EXACT = {
+    "LD_LIBRARY_PATH", "LD_PRELOAD", "PATH", "HOME", "USER",
+    "WINEPREFIX", "WINEARCH", "WINELOADER", "WINESERVER",
+    "DISPLAY", "WAYLAND_DISPLAY", "PYTHONHOME", "PYTHONPATH",
+}
+BLOCKED_PREFIXES = ("STEAM_", "PRESSURE_VESSEL_", "PROTON_", "XDG_")
 try:
     raw = sys.stdin.read()
     idx = raw.find("{")
@@ -200,12 +235,20 @@ try:
         env = d.get("environment") or {}
         if isinstance(env, dict):
             for k, v in env.items():
-                if isinstance(k, str) and isinstance(v, str):
-                    sys.stdout.write(f"{k}={v}\0")
+                if not isinstance(k, str) or not isinstance(v, str):
+                    continue
+                if k in BLOCKED_EXACT or k.startswith(BLOCKED_PREFIXES):
+                    continue
+                sys.stdout.write(f"{k}={v}\0")
 except Exception:
     pass
 ' 2>/dev/null)
   fi
+fi
+
+# Write strictly redacted launch diagnostic line (ZERO tokens, ZERO raw args)
+if [ -d "$EPIC_DATA_DIR" ] && [ ! -L "$LAUNCH_LOG" ]; then
+  printf '%s app=%s mode=%s args=%d\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)" "$APP_NAME" "$LAUNCH_MODE" "${#EXTRA_ARGS[@]}" > "$LAUNCH_LOG" 2>/dev/null || true
 fi
 
 if [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ]; then
@@ -377,6 +420,7 @@ pub struct EpicHubOverview {
 
     pub account: EpicAccountStatus,
     pub epic_login_url: String,
+    pub epic_login_qr_svg: String,
 
     pub install_base_dir: String,
     pub storage_options: Vec<EpicStorageOption>,
@@ -630,8 +674,59 @@ static EPIC_GAME_CANCEL: OnceLock<AtomicBool> = OnceLock::new();
 static EPIC_GAME_BUSY: OnceLock<AtomicBool> = OnceLock::new();
 #[cfg(target_os = "linux")]
 static EPIC_GAME_ACTIVE_PID: OnceLock<Mutex<Option<u32>>> = OnceLock::new();
+#[cfg(target_os = "linux")]
+static EPIC_AUTH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 static EPIC_AUTO_LOGIN_STATUS: OnceLock<Mutex<EpicAutoLoginStatus>> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn auth_lock() -> &'static Mutex<()> {
+    EPIC_AUTH_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[cfg(target_os = "linux")]
+struct GameBusyGuard;
+
+#[cfg(target_os = "linux")]
+impl Drop for GameBusyGuard {
+    fn drop(&mut self) {
+        game_busy_flag().store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn acquire_game_busy_guard(busy_msg: &str) -> CoreResult<GameBusyGuard> {
+    if game_busy_flag()
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(CoreError::InvalidInput(busy_msg.into()));
+    }
+    Ok(GameBusyGuard)
+}
+
+/// Render an offline high-contrast SVG QR code for the Epic login URL so Steam Deck users can
+/// scan with their phone when an embedded WebView hits CAPTCHA or third-party OAuth popups.
+pub fn render_epic_login_qr_svg(url: &str) -> String {
+    let Ok(qr) = QrCode::encode_text(url, QrCodeEcc::Low) else {
+        return String::new();
+    };
+    let size = qr.size();
+    let border = 3;
+    let dim = size + border * 2;
+    let mut path = String::with_capacity((size * size) as usize * 6);
+    for y in 0..size {
+        for x in 0..size {
+            if qr.get_module(x, y) {
+                use std::fmt::Write;
+                let _ = write!(path, "M{},{}h1v1h-1z", x + border, y + border);
+            }
+        }
+    }
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" shape-rendering="crispEdges" role="img" aria-label="Epic 官方登录二维码"><rect width="100%" height="100%" fill="#ffffff"/><path d="{path}" fill="#0f172a"/></svg>"##
+    )
+}
 
 fn auto_login_status_lock() -> &'static Mutex<EpicAutoLoginStatus> {
     EPIC_AUTO_LOGIN_STATUS.get_or_init(|| Mutex::new(EpicAutoLoginStatus::default()))
@@ -639,6 +734,10 @@ fn auto_login_status_lock() -> &'static Mutex<EpicAutoLoginStatus> {
 
 pub fn get_epic_auto_login_status() -> EpicAutoLoginStatus {
     auto_login_status_lock().lock().clone()
+}
+
+pub fn reset_epic_auto_login_idle() {
+    *auto_login_status_lock().lock() = EpicAutoLoginStatus::default();
 }
 
 pub fn reset_epic_auto_login_waiting(message: impl Into<String>) {
@@ -1183,6 +1282,74 @@ pub fn validate_epic_install_base_dir(raw: &str, home_dir: &Path) -> CoreResult<
         )));
     }
     Ok(expanded)
+}
+
+/// Guard against writing/downloading into an unmounted removable media path (`/run/media/...` or
+/// `/media/...`), which on SteamOS would silently create folders inside RAM-backed tmpfs or fail.
+pub fn validate_epic_removable_mount_target(
+    target_dir: &Path,
+    mounted_removable_dirs: &[PathBuf],
+) -> CoreResult<()> {
+    let raw = target_dir.to_string_lossy().replace('\\', "/");
+    let norm = raw.trim_end_matches('/');
+    let is_removable_prefix = norm == "/run/media"
+        || norm.starts_with("/run/media/")
+        || norm == "/media"
+        || norm.starts_with("/media/");
+    if !is_removable_prefix {
+        return Ok(());
+    }
+
+    let mounted = mounted_removable_dirs.iter().any(|m| {
+        let mr = m.to_string_lossy().replace('\\', "/");
+        let mnorm = mr.trim_end_matches('/');
+        !mnorm.is_empty() && (norm == mnorm || norm.starts_with(&format!("{}/", mnorm)))
+    });
+    if !mounted {
+        return Err(CoreError::NotFound(format!(
+            "目标外置存储（microSD 卡 / U 盘）当前未挂载，已阻止写入临时文件系统：{}。请先插入存储卡或切换至内置 SSD 后重试",
+            target_dir.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Parse Legendary `sync-saves` CLI output into a clear Chinese status summary (never echoing tokens).
+pub fn summarize_cloud_save_sync_output(game_title: &str, stdout: &str, stderr: &str) -> String {
+    let combined = format!("{}\n{}", stdout, stderr);
+    let lower = combined.to_ascii_lowercase();
+    if lower.contains("no cloud saves") || lower.contains("no saves found") || lower.contains("not found on server") {
+        return format!("《{}》云端与本地均暂无可同步的云存档记录", game_title);
+    }
+    if lower.contains("up to date") || lower.contains("already up-to-date") || lower.contains("nothing to do") {
+        return format!("《{}》Epic 云存档已是最新状态，无需覆盖", game_title);
+    }
+    let uploaded = lower.contains("uploading") || lower.contains("uploaded");
+    let downloaded = lower.contains("downloading") || lower.contains("downloaded");
+    match (uploaded, downloaded) {
+        (true, true) => format!("已完成《{}》Epic 云存档双向同步（上传与下载）", game_title),
+        (true, false) => format!("已将《{}》本地最新存档上传至 Epic 云端", game_title),
+        (false, true) => format!("已从 Epic 云端拉取《{}》最新存档到 Steam Proton 前缀", game_title),
+        (false, false) => format!("已完成《{}》Epic 云存档同步", game_title),
+    }
+}
+
+/// Atomically restore backed-up `user.json` bytes with strict `0o600` permissions on failed re-login.
+pub fn restore_user_json_bytes(config_dir: &Path, backup: &[u8]) -> CoreResult<()> {
+    ensure_private_config_dir(config_dir)?;
+    let user_path = config_dir.join("user.json");
+    if user_path.exists() {
+        ensure_not_symlink(&user_path)?;
+    }
+    let tmp = config_dir.join(format!(".user.restore.{}.tmp", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, backup)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, &user_path)?;
+    Ok(())
 }
 
 // ==================== Pure-Rust Base64 Encoder (Zero Extra Crate) ====================
@@ -2084,6 +2251,20 @@ fn inspect_runtime_health(data_dir: &Path) -> (String, Option<String>, bool, Opt
         );
     }
 
+    if ensure_not_symlink(&wrapper).is_err()
+        || std::fs::read_to_string(&wrapper)
+            .map(|s| s != EPIC_WRAPPER_SCRIPT)
+            .unwrap_or(true)
+    {
+        return (
+            "missing_wrapper".into(),
+            Some("Steam 启动脚本版本较旧或需更新，点击「一键修复引擎」即可升级（含断网超时保护与环境隔离）".into()),
+            true,
+            meta,
+            size_bytes,
+        );
+    }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -2161,6 +2342,19 @@ fn load_key_images_from_legendary_meta_file(
 fn find_local_cover_file(covers_dir: &Path, app_name: &str, suffix: &str) -> Option<PathBuf> {
     let stem = safe_epic_file_stem(app_name);
     for ext in ["jpg", "png", "webp"] {
+        let p = covers_dir.join(format!("{}_{}.{}", stem, suffix, ext));
+        if p.is_file() && ensure_not_symlink(&p).is_ok() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Find ONLY Steam-Grid-compatible (`.jpg` / `.png`) cached cover files, ignoring legacy `.webp` files
+/// that Steam Gaming Mode (`userdata/<uid>/config/grid/`) cannot render.
+pub fn find_local_steam_cover_file(covers_dir: &Path, app_name: &str, suffix: &str) -> Option<PathBuf> {
+    let stem = safe_epic_file_stem(app_name);
+    for ext in ["jpg", "png"] {
         let p = covers_dir.join(format!("{}_{}.{}", stem, suffix, ext));
         if p.is_file() && ensure_not_symlink(&p).is_ok() {
             return Some(p);
@@ -2353,8 +2547,14 @@ pub fn inspect_epic_hub_with_roots(
             _ => false,
         };
 
-        // Match Steam shortcut either by persisted record appid_u32 OR by wrapper launch option / exe match
-        let tracked_rec = cfg.steam_shortcuts.get(&app_name);
+        // Match Steam shortcut either by persisted record appid_u32 (scoped to active account)
+        // OR by wrapper launch option / exe match
+        let tracked_rec = cfg.steam_shortcuts.get(&app_name).filter(|r| {
+            active_steam_account_id
+                .as_deref()
+                .map(|aid| r.account_id == aid)
+                .unwrap_or(true)
+        });
         let needle_launch = format!("\"{}\" -- %command%", app_name);
         let matched_sc = tracked_rec
             .and_then(|r| shortcuts.iter().find(|s| s.appid_u32 == r.appid_u32))
@@ -2383,6 +2583,9 @@ pub fn inspect_epic_hub_with_roots(
         if let Some(sc) = matched_sc {
             if !Path::new(&sc.exe_unquoted).is_file() {
                 steam_issues.push("游戏可执行文件不存在（可能已移动或外置 TF 卡未挂载）".into());
+            }
+            if !sc.launch_options.contains(&needle_launch) {
+                steam_issues.push("Steam 启动参数缺少 Epic 认证包装脚本，点击一键修复即可补全".into());
             }
             if steam_proton_tool.is_none() {
                 steam_issues.push("未绑定 Proton 兼容层".into());
@@ -2475,6 +2678,7 @@ pub fn inspect_epic_hub_with_roots(
         system_legendary_path,
         account,
         epic_login_url: EPIC_OFFICIAL_LOGIN_URL.into(),
+        epic_login_qr_svg: render_epic_login_qr_svg(EPIC_OFFICIAL_LOGIN_URL),
         install_base_dir: active_install_str,
         storage_options,
         auto_add_to_steam: cfg.auto_add_to_steam,
@@ -3153,7 +3357,9 @@ fn build_legendary_command(data_dir: &Path) -> CoreResult<std::process::Command>
     ensure_private_config_dir(&cfg_dir)?;
     let _ = ensure_legendary_zh_locale_config(&cfg_dir);
     let mut cmd = host_command(&bin);
-    cmd.env("LEGENDARY_CONFIG_PATH", &cfg_dir);
+    cmd.env("LEGENDARY_CONFIG_PATH", &cfg_dir)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
     Ok(cmd)
 }
 
@@ -3289,25 +3495,51 @@ pub fn open_epic_login_in_browser() -> CoreResult<EpicActionResult> {
 #[cfg(target_os = "linux")]
 pub fn login_epic_with_code(db: &Database, raw_input: &str) -> CoreResult<EpicLoginResult> {
     let code = extract_epic_auth_code(raw_input)?;
+    let _auth_guard = auth_lock().lock();
     let data_dir = resolve_data_dir();
     let cfg_dir = epic_legendary_config_dir(&data_dir);
     ensure_private_config_dir(&cfg_dir)?;
 
-    // Clear any stale/expired user.json before authenticating so Legendary never skips new code exchange
+    // Back up any existing user.json in memory before clearing it so failed re-login / account switch
+    // NEVER destroys a previously working Epic session.
     let stale_user = cfg_dir.join("user.json");
-    if stale_user.exists() && ensure_not_symlink(&stale_user).is_ok() {
+    let previous_user_backup: Option<Vec<u8>> = if stale_user.is_file()
+        && ensure_not_symlink(&stale_user).is_ok()
+    {
+        let backup = std::fs::read(&stale_user).ok();
         let _ = std::fs::remove_file(&stale_user);
-    }
+        backup
+    } else {
+        None
+    };
 
-    let mut cmd = build_legendary_command(&data_dir)?;
+    let restore_if_needed = |backup: &Option<Vec<u8>>| {
+        if let Some(ref bytes) = backup {
+            let _ = restore_user_json_bytes(&cfg_dir, bytes);
+        }
+    };
+
+    let mut cmd = match build_legendary_command(&data_dir) {
+        Ok(c) => c,
+        Err(e) => {
+            restore_if_needed(&previous_user_backup);
+            return Err(e);
+        }
+    };
     cmd.args(["auth", "--code", code.as_str(), "--disable-webview"]);
-    let out = run_command_with_timeout(cmd, Duration::from_secs(45))
-        .map_err(|e| CoreError::CommandFailed(format!("执行 Epic 登录超时或失败：{}", e)))?;
+    let out = match run_command_with_timeout(cmd, Duration::from_secs(45)) {
+        Ok(o) => o,
+        Err(e) => {
+            restore_if_needed(&previous_user_backup);
+            return Err(CoreError::CommandFailed(format!("执行 Epic 登录超时或失败：{}", e)));
+        }
+    };
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     if !out.status.success() {
+        restore_if_needed(&previous_user_backup);
         return Err(CoreError::CommandFailed(diagnose_epic_auth_failure(
             &stderr, &stdout,
         )));
@@ -3316,9 +3548,15 @@ pub fn login_epic_with_code(db: &Database, raw_input: &str) -> CoreResult<EpicLo
     ensure_private_config_dir(&cfg_dir)?;
     // Note: Legendary's `auth --code` returns exit code 0 even when `core.auth_code()` fails!
     // Always diagnose stderr/stdout when `user.json` was not written.
-    let (display_name, account_id) = read_legendary_user_identity(&cfg_dir).ok_or_else(|| {
-        CoreError::CommandFailed(diagnose_epic_auth_failure(&stderr, &stdout))
-    })?;
+    let (display_name, account_id) = match read_legendary_user_identity(&cfg_dir) {
+        Some(id) => id,
+        None => {
+            restore_if_needed(&previous_user_backup);
+            return Err(CoreError::CommandFailed(diagnose_epic_auth_failure(
+                &stderr, &stdout,
+            )));
+        }
+    };
 
     // Immediately pull the user's full Epic library (do NOT fail login if library pull hits transient network snag)
     match refresh_epic_library(db, None, true) {
@@ -3394,19 +3632,25 @@ pub fn import_existing_epic_session(db: &Database) -> CoreResult<EpicLoginResult
                     .and_then(|s| serde_json::from_str::<serde_json::Map<String, Value>>(&s).ok())
                     .unwrap_or_default();
                 for (k, v) in src_map {
-                    if merged.contains_key(&k) {
+                    if validate_epic_app_name(&k).is_err() || merged.contains_key(&k) {
                         continue;
                     }
                     let path_ok = v
                         .get("install_path")
                         .and_then(Value::as_str)
-                        .map(|p| Path::new(p).is_dir())
+                        .map(|p| {
+                            let pb = Path::new(p);
+                            pb.is_absolute() && pb.is_dir() && ensure_not_symlink(pb).is_ok()
+                        })
                         .unwrap_or(false);
                     if path_ok {
                         merged.insert(k, v);
                     }
                 }
                 if !merged.is_empty() {
+                    if dst_installed.exists() {
+                        ensure_not_symlink(&dst_installed)?;
+                    }
                     let bytes = serde_json::to_vec_pretty(&Value::Object(merged))?;
                     let tmp_inst = dst_dir.join(format!(".inst.{}.tmp", uuid::Uuid::new_v4().simple()));
                     std::fs::write(&tmp_inst, &bytes)?;
@@ -3472,6 +3716,7 @@ pub fn logout_epic_account() -> CoreResult<EpicActionResult> {
     if cache.exists() && ensure_not_symlink(&cache).is_ok() {
         let _ = std::fs::remove_file(&cache);
     }
+    reset_epic_auto_login_idle();
 
     Ok(EpicActionResult {
         ok: true,
@@ -3567,7 +3812,7 @@ fn curl_download_epic_cover_once(url: &str, dest_path: &Path) -> CoreResult<Vec<
         "-A",
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         "-H",
-        "Accept: image/jpeg, image/png, image/webp;q=0.8, */*;q=0.5",
+        "Accept: image/jpeg, image/png;q=0.9",
         "-o",
         dest_str.as_str(),
         valid_url.as_str(),
@@ -3595,42 +3840,62 @@ fn download_and_cache_epic_image(
     app_name: &str,
     suffix: &str,
     url: &str,
+    require_steam_compatible: bool,
 ) -> CoreResult<PathBuf> {
-    if let Some(existing) = find_local_cover_file(covers_dir, app_name, suffix) {
-        return Ok(existing);
+    let existing = if require_steam_compatible {
+        find_local_steam_cover_file(covers_dir, app_name, suffix)
+    } else {
+        find_local_cover_file(covers_dir, app_name, suffix)
+    };
+    if let Some(existing_path) = existing {
+        return Ok(existing_path);
     }
     let valid_url = validate_epic_cdn_url(url)?;
     std::fs::create_dir_all(covers_dir)?;
 
-    // Build candidate URLs: try compact Akamai resize first for tall UI covers, then raw unmodified URL.
+    // Build candidate URLs: try Steam-native 2:3 600x900 resize first for tall covers, then raw unmodified URL.
     let mut attempt_urls: Vec<String> = Vec::with_capacity(2);
     if suffix == "tall"
         && !valid_url.contains('?')
         && (valid_url.contains("epicgames.com") || valid_url.contains("unrealengine.com"))
     {
-        attempt_urls.push(format!("{}?h=480&w=360&resize=1", valid_url));
+        attempt_urls.push(format!("{}?h=900&w=600&resize=1", valid_url));
     }
     attempt_urls.push(valid_url);
 
+    let stem = safe_epic_file_stem(app_name);
     let mut last_err: Option<CoreError> = None;
     for candidate_url in attempt_urls {
         let tmp = covers_dir.join(format!(
             ".cover.{}.{}.tmp",
-            safe_epic_file_stem(app_name),
+            stem,
             uuid::Uuid::new_v4().simple()
         ));
         match curl_download_epic_cover_once(&candidate_url, &tmp) {
             Ok(bytes) => {
-                if let Some((_, ext)) = detect_image_mime_and_ext(&bytes) {
-                    let final_path =
-                        covers_dir.join(format!("{}_{}.{}", safe_epic_file_stem(app_name), suffix, ext));
+                let detected_ext = if require_steam_compatible {
+                    detect_steam_grid_image_ext(&bytes)
+                } else {
+                    detect_image_mime_and_ext(&bytes).map(|(_, ext)| ext)
+                };
+                if let Some(ext) = detected_ext {
+                    let final_path = covers_dir.join(format!("{}_{}.{}", stem, suffix, ext));
                     std::fs::rename(&tmp, &final_path)?;
+                    // Remove any legacy `.webp` when we successfully cached a Steam-compatible JPEG/PNG
+                    if ext != "webp" {
+                        let stale_webp = covers_dir.join(format!("{}_{}.webp", stem, suffix));
+                        if stale_webp.is_file() && ensure_not_symlink(&stale_webp).is_ok() {
+                            let _ = std::fs::remove_file(&stale_webp);
+                        }
+                    }
                     return Ok(final_path);
                 }
                 let _ = std::fs::remove_file(&tmp);
-                last_err = Some(CoreError::InvalidInput(
-                    "下载的封面图片不是有效的 JPEG/PNG/WebP".into(),
-                ));
+                last_err = Some(CoreError::InvalidInput(if require_steam_compatible {
+                    "下载的封面不是 Steam 兼容的 JPEG/PNG 格式".into()
+                } else {
+                    "下载的封面图片不是有效的 JPEG/PNG/WebP".into()
+                }));
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
@@ -3644,11 +3909,13 @@ fn download_and_cache_epic_image(
 
 /// Fetch or read locally cached covers AND resolve authoritative mainstream Chinese titles
 /// for a batch of visible Epic games in parallel (up to 6 concurrent workers).
-pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
+/// When `force == true`, bypasses negative title-cache entries and stale `.webp` covers to retry fresh fetches.
+pub fn fetch_epic_game_covers(app_names: &[String], force: bool) -> Vec<EpicCoverBatchItem> {
     let data_dir = resolve_data_dir();
     let covers_dir = epic_covers_dir(&data_dir);
     let cache = load_library_cache(&data_dir);
     let zh_cache = load_zh_titles_cache(&data_dir);
+    let now = Utc::now();
 
     struct BatchTarget {
         app_name: String,
@@ -3656,7 +3923,7 @@ pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
         tall_url: Option<String>,
         wide_url: Option<String>,
         existing_zh: Option<String>,
-        already_checked_online: bool,
+        needs_online_zh_lookup: bool,
         cached_steam_appid: Option<u64>,
     }
 
@@ -3678,7 +3945,15 @@ pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
             .unwrap_or_else(|| app_name.clone());
         let existing_zh = resolve_cached_or_curated_zh_title(&app_title, &zh_cache);
         let title_key = normalize_game_title_key(&app_title);
-        let already_checked_online = existing_zh.is_some() || zh_cache.entries.contains_key(&title_key);
+        let cached_entry = zh_cache.entries.get(&title_key);
+        let needs_online_zh_lookup = if existing_zh.is_some() {
+            false
+        } else {
+            match cached_entry {
+                None => true,
+                Some(entry) => force || is_zh_cache_entry_stale(entry, now),
+            }
+        };
         let cached_steam_appid = lookup_cached_steam_appid(&app_title, &zh_cache);
 
         let (meta_tall, meta_wide, _) = if cat
@@ -3696,7 +3971,7 @@ pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
             tall_url: cat.and_then(|g| g.cover_tall_url.clone()).or(meta_tall),
             wide_url: cat.and_then(|g| g.cover_wide_url.clone()).or(meta_wide),
             existing_zh,
-            already_checked_online,
+            needs_online_zh_lookup,
             cached_steam_appid,
         });
     }
@@ -3733,7 +4008,7 @@ pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
                 // 1. Resolve authoritative Chinese title (curated/cached -> online Steam CN / Wikidata)
                 let mut resolved_zh = t.existing_zh.clone();
                 let mut steam_appid = t.cached_steam_appid;
-                if !t.already_checked_online {
+                if t.needs_online_zh_lookup {
                     let entry = resolve_authoritative_zh_title_online(&t.app_title);
                     if entry.zh_title.is_some() {
                         resolved_zh = entry.zh_title.clone();
@@ -3745,55 +4020,118 @@ pub fn fetch_epic_game_covers(app_names: &[String]) -> Vec<EpicCoverBatchItem> {
                     zh_ref.lock().push((key, entry));
                 }
 
-                // 2. Resolve cover image: local tall -> local wide -> Epic tall -> Epic wide -> Steam CDN fallback
-                let local_path = find_local_cover_file(covers_ref, &t.app_name, "tall")
-                    .or_else(|| find_local_cover_file(covers_ref, &t.app_name, "wide"))
-                    .or_else(|| {
-                        #[cfg(target_os = "linux")]
-                        {
-                            if let Some(ref u) = t.tall_url {
-                                if let Ok(p) =
-                                    download_and_cache_epic_image(covers_ref, &t.app_name, "tall", u)
-                                {
-                                    return Some(p);
-                                }
+                // 2. Resolve cover image: prefer Steam-compatible local JPEG/PNG (skipping stale WebP when force=true),
+                //    then Epic tall -> Epic wide -> Steam CDN fallback (even for curated titles!)
+                let cached_local = if force {
+                    find_local_steam_cover_file(covers_ref, &t.app_name, "tall")
+                        .or_else(|| find_local_steam_cover_file(covers_ref, &t.app_name, "wide"))
+                } else {
+                    find_local_steam_cover_file(covers_ref, &t.app_name, "tall")
+                        .or_else(|| find_local_steam_cover_file(covers_ref, &t.app_name, "wide"))
+                        .or_else(|| find_local_cover_file(covers_ref, &t.app_name, "tall"))
+                        .or_else(|| find_local_cover_file(covers_ref, &t.app_name, "wide"))
+                };
+
+                let local_path = cached_local.or_else(|| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        if let Some(ref u) = t.tall_url {
+                            if let Ok(p) = download_and_cache_epic_image(
+                                covers_ref,
+                                &t.app_name,
+                                "tall",
+                                u,
+                                true,
+                            ) {
+                                return Some(p);
                             }
-                            if let Some(ref u) = t.wide_url {
-                                if let Ok(p) =
-                                    download_and_cache_epic_image(covers_ref, &t.app_name, "wide", u)
-                                {
-                                    return Some(p);
-                                }
+                        }
+                        if let Some(ref u) = t.wide_url {
+                            if let Ok(p) = download_and_cache_epic_image(
+                                covers_ref,
+                                &t.app_name,
+                                "wide",
+                                u,
+                                true,
+                            ) {
+                                return Some(p);
                             }
-                            if let Some(aid) = steam_appid {
-                                for steam_url in [
+                        }
+                        // Even for curated titles, look up verified Steam AppID if Epic CDN failed
+                        if steam_appid.is_none() {
+                            if let Some(found_aid) = lookup_steam_appid_online(&t.app_title) {
+                                steam_appid = Some(found_aid);
+                                let key = normalize_game_title_key(&t.app_title);
+                                zh_ref.lock().push((
+                                    key,
+                                    crate::core::epic_zh_titles::EpicZhTitleCacheEntry {
+                                        zh_title: resolved_zh.clone(),
+                                        steam_appid: Some(found_aid),
+                                        source: if resolved_zh.is_some() {
+                                            "curated".into()
+                                        } else {
+                                            "none".into()
+                                        },
+                                        checked_at: Utc::now().to_rfc3339(),
+                                    },
+                                ));
+                            }
+                        }
+                        if let Some(aid) = steam_appid {
+                            for (slot, steam_url) in [
+                                (
+                                    "tall",
                                     format!(
                                         "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900_2x.jpg",
                                         aid
                                     ),
+                                ),
+                                (
+                                    "tall",
+                                    format!(
+                                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
+                                        aid
+                                    ),
+                                ),
+                                (
+                                    "wide",
                                     format!(
                                         "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
                                         aid
                                     ),
-                                ] {
-                                    if let Ok(p) = download_and_cache_epic_image(
-                                        covers_ref,
-                                        &t.app_name,
-                                        "tall",
-                                        &steam_url,
-                                    ) {
-                                        return Some(p);
-                                    }
+                                ),
+                            ] {
+                                if let Ok(p) = download_and_cache_epic_image(
+                                    covers_ref,
+                                    &t.app_name,
+                                    slot,
+                                    &steam_url,
+                                    true,
+                                ) {
+                                    return Some(p);
                                 }
                             }
-                            None
                         }
-                        #[cfg(not(target_os = "linux"))]
-                        {
-                            let _ = (&t.tall_url, &t.wide_url, steam_appid);
-                            None
+                        // Last resort: accept WebP if Epic CDN only serves WebP for UI display
+                        if let Some(ref u) = t.tall_url {
+                            if let Ok(p) = download_and_cache_epic_image(
+                                covers_ref,
+                                &t.app_name,
+                                "tall",
+                                u,
+                                false,
+                            ) {
+                                return Some(p);
+                            }
                         }
-                    });
+                        None
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let _ = (&t.tall_url, &t.wide_url, steam_appid);
+                        None
+                    }
+                });
 
                 let data_url = local_path.and_then(|p| {
                     let bytes = std::fs::read(&p).ok()?;
@@ -3841,6 +4179,7 @@ pub fn inspect_epic_game_size(
     db: &Database,
     app_name: &str,
     install_base_dir: Option<&str>,
+    with_dlcs: bool,
 ) -> CoreResult<EpicGameSizeInfo> {
     let valid_app = validate_epic_app_name(app_name)?;
     let home = resolve_home_dir();
@@ -3855,6 +4194,9 @@ pub fn inspect_epic_game_size(
         default_epic_games_dir(&home)
     };
 
+    let removable = discover_removable_media_dirs();
+    validate_epic_removable_mount_target(&target_dir, &removable)?;
+
     let mut cmd = build_legendary_command(&data_dir)?;
     cmd.args([
         "install",
@@ -3862,16 +4204,35 @@ pub fn inspect_epic_game_size(
         "--platform",
         "Windows",
         "--dry-run",
-        "--skip-dlcs",
     ]);
+    if with_dlcs {
+        cmd.arg("--with-dlcs");
+    } else {
+        cmd.arg("--skip-dlcs");
+    }
     let out = run_command_with_timeout(cmd, Duration::from_secs(45))
         .map_err(|e| CoreError::CommandFailed(format!("查询游戏体积超时或失败：{}", e)))?;
 
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stdout_str = String::from_utf8_lossy(&out.stdout);
+    let stderr_str = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        let lower = format!("{}\n{}", stderr_str, stdout_str).to_ascii_lowercase();
+        if lower.contains("invalid_grant")
+            || lower.contains("not logged in")
+            || lower.contains("authorization_code")
+            || lower.contains("invalidcredentialserror")
+        {
+            return Err(CoreError::CommandFailed(
+                "Epic 登录会话已失效，请退出后重新一键登录 Epic 账号再试".into(),
+            ));
+        }
+        return Err(CoreError::CommandFailed(format!(
+            "查询游戏下载体积失败：{}",
+            concise_legendary_error(&stderr_str, &stdout_str)
+        )));
+    }
+
+    let combined = format!("{}\n{}", stdout_str, stderr_str);
     let mut dl_bytes = 0u64;
     let mut inst_bytes = 0u64;
     for line in combined.lines() {
@@ -3886,9 +4247,10 @@ pub fn inspect_epic_game_size(
 
     let free_bytes = query_dir_free_bytes(&target_dir);
     let required = inst_bytes.max(dl_bytes);
-    let space_sufficient = free_bytes == 0 || required == 0 || free_bytes >= required.saturating_add(512 * 1024 * 1024);
+    let space_sufficient =
+        free_bytes == 0 || required == 0 || free_bytes >= required.saturating_add(512 * 1024 * 1024);
 
-    let title = load_library_cache(&data_dir)
+    let raw_title = load_library_cache(&data_dir)
         .and_then(|c| {
             c.games
                 .into_iter()
@@ -3896,6 +4258,8 @@ pub fn inspect_epic_game_size(
                 .map(|g| g.app_title)
         })
         .unwrap_or_else(|| valid_app.clone());
+    let zh_cache = load_zh_titles_cache(&data_dir);
+    let title = resolve_cached_or_curated_zh_title(&raw_title, &zh_cache).unwrap_or(raw_title);
 
     Ok(EpicGameSizeInfo {
         app_name: valid_app,
@@ -3908,7 +4272,7 @@ pub fn inspect_epic_game_size(
         message: if space_sufficient {
             "目标磁盘剩余空间充足，可以开始下载安装".into()
         } else {
-            "目标磁盘剩余空间可能不足，建议切换至 microSD 卡或清理空间后再下载".into()
+            "目标磁盘剩余空间不足（需预留安装空间 + 512 MiB 缓冲），建议切换至 microSD 卡或清理空间后再下载".into()
         },
     })
 }
@@ -3918,6 +4282,7 @@ pub fn inspect_epic_game_size(
     _db: &Database,
     app_name: &str,
     _install_base_dir: Option<&str>,
+    _with_dlcs: bool,
 ) -> CoreResult<EpicGameSizeInfo> {
     let _ = validate_epic_app_name(app_name)?;
     Err(CoreError::UnsupportedPlatform(
@@ -4124,18 +4489,17 @@ pub fn start_epic_game_install(
             .map(PathBuf::from)
             .unwrap_or_else(|| default_epic_games_dir(&home))
     };
+
+    // Guard against unmounted microSD/USB paths BEFORE create_dir_all (prevents writing into tmpfs!)
+    let removable = discover_removable_media_dirs();
+    validate_epic_removable_mount_target(&base_dir, &removable)?;
     std::fs::create_dir_all(&base_dir)?;
 
-    if game_busy_flag()
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err(CoreError::InvalidInput(
-            "当前已有 Epic 游戏下载或维护任务正在进行，请等待完成或先暂停当前任务".into(),
-        ));
-    }
+    let busy_guard = acquire_game_busy_guard(
+        "当前已有 Epic 游戏下载或维护任务正在进行，请等待完成或先暂停当前任务",
+    )?;
 
-    let app_title = load_library_cache(&data_dir)
+    let raw_title = load_library_cache(&data_dir)
         .and_then(|c| {
             c.games
                 .into_iter()
@@ -4143,6 +4507,8 @@ pub fn start_epic_game_install(
                 .map(|g| g.app_title)
         })
         .unwrap_or_else(|| valid_app.clone());
+    let zh_cache = load_zh_titles_cache(&data_dir);
+    let app_title = resolve_cached_or_curated_zh_title(&raw_title, &zh_cache).unwrap_or(raw_title);
 
     game_cancel_flag().store(false, Ordering::SeqCst);
     {
@@ -4160,7 +4526,8 @@ pub fn start_epic_game_install(
 
     let title_for_msg = app_title.clone();
     std::thread::spawn(move || {
-        let work = (|| -> CoreResult<bool> {
+        let _guard = busy_guard;
+        let download_res = (|| -> CoreResult<()> {
             let mut cmd = build_legendary_command(&data_dir)?;
             cmd.args(["install", valid_app.as_str(), "--platform", "Windows", "--base-path"])
                 .arg(&base_dir)
@@ -4170,32 +4537,36 @@ pub fn start_epic_game_install(
             } else {
                 cmd.arg("--skip-dlcs");
             }
-
-            run_streaming_legendary_task(cmd, &valid_app, &app_title, "install")?;
-
-            let mut synced_steam = false;
-            if req.auto_add_to_steam {
-                {
-                    let mut p = game_progress_lock().lock();
-                    p.stage = "syncing_steam".into();
-                    p.percent = 98.0;
-                    p.message = format!("下载完成！正在将《{}》写入 Steam 游戏库与封面图…", app_title);
-                }
-                let sync_req = EpicSteamSyncRequest {
-                    app_name: valid_app.clone(),
-                    account_id: req.steam_account_id.clone(),
-                    proton_tool: req.proton_tool.clone(),
-                    restart_steam: req.restart_steam_after_sync,
-                    sync_artwork: true,
-                };
-                sync_epic_game_to_steam(&db, &sync_req)?;
-                synced_steam = true;
-            }
-            Ok(synced_steam)
+            run_streaming_legendary_task(cmd, &valid_app, &app_title, "install")
         })();
 
-        match work {
-            Ok(synced_steam) => {
+        match download_res {
+            Ok(()) => {
+                // Separate download success from post-install Steam sync so a Steam sync hiccup
+                // NEVER misreports a completed multi-GB download as "下载失败".
+                let mut synced_steam = false;
+                let mut sync_warn: Option<String> = None;
+                if req.auto_add_to_steam {
+                    {
+                        let mut p = game_progress_lock().lock();
+                        p.stage = "syncing_steam".into();
+                        p.percent = 98.0;
+                        p.message =
+                            format!("下载完成！正在将《{}》写入 Steam 游戏库与封面图…", app_title);
+                    }
+                    let sync_req = EpicSteamSyncRequest {
+                        app_name: valid_app.clone(),
+                        account_id: req.steam_account_id.clone(),
+                        proton_tool: req.proton_tool.clone(),
+                        restart_steam: req.restart_steam_after_sync,
+                        sync_artwork: true,
+                    };
+                    match sync_epic_game_to_steam(&db, &sync_req) {
+                        Ok(_) => synced_steam = true,
+                        Err(e) => sync_warn = Some(e.to_string()),
+                    }
+                }
+
                 let mut p = game_progress_lock().lock();
                 p.active = false;
                 p.stage = "done".into();
@@ -4207,8 +4578,16 @@ pub fn start_epic_game_install(
                         "《{}》已下载完成并添加到 Steam 游戏库，切换游戏模式即可直接打开游玩！",
                         app_title
                     )
+                } else if let Some(warn) = sync_warn {
+                    format!(
+                        "《{}》已下载安装完成，但自动同步至 Steam 失败（{}），请点击卡片「添加到 Steam」重试",
+                        app_title, warn
+                    )
                 } else {
-                    format!("《{}》已下载安装完成，可点击「添加到 Steam」同步至游戏模式", app_title)
+                    format!(
+                        "《{}》已下载安装完成，可点击「添加到 Steam」同步至游戏模式",
+                        app_title
+                    )
                 };
             }
             Err(err) => {
@@ -4224,7 +4603,6 @@ pub fn start_epic_game_install(
                 };
             }
         }
-        game_busy_flag().store(false, Ordering::SeqCst);
     });
 
     Ok(EpicActionResult {
@@ -4252,17 +4630,24 @@ pub fn start_epic_game_maintenance(app_name: &str, mode: &str) -> CoreResult<Epi
         return Err(CoreError::InvalidInput("维护模式仅支持 update 或 verify".into()));
     }
     let data_dir = resolve_data_dir();
-    if game_busy_flag()
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err(CoreError::InvalidInput("已有 Epic 下载或维护任务运行中".into()));
+    let installed_map = load_installed_map(&epic_legendary_config_dir(&data_dir));
+    let inst = installed_map.get(&valid_app).ok_or_else(|| {
+        CoreError::NotFound(format!("游戏 '{}' 当前未安装，无法执行维护操作", valid_app))
+    })?;
+    let inst_dir = Path::new(&inst.install_path);
+    validate_epic_removable_mount_target(inst_dir, &discover_removable_media_dirs())?;
+    if !inst_dir.is_dir() {
+        return Err(CoreError::NotFound(format!(
+            "游戏安装目录不存在（可能已移动或外置存储未挂载）：{}",
+            inst.install_path
+        )));
     }
 
-    let app_title = load_installed_map(&epic_legendary_config_dir(&data_dir))
-        .get(&valid_app)
-        .map(|i| i.title.clone())
-        .unwrap_or_else(|| valid_app.clone());
+    let busy_guard = acquire_game_busy_guard("已有 Epic 下载或维护任务运行中")?;
+
+    let zh_cache = load_zh_titles_cache(&data_dir);
+    let app_title = resolve_cached_or_curated_zh_title(&inst.title, &zh_cache)
+        .unwrap_or_else(|| inst.title.clone());
 
     let mode_owned = mode.to_string();
     let label = if mode == "update" { "更新" } else { "校验修复" };
@@ -4283,6 +4668,7 @@ pub fn start_epic_game_maintenance(app_name: &str, mode: &str) -> CoreResult<Epi
 
     let title_msg = app_title.clone();
     std::thread::spawn(move || {
+        let _guard = busy_guard;
         let work = (|| -> CoreResult<()> {
             let mut cmd = build_legendary_command(&data_dir)?;
             if mode_owned == "update" {
@@ -4315,7 +4701,6 @@ pub fn start_epic_game_maintenance(app_name: &str, mode: &str) -> CoreResult<Epi
                 };
             }
         }
-        game_busy_flag().store(false, Ordering::SeqCst);
     });
 
     Ok(EpicActionResult {
@@ -4349,39 +4734,71 @@ pub fn sync_epic_game_saves(
         .find(|g| g.app_name == valid_app)
         .ok_or_else(|| CoreError::NotFound(format!("未找到游戏 '{}'", valid_app)))?;
 
-    let mut cmd = build_legendary_command(&data_dir)?;
-    cmd.args(["sync-saves", valid_app.as_str(), "--yes"]);
+    let display_title = game
+        .zh_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&game.app_title);
 
-    // Point WINEPREFIX at the Steam Proton prefix so Epic cloud saves sync directly with Gaming Mode saves
-    if let Some(appid) = game.steam_appid_u32 {
-        let libs = discover_steam_libraries(&home);
-        for lib in libs {
-            let pfx = lib
-                .join("steamapps/compatdata")
-                .join(appid.to_string())
-                .join("pfx");
-            if pfx.is_dir() {
-                cmd.env("WINEPREFIX", &pfx);
-                break;
-            }
+    if !game.installed {
+        return Err(CoreError::InvalidInput(format!(
+            "《{}》尚未下载安装，无法同步云存档",
+            display_title
+        )));
+    }
+
+    let appid = game.steam_appid_u32.ok_or_else(|| {
+        CoreError::InvalidInput(format!(
+            "请先将《{}》添加到 Steam 游戏库并启动一次初始化 Proton 前缀，再同步 Epic 云存档（避免误写入 ~/.wine）",
+            display_title
+        ))
+    })?;
+
+    // Probe primary Steam root FIRST, then all discovered Steam libraries for `compatdata/<appid>/pfx`
+    let mut candidate_roots: Vec<PathBuf> = Vec::new();
+    if let Some(root) = find_primary_steam_root(&home) {
+        candidate_roots.push(root);
+    }
+    for lib in discover_steam_libraries(&home) {
+        if !candidate_roots.contains(&lib) {
+            candidate_roots.push(lib);
         }
     }
 
+    let pfx_dir = candidate_roots
+        .iter()
+        .map(|root| {
+            root.join("steamapps/compatdata")
+                .join(appid.to_string())
+                .join("pfx")
+        })
+        .find(|pfx| pfx.is_dir() && ensure_not_symlink(pfx).is_ok())
+        .ok_or_else(|| {
+            CoreError::NotFound(format!(
+                "尚未检测到《{}》的 Steam Proton 前缀目录（compatdata/{}/pfx）。请先通过 Steam 启动一次该游戏以初始化前缀，再同步 Epic 云存档（避免误同步至 ~/.wine）",
+                display_title, appid
+            ))
+        })?;
+
+    let mut cmd = build_legendary_command(&data_dir)?;
+    cmd.args(["sync-saves", valid_app.as_str(), "--yes"]);
+    cmd.env("WINEPREFIX", &pfx_dir);
+
     let out = run_command_with_timeout(cmd, Duration::from_secs(60))
         .map_err(|e| CoreError::CommandFailed(format!("同步云存档超时或失败：{}", e)))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
         return Err(CoreError::CommandFailed(format!(
             "同步《{}》云存档失败：{}",
-            game.app_title,
+            display_title,
             concise_legendary_error(&stderr, &stdout)
         )));
     }
 
     Ok(EpicActionResult {
         ok: true,
-        message: format!("已完成《{}》Epic 云存档同步", game.app_title),
+        message: summarize_cloud_save_sync_output(display_title, &stdout, &stderr),
     })
 }
 
@@ -4407,11 +4824,9 @@ pub fn uninstall_epic_game(
     restart_steam: bool,
 ) -> CoreResult<EpicActionResult> {
     let valid_app = validate_epic_app_name(app_name)?;
-    if game_busy_flag().load(Ordering::SeqCst) {
-        return Err(CoreError::InvalidInput(
-            "当前有 Epic 下载或维护任务正在进行，请先等待完成或暂停后再卸载".into(),
-        ));
-    }
+    let _busy_guard = acquire_game_busy_guard(
+        "当前有 Epic 下载或维护任务正在进行，请先等待完成或暂停后再卸载",
+    )?;
 
     let data_dir = resolve_data_dir();
     let mut cmd = build_legendary_command(&data_dir)?;
@@ -4492,7 +4907,8 @@ pub fn sync_epic_game_to_steam_with_roots(
     steam_libraries: &[PathBuf],
     req: &EpicSteamSyncRequest,
     portrait_art_bytes: Option<&[u8]>,
-    wide_art_bytes: Option<&[u8]>,
+    landscape_art_bytes: Option<&[u8]>,
+    hero_art_bytes: Option<&[u8]>,
     logo_art_bytes: Option<&[u8]>,
 ) -> CoreResult<EpicSteamSyncResult> {
     let valid_app = validate_epic_app_name(&req.app_name)?;
@@ -4533,27 +4949,105 @@ pub fn sync_epic_game_to_steam_with_roots(
     )?;
 
     let mut cfg = load_epic_config(db);
-    let existing_appid = cfg
-        .steam_shortcuts
-        .get(&valid_app)
-        .filter(|r| r.account_id == account.account_id)
-        .map(|r| r.appid_u32);
-
     let shortcuts_path = PathBuf::from(&account.shortcuts_vdf_path);
     let grid_dir = steam_grid_dir_for_shortcuts(&shortcuts_path);
 
-    let mut icon_path_for_vdf: Option<String> = None;
-
     let zh_cache = load_zh_titles_cache(data_dir);
-    let display_title = resolve_cached_or_curated_zh_title(&inst.title, &zh_cache)
-        .unwrap_or_else(|| inst.title.clone());
+    let catalog_title = load_library_cache(data_dir)
+        .and_then(|c| {
+            c.games
+                .into_iter()
+                .find(|g| g.app_name == valid_app)
+                .map(|g| g.app_title)
+        })
+        .filter(|s| !s.trim().is_empty());
+    let base_title = catalog_title.as_deref().unwrap_or(&inst.title);
+    let display_title = resolve_cached_or_curated_zh_title(base_title, &zh_cache)
+        .or_else(|| resolve_cached_or_curated_zh_title(&inst.title, &zh_cache))
+        .unwrap_or_else(|| base_title.to_string());
 
-    let mut params = UpsertShortcutParams {
-        existing_appid_u32: existing_appid,
+    let exe_str = exe_path.to_string_lossy().into_owned();
+    let existing_shortcuts = read_shortcuts_file(&shortcuts_path).unwrap_or_default();
+    let tracked_appid = cfg
+        .steam_shortcuts
+        .get(&valid_app)
+        .filter(|r| r.account_id == account.account_id)
+        .map(|r| r.appid_u32)
+        .filter(|aid| existing_shortcuts.iter().any(|s| s.appid_u32 == *aid));
+    let needle_launch = format!("\"{}\" -- %command%", valid_app);
+    let candidate_appid = compute_shortcut_appid(&exe_str, &display_title);
+
+    let matched_existing_appid = tracked_appid.or_else(|| {
+        existing_shortcuts
+            .iter()
+            .find(|s| {
+                s.appid_u32 == candidate_appid
+                    || s.launch_options.contains(&needle_launch)
+                    || (s.exe_unquoted.eq_ignore_ascii_case(&exe_str)
+                        && s.app_name.eq_ignore_ascii_case(&display_title))
+            })
+            .map(|s| s.appid_u32)
+    });
+    let target_appid_u32 = matched_existing_appid.unwrap_or(candidate_appid);
+
+    // Write Steam Grid artwork FIRST using the deterministic `target_appid_u32` so we can write
+    // `shortcuts.vdf` STRICTLY ONCE (preserving the true pre-sync `.lindeck.bak` backup!).
+    let mut icon_path_for_vdf: Option<String> = None;
+    let mut artwork_files_written = 0usize;
+    let write_all_art = |appid: u32, icon_out: &mut Option<String>| -> usize {
+        let mut count = 0usize;
+        if let Some(ref gd) = grid_dir {
+            if let Some(p_bytes) = portrait_art_bytes {
+                if detect_steam_grid_image_ext(p_bytes).is_some() {
+                    if write_steam_grid_artwork_file(gd, appid, SteamGridSlot::Portrait, p_bytes).is_ok() {
+                        count += 1;
+                    }
+                    if let Ok(icon_p) =
+                        write_steam_grid_artwork_file(gd, appid, SteamGridSlot::Icon, p_bytes)
+                    {
+                        count += 1;
+                        *icon_out = Some(icon_p.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            if let Some(w_bytes) = landscape_art_bytes {
+                if detect_steam_grid_image_ext(w_bytes).is_some()
+                    && write_steam_grid_artwork_file(gd, appid, SteamGridSlot::Landscape, w_bytes)
+                        .is_ok()
+                {
+                    count += 1;
+                }
+            }
+            if let Some(h_bytes) = hero_art_bytes.or(landscape_art_bytes) {
+                if detect_steam_grid_image_ext(h_bytes).is_some()
+                    && write_steam_grid_artwork_file(gd, appid, SteamGridSlot::Hero, h_bytes)
+                        .is_ok()
+                {
+                    count += 1;
+                }
+            }
+            if let Some(l_bytes) = logo_art_bytes {
+                if detect_steam_grid_image_ext(l_bytes).is_some()
+                    && write_steam_grid_artwork_file(gd, appid, SteamGridSlot::Logo, l_bytes)
+                        .is_ok()
+                {
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+
+    if req.sync_artwork {
+        artwork_files_written = write_all_art(target_appid_u32, &mut icon_path_for_vdf);
+    }
+
+    let params = UpsertShortcutParams {
+        existing_appid_u32: matched_existing_appid,
         app_name: display_title.clone(),
-        exe: exe_path.to_string_lossy().into_owned(),
+        exe: exe_str,
         start_dir: inst.install_path.clone(),
-        icon: None,
+        icon: icon_path_for_vdf,
         launch_options: Some(launch_options),
         allow_desktop_config: true,
         allow_overlay: true,
@@ -4562,46 +5056,10 @@ pub fn sync_epic_game_to_steam_with_roots(
 
     let entry = upsert_shortcut_file(&shortcuts_path, &params)?;
 
-    // Write Steam Grid artwork (Portrait capsule, Landscape grid, Hero banner, Logo, Icon)
-    let mut artwork_files_written = 0usize;
-    if req.sync_artwork {
-        if let Some(ref gd) = grid_dir {
-            if let Some(p_bytes) = portrait_art_bytes {
-                if detect_steam_grid_image_ext(p_bytes).is_some() {
-                    if write_steam_grid_artwork_file(gd, entry.appid_u32, SteamGridSlot::Portrait, p_bytes).is_ok() {
-                        artwork_files_written += 1;
-                    }
-                    if let Ok(icon_p) = write_steam_grid_artwork_file(gd, entry.appid_u32, SteamGridSlot::Icon, p_bytes) {
-                        artwork_files_written += 1;
-                        icon_path_for_vdf = Some(icon_p.to_string_lossy().into_owned());
-                    }
-                }
-            }
-            if let Some(w_bytes) = wide_art_bytes {
-                if detect_steam_grid_image_ext(w_bytes).is_some() {
-                    if write_steam_grid_artwork_file(gd, entry.appid_u32, SteamGridSlot::Landscape, w_bytes).is_ok() {
-                        artwork_files_written += 1;
-                    }
-                    if write_steam_grid_artwork_file(gd, entry.appid_u32, SteamGridSlot::Hero, w_bytes).is_ok() {
-                        artwork_files_written += 1;
-                    }
-                }
-            }
-            if let Some(l_bytes) = logo_art_bytes {
-                if detect_steam_grid_image_ext(l_bytes).is_some()
-                    && write_steam_grid_artwork_file(gd, entry.appid_u32, SteamGridSlot::Logo, l_bytes).is_ok()
-                {
-                    artwork_files_written += 1;
-                }
-            }
-        }
-    }
-
-    // Update Icon path in shortcuts.vdf if we wrote an icon file
-    if let Some(icon_p) = icon_path_for_vdf {
-        params.existing_appid_u32 = Some(entry.appid_u32);
-        params.icon = Some(icon_p);
-        let _ = upsert_shortcut_file(&shortcuts_path, &params);
+    // Safety fallback if Steam VDF matched a different AppID unexpectedly
+    if req.sync_artwork && entry.appid_u32 != target_appid_u32 {
+        let mut fallback_icon = None;
+        artwork_files_written = write_all_art(entry.appid_u32, &mut fallback_icon);
     }
 
     // Bind Proton compatibility tool in `config/config.vdf`
@@ -4639,14 +5097,29 @@ pub fn sync_epic_game_to_steam_with_roots(
     })
 }
 
+/// Load locally cached Steam-compatible (JPEG/PNG) artwork or download fresh JPEG/PNG assets from
+/// Epic CDN + Steam CDN fallbacks (`portrait`, `landscape`, `hero`, `logo`).
+/// Strictly ignores legacy `.webp` files that Steam Gaming Mode cannot render.
 fn load_or_download_artwork_for_steam(
     data_dir: &Path,
     app_name: &str,
-) -> (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>) {
+) -> (
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+) {
     let covers_dir = epic_covers_dir(data_dir);
     let cfg_dir = epic_legendary_config_dir(data_dir);
     let cache = load_library_cache(data_dir);
+    let installed_map = load_installed_map(&cfg_dir);
     let entry = cache.and_then(|c| c.games.into_iter().find(|g| g.app_name == app_name));
+    let raw_title = entry
+        .as_ref()
+        .map(|g| g.app_title.clone())
+        .or_else(|| installed_map.get(app_name).map(|i| i.title.clone()))
+        .unwrap_or_else(|| app_name.to_string());
+
     let (meta_tall, meta_wide, meta_logo) =
         load_key_images_from_legendary_meta_file(&cfg_dir, app_name);
     let tall_url = entry
@@ -4662,19 +5135,7 @@ fn load_or_download_artwork_for_steam(
         .and_then(|g| g.cover_logo_url.clone())
         .or(meta_logo);
 
-    let fetch_slot = |suffix: &str, url: Option<&str>| -> Option<Vec<u8>> {
-        let existing = find_local_cover_file(&covers_dir, app_name, suffix);
-        let path = existing.or_else(|| {
-            #[cfg(target_os = "linux")]
-            {
-                url.and_then(|u| download_and_cache_epic_image(&covers_dir, app_name, suffix, u).ok())
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                let _ = url;
-                None
-            }
-        })?;
+    let read_steam_bytes = |path: PathBuf| -> Option<Vec<u8>> {
         let bytes = std::fs::read(&path).ok()?;
         if detect_steam_grid_image_ext(&bytes).is_some() {
             Some(bytes)
@@ -4683,11 +5144,120 @@ fn load_or_download_artwork_for_steam(
         }
     };
 
-    let tall = fetch_slot("tall", tall_url.as_deref())
-        .or_else(|| fetch_slot("wide", wide_url.as_deref()));
-    let wide = fetch_slot("wide", wide_url.as_deref()).or_else(|| tall.clone());
-    let logo = fetch_slot("logo", logo_url.as_deref());
-    (tall, wide, logo)
+    let fetch_slot = |suffix: &str, url: Option<&str>| -> Option<Vec<u8>> {
+        // Strictly ignore `.webp` on disk so Steam Grid artwork is never dropped!
+        if let Some(existing) = find_local_steam_cover_file(&covers_dir, app_name, suffix) {
+            if let Some(bytes) = read_steam_bytes(existing) {
+                return Some(bytes);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(u) = url {
+                if let Ok(p) = download_and_cache_epic_image(&covers_dir, app_name, suffix, u, true)
+                {
+                    return read_steam_bytes(p);
+                }
+            }
+            None
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = url;
+            None
+        }
+    };
+
+    #[allow(unused_mut)]
+    let mut tall = fetch_slot("tall", tall_url.as_deref());
+    #[allow(unused_mut)]
+    let mut wide = fetch_slot("wide", wide_url.as_deref());
+    #[allow(unused_mut)]
+    let mut hero =
+        find_local_steam_cover_file(&covers_dir, app_name, "hero").and_then(read_steam_bytes);
+    #[allow(unused_mut)]
+    let mut logo = fetch_slot("logo", logo_url.as_deref());
+
+    // Steam CDN fallback whenever any key Steam Grid slot (portrait / landscape / hero / logo) is missing
+    #[cfg(target_os = "linux")]
+    if tall.is_none() || wide.is_none() || hero.is_none() || logo.is_none() {
+        let mut zh_cache = load_zh_titles_cache(data_dir);
+        let mut steam_appid = lookup_cached_steam_appid(&raw_title, &zh_cache);
+        if steam_appid.is_none() {
+            if let Some(found) = lookup_steam_appid_online(&raw_title) {
+                steam_appid = Some(found);
+                let key = normalize_game_title_key(&raw_title);
+                let existing_zh = resolve_cached_or_curated_zh_title(&raw_title, &zh_cache);
+                zh_cache
+                    .entries
+                    .entry(key)
+                    .and_modify(|e| {
+                        e.steam_appid = Some(found);
+                        if e.zh_title.is_none() {
+                            e.zh_title = existing_zh.clone();
+                        }
+                    })
+                    .or_insert_with(|| crate::core::epic_zh_titles::EpicZhTitleCacheEntry {
+                        zh_title: existing_zh.clone(),
+                        steam_appid: Some(found),
+                        source: if existing_zh.is_some() {
+                            "curated".into()
+                        } else {
+                            "none".into()
+                        },
+                        checked_at: Utc::now().to_rfc3339(),
+                    });
+                let _ = save_zh_titles_cache(data_dir, &zh_cache);
+            }
+        }
+        if let Some(aid) = steam_appid {
+            if tall.is_none() {
+                for url in [
+                    format!(
+                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900_2x.jpg",
+                        aid
+                    ),
+                    format!(
+                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
+                        aid
+                    ),
+                ] {
+                    if let Some(bytes) = fetch_slot("tall", Some(&url)) {
+                        tall = Some(bytes);
+                        break;
+                    }
+                }
+            }
+            if wide.is_none() {
+                let url = format!(
+                    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
+                    aid
+                );
+                wide = fetch_slot("wide", Some(&url));
+            }
+            if hero.is_none() {
+                let url = format!(
+                    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_hero.jpg",
+                    aid
+                );
+                hero = fetch_slot("hero", Some(&url));
+            }
+            if logo.is_none() {
+                let url = format!(
+                    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/logo.png",
+                    aid
+                );
+                logo = fetch_slot("logo", Some(&url));
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = &raw_title;
+
+    let final_tall = tall.or_else(|| wide.clone());
+    let final_wide = wide.or_else(|| hero.clone()).or_else(|| final_tall.clone());
+    let final_hero = hero.or_else(|| final_wide.clone());
+    (final_tall, final_wide, final_hero, logo)
 }
 
 /// Sync a single installed Epic game to Steam (gracefully shutting down & restarting Steam if requested).
@@ -4702,10 +5272,10 @@ pub fn sync_epic_game_to_steam(
     let steam_libs = discover_steam_libraries(&home);
 
     // Fetch cover artwork BEFORE stopping Steam so Steam downtime is minimal (~1s)!
-    let (tall, wide, logo) = if req.sync_artwork {
+    let (tall, wide, hero, logo) = if req.sync_artwork {
         load_or_download_artwork_for_steam(&data_dir, &valid_app)
     } else {
-        (None, None, None)
+        (None, None, None, None)
     };
 
     let mut steam_was_stopped = false;
@@ -4722,6 +5292,7 @@ pub fn sync_epic_game_to_steam(
         req,
         tall.as_deref(),
         wide.as_deref(),
+        hero.as_deref(),
         logo.as_deref(),
     );
 
@@ -4753,15 +5324,36 @@ pub fn sync_all_installed_epic_to_steam(
         return Err(CoreError::NotFound("当前还没有已下载安装的 Epic 游戏".into()));
     }
 
-    // Pre-fetch all covers while Steam is still running
-    let mut artworks: HashMap<String, (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>)> =
-        HashMap::new();
-    for app_name in installed_map.keys() {
-        artworks.insert(
-            app_name.clone(),
-            load_or_download_artwork_for_steam(&data_dir, app_name),
-        );
-    }
+    // Pre-fetch all covers in parallel (up to 4 workers) while Steam is still running
+    type SteamArtQuad = (
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    );
+    let app_names: Vec<String> = installed_map.keys().cloned().collect();
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let artworks_mutex = Mutex::new(HashMap::<String, SteamArtQuad>::with_capacity(
+        app_names.len(),
+    ));
+    let worker_count = app_names.len().min(4).max(1);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let names_ref = &app_names;
+            let idx_ref = &next_idx;
+            let map_ref = &artworks_mutex;
+            let data_ref = &data_dir;
+            scope.spawn(move || loop {
+                let idx = idx_ref.fetch_add(1, Ordering::Relaxed);
+                let Some(name) = names_ref.get(idx) else {
+                    break;
+                };
+                let art = load_or_download_artwork_for_steam(data_ref, name);
+                map_ref.lock().insert(name.clone(), art);
+            });
+        }
+    });
+    let artworks = artworks_mutex.into_inner();
 
     let mut steam_was_stopped = false;
     if restart_steam && is_steam_running(&home) {
@@ -4780,10 +5372,10 @@ pub fn sync_all_installed_epic_to_steam(
             restart_steam: false,
             sync_artwork: true,
         };
-        let (tall, wide, logo) = artworks
+        let (tall, wide, hero, logo) = artworks
             .get(app_name)
-            .map(|(t, w, l)| (t.as_deref(), w.as_deref(), l.as_deref()))
-            .unwrap_or((None, None, None));
+            .map(|(t, w, h, l)| (t.as_deref(), w.as_deref(), h.as_deref(), l.as_deref()))
+            .unwrap_or((None, None, None, None));
 
         match sync_epic_game_to_steam_with_roots(
             db,
@@ -4794,6 +5386,7 @@ pub fn sync_all_installed_epic_to_steam(
             &req,
             tall,
             wide,
+            hero,
             logo,
         ) {
             Ok(r) => {
@@ -4922,16 +5515,21 @@ pub fn launch_epic_game_via_steam(
         .iter()
         .find(|g| g.app_name == valid_app)
         .ok_or_else(|| CoreError::NotFound(format!("未找到 Epic 游戏 '{}'", valid_app)))?;
+    let display_title = game
+        .zh_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&game.app_title);
     let rungameid = game.steam_rungameid.ok_or_else(|| {
         CoreError::InvalidInput(format!(
             "《{}》尚未添加到 Steam 游戏库，请先点击「添加到 Steam」",
-            game.app_title
+            display_title
         ))
     })?;
     let uri = launch_steam_rungameid(rungameid)?;
     Ok(EpicActionResult {
         ok: true,
-        message: format!("已通过 Steam 启动《{}》（{}）", game.app_title, uri),
+        message: format!("已通过 Steam 启动《{}》（{}）", display_title, uri),
     })
 }
 
@@ -5034,11 +5632,10 @@ pub fn open_epic_folder(target: &str, app_name: Option<&str>, db: &Database) -> 
     let cfg = load_epic_config(db);
 
     let dir = match target {
-        "install_base" => cfg
-            .install_base_dir
-            .as_deref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| default_epic_games_dir(&home)),
+        "install_base" => match cfg.install_base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(saved) => validate_epic_install_base_dir(saved, &home)?,
+            None => default_epic_games_dir(&home),
+        },
         "runtime" => epic_runtime_dir(&data_dir),
         "game" => {
             let valid_app = validate_epic_app_name(app_name.unwrap_or(""))?;
@@ -5046,13 +5643,17 @@ pub fn open_epic_folder(target: &str, app_name: Option<&str>, db: &Database) -> 
             let rec = inst
                 .get(&valid_app)
                 .ok_or_else(|| CoreError::NotFound("该游戏尚未安装".into()))?;
-            PathBuf::from(&rec.install_path)
+            validate_epic_install_base_dir(&rec.install_path, &home)?
         }
         _ => return Err(CoreError::InvalidInput("不支持的目录类型".into())),
     };
 
+    if dir.exists() {
+        ensure_not_symlink(&dir)?;
+    }
     if !dir.is_dir() {
         if target == "install_base" {
+            validate_epic_removable_mount_target(&dir, &discover_removable_media_dirs())?;
             std::fs::create_dir_all(&dir)?;
         } else {
             return Err(CoreError::NotFound(format!("目录不存在：{}", dir.display())));
@@ -5326,7 +5927,27 @@ mod tests {
 
         let db = Database::open(&data_dir.join("lindeck.db")).unwrap();
         let fake_jpg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+        let fake_hero = [0xFFu8, 0xD8, 0xFF, 0xE1, 0x00, 0x10, b'E', b'x', b'i', b'f'];
         let fake_png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+
+        // Seed an initial shortcuts.vdf so we can prove single-write backup preservation!
+        let existing_shortcuts_vdf = user_cfg.join("shortcuts.vdf");
+        let seed_shortcut = upsert_shortcut_file(
+            &existing_shortcuts_vdf,
+            &UpsertShortcutParams {
+                existing_appid_u32: None,
+                app_name: "Existing Seed Game".into(),
+                exe: "/home/deck/seed.exe".into(),
+                start_dir: "/home/deck".into(),
+                icon: None,
+                launch_options: None,
+                allow_desktop_config: true,
+                allow_overlay: true,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        let pre_sync_bytes = std::fs::read(&existing_shortcuts_vdf).unwrap();
 
         let sync_res = sync_epic_game_to_steam_with_roots(
             &db,
@@ -5343,6 +5964,7 @@ mod tests {
             },
             Some(&fake_jpg),
             Some(&fake_jpg),
+            Some(&fake_hero),
             Some(&fake_png),
         )
         .unwrap();
@@ -5351,15 +5973,23 @@ mod tests {
         assert_eq!(sync_res.proton_tool, "proton_experimental");
         assert_eq!(sync_res.artwork_files_written, 5); // portrait + icon + landscape + hero + logo
 
-        // Verify shortcuts.vdf
-        let shortcuts = read_shortcuts_file(&user_cfg.join("shortcuts.vdf")).unwrap();
-        assert_eq!(shortcuts.len(), 1);
-        assert_eq!(shortcuts[0].appid_u32, sync_res.appid_u32);
-        assert_eq!(shortcuts[0].app_name, "控制");
-        assert!(shortcuts[0].launch_options.contains("\"Catnip\" -- %command%"));
-        assert!(shortcuts[0].tags.iter().any(|t| t == "Epic Games"));
-        assert!(shortcuts[0].allow_desktop_config);
-        assert!(shortcuts[0].allow_overlay);
+        // Backup must match exact pre-sync bytes (single atomic VDF write, never clobbered!)
+        let bak_path = user_cfg.join("shortcuts.vdf.lindeck.bak");
+        assert_eq!(std::fs::read(&bak_path).unwrap(), pre_sync_bytes);
+
+        // Verify shortcuts.vdf preserves seed shortcut AND has Icon set in the single write
+        let shortcuts = read_shortcuts_file(&existing_shortcuts_vdf).unwrap();
+        assert_eq!(shortcuts.len(), 2);
+        let epic_sc = shortcuts
+            .iter()
+            .find(|s| s.appid_u32 == sync_res.appid_u32)
+            .unwrap();
+        assert_eq!(epic_sc.app_name, "控制");
+        assert!(epic_sc.launch_options.contains("\"Catnip\" -- %command%"));
+        assert!(epic_sc.icon.ends_with(&format!("{}_icon.jpg", sync_res.appid_u32)));
+        assert!(epic_sc.tags.iter().any(|t| t == "Epic Games"));
+        assert!(epic_sc.allow_desktop_config);
+        assert!(epic_sc.allow_overlay);
 
         // Verify CompatToolMapping in config.vdf
         let compat = read_compat_tool_mapping_file(&steam_cfg.join("config.vdf"));
@@ -5368,13 +5998,16 @@ mod tests {
             Some("proton_experimental")
         );
 
-        // Verify Steam Grid artwork files exist
+        // Verify Steam Grid artwork files exist (including distinct Hero bytes)
         let grid_dir = user_cfg.join("grid");
         assert!(has_steam_grid_portrait(&grid_dir, sync_res.appid_u32));
-        assert!(grid_dir.join(format!("{}_hero.jpg", sync_res.appid_u32)).is_file());
+        assert_eq!(
+            std::fs::read(grid_dir.join(format!("{}_hero.jpg", sync_res.appid_u32))).unwrap(),
+            fake_hero
+        );
         assert!(grid_dir.join(format!("{}_logo.png", sync_res.appid_u32)).is_file());
 
-        // Verify overview reflects installed + in_steam + artwork_synced
+        // Verify overview reflects installed + in_steam + artwork_synced + non-empty QR SVG
         let ov = inspect_epic_hub_with_roots(
             &db,
             &home,
@@ -5388,16 +6021,113 @@ mod tests {
         assert_eq!(ov.in_steam_count, 1);
         assert!(ov.games[0].in_steam);
         assert!(ov.games[0].steam_artwork_synced);
+        assert!(ov.epic_login_qr_svg.contains("<svg"));
 
-        // Now remove from Steam and verify clean removal of shortcut, CompatToolMapping & Grid art
+        // Now remove from Steam and verify clean removal of Epic shortcut while preserving seed shortcut
         remove_epic_game_from_steam_with_roots(&db, &home, "Catnip", Some("12345678")).unwrap();
-        let after_sc = read_shortcuts_file(&user_cfg.join("shortcuts.vdf")).unwrap();
-        assert!(after_sc.is_empty());
+        let after_sc = read_shortcuts_file(&existing_shortcuts_vdf).unwrap();
+        assert_eq!(after_sc.len(), 1);
+        assert_eq!(after_sc[0].appid_u32, seed_shortcut.appid_u32);
         assert!(!has_steam_grid_portrait(&grid_dir, sync_res.appid_u32));
         let compat_after = read_compat_tool_mapping_file(&steam_cfg.join("config.vdf"));
         assert!(!compat_after.contains_key(&sync_res.appid_u32));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wrapper_script_isolates_steam_env_sets_timeouts_and_redacts_logs() {
+        assert!(EPIC_WRAPPER_SCRIPT.contains("env -u LD_LIBRARY_PATH -u LD_PRELOAD"));
+        assert!(EPIC_WRAPPER_SCRIPT.contains("timeout \"${secs}s\""));
+        assert!(EPIC_WRAPPER_SCRIPT.contains("run_with_timeout 12"));
+        assert!(EPIC_WRAPPER_SCRIPT.contains("BLOCKED_EXACT"));
+        assert!(EPIC_WRAPPER_SCRIPT.contains("PRESSURE_VESSEL_"));
+        assert!(EPIC_WRAPPER_SCRIPT.contains("last-launch.log"));
+        // Must NEVER echo raw EXTRA_ARGS (which contain Epic exchange tokens) into launch log
+        assert!(!EPIC_WRAPPER_SCRIPT.contains("EXTRA_ARGS[*]}"));
+        assert!(!EPIC_WRAPPER_SCRIPT.contains('\r'));
+    }
+
+    #[test]
+    fn guards_unmounted_removable_media_and_ignores_webp_for_steam_grid() {
+        let mounted = vec![PathBuf::from("/run/media/mmcblk0p1")];
+        assert!(validate_epic_removable_mount_target(
+            Path::new("/home/deck/Games/Epic"),
+            &mounted
+        )
+        .is_ok());
+        assert!(validate_epic_removable_mount_target(
+            Path::new("/run/media/mmcblk0p1/Games/Epic"),
+            &mounted
+        )
+        .is_ok());
+        // Unmounted microSD card MUST be rejected before create_dir_all
+        assert!(validate_epic_removable_mount_target(
+            Path::new("/run/media/mmcblk0p1/Games/Epic"),
+            &[]
+        )
+        .is_err());
+        assert!(validate_epic_removable_mount_target(
+            Path::new("/run/media/deck/SD2/Games/Epic"),
+            &mounted
+        )
+        .is_err());
+
+        // Legacy .webp cache must NEVER be selected as Steam Grid compatible cover
+        let root = std::env::temp_dir().join(format!("lindeck_webp_guard_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let webp_path = root.join("Catnip_tall.webp");
+        std::fs::write(&webp_path, b"RIFF\x24\x00\x00\x00WEBPVP8 ").unwrap();
+        assert!(find_local_cover_file(&root, "Catnip", "tall").is_some());
+        assert!(find_local_steam_cover_file(&root, "Catnip", "tall").is_none());
+
+        let jpg_path = root.join("Catnip_tall.jpg");
+        std::fs::write(&jpg_path, [0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
+        assert_eq!(
+            find_local_steam_cover_file(&root, "Catnip", "tall"),
+            Some(jpg_path)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn renders_qr_restores_user_json_resets_login_status_and_summarizes_cloud_saves() {
+        let svg = render_epic_login_qr_svg(EPIC_OFFICIAL_LOGIN_URL);
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.contains("shape-rendering=\"crispEdges\""));
+        assert!(svg.contains("<path d=\"M"));
+
+        // Backup & restore user.json preserves identity cleanly
+        let root = std::env::temp_dir().join(format!("lindeck_restore_user_{}", Uuid::new_v4()));
+        let backup = br#"{"displayName":"DeckTester","account_id":"acc12345","access_token":"tok"}"#;
+        restore_user_json_bytes(&root, backup).unwrap();
+        let (name, aid) = read_legendary_user_identity(&root).unwrap();
+        assert_eq!(name, "DeckTester");
+        assert_eq!(aid.as_deref(), Some("acc12345"));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Auto-login status resets cleanly to idle on logout
+        set_epic_auto_login_success(&EpicLoginResult {
+            display_name: "DeckTester".into(),
+            account_id: Some("acc12345".into()),
+            library_count: 10,
+            installed_count: 2,
+            message: "ok".into(),
+        });
+        assert_eq!(get_epic_auto_login_status().stage, "success");
+        reset_epic_auto_login_idle();
+        assert_eq!(get_epic_auto_login_status().stage, "idle");
+        assert!(get_epic_auto_login_status().display_name.is_none());
+
+        // Cloud save summary parses distinct Legendary outcomes cleanly
+        assert!(summarize_cloud_save_sync_output("控制", "", "[cli] INFO: Cloud saves are up to date.")
+            .contains("已是最新"));
+        assert!(summarize_cloud_save_sync_output("控制", "", "[cli] INFO: Uploading save files...")
+            .contains("上传"));
+        assert!(summarize_cloud_save_sync_output("控制", "", "[cli] INFO: Downloading save files...")
+            .contains("拉取"));
+        assert!(summarize_cloud_save_sync_output("控制", "", "[cli] INFO: No cloud saves found.")
+            .contains("暂无"));
     }
 
     #[test]

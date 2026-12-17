@@ -5375,17 +5375,27 @@ fn epic_login_captured_flag() -> Arc<AtomicBool> {
 /// to select, copy, or paste anything!
 const EPIC_AUTO_CAPTURE_JS: &str = r#"(function(){
   if (window.__lindeckCaptured) return;
+  var LOGIN_URL = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
   var tries = 0;
+  function showRetry(title, detail) {
+    window.__lindeckCaptured = true;
+    try {
+      document.body.innerHTML = '<div style="font-family:sans-serif;padding:48px 24px;text-align:center;color:#0f172a;background:#f8fafc;min-height:100vh;box-sizing:border-box;"><h2 style="margin:0 0 12px;font-size:21px;color:#b45309;">' + title + '</h2><p style="margin:0 0 22px;font-size:15px;color:#334155;line-height:1.6;">' + detail + '</p><button id="ld-epic-retry" style="background:#0066dc;color:#fff;border:none;border-radius:10px;padding:11px 22px;font-size:15px;font-weight:600;cursor:pointer;">重新打开 Epic 登录页</button></div>';
+      var btn = document.getElementById("ld-epic-retry");
+      if (btn) btn.addEventListener("click", function(){ window.location.href = LOGIN_URL; });
+    } catch (_) {}
+  }
   function scan() {
     tries++;
     var raw = (document.body && (document.body.innerText || document.body.textContent)) || "";
     var code = "";
+    var parsed = null;
     try {
-      var obj = JSON.parse(raw.trim());
-      if (obj && typeof obj.authorizationCode === "string" && obj.authorizationCode.trim().length >= 16) {
-        code = obj.authorizationCode.trim();
-      } else if (obj && typeof obj.redirectUrl === "string") {
-        var m = obj.redirectUrl.match(/[?&]code=([A-Za-z0-9_-]{16,128})/);
+      parsed = JSON.parse(raw.trim());
+      if (parsed && typeof parsed.authorizationCode === "string" && parsed.authorizationCode.trim().length >= 16) {
+        code = parsed.authorizationCode.trim();
+      } else if (parsed && typeof parsed.redirectUrl === "string") {
+        var m = parsed.redirectUrl.match(/[?&]code=([A-Za-z0-9_-]{16,128})/);
         if (m) code = m[1];
       }
     } catch (_) {
@@ -5394,13 +5404,31 @@ const EPIC_AUTO_CAPTURE_JS: &str = r#"(function(){
     }
     if (code) {
       window.__lindeckCaptured = true;
+      try { sessionStorage.removeItem("__lindeckEpicNullRetry"); } catch (_) {}
       try {
         document.body.innerHTML = '<div style="font-family:sans-serif;padding:56px 24px;text-align:center;color:#0f172a;background:#f8fafc;min-height:100vh;box-sizing:border-box;"><h2 style="margin:0 0 12px;font-size:22px;color:#15803d;">Epic 登录成功！</h2><p style="margin:0;font-size:15px;color:#334155;">已自动捕获登录授权，正在关闭窗口并同步您的 Epic 游戏库（无需手动复制粘贴）…</p></div>';
       } catch (_) {}
       window.location.href = "https://localhost/lindeck-epic-callback?code=" + encodeURIComponent(code);
       return;
     }
-    if (tries < 24) setTimeout(scan, 250);
+    if (parsed && typeof parsed === "object") {
+      if (parsed.errorCode || parsed.errorMessage) {
+        showRetry("Epic 登录校验返回异常", "请点击下方按钮重新登录，或关闭窗口后使用备用手机扫码方式完成登录。");
+        return;
+      }
+      if (parsed.authorizationCode === null) {
+        var alreadyRetried = false;
+        try { alreadyRetried = sessionStorage.getItem("__lindeckEpicNullRetry") === "1"; } catch (_) {}
+        if (!alreadyRetried) {
+          try { sessionStorage.setItem("__lindeckEpicNullRetry", "1"); } catch (_) {}
+          window.location.href = LOGIN_URL;
+          return;
+        }
+        showRetry("当前尚未检测到已登录的 Epic 会话", "Epic 重定向页返回了空授权码（可能是登录态尚未生效或 Cookie 已失效）。请点击下方按钮重新输入账号密码登录。");
+        return;
+      }
+    }
+    if (tries < 40) setTimeout(scan, 250);
   }
   scan();
 })();"#;
@@ -5449,14 +5477,16 @@ pub async fn open_epic_login_window(
 
     let win = WebviewWindowBuilder::new(&app, "epic-login", WebviewUrl::External(url))
         .title("Epic Games 官方登录 — 登录成功后自动完成，无需复制粘贴")
-        .inner_size(980.0, 740.0)
-        .min_inner_size(720.0, 520.0)
+        .inner_size(860.0, 660.0)
+        .min_inner_size(640.0, 480.0)
         .center()
         .on_page_load(|window, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let loaded = payload.url();
-                if loaded.host_str() == Some("www.epicgames.com")
-                    && loaded.path().starts_with("/id/api/redirect")
+                if matches!(
+                    loaded.host_str(),
+                    Some("www.epicgames.com") | Some("epicgames.com")
+                ) && loaded.path().starts_with("/id/api/redirect")
                 {
                     let _ = window.eval(EPIC_AUTO_CAPTURE_JS);
                 }
@@ -5629,10 +5659,14 @@ pub async fn refresh_epic_library(
 #[tauri::command]
 pub async fn fetch_epic_game_covers(
     app_names: Vec<String>,
+    force: Option<bool>,
 ) -> Result<Vec<EpicCoverBatchItem>, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(core_fetch_epic_game_covers(&app_names)))
-        .await
-        .map_err(map_err)?
+    let force_retry = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(core_fetch_epic_game_covers(&app_names, force_retry))
+    })
+    .await
+    .map_err(map_err)?
 }
 
 #[tauri::command]
@@ -5640,10 +5674,13 @@ pub async fn inspect_epic_game_size(
     state: State<'_, AppState>,
     app_name: String,
     install_base_dir: Option<String>,
+    with_dlcs: Option<bool>,
 ) -> Result<EpicGameSizeInfo, String> {
     let db = Arc::clone(&state.db);
+    let include_dlcs = with_dlcs.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        core_inspect_epic_game_size(&db, &app_name, install_base_dir.as_deref()).map_err(map_err)
+        core_inspect_epic_game_size(&db, &app_name, install_base_dir.as_deref(), include_dlcs)
+            .map_err(map_err)
     })
     .await
     .map_err(map_err)?

@@ -78,6 +78,7 @@ export interface EpicHubOverview {
 
   account: EpicAccountStatus;
   epic_login_url: string;
+  epic_login_qr_svg: string;
 
   install_base_dir: string;
   storage_options: EpicStorageOption[];
@@ -252,6 +253,22 @@ export interface EpicInstallGameReq {
 const MOCK_EPIC_LOGIN_URL =
   "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
 
+const MOCK_EPIC_LOGIN_QR_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges" role="img" aria-label="Epic 官方登录二维码"><rect width="100%" height="100%" fill="#ffffff"/><path d="M3,3h7v7h-7zM4,4v5h5v-5zM5,5h3v3h-3zM19,3h7v7h-7zM20,4v5h5v-5zM21,5h3v3h-3zM3,19h7v7h-7zM4,20v5h5v-5zM5,21h3v3h-3zM12,4h2v2h-2zM15,5h2v3h-2zM12,9h4v2h-4zM4,12h3v2h-3zM9,12h4v3h-4zM15,12h3v2h-3zM20,12h5v2h-5zM13,16h3v3h-3zM18,16h3v4h-3zM23,16h3v3h-3zM12,21h3v4h-3zM17,22h4v3h-4zM23,21h3v5h-3z" fill="#0f172a"/></svg>';
+
+function makeMockCoverDataUrl(c1: string, c2: string, accent: string, monogram: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient><radialGradient id="gl" cx="75%" cy="22%" r="58%"><stop offset="0%" stop-color="${accent}" stop-opacity="0.52"/><stop offset="100%" stop-color="${accent}" stop-opacity="0"/></radialGradient></defs><rect width="600" height="900" fill="url(#bg)"/><rect width="600" height="900" fill="url(#gl)"/><circle cx="450" cy="210" r="150" fill="none" stroke="${accent}" stroke-opacity="0.28" stroke-width="2"/><path d="M0 610 L600 470 L600 900 L0 900 Z" fill="#050811" fill-opacity="0.32"/><text x="300" y="390" text-anchor="middle" font-family="system-ui,sans-serif" font-size="112" font-weight="800" letter-spacing="10" fill="#ffffff" fill-opacity="0.16">${monogram}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const MOCK_COVER_DATA_URLS: Record<string, string> = {
+  Catnip: makeMockCoverDataUrl("#7f1d1d", "#0f172a", "#f87171", "CTRL"),
+  Min: makeMockCoverDataUrl("#581c87", "#0f172a", "#fb923c", "HADES"),
+  Cyber2077: makeMockCoverDataUrl("#713f12", "#090d16", "#facc15", "2077"),
+  "9d2d0eb64d5c44529cece33fe2a46482": makeMockCoverDataUrl("#14532d", "#0b1320", "#4ade80", "GTA V"),
+  f698d5d792654ac99f47d67e93916bef: makeMockCoverDataUrl("#1e3a5f", "#0b1120", "#38bdf8", "DS:DC"),
+};
+
 let mockRuntimeInstalled = true;
 let mockLoggedIn = true;
 let mockDisplayName = "SteamDeckPlayer";
@@ -356,6 +373,38 @@ let mockGames: EpicGameEntry[] = [
     steam_issues: [],
   },
   {
+    app_name: "Cyber2077",
+    app_title: "Cyberpunk 2077",
+    zh_title: "赛博朋克 2077",
+    namespace: "77f2b98e2cef40c8a7437518bfac20e4",
+    catalog_item_id: "cp2077-003",
+    developer: "CD PROJEKT RED",
+    description: "夜之城开放世界 RPG · 支持 Steam Deck 预设与云存档。",
+    build_version: "2.21",
+    installed_version: "2.21",
+    update_available: false,
+    installed: true,
+    install_path: "/run/media/mmcblk0p1/Games/Epic/Cyberpunk2077",
+    install_size_bytes: 68_200_000_000,
+    executable_rel: "bin/x64/Cyberpunk2077.exe",
+    executable_abs: "/run/media/mmcblk0p1/Games/Epic/Cyberpunk2077/bin/x64/Cyberpunk2077.exe",
+    executable_exists: true,
+    can_run_offline: true,
+    cloud_save_supported: true,
+    cover_tall_url: null,
+    cover_wide_url: null,
+    cover_logo_url: null,
+    has_local_cover: true,
+    in_steam: true,
+    steam_appid_u32: 2999412008,
+    steam_rungameid: 12882371804017983488,
+    steam_uri: "steam://rungameid/12882371804017983488",
+    steam_proton_tool: "GE-Proton8-32",
+    steam_artwork_synced: false,
+    steam_shortcut_healthy: false,
+    steam_issues: ["绑定的 Proton (GE-Proton8-32) 当前未安装"],
+  },
+  {
     app_name: "9d2d0eb64d5c44529cece33fe2a46482",
     app_title: "Grand Theft Auto V",
     zh_title: "侠盗猎车手 V（GTA 5）",
@@ -419,6 +468,38 @@ let mockGames: EpicGameEntry[] = [
     steam_shortcut_healthy: false,
     steam_issues: [],
   },
+  {
+    app_name: "aw2_alanwake2",
+    app_title: "Alan Wake 2",
+    zh_title: "心灵杀手 2",
+    namespace: "dc9d2e595d0e4650b35d659f90d41059",
+    catalog_item_id: "aw2-006",
+    developer: "Remedy Entertainment",
+    description: "心理惊悚生存恐怖新作 · 支持 Epic 云存档。",
+    build_version: "1.2.4",
+    installed_version: null,
+    update_available: false,
+    installed: false,
+    install_path: null,
+    install_size_bytes: 0,
+    executable_rel: null,
+    executable_abs: null,
+    executable_exists: false,
+    can_run_offline: true,
+    cloud_save_supported: true,
+    cover_tall_url: null,
+    cover_wide_url: null,
+    cover_logo_url: null,
+    has_local_cover: false,
+    in_steam: false,
+    steam_appid_u32: null,
+    steam_rungameid: null,
+    steam_uri: null,
+    steam_proton_tool: null,
+    steam_artwork_synced: false,
+    steam_shortcut_healthy: false,
+    steam_issues: [],
+  },
 ];
 
 function buildMockOverview(): EpicHubOverview {
@@ -444,6 +525,7 @@ function buildMockOverview(): EpicHubOverview {
       heroic_session_source: !mockLoggedIn ? "Heroic Games Launcher (Flatpak)" : null,
     },
     epic_login_url: MOCK_EPIC_LOGIN_URL,
+    epic_login_qr_svg: MOCK_EPIC_LOGIN_QR_SVG,
     install_base_dir: mockInstallBaseDir,
     storage_options: [
       {
@@ -671,35 +753,51 @@ export async function refreshEpicLibrary(
   };
 }
 
-export async function fetchEpicGameCovers(appNames: string[]): Promise<EpicCoverBatchItem[]> {
+export async function fetchEpicGameCovers(
+  appNames: string[],
+  force = false,
+): Promise<EpicCoverBatchItem[]> {
   if (isTauriRuntime()) {
-    return invoke<EpicCoverBatchItem[]>("fetch_epic_game_covers", { appNames });
+    return invoke<EpicCoverBatchItem[]>("fetch_epic_game_covers", { appNames, force });
   }
   return appNames.map((app_name) => {
     const found = mockGames.find((g) => g.app_name === app_name);
-    return { app_name, data_url: null, zh_title: found?.zh_title ?? null };
+    return {
+      app_name,
+      data_url: MOCK_COVER_DATA_URLS[app_name] ?? null,
+      zh_title: found?.zh_title ?? null,
+    };
   });
 }
 
 export async function inspectEpicGameSize(
   appName: string,
   installBaseDir?: string | null,
+  withDlcs = false,
 ): Promise<EpicGameSizeInfo> {
   if (isTauriRuntime()) {
     return invoke<EpicGameSizeInfo>("inspect_epic_game_size", {
       appName,
       installBaseDir: installBaseDir ?? null,
+      withDlcs,
     });
   }
   const g = mockGames.find((x) => x.app_name === appName);
+  const targetDir = installBaseDir ?? mockInstallBaseDir;
+  const dlcExtra = withDlcs ? 18 * 1024 * 1024 * 1024 : 0;
+  const dlBytes = 32 * 1024 * 1024 * 1024 + Math.round(dlcExtra * 0.7);
+  const instBytes = 58 * 1024 * 1024 * 1024 + dlcExtra;
+  const freeBytes = targetDir.includes("mmcblk0p1")
+    ? 348 * 1024 * 1024 * 1024
+    : 215 * 1024 * 1024 * 1024;
   return {
     app_name: appName,
-    app_title: g?.app_title ?? appName,
-    download_size_bytes: 32 * 1024 * 1024 * 1024,
-    install_size_bytes: 58 * 1024 * 1024 * 1024,
-    target_dir: installBaseDir ?? mockInstallBaseDir,
-    target_free_bytes: 215 * 1024 * 1024 * 1024,
-    space_sufficient: true,
+    app_title: g?.zh_title || g?.app_title || appName,
+    download_size_bytes: dlBytes,
+    install_size_bytes: instBytes,
+    target_dir: targetDir,
+    target_free_bytes: freeBytes,
+    space_sufficient: freeBytes >= instBytes + 512 * 1024 * 1024,
     message: "目标磁盘剩余空间充足，可以开始下载安装（预览模式）",
   };
 }
@@ -838,12 +936,13 @@ export async function syncEpicGameToSteam(
   const target = mockGames.find((g) => g.app_name === req.app_name);
   if (target) {
     target.in_steam = true;
-    target.steam_appid_u32 = 3098765432;
-    target.steam_rungameid = 13309096444606939136;
-    target.steam_uri = "steam://rungameid/13309096444606939136";
+    target.steam_appid_u32 = target.steam_appid_u32 ?? 3098765432;
+    target.steam_rungameid = target.steam_rungameid ?? 13309096444606939136;
+    target.steam_uri = target.steam_uri ?? "steam://rungameid/13309096444606939136";
     target.steam_proton_tool = req.proton_tool ?? mockPreferredProton;
     target.steam_artwork_synced = req.sync_artwork;
     target.steam_shortcut_healthy = true;
+    target.steam_issues = [];
   }
   return {
     app_name: req.app_name,
@@ -877,6 +976,7 @@ export async function syncAllInstalledEpicToSteam(params: {
       g.steam_proton_tool = params.protonTool ?? mockPreferredProton;
       g.steam_artwork_synced = true;
       g.steam_shortcut_healthy = true;
+      g.steam_issues = [];
       count++;
     }
   }
