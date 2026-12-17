@@ -159,6 +159,17 @@
     return hub.env_hook_configured && hub.autostart_configured;
   });
 
+  function formatClockShort(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return formatTimeShort(iso);
+    return d.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  }
+
   function reconcileSelectedIp(status: RemoteInputStatus) {
     const ips = status.available_ips ?? [];
     if (ips.length === 0) {
@@ -695,11 +706,11 @@
                 </svg>
               </div>
               <div class="text-center space-y-1.5 w-full">
-                <div class="text-xs font-semibold text-ok flex items-center justify-center gap-1.5">
-                  <Wifi class="h-3.5 w-3.5" />
+                <div class="text-xs font-semibold text-ok flex items-center justify-center gap-1.5 whitespace-nowrap">
+                  <Wifi class="h-3.5 w-3.5 shrink-0" />
                   <span>
                     {remote.last_client_seen_at
-                      ? `手机已连接 · ${formatTimeShort(remote.last_client_seen_at)}`
+                      ? `手机已连接 · ${formatClockShort(remote.last_client_seen_at)}`
                       : "等待手机扫码连接"}
                   </span>
                 </div>
@@ -911,7 +922,7 @@
                   onclick={handleDeployRime}
                   disabled={busyDeployRime}
                   class="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent hover:brightness-105 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  title="触发 D-Bus Rime1.Deploy 立即重新编译雾凇拼音词库与左 Shift 设置"
+                  title="触发 Fcitx5 Controller1.SetConfig (addon/rime/deploy) 立即重新编译雾凇拼音词库与左 Shift 设置"
                 >
                   <Sparkles class="h-3.5 w-3.5" />
                   <span>{busyDeployRime ? "部署中…" : "部署词库"}</span>
@@ -964,7 +975,7 @@
               <div class="flex items-start gap-2 min-w-0 flex-1 text-ink">
                 <Sparkles class="h-4 w-4 text-accent shrink-0 mt-0.5" />
                 <span>
-                  <b>雾凇拼音待首次编译：</b>词库文件已就绪，点击右侧触发 <code class="font-mono">Rime1.Deploy</code> 编译缓存后候选词与左 Shift 即刻生效。
+                  <b>雾凇拼音待首次编译：</b>词库文件已就绪，点击右侧触发 Fcitx5 <code class="font-mono">addon/rime/deploy</code> 编译缓存后候选词与左 Shift 即刻生效。
                 </span>
               </div>
               <button
@@ -1402,7 +1413,7 @@
                 <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
                   <div class="font-semibold text-ink">候选词仍为旧版 / 繁体异常</div>
                   <p class="text-ink-muted leading-relaxed">
-                    修改雾凇拼音设置后需编译缓存，点击顶部「部署词库」调用 <code class="font-mono">Rime1.Deploy</code> 即可立即刷新。
+                    修改雾凇拼音设置后需编译缓存，点击顶部「部署词库」调用 Fcitx5 <code class="font-mono">addon/rime/deploy</code> 即可立即刷新。
                   </p>
                 </div>
               </div>

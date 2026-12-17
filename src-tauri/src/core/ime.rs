@@ -78,6 +78,8 @@ pub const LINDECK_MANAGED_MARKER: &str = "# Managed by LinDeck IME Hub";
 pub const CHROMIUM_IME_BLOCK_BEGIN: &str = "# >>> LinDeck IME Wayland Flags >>>";
 pub const CHROMIUM_IME_BLOCK_END: &str = "# <<< LinDeck IME Wayland Flags <<<";
 pub const RIME_ICE_META_FILE: &str = ".lindeck-rime-ice.json";
+/// Upstream `fcitx5-rime` deploy sub-config URI invoked via `org.fcitx.Fcitx.Controller1.SetConfig`.
+pub const FCITX5_RIME_DEPLOY_CONFIG_URI: &str = "fcitx://config/addon/rime/deploy";
 
 /// Bounds for `rime-ice.zip` archive downloads (1 MiB ..= 120 MiB).
 pub const MIN_RIME_ICE_ZIP_BYTES: u64 = 1 * 1024 * 1024;
@@ -730,12 +732,13 @@ pub fn build_fcitx5_profile(
 ///
 /// Key UX guarantees:
 /// - When `engine == "rime_ice"`, Rime itself handles `Shift_L` (`commit_code` / `commit_text`),
-///   so global `AltTriggerKeys` is kept empty to prevent double-trigger conflicts, AND
-///   `ActiveByDefault=True` is set when Left Shift switching is enabled so single-tapping Left Shift
+///   so we MUST explicitly emit `AltTriggerKeys=` under `[Hotkey]` (otherwise upstream Fcitx5
+///   resets missing `Hotkey/AltTriggerKeys` back to its compiled default `Shift_L`!), AND set
+///   `ActiveByDefault=True` when Left Shift switching is enabled so single-tapping Left Shift
 ///   works immediately in new windows (without needing `Ctrl+Space` first), while password fields
 ///   remain protected via `AllowInputMethodForPassword=False`.
-/// - When `engine == "pinyin"` and `shift_toggle_mode != "disabled"`, `AltTriggerKeys/0=Shift_L`
-///   enables instant single-tap Left Shift Chinese/English switching.
+/// - When `engine == "pinyin"` and `shift_toggle_mode != "disabled"`, `[Hotkey/AltTriggerKeys]`
+///   binds `0=Shift_L` for instant single-tap Left Shift Chinese/English switching.
 /// - `EnumerateForwardKeys` uses `Control+Alt+space` instead of `Control+Shift_L` so Konsole's
 ///   `Ctrl+Shift+V` / `Ctrl+Shift+C` shortcuts are never intercepted.
 pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bool) -> String {
@@ -746,6 +749,10 @@ pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bo
     let mut out = String::new();
     out.push_str("[Hotkey]\n");
     out.push_str("EnumerateWithTriggerKeys=True\n");
+    if !bind_global_shift {
+        // Explicit empty KeyList prevents Fcitx5 from resetting AltTriggerKeys to compiled default Shift_L
+        out.push_str("AltTriggerKeys=\n");
+    }
     out.push_str("EnumerateSkipFirst=False\n");
     out.push_str("ModifierOnlyKeyTimeout=250\n\n");
 
@@ -785,12 +792,45 @@ pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bo
     out
 }
 
-/// Generate Fcitx5 `conf/rime.conf` for inline preedit & clean per-app input state.
+/// Generate Fcitx5 `conf/rime.conf` using real upstream `fcitx5-rime` option keys:
+/// - `PreeditMode=Composing text` renders inline pinyin preedit inside applications
+/// - `InputState=No` isolates Chinese/English state per input window instead of global `All`
+/// - `PreeditCursorPositionAtBeginning=True` pins candidate popup placement to eliminate jitter
 pub fn build_fcitx5_rime_addon_config() -> String {
-    "PreeditInApplication=True\n\
-     PreeditCursorPositionAtBeginning=False\n\
-     SharedInputState=False\n"
+    "PreeditMode=Composing text\n\
+     InputState=No\n\
+     PreeditCursorPositionAtBeginning=True\n"
         .to_string()
+}
+
+/// Build `dbus-send` arguments for upstream `fcitx5-rime` deploy (`Controller1.SetConfig`).
+pub fn build_rime_deploy_dbus_send_args() -> Vec<&'static str> {
+    vec![
+        "--session",
+        "--type=method_call",
+        "--print-reply",
+        "--dest=org.fcitx.Fcitx5",
+        "/controller",
+        "org.fcitx.Fcitx.Controller1.SetConfig",
+        "string:fcitx://config/addon/rime/deploy",
+        "variant:string:",
+    ]
+}
+
+/// Build `busctl` fallback arguments for upstream `fcitx5-rime` deploy (`Controller1.SetConfig`).
+pub fn build_rime_deploy_busctl_args() -> Vec<&'static str> {
+    vec![
+        "--user",
+        "call",
+        "org.fcitx.Fcitx5",
+        "/controller",
+        "org.fcitx.Fcitx.Controller1",
+        "SetConfig",
+        "sv",
+        FCITX5_RIME_DEPLOY_CONFIG_URI,
+        "s",
+        "",
+    ]
 }
 
 /// Generate Fcitx5 `conf/classicui.conf` tuned for Steam Deck 1280×800 readability.
@@ -2253,7 +2293,7 @@ pub fn inspect_ime_hub_with_roots(
                 )
             } else {
                 format!(
-                    "版本：{} · 请点击「部署词库」触发 Rime1.Deploy 编译（或重启输入法）以让新词库与左 Shift 生效。",
+                    "版本：{} · 请点击「部署词库」触发 Fcitx5 Rime 编译部署（或重启输入法）以让新词库与左 Shift 生效。",
                     rime_ice_version.as_deref().unwrap_or("已安装")
                 )
             },
@@ -2600,15 +2640,18 @@ fn notify_kwin_reconfigure() -> bool {
 #[cfg(target_os = "linux")]
 fn trigger_rime_dbus_deploy() -> bool {
     let mut deploy = host_command("dbus-send");
-    deploy.args([
-        "--session",
-        "--type=method_call",
-        "--print-reply",
-        "--dest=org.fcitx.Fcitx5",
-        "/rime",
-        "org.fcitx.Fcitx.Rime1.Deploy",
-    ]);
-    run_command_with_timeout(deploy, Duration::from_secs(12))
+    deploy.args(build_rime_deploy_dbus_send_args());
+    if run_command_with_timeout(deploy, Duration::from_secs(12))
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+
+    // Fallback to systemd `busctl` if `dbus-send` is unavailable or failed
+    let mut bus = host_command("busctl");
+    bus.args(build_rime_deploy_busctl_args());
+    run_command_with_timeout(bus, Duration::from_secs(12))
         .map(|o| o.status.success())
         .unwrap_or(false)
 }
@@ -2810,7 +2853,8 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
     }
 }
 
-/// Explicitly rewrite Rime custom patches and trigger `org.fcitx.Fcitx.Rime1.Deploy` via D-Bus.
+/// Explicitly rewrite Rime custom patches and trigger `Controller1.SetConfig`
+/// (`fcitx://config/addon/rime/deploy`) via D-Bus.
 pub fn deploy_rime_schema(
     db: &Database,
     remote_mgr: &RemoteInputManager,
@@ -2855,13 +2899,13 @@ pub fn deploy_rime_schema(
         }
         if !running {
             return Err(CoreError::CommandFailed(
-                "Fcitx5 未在运行，无法调用 Rime1.Deploy；请先点击「重启输入法」或重新进入桌面模式。".into(),
+                "Fcitx5 未在运行，无法触发 Rime 词库部署；请先点击「重启」或重新进入桌面模式。".into(),
             ));
         }
         let ok = trigger_rime_dbus_deploy();
         if !ok {
             return Err(CoreError::CommandFailed(
-                "调用 D-Bus org.fcitx.Fcitx.Rime1.Deploy 失败（请确认已安装 Fcitx5 Rime 插件）".into(),
+                "调用 Fcitx5 Controller1.SetConfig (addon/rime/deploy) 失败（请确认已安装 Fcitx5 Rime 插件）".into(),
             ));
         }
         let msg = "已触发 Rime 重新编译部署，雾凇拼音词库与左 Shift 配置已生效".to_string();
@@ -2874,7 +2918,7 @@ pub fn deploy_rime_schema(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let msg = "已更新 Rime 自定义补丁并模拟触发 Rime1.Deploy（非 Linux 预览模式）".to_string();
+        let msg = "已更新 Rime 自定义补丁并模拟触发 Rime 词库部署（非 Linux 预览模式）".to_string();
         let _ = db.record_audit("ime", "deploy_rime", "rime_ice", &msg, 0, "ok");
         Ok(ImeActionResult {
             ok: true,
@@ -3534,7 +3578,7 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                     is_wayland,
                 )?;
 
-                // 5. Start or reload Fcitx5 immediately and trigger Rime1.Deploy
+                // 5. Start or reload Fcitx5 immediately and trigger Rime deploy via Controller1.SetConfig
                 set_task_progress(
                     true,
                     &tid,
@@ -3612,11 +3656,30 @@ pub fn manage_corekeyboard(db: &Database, action: &str) -> CoreResult<ImeActionR
             "install" => {
                 let mut rem = host_command("flatpak");
                 rem.args(["remotes", "--columns=name,options,url"]);
-                let (scope, _) = run_command_with_timeout(rem, Duration::from_secs(4))
+                let (mut scope, _) = run_command_with_timeout(rem, Duration::from_secs(4))
                     .ok()
                     .filter(|o| o.status.success())
                     .map(|o| parse_flatpak_remotes_output(&String::from_utf8_lossy(&o.stdout)))
-                    .unwrap_or((Some("user".into()), None));
+                    .unwrap_or((None, None));
+                if scope.is_none() {
+                    let mut add_cmd = host_command("flatpak");
+                    add_cmd.args([
+                        "remote-add",
+                        "--user",
+                        "--if-not-exists",
+                        "flathub",
+                        FLATHUB_REPO_URL,
+                    ]);
+                    let out = run_command_with_timeout(add_cmd, Duration::from_secs(30))
+                        .map_err(|e| CoreError::CommandFailed(format!("添加 Flathub 失败：{e}")))?;
+                    if !out.status.success() {
+                        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        return Err(CoreError::CommandFailed(format!(
+                            "添加 Flathub 软件源失败：{err}"
+                        )));
+                    }
+                    scope = Some("user".into());
+                }
                 let scope_flag = if scope.as_deref() == Some("user") {
                     "--user"
                 } else {
@@ -5127,21 +5190,45 @@ mod tests {
         assert!(prof.contains("Name=rime"));
         assert!(prof.contains("Name=pinyin"));
 
-        // When Rime is active with Left Shift enabled: AltTriggerKeys must NOT bind Shift_L,
-        // ActiveByDefault=True so Left Shift works immediately, and no Control+Shift_L Konsole clash.
+        // When Rime is active with Left Shift enabled:
+        // - MUST emit explicit empty `AltTriggerKeys=` so Fcitx5 does not revert to compiled default Shift_L
+        // - MUST NOT emit `[Hotkey/AltTriggerKeys]`
+        // - ActiveByDefault=True so Left Shift works immediately, and no Control+Shift_L Konsole clash.
         let gcfg_rime = build_fcitx5_global_config(&cfg_rime, true);
+        assert!(gcfg_rime.contains("AltTriggerKeys=\n"));
         assert!(!gcfg_rime.contains("[Hotkey/AltTriggerKeys]"));
-        assert!(!gcfg_rime.contains("AltTriggerKeys="));
         assert!(!gcfg_rime.contains("0=Control+Shift_L"));
         assert!(gcfg_rime.contains("ActiveByDefault=True"));
         let rime_yaml = build_rime_default_custom_yaml(&cfg_rime);
         assert!(rime_yaml.contains("Shift_L: commit_code"));
         assert!(rime_yaml.contains("menu/page_size: 7"));
 
+        // Real upstream `fcitx5-rime` conf keys (prevents candidate popup jitter & global state leak)
         let rime_addon = build_fcitx5_rime_addon_config();
-        assert!(rime_addon.contains("PreeditInApplication=True"));
+        assert!(rime_addon.contains("PreeditMode=Composing text"));
+        assert!(rime_addon.contains("InputState=No"));
+        assert!(rime_addon.contains("PreeditCursorPositionAtBeginning=True"));
 
-        // When Pinyin is active, AltTriggerKeys SHOULD bind Shift_L
+        // Real upstream `fcitx5-rime` D-Bus deploy invocation via Controller1.SetConfig
+        let dbus_args = build_rime_deploy_dbus_send_args();
+        assert!(dbus_args.contains(&"org.fcitx.Fcitx.Controller1.SetConfig"));
+        assert!(dbus_args.contains(&"string:fcitx://config/addon/rime/deploy"));
+        assert!(dbus_args.contains(&"variant:string:"));
+        let busctl_args = build_rime_deploy_busctl_args();
+        assert!(busctl_args.contains(&"SetConfig"));
+        assert!(busctl_args.contains(&FCITX5_RIME_DEPLOY_CONFIG_URI));
+
+        // When shift toggle is disabled under Pinyin, AltTriggerKeys= must also be explicitly empty
+        let cfg_py_disabled = ImeUserConfig {
+            engine: "pinyin".into(),
+            shift_toggle_mode: "disabled".into(),
+            ..Default::default()
+        };
+        let gcfg_py_dis = build_fcitx5_global_config(&cfg_py_disabled, false);
+        assert!(gcfg_py_dis.contains("AltTriggerKeys=\n"));
+        assert!(!gcfg_py_dis.contains("[Hotkey/AltTriggerKeys]"));
+
+        // When Pinyin is active with Left Shift enabled, AltTriggerKeys SHOULD bind Shift_L
         let cfg_py = ImeUserConfig {
             engine: "pinyin".into(),
             shift_toggle_mode: "commit_code".into(),
@@ -5149,6 +5236,7 @@ mod tests {
             ..Default::default()
         };
         let gcfg_py = build_fcitx5_global_config(&cfg_py, false);
+        assert!(!gcfg_py.contains("AltTriggerKeys=\n"));
         assert!(gcfg_py.contains("[Hotkey/AltTriggerKeys]\n0=Shift_L"));
         assert!(gcfg_py.contains("ActiveByDefault=False"));
         assert!(gcfg_py.contains("DefaultPageSize=9"));

@@ -219,7 +219,7 @@ function buildMockOverview(): ImeHubOverview {
                 : "雾凇拼音词库等待 Rime 首次编译部署",
               detail: mockRimeDeployed
                 ? "版本：2026.12.17 · build/ 词库缓存已就绪，支持左 Shift 秒切中英"
-                : "点击「部署词库」即可触发 Rime1.Deploy 编译词库。",
+                : "点击「部署词库」即可触发 Fcitx5 Rime 编译部署词库。",
             },
             {
               id: "kwin_wayland",
@@ -300,7 +300,7 @@ export async function restartImeDaemon(): Promise<ImeActionResult> {
 export async function deployRimeSchema(): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     mockRimeDeployed = true;
-    return { ok: true, message: "已触发 Rime1.Deploy，雾凇拼音词库与左 Shift 已生效（预览模式）", detail: null };
+    return { ok: true, message: "已触发 Fcitx5 Rime 编译部署，雾凇拼音词库与左 Shift 已生效（预览模式）", detail: null };
   }
   return invoke<ImeActionResult>("deploy_rime_schema");
 }
