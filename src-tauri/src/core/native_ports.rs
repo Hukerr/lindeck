@@ -3145,7 +3145,9 @@ fn extract_single_suffix_from_zip_linux(
     dest_path: &Path,
     suffix_lower: &str,
 ) -> CoreResult<()> {
-    let entries = parse_zip_central_directory_with_limit(zip_path, UPSTREAM_ZIP_POLICY.max_entries)?;
+    let mut archive = std::fs::File::open(zip_path)?;
+    let (_, entries) =
+        parse_zip_central_directory_with_limit(&mut archive, UPSTREAM_ZIP_POLICY.max_entries)?;
     let mut total = 0u64;
     let mut matched_rel: Option<(String, u64)> = None;
     for entry in &entries {
