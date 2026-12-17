@@ -1,0 +1,97 @@
+name: Sync Open-Source Native Ports Mirror (SoH & DevilutionX)
+
+on:
+  workflow_dispatch:
+    inputs:
+      devilutionx_tag:
+        description: 'Optional DevilutionX release tag override'
+        required: false
+        default: ''
+        type: string
+      soh_cn_tag:
+        description: 'Optional Shipwright-CN release tag override'
+        required: false
+        default: ''
+        type: string
+      soh_upstream_tag:
+        description: 'Optional HarbourMasters/Shipwright release tag override'
+        required: false
+        default: ''
+        type: string
+  schedule:
+    - cron: '0 7 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-native-ports
+  cancel-in-progress: false
+
+jobs:
+  sync-native-ports:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Python mirror syntax check & unit tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/sync_native_ports.py
+          python3 -m unittest scripts/test_sync_native_ports.py -v
+
+      - name: Download, validate, and stage native port runtimes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+          DEV_TAG: ${{ inputs.devilutionx_tag || '' }}
+          SOH_CN_TAG: ${{ inputs.soh_cn_tag || '' }}
+          SOH_UP_TAG: ${{ inputs.soh_upstream_tag || '' }}
+        run: |
+          set -euo pipefail
+          args=(
+            --output-dir dist-native-ports
+            --github-repo "${GITHUB_REPOSITORY}"
+            --gitcode-repo "${GITCODE_REPO}"
+          )
+          if [ -n "${DEV_TAG}" ]; then
+            args+=(--devilutionx-tag "${DEV_TAG}")
+          fi
+          if [ -n "${SOH_CN_TAG}" ]; then
+            args+=(--soh-cn-tag "${SOH_CN_TAG}")
+          fi
+          if [ -n "${SOH_UP_TAG}" ]; then
+            args+=(--soh-upstream-tag "${SOH_UP_TAG}")
+          fi
+          python3 scripts/sync_native_ports.py "${args[@]}"
+          ls -lh dist-native-ports/
+          cat dist-native-ports/NATIVE_PORTS_SHA256SUMS.txt
+          cat dist-native-ports/native-ports.json
+
+      - name: Publish native-ports prerelease to GitCode (CN mirror)
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$GITCODE_TOKEN" ]; then
+            python3 scripts/sync_native_ports.py \
+              --output-dir dist-native-ports \
+              --upload-only \
+              --sync-gitcode "$GITCODE_REPO"
+          else
+            echo "GITCODE_TOKEN secret is not set; skipping GitCode sync."
+          fi
+
+      - name: Publish native-ports prerelease to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_native_ports.py \
+            --output-dir dist-native-ports \
+            --upload-only \
+            --sync-github "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}"

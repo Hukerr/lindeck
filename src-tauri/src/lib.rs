@@ -453,6 +453,20 @@ pub fn run() {
             commands::clear_remote_input_history,
             commands::read_deck_clipboard,
             commands::write_deck_clipboard,
+            commands::inspect_native_ports_hub,
+            commands::start_native_port_install,
+            commands::get_native_port_install_progress,
+            commands::cancel_native_port_install,
+            commands::pick_native_port_asset_files,
+            commands::validate_soh_rom,
+            commands::import_native_port_assets,
+            commands::apply_native_port_preset,
+            commands::sync_native_port_steam_shortcut,
+            commands::remove_native_port_steam_shortcut,
+            commands::launch_native_port_desktop,
+            commands::repair_native_port_runtime,
+            commands::backup_native_port_saves,
+            commands::open_native_port_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building LinDeck Tauri application");

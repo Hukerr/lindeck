@@ -36,9 +36,15 @@
   import BloodborneSection from "../components/BloodborneSection.svelte";
   import EpicSection from "../components/EpicSection.svelte";
   import GenshinSection from "../components/GenshinSection.svelte";
+  import NativePortsSection from "../components/NativePortsSection.svelte";
   import PspSection from "../components/PspSection.svelte";
   import { inspectPspHub, type PspHubOverview } from "../emulators_api";
   import { inspectEpicHub, type EpicHubOverview } from "../epic_api";
+  import {
+    inspectNativePortsHub,
+    type NativePortId,
+    type NativePortsHubOverview,
+  } from "../native_ports_api";
   import { formatBytes } from "../format";
   import {
     applyGameDisplayFix,
@@ -63,7 +69,13 @@
   import { portal } from "../portal";
   import { toast } from "../toast.svelte";
 
-  type GameHubSectionId = "non-steam" | "epic" | "emulators" | "shortcuts" | "generic";
+  type GameHubSectionId =
+    | "non-steam"
+    | "epic"
+    | "native-ports"
+    | "emulators"
+    | "shortcuts"
+    | "generic";
   type InteractiveGameId = "genshin-impact" | "bloodborne";
   type InteractiveEmulatorId = "psp";
 
@@ -150,10 +162,12 @@
   let activeSection = $state<GameHubSectionId>("non-steam");
   let selectedGameId = $state<InteractiveGameId | null>(null);
   let selectedEmulatorId = $state<InteractiveEmulatorId | null>(null);
+  let selectedNativePortId = $state<NativePortId | null>(null);
   let overview = $state<GameHubOverview | null>(null);
   let pspOverview = $state<PspHubOverview | null>(null);
   let bloodborneOverview = $state<BloodborneHubOverview | null>(null);
   let epicOverview = $state<EpicHubOverview | null>(null);
+  let nativePortsOverview = $state<NativePortsHubOverview | null>(null);
   let loading = $state<boolean>(true);
   let loadingPspOverview = $state<boolean>(false);
   let loadingBloodborneOverview = $state<boolean>(false);
@@ -162,6 +176,7 @@
   let pspReqSeq = 0;
   let bbReqSeq = 0;
   let epicReqSeq = 0;
+  let nativePortsReqSeq = 0;
 
   // Generic Windows Game importer state
   let customAppName = $state<string>("");
@@ -319,11 +334,24 @@
     }
   }
 
+  async function refreshNativePortsOverview() {
+    const seq = ++nativePortsReqSeq;
+    try {
+      const requestedAccountId = selectedAccountId.trim() || null;
+      const data = await inspectNativePortsHub(requestedAccountId);
+      if (seq !== nativePortsReqSeq) return;
+      nativePortsOverview = data;
+    } catch {
+      if (seq !== nativePortsReqSeq) return;
+    }
+  }
+
   onMount(() => {
     refreshHub(false);
     refreshPspOverview();
     refreshBloodborneOverview();
     refreshEpicOverview();
+    refreshNativePortsOverview();
   });
 
   function openNonSteamGallery() {
@@ -335,6 +363,12 @@
   function openEpicSection() {
     activeSection = "epic";
     refreshEpicOverview();
+  }
+
+  function openNativePortsSection(portId: NativePortId | null = null) {
+    activeSection = "native-ports";
+    selectedNativePortId = portId;
+    refreshNativePortsOverview();
   }
 
   function openGameCardDetail(id: InteractiveGameId) {
@@ -917,6 +951,7 @@
               refreshPspOverview();
               refreshBloodborneOverview();
               refreshEpicOverview();
+              refreshNativePortsOverview();
             }}
             aria-label="选择 Steam 账号"
             class="rounded-xl border border-border bg-panel-alt px-3 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
@@ -937,6 +972,7 @@
           refreshPspOverview();
           refreshBloodborneOverview();
           refreshEpicOverview();
+          refreshNativePortsOverview();
         }}
         disabled={loading}
         class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
@@ -985,6 +1021,22 @@
           {epicOverview?.account.logged_in
             ? epicOverview.library_total_count
             : "未登录"}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeSection === "native-ports"}
+        onclick={() => openNativePortsSection(null)}
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {activeSection === 'native-ports'
+          ? 'ld-seg-active text-ink'
+          : 'text-ink-muted hover:text-ink'}"
+      >
+        <Sparkles class="h-3.5 w-3.5 {activeSection === 'native-ports' ? 'text-accent' : ''}" />
+        <span>经典原生移植</span>
+        <span class="rounded-full bg-panel-alt border border-border px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
+          {nativePortsOverview?.ports.length ?? 2}
         </span>
       </button>
 
@@ -1389,6 +1441,19 @@
       }}
     />
 
+  {:else if activeSection === "native-ports"}
+    <!-- ==================== Section 3: Classic Native Linux Game Ports (SoH & DevilutionX) ==================== -->
+    <NativePortsSection
+      {selectedAccountId}
+      initialPortId={selectedNativePortId}
+      onSelectPort={(pid) => (selectedNativePortId = pid)}
+      onHubChanged={() => {
+        refreshHub(false);
+        refreshNativePortsOverview();
+      }}
+      onOpenShortcutsTab={() => (activeSection = "shortcuts")}
+    />
+
   {:else if activeSection === "emulators"}
     <!-- ==================== Section 2: Classic Emulators (Card Gallery -> Detail View) ==================== -->
     {#if selectedEmulatorId === null}
@@ -1697,6 +1762,24 @@
                         class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent hover:underline cursor-pointer"
                       >
                         血源诅咒 · 掌机无 DLSS
+                      </button>
+                    {/if}
+                    {#if sc.recipe_id === "native-port-soh-oot"}
+                      <button
+                        type="button"
+                        onclick={() => openNativePortsSection("soh-oot")}
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent hover:underline cursor-pointer"
+                      >
+                        时之笛 · Ship of Harkinian
+                      </button>
+                    {/if}
+                    {#if sc.recipe_id === "native-port-devilutionx"}
+                      <button
+                        type="button"
+                        onclick={() => openNativePortsSection("devilutionx-diablo")}
+                        class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent hover:underline cursor-pointer"
+                      >
+                        暗黑 1 · DevilutionX
                       </button>
                     {/if}
                     {#if sc.recipe_id === "genshin-impact"}

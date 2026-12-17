@@ -1555,6 +1555,7 @@ pub(crate) fn classify_shortcut_recipe(
     let has_psp_tag = has_tag("PSP");
     let has_bloodborne_tag = has_tag("Bloodborne");
     let has_native_linux_tag = has_tag("NativeLinux");
+    let has_native_port_tag = has_tag("NativePort");
 
     let exe_lower = entry.exe_unquoted.trim().to_ascii_lowercase();
     let exe_is_windows = exe_lower.ends_with(".exe")
@@ -1580,25 +1581,47 @@ pub(crate) fn classify_shortcut_recipe(
             || exe_lower.contains("launch-bloodborne.sh")
             || exe_lower.contains("bloodborne-bbport")
             || exe_lower.contains("bbport"));
+    let exe_targets_soh = !exe_is_windows
+        && (exe_file_name == "launch-soh.sh"
+            || exe_lower.contains("launch-soh.sh")
+            || exe_lower.contains("soh.appimage"));
+    let exe_targets_devilutionx = !exe_is_windows
+        && (exe_file_name == "launch-devilutionx.sh"
+            || exe_lower.contains("launch-devilutionx.sh")
+            || exe_lower.contains("devilutionx.appimage"));
 
     let is_native_linux = !exe_is_windows
         && (has_emulator_tag
             || has_psp_tag
             || has_bloodborne_tag
             || has_native_linux_tag
+            || has_native_port_tag
             || exe_targets_ppsspp
-            || exe_targets_bloodborne);
-    if is_native_linux {
-        let is_bloodborne_target = has_bloodborne_tag
             || exe_targets_bloodborne
-            || combined.contains("bloodborne-bbport")
-            || combined.contains("launch-bloodborne.sh");
-        let is_psp_target = !is_bloodborne_target
+            || exe_targets_soh
+            || exe_targets_devilutionx);
+    if is_native_linux {
+        let is_soh_target = exe_targets_soh || (has_native_port_tag && has_tag("SoH"));
+        let is_devilutionx_target =
+            exe_targets_devilutionx || (has_native_port_tag && has_tag("DevilutionX"));
+        let is_bloodborne_target = !is_soh_target
+            && !is_devilutionx_target
+            && (has_bloodborne_tag
+                || exe_targets_bloodborne
+                || combined.contains("bloodborne-bbport")
+                || combined.contains("launch-bloodborne.sh"));
+        let is_psp_target = !is_soh_target
+            && !is_devilutionx_target
+            && !is_bloodborne_target
             && (has_psp_tag
                 || exe_targets_ppsspp
                 || combined.contains("ppsspp")
                 || entry.app_name.to_ascii_lowercase().contains("(psp)"));
-        let recipe_id = if is_bloodborne_target {
+        let recipe_id = if is_soh_target {
+            Some("native-port-soh-oot".to_string())
+        } else if is_devilutionx_target {
+            Some("native-port-devilutionx".to_string())
+        } else if is_bloodborne_target {
             Some("bloodborne-linux".to_string())
         } else if is_psp_target {
             Some("psp-ppsspp".to_string())
@@ -1607,7 +1630,11 @@ pub(crate) fn classify_shortcut_recipe(
         } else {
             None
         };
-        let edition_id = if is_bloodborne_target || is_psp_target {
+        let edition_id = if is_soh_target
+            || is_devilutionx_target
+            || is_bloodborne_target
+            || is_psp_target
+        {
             Some("native-linux".to_string())
         } else {
             None

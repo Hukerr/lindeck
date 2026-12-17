@@ -21,6 +21,7 @@ pub mod host_cmd;
 pub mod ime;
 pub mod lan_drop;
 pub mod mods;
+pub mod native_ports;
 pub mod network;
 pub mod param_sfo;
 pub mod proc_sys;

@@ -229,6 +229,24 @@ use crate::core::mods::{
     LegitimateModSourcesReport, ModInstallResult, ModManagerOverview, ModSourceInspection,
     ModToggleResult, ModUninstallResult,
 };
+use crate::core::native_ports::{
+    apply_native_port_preset as core_apply_native_port_preset,
+    backup_native_port_saves as core_backup_native_port_saves,
+    cancel_native_port_install as core_cancel_native_port_install,
+    get_native_port_install_progress as core_get_native_port_install_progress,
+    import_native_port_assets as core_import_native_port_assets,
+    inspect_native_ports_hub as core_inspect_native_ports_hub,
+    launch_native_port_desktop as core_launch_native_port_desktop,
+    open_native_port_folder as core_open_native_port_folder,
+    pick_native_port_asset_files as core_pick_native_port_asset_files,
+    remove_native_port_steam_shortcut as core_remove_native_port_steam_shortcut,
+    repair_native_port_runtime as core_repair_native_port_runtime,
+    start_native_port_install as core_start_native_port_install,
+    sync_native_port_steam_shortcut as core_sync_native_port_steam_shortcut,
+    validate_soh_rom as core_validate_soh_rom, NativePortActionResult, NativePortBackupResult,
+    NativePortImportResult, NativePortInstallProgress, NativePortInstallRequest,
+    NativePortRomCheck, NativePortShortcutSyncResult, NativePortsHubOverview,
+};
 use crate::core::network::{
     collect_network_snapshot, probe_dual_channel_ip, run_https_speedtest, run_ping_once,
     run_ttl_traceroute, DualIpReport, NetworkSnapshot, PingSample, SpeedtestResult, TraceHop,
@@ -6115,6 +6133,169 @@ pub async fn write_deck_clipboard(text: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || core_write_system_clipboard(&text).map_err(map_err))
         .await
         .map_err(map_err)?
+}
+
+// ==================== Classic Native Linux Game Ports (SoH & DevilutionX) ====================
+
+#[tauri::command]
+pub async fn inspect_native_ports_hub(
+    account_id: Option<String>,
+) -> Result<NativePortsHubOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(core_inspect_native_ports_hub(account_id.as_deref()))
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn start_native_port_install(
+    state: State<'_, AppState>,
+    req: NativePortInstallRequest,
+) -> Result<NativePortInstallProgress, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_start_native_port_install(db, req).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn get_native_port_install_progress() -> Result<NativePortInstallProgress, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(core_get_native_port_install_progress()))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn cancel_native_port_install() -> Result<NativePortActionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(core_cancel_native_port_install()))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn pick_native_port_asset_files(port_id: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_pick_native_port_asset_files(&port_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn validate_soh_rom(rom_path: String) -> Result<NativePortRomCheck, String> {
+    tauri::async_runtime::spawn_blocking(move || core_validate_soh_rom(&rom_path).map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn import_native_port_assets(
+    state: State<'_, AppState>,
+    port_id: String,
+    paths: Vec<String>,
+) -> Result<NativePortImportResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_import_native_port_assets(&db, &port_id, &paths).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn apply_native_port_preset(
+    state: State<'_, AppState>,
+    port_id: String,
+) -> Result<NativePortActionResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_apply_native_port_preset(&db, &port_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn sync_native_port_steam_shortcut(
+    state: State<'_, AppState>,
+    port_id: String,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<NativePortShortcutSyncResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_sync_native_port_steam_shortcut(&db, &port_id, account_id.as_deref(), restart_steam)
+            .map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn remove_native_port_steam_shortcut(
+    state: State<'_, AppState>,
+    port_id: String,
+    account_id: Option<String>,
+    restart_steam: bool,
+) -> Result<NativePortActionResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_remove_native_port_steam_shortcut(&db, &port_id, account_id.as_deref(), restart_steam)
+            .map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn launch_native_port_desktop(
+    state: State<'_, AppState>,
+    port_id: String,
+) -> Result<NativePortActionResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_launch_native_port_desktop(&db, &port_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn repair_native_port_runtime(
+    state: State<'_, AppState>,
+    port_id: String,
+) -> Result<NativePortActionResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_repair_native_port_runtime(&db, &port_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn backup_native_port_saves(
+    state: State<'_, AppState>,
+    port_id: String,
+) -> Result<NativePortBackupResult, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core_backup_native_port_saves(&db, &port_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn open_native_port_folder(port_id: String, kind: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_open_native_port_folder(&port_id, &kind).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
 }
 
 fn build_relaunch_waiter_script() -> &'static str {

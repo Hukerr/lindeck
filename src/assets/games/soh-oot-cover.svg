@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-label="Ship of Harkinian Native Linux Editorial Cover">
+  <defs>
+    <linearGradient id="sohBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#071310" />
+      <stop offset="50%" stop-color="#0C1E18" />
+      <stop offset="100%" stop-color="#08110E" />
+    </linearGradient>
+
+    <radialGradient id="emeraldHalo" cx="68%" cy="40%" r="52%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28" />
+      <stop offset="38%" stop-color="#059669" stop-opacity="0.14" />
+      <stop offset="72%" stop-color="#D97706" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#071310" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="goldCore" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.34" />
+      <stop offset="48%" stop-color="#F59E0B" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#071310" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="goldTri" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FEF3C7" />
+      <stop offset="42%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+
+    <linearGradient id="bladeSteel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" stop-opacity="0.92" />
+      <stop offset="52%" stop-color="#94A3B8" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#334155" stop-opacity="0.88" />
+    </linearGradient>
+
+    <linearGradient id="hiltBlue" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="55%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+
+    <pattern id="sohGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#F6F5F0" stroke-opacity="0.03" stroke-width="1" />
+    </pattern>
+
+    <filter id="goldGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- 1. Forest Obsidian Studio Backdrop -->
+  <rect width="1280" height="720" fill="url(#sohBg)" />
+  <rect width="1280" height="720" fill="url(#sohGrid)" />
+  <rect width="1280" height="720" fill="url(#emeraldHalo)" />
+
+  <!-- 2. Astrolabe Time Rings & Golden Sacred Triangles (Right Focus) -->
+  <g transform="translate(860 320)">
+    <circle r="272" fill="url(#goldCore)" />
+    <circle r="244" fill="none" stroke="#F6F5F0" stroke-opacity="0.07" stroke-width="1.2" />
+    <circle r="204" fill="none" stroke="#34D399" stroke-opacity="0.22" stroke-width="1.2" stroke-dasharray="7 11" />
+    <circle r="164" fill="none" stroke="#FBBF24" stroke-opacity="0.25" stroke-width="1.4" />
+
+    <!-- Cardinal markers -->
+    <g stroke="#FDE68A" stroke-opacity="0.34" stroke-width="1.4">
+      <line x1="0" y1="-260" x2="0" y2="-232" />
+      <line x1="0" y1="232" x2="0" y2="260" />
+      <line x1="-260" y1="0" x2="-232" y2="0" />
+      <line x1="232" y1="0" x2="260" y2="0" />
+    </g>
+
+    <!-- Geometric Three Golden Triangles (Sacred Relic Motif) -->
+    <g filter="url(#goldGlow)">
+      <polygon points="0,-128 -68,-10 68,-10" fill="url(#goldTri)" stroke="#FEF3C7" stroke-width="1.5" />
+      <polygon points="-70,-6 -138,112 -2,112" fill="url(#goldTri)" stroke="#FEF3C7" stroke-width="1.5" />
+      <polygon points="70,-6 2,112 138,112" fill="url(#goldTri)" stroke="#FEF3C7" stroke-width="1.5" />
+    </g>
+
+    <!-- Minimalist Geometric Sword Pedestal Silhouette -->
+    <g opacity="0.92">
+      <polygon points="0,-182 -10,-156 -8,76 8,76 10,-156" fill="url(#bladeSteel)" />
+      <line x1="0" y1="-176" x2="0" y2="74" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1.2" />
+      <path d="M -54 76 L -24 62 L 24 62 L 54 76 L 34 94 L -34 94 Z" fill="url(#hiltBlue)" stroke="#93C5FD" stroke-width="1.2" />
+      <rect x="-7" y="94" width="14" height="58" rx="3" fill="#1E3A8A" stroke="#60A5FA" stroke-width="1.2" />
+      <polygon points="0,164 -11,152 11,152" fill="#FBBF24" />
+    </g>
+  </g>
+
+  <!-- 3. Subtle Kokiri Firefly Motes -->
+  <g fill="#6EE7B7">
+    <circle cx="540" cy="210" r="3" opacity="0.65" />
+    <circle cx="615" cy="410" r="2.2" opacity="0.48" />
+    <circle cx="1090" cy="185" r="2.8" opacity="0.58" />
+    <circle cx="1145" cy="460" r="2.4" opacity="0.45" />
+    <circle cx="680" cy="145" r="2" opacity="0.5" />
+  </g>
+
+  <!-- 4. Left Technical Metadata Accent -->
+  <g transform="translate(64 108)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+    <rect x="0" y="0" width="212" height="28" rx="14" fill="#10B981" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.38" />
+    <text x="16" y="18" fill="#A7F3D0" font-size="13" letter-spacing="1.4">NATIVE LINUX · SOH</text>
+    <line x1="0" y1="54" x2="290" y2="54" stroke="#FBBF24" stroke-opacity="0.35" stroke-width="1.5" />
+    <text x="0" y="88" fill="#E2E8F0" fill-opacity="0.55" font-size="14" letter-spacing="1.8">60/90 FPS · 16:10 · FREE LOOK · 简体中文</text>
+  </g>
+</svg>

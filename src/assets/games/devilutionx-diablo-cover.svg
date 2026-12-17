@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-label="DevilutionX Native Linux Editorial Cover">
+  <defs>
+    <linearGradient id="d1Bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#110909" />
+      <stop offset="50%" stop-color="#1B0E0D" />
+      <stop offset="100%" stop-color="#0B0707" />
+    </linearGradient>
+
+    <radialGradient id="emberGlow" cx="68%" cy="42%" r="52%">
+      <stop offset="0%" stop-color="#EF4444" stop-opacity="0.32" />
+      <stop offset="36%" stop-color="#B91C1C" stop-opacity="0.16" />
+      <stop offset="70%" stop-color="#7C2D12" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#110909" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="soulstoneGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCA5A5" />
+      <stop offset="38%" stop-color="#EF4444" />
+      <stop offset="76%" stop-color="#991B1B" />
+      <stop offset="100%" stop-color="#450A0A" />
+    </linearGradient>
+
+    <linearGradient id="archStone" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2E1B1A" />
+      <stop offset="100%" stop-color="#140C0C" />
+    </linearGradient>
+
+    <pattern id="d1Grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#F6F5F0" stroke-opacity="0.028" stroke-width="1" />
+    </pattern>
+
+    <filter id="crimsonGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="14" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- 1. Cathedral Obsidian Backdrop -->
+  <rect width="1280" height="720" fill="url(#d1Bg)" />
+  <rect width="1280" height="720" fill="url(#d1Grid)" />
+  <rect width="1280" height="720" fill="url(#emberGlow)" />
+
+  <!-- 2. Tristram Gothic Archway & Soulstone Emblem (Right Focus) -->
+  <g transform="translate(870 330)">
+    <!-- Outer arcane rings -->
+    <circle r="244" fill="none" stroke="#F6F5F0" stroke-opacity="0.06" stroke-width="1.2" />
+    <circle r="204" fill="none" stroke="#EF4444" stroke-opacity="0.22" stroke-width="1.2" stroke-dasharray="8 10" />
+    <circle r="158" fill="none" stroke="#F59E0B" stroke-opacity="0.22" stroke-width="1.4" />
+
+    <!-- Gothic Arch Silhouette -->
+    <path d="M -170 390 L -170 -30 Q -170 -195 0 -245 Q 170 -195 170 -30 L 170 390 L 118 390 L 118 -20 Q 118 -142 0 -184 Q -118 -142 -118 -20 L -118 390 Z" fill="url(#archStone)" stroke="#EF4444" stroke-opacity="0.24" stroke-width="1.4" />
+
+    <!-- Faceted Crimson Soulstone Crystal -->
+    <g filter="url(#crimsonGlow)">
+      <polygon points="0,-148 76,-20 0,148 -76,-20" fill="url(#soulstoneGrad)" stroke="#FECACA" stroke-opacity="0.72" stroke-width="1.6" />
+      <polygon points="0,-148 34,-18 0,148 -34,-18" fill="#FEF2F2" fill-opacity="0.16" />
+      <line x1="-76" y1="-20" x2="76" y2="-20" stroke="#FCA5A5" stroke-opacity="0.45" stroke-width="1.2" />
+      <line x1="0" y1="-148" x2="0" y2="148" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1.2" />
+    </g>
+  </g>
+
+  <!-- 3. Floating Hellfire Embers -->
+  <g fill="#FB923C">
+    <circle cx="560" cy="480" r="3" opacity="0.65" />
+    <circle cx="640" cy="240" r="2.4" opacity="0.52" />
+    <circle cx="1095" cy="215" r="2.8" opacity="0.6" />
+    <circle cx="1150" cy="490" r="2.2" opacity="0.5" />
+    <circle cx="710" cy="545" r="2.6" opacity="0.58" />
+  </g>
+
+  <!-- 4. Left Technical Metadata Accent -->
+  <g transform="translate(64 108)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+    <rect x="0" y="0" width="246" height="28" rx="14" fill="#EF4444" fill-opacity="0.16" stroke="#F87171" stroke-opacity="0.42" />
+    <text x="16" y="18" fill="#FECACA" font-size="13" letter-spacing="1.4">NATIVE LINUX · DEVILUTIONX</text>
+    <line x1="0" y1="54" x2="310" y2="54" stroke="#F59E0B" stroke-opacity="0.38" stroke-width="1.5" />
+    <text x="0" y="88" fill="#E2E8F0" fill-opacity="0.58" font-size="14" letter-spacing="1.6">GAMEPAD · WIDESCREEN · 简体中文 · 试玩版</text>
+  </g>
+</svg>
