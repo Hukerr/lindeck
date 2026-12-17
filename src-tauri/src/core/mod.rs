@@ -30,6 +30,7 @@ pub mod runtime_download;
 pub mod save_archive;
 pub mod software;
 pub mod steam;
+pub mod steam_keyboard;
 pub mod steam_vdf;
 pub mod system_ops;
 pub mod updater;

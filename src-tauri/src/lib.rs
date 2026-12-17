@@ -441,6 +441,8 @@ pub fn run() {
             commands::pick_epic_install_dir,
             commands::open_epic_folder,
             commands::inspect_ime_hub,
+            commands::inspect_steam_keyboard,
+            commands::configure_steam_keyboard,
             commands::start_ime_setup,
             commands::get_ime_task_progress,
             commands::apply_ime_config,

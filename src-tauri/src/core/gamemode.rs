@@ -140,12 +140,17 @@ try:
         try:
             svc_st = os.fstat(svc_fd)
             if not stat.S_ISDIR(svc_st.st_mode) or svc_st.st_uid != 0 or svc_st.st_gid != 0 or (svc_st.st_mode & 0o022) != 0:
-                raise SystemExit("Unsafe ~/homebrew/services directory ownership or permissions")
-            bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=svc_fd)
+                raise SystemExit("Decky 的 ~/homebrew/services 目录归属或写入权限不安全，请先在「找回小插头」检查并修复。")
+            bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=svc_fd)
             try:
                 bin_st = os.fstat(bin_fd)
-                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != 0 or (bin_st.st_mode & 0o022) != 0:
-                    raise SystemExit("Unsafe PluginLoader binary ownership or permissions")
+                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != 0 or bin_st.st_nlink != 1 or bin_st.st_mode & 0o022:
+                    raise SystemExit("PluginLoader 归属、链接或写入权限异常，请安装校验过的正式版。")
+                hdr = os.read(bin_fd, 20)
+                if not (1048576 <= bin_st.st_size <= 268435456 and hdr[:6] == b"\x7fELF\x02\x01" and hdr[18:20] == b"\x3e\x00"):
+                    raise SystemExit("PluginLoader 文件格式异常，请安装校验过的正式版。")
+                if not bin_st.st_mode & 0o111:
+                    raise SystemExit("PluginLoader 缺少执行权限，请先离线修复服务与 CEF。")
             finally:
                 os.close(bin_fd)
         finally:
@@ -157,7 +162,7 @@ finally:
 
 sys_dir_fd = os.open("/etc/systemd/system", dir_flags)
 try:
-    unit_fd = os.open("plugin_loader.service", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=sys_dir_fd)
+    unit_fd = os.open("plugin_loader.service", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=sys_dir_fd)
     try:
         unit_st = os.fstat(unit_fd)
         if not stat.S_ISREG(unit_st.st_mode) or unit_st.st_uid != 0 or (unit_st.st_mode & 0o022) != 0:
@@ -233,6 +238,7 @@ case "${ACTION}" in
     DIR_NAME="${2:-}"
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
+    verify_plugin_loader_before_start
     STAGING_SRC="${3:-}"
     if [[ -z "${STAGING_SRC}" || ! -d "${STAGING_SRC}" || -L "${STAGING_SRC}" ]]; then
       echo "Invalid staging directory" >&2
@@ -1169,7 +1175,7 @@ try:
         svc_fd = os.open("services", dir_flags, dir_fd=hb_fd)
         try:
             try:
-                bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=svc_fd)
+                bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=svc_fd)
             except FileNotFoundError:
                 raise SystemExit(f"PluginLoader binary not found at {real_home}/homebrew/services/PluginLoader")
             try:
@@ -1636,12 +1642,17 @@ try:
         try:
             svc_st = os.fstat(svc_fd)
             if not stat.S_ISDIR(svc_st.st_mode) or svc_st.st_uid != 0 or svc_st.st_gid != 0 or (svc_st.st_mode & 0o022) != 0:
-                raise SystemExit("Unsafe ~/homebrew/services directory ownership or permissions")
-            bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=svc_fd)
+                raise SystemExit("Decky 的 ~/homebrew/services 目录归属或写入权限不安全，请先在「找回小插头」检查并修复。")
+            bin_fd = os.open("PluginLoader", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=svc_fd)
             try:
                 bin_st = os.fstat(bin_fd)
-                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != 0 or (bin_st.st_mode & 0o022) != 0:
-                    raise SystemExit("Unsafe PluginLoader binary ownership or permissions")
+                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != 0 or bin_st.st_nlink != 1 or bin_st.st_mode & 0o022:
+                    raise SystemExit("PluginLoader 归属、链接或写入权限异常，请安装校验过的正式版。")
+                hdr = os.read(bin_fd, 20)
+                if not (1048576 <= bin_st.st_size <= 268435456 and hdr[:6] == b"\x7fELF\x02\x01" and hdr[18:20] == b"\x3e\x00"):
+                    raise SystemExit("PluginLoader 文件格式异常，请安装校验过的正式版。")
+                if not bin_st.st_mode & 0o111:
+                    raise SystemExit("PluginLoader 缺少执行权限，请先离线修复服务与 CEF。")
             finally:
                 os.close(bin_fd)
         finally:
@@ -1653,7 +1664,7 @@ finally:
 
 sys_dir_fd = os.open("/etc/systemd/system", dir_flags)
 try:
-    unit_fd = os.open("plugin_loader.service", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=sys_dir_fd)
+    unit_fd = os.open("plugin_loader.service", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=sys_dir_fd)
     try:
         unit_st = os.fstat(unit_fd)
         if not stat.S_ISREG(unit_st.st_mode) or unit_st.st_uid != 0 or (unit_st.st_mode & 0o022) != 0:
@@ -1698,6 +1709,7 @@ case "${ACTION}" in
     DIR_NAME="${2:-}"
     validate_dir_name "${DIR_NAME}"
     check_homebrew_dirs
+    verify_plugin_loader_before_start
     STAGING_SRC="${3:-}"
     if [[ -z "${STAGING_SRC}" || ! -d "${STAGING_SRC}" || -L "${STAGING_SRC}" ]]; then
       echo "Invalid staging directory" >&2
@@ -7219,32 +7231,17 @@ pub fn inspect_decky_environment() -> DeckyEnvironmentStatus {
     }
 }
 
-/// Start, stop, or restart `plugin_loader.service` via strictly allowlisted `pkexec systemctl`
-/// (or via the root-owned Polkit passwordless helper when enabled).
+/// Use the same privileged startup checks with or without passwordless mode.
 pub fn set_decky_service_state(action: &str) -> CoreResult<DeckyServiceResult> {
-    let args = validate_pkexec_systemctl_action_args(action, "plugin_loader.service")?;
+    validate_pkexec_systemctl_action_args(action, "plugin_loader.service")?;
     let clean_action = action.trim().to_string();
 
     #[cfg(target_os = "linux")]
     {
-        let pw_status = inspect_decky_passwordless_status();
-        if pw_status.enabled && !pw_status.needs_refresh {
-            run_static_decky_helper(&["service", &clean_action])?;
-        } else {
-            let out = host_command("pkexec")
-                .args(&args)
-                .output()
-                .map_err(|e| CoreError::CommandFailed(format!("无法调用 pkexec: {}", e)))?;
-
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(CoreError::CommandFailed(if stderr.is_empty() {
-                    "管理员授权已取消或执行失败（如未设置 deck 密码，请先在终端运行 passwd）".into()
-                } else {
-                    stderr
-                }));
-            }
+        if clean_action != "stop" {
+            require_decky_restart_ready(&resolve_home_dir())?;
         }
+        run_static_decky_helper(&["service", &clean_action])?;
 
         let service_active = is_systemd_unit_active("plugin_loader.service");
         let service_enabled = is_systemd_unit_enabled("plugin_loader.service");
@@ -7268,7 +7265,7 @@ pub fn set_decky_service_state(action: &str) -> CoreResult<DeckyServiceResult> {
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (args, clean_action);
+        let _ = clean_action;
         Err(CoreError::UnsupportedPlatform(
             "Decky Loader 服务控制仅在 SteamOS / Linux 环境下可用".into(),
         ))
@@ -8220,6 +8217,8 @@ fn stage_and_deploy_plugin_zip_linux(
     auto_localize: bool,
     restart_after: bool,
 ) -> CoreResult<PluginInstallResult> {
+    let home = resolve_home_dir();
+    require_decky_restart_ready(&home)?;
     let zip_str = zip_path.to_string_lossy().into_owned();
     let inspection = inspect_archive(&zip_str)?;
     if !inspection.can_extract {
@@ -8230,7 +8229,6 @@ fn stage_and_deploy_plugin_zip_linux(
         ));
     }
 
-    let home = resolve_home_dir();
     let staging_dir = resolve_plugin_staging_base(&home).join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&staging_dir)?;
     let _staging_guard = TempDirGuard(staging_dir.clone());
@@ -9430,11 +9428,185 @@ fn read_safe_mode_manifest(homebrew_dir: &Path) -> Option<SafeModeManifest> {
     Some(manifest)
 }
 
+#[derive(Debug)]
+enum DeckyRestartIssue {
+    Repair(String),
+    Reinstall(String),
+    Blocked(String),
+}
+
+impl DeckyRestartIssue {
+    fn plan(&self) -> (&'static str, String) {
+        match self {
+            Self::Repair(reason) => ("repair", format!(
+                "{reason}。请到「游戏模式与插件 → 找回小插头」选择「离线修复服务与 CEF」。"
+            )),
+            Self::Reinstall(reason) => ("stable", format!(
+                "{reason}。请到「游戏模式与插件 → 找回小插头」安装校验过的 Decky 正式版，保留已有插件。"
+            )),
+            Self::Blocked(reason) => ("blocked", format!(
+                "{reason}。无法安全自动修复，请先核实该路径的类型和访问权限，再重新检测。"
+            )),
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn decky_services_issue(uid: u32, gid: u32, mode: u32) -> Option<String> {
+    if uid == 0 && gid == 0 && mode & 0o022 == 0 {
+        return None;
+    }
+    Some(format!(
+        "~/homebrew/services 当前属主和属组为 {uid}:{gid}，权限为 {:04o}，需要 root:root 且组和其他用户不可写",
+        mode & 0o7777
+    ))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn decky_loader_issue(
+    services_issue: Option<String>,
+    reusable: bool,
+    executable: bool,
+) -> Option<DeckyRestartIssue> {
+    // The official installer can leave services owned by deck, while PluginLoader
+    // itself is root-owned. Only an explicit repair may normalize that directory.
+    if !reusable {
+        let reason = "PluginLoader 未通过属主、写入权限、硬链接数或 ELF 格式检查";
+        return Some(DeckyRestartIssue::Reinstall(match services_issue {
+            Some(dir) => format!("{dir}。{reason}"),
+            None => reason.into(),
+        }));
+    }
+    if let Some(reason) = services_issue {
+        return Some(DeckyRestartIssue::Repair(reason));
+    }
+    (!executable).then(|| DeckyRestartIssue::Repair("PluginLoader 缺少执行权限".into()))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn decky_exec_matches(text: &str, home: &Path, real_home: &Path) -> bool {
+    let allowed = [home, real_home].map(|dir| format!("{}/homebrew/services/PluginLoader", dir.display()));
+    let mut found = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(exec) = line.strip_prefix("ExecStart=") {
+            if !allowed.iter().any(|path| path == exec.trim()) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
+/// Read-only user-facing preflight. The privileged helpers independently recheck
+/// the descriptors before committing the plugin and again before service startup.
+#[cfg(target_os = "linux")]
+fn decky_restart_issue(home: &Path, unit: &Path) -> Option<DeckyRestartIssue> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use self::DeckyRestartIssue::{Blocked, Reinstall, Repair};
+
+    let hb = home.join("homebrew");
+    let services = hb.join("services");
+    let loader = services.join("PluginLoader");
+    let mut missing = None;
+    let mut services_issue = None;
+    for (path, label) in [
+        (home, "用户主目录"),
+        (hb.as_path(), "~/homebrew"),
+        (services.as_path(), "~/homebrew/services"),
+    ] {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if !m.is_dir() => return Some(Blocked(format!("{label} 是符号链接或非常规目录"))),
+            Ok(m) => {
+                if path == services.as_path() {
+                    services_issue = decky_services_issue(m.uid(), m.gid(), m.mode());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && path != home => {
+                missing = Some(Reinstall(format!("未找到 {label} 目录")));
+                break;
+            }
+            Err(_) => return Some(Blocked(format!("无法检查 {label}"))),
+        }
+    }
+
+    // Do not suggest either installer for an unexpected unit symlink. The
+    // masking symlink to /dev/null is handled explicitly by both repair paths.
+    let unit_issue = match std::fs::symlink_metadata(unit) {
+        Ok(m) if m.file_type().is_symlink() => {
+            if std::fs::read_link(unit).ok().as_deref() != Some(Path::new("/dev/null")) {
+                return Some(Blocked("plugin_loader.service 指向了异常的符号链接".into()));
+            }
+            Some(Repair("Decky 服务已被系统屏蔽".into()))
+        }
+        Ok(m) if !m.is_file() => return Some(Blocked("plugin_loader.service 不是普通文件".into())),
+        Ok(m) if m.uid() != 0 || m.mode() & 0o022 != 0 => {
+            Some(Repair("plugin_loader.service 未归 root 所有或允许组和其他用户写入".into()))
+        }
+        Ok(_) => {
+            let mut text = String::new();
+            let read = File::options()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(unit)
+                .and_then(|file| file.take(65537).read_to_string(&mut text));
+            let real_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+            if !matches!(read, Ok(0..=65536)) || !decky_exec_matches(&text, home, &real_home) {
+                Some(Repair("无法验证 plugin_loader.service 的启动路径".into()))
+            } else {
+                None
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Some(Repair("未找到 plugin_loader.service".into()))
+        }
+        Err(_) => return Some(Blocked("无法检查 plugin_loader.service".into())),
+    };
+    if missing.is_some() {
+        return missing;
+    }
+    let executable = match std::fs::symlink_metadata(&loader) {
+        Ok(m) if m.is_file() => m.mode() & 0o111 != 0,
+        Ok(_) => return Some(Blocked("PluginLoader 是符号链接或非常规文件".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Some(Reinstall("未找到 Decky 主程序 PluginLoader".into()));
+        }
+        Err(_) => return Some(Blocked("无法检查 ~/homebrew/services/PluginLoader".into())),
+    };
+    decky_loader_issue(services_issue, decky_loader_safe_to_reuse(&loader), executable).or(unit_issue)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn decky_restart_issue(_home: &Path, _unit: &Path) -> Option<DeckyRestartIssue> {
+    None
+}
+
+pub fn decky_restart_blocker(home: &Path, unit: &Path) -> Option<String> {
+    decky_restart_issue(home, unit).map(|issue| issue.plan().1)
+}
+
+#[cfg(target_os = "linux")]
+fn require_decky_restart_ready(home: &Path) -> CoreResult<()> {
+    if let Some(reason) = decky_restart_blocker(home, Path::new(DECKY_SYSTEMD_UNIT_PATH)) {
+        return Err(CoreError::SecurityViolation(reason));
+    }
+    Ok(())
+}
+
 /// Distinguish a missing QAM entry from a broken plugin. A listening backend
 /// alone cannot tell us whether Steam actually rendered the plug icon.
-fn decky_icon_plan(r: &DeckyRecoveryReport) -> (&'static str, String) {
+fn decky_icon_plan(
+    r: &DeckyRecoveryReport,
+    restart_issue: Option<&DeckyRestartIssue>,
+) -> (&'static str, String) {
+    if let Some(issue @ DeckyRestartIssue::Blocked(_)) = restart_issue {
+        return issue.plan();
+    }
     if let Some(conflict) = r.port_8080_conflict.as_ref().or(r.port_1337_conflict.as_ref()) {
         return ("ports", format!("{}。请先为占用程序更换端口，再重新检测。", conflict));
+    }
+    if let Some(issue) = restart_issue {
+        return issue.plan();
     }
     if !r.loader_binary_valid {
         let why = if !r.loader_binary_exists {
@@ -9494,6 +9666,7 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
     let home = resolve_home_dir();
     let homebrew_dir = home.join("homebrew");
     let loader_bin = homebrew_dir.join("services").join("PluginLoader");
+    let restart_issue = decky_restart_issue(&home, Path::new(DECKY_SYSTEMD_UNIT_PATH));
     let cef_enabled = check_cef_marker_exists(&home);
     let installed_plugins = scan_decky_plugins_in_homebrew(&homebrew_dir);
 
@@ -9527,7 +9700,10 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
     let sockets: Option<String> = None;
     let backend_listening = sockets.as_deref().map(decky_backend_listening);
     #[cfg(target_os = "linux")]
-    let loader_binary_valid = decky_loader_safe_to_reuse(&loader_bin);
+    let loader_binary_valid = !matches!(
+        &restart_issue,
+        Some(DeckyRestartIssue::Reinstall(_) | DeckyRestartIssue::Blocked(_))
+    );
     #[cfg(not(target_os = "linux"))]
     let loader_binary_valid = false;
     let outdated_plugin_ids: Vec<String> = catalog
@@ -9618,12 +9794,8 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
                 ));
             }
         }
-        if loader_binary_exists && !loader_binary_root_owned {
-            perm_issues.push("PluginLoader 二进制文件归属非 root，受保护服务将拒绝直接拉起".into());
-        } else if loader_binary_exists && !loader_binary_valid {
-            perm_issues.push("PluginLoader 格式、链接数或写入权限异常，请通过正式版安装包替换".into());
-        } else if loader_meta.as_ref().is_some_and(|m| m.mode() & 0o111 == 0) {
-            perm_issues.push("PluginLoader 缺少可执行权限，可通过离线修复恢复".into());
+        if let Some(issue) = &restart_issue {
+            perm_issues.push(issue.plan().1);
         }
         for sub in ["settings", "data", "logs"] {
             let p = homebrew_dir.join(sub);
@@ -9779,7 +9951,16 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
     let mut recommended_actions = Vec::new();
 
     // Check 1: Systemd Service & Ports
-    if !loader_binary_valid {
+    if let Some(DeckyRestartIssue::Blocked(reason)) = &restart_issue {
+        checks.push(SteamCheckItem {
+            id: "decky_service".into(),
+            title: "Decky 后台服务".into(),
+            status: "error".into(),
+            summary: "Decky 服务路径异常，已阻止自动修改".into(),
+            detail: reason.clone(),
+        });
+        recommended_actions.push("请先核实 Decky 服务文件与目录，处理异常路径后再检测。".into());
+    } else if !loader_binary_valid {
         checks.push(SteamCheckItem {
             id: "decky_service".into(),
             title: "Decky 后台服务".into(),
@@ -9990,17 +10171,20 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
             title: "目录与权限完整性".into(),
             status: "ok".into(),
             summary: "~/homebrew 配置、数据与核心文件权限正常".into(),
-            detail: "settings / data / logs 均归属当前用户，PluginLoader 权限完整。".into(),
+            detail: "已检查 settings、data、logs，以及 services、PluginLoader 和服务启动路径。".into(),
         });
     } else {
         checks.push(SteamCheckItem {
             id: "decky_perms".into(),
             title: "目录与权限完整性".into(),
             status: "error".into(),
-            summary: format!("检测到 {} 项目录权限漂移", permission_issues.len()),
+            summary: format!("检测到 {} 项权限或启动路径异常", permission_issues.len()),
             detail: permission_issues.join("；"),
         });
-        recommended_actions.push("修复 ~/homebrew 目录权限以消除插件 PermissionError".into());
+        recommended_actions.push(match &restart_issue {
+            Some(issue) => issue.plan().1,
+            None => "修复 ~/homebrew 目录权限以消除插件 PermissionError".into(),
+        });
     }
 
     // Check 7: Outdated Plugins & Safe Mode
@@ -10110,7 +10294,7 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
         recommended_actions,
         decky_loader_mirrors: catalog.decky_loader,
     };
-    let (action, hint) = decky_icon_plan(&report);
+    let (action, hint) = decky_icon_plan(&report, restart_issue.as_ref());
     report.icon_action = action.into();
     report.icon_hint = hint;
     report
@@ -10150,6 +10334,11 @@ fn snapshot_decky_settings(home: &Path, data_dir: &Path) -> CoreResult<Option<St
 
 #[cfg(target_os = "linux")]
 fn prepare_decky_recovery(home: &Path) -> CoreResult<Option<String>> {
+    if let Some(issue @ DeckyRestartIssue::Blocked(_)) =
+        decky_restart_issue(home, Path::new(DECKY_SYSTEMD_UNIT_PATH))
+    {
+        return Err(CoreError::SecurityViolation(issue.plan().1));
+    }
     if let Some(ss) = decky_sockets() {
         if let Some(conflict) = parse_ss_port_8080_conflict(&ss).or_else(|| {
             parse_ss_port_1337_conflict(&ss, is_systemd_unit_active("plugin_loader.service"))
@@ -10163,8 +10352,13 @@ fn prepare_decky_recovery(home: &Path) -> CoreResult<Option<String>> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn decky_verification_problem(result: &DeckyRecoveryActionResult) -> Option<&'static str> {
-    if !result.service_enabled {
+fn decky_verification_problem<'a>(
+    result: &DeckyRecoveryActionResult,
+    restart_blocker: Option<&'a str>,
+) -> Option<&'a str> {
+    if restart_blocker.is_some() {
+        restart_blocker
+    } else if !result.service_enabled {
         Some("服务未启用开机自启")
     } else if !result.service_active {
         Some("Decky 后台服务没有稳定运行")
@@ -10204,11 +10398,13 @@ fn finish_decky_recovery(
     result.service_enabled = is_systemd_unit_enabled("plugin_loader.service");
     result.cef_enabled = check_cef_marker_exists(home);
     result.atomic_keep_written = Path::new(STEAMOS_ATOMIC_DECKY_LOADER_KEEP_PATH).is_file();
-    if let Some(problem) = decky_verification_problem(&result) {
-        result.message.push_str(&format!("。复检未通过，{}。", problem));
+    let blocker = decky_restart_blocker(home, Path::new(DECKY_SYSTEMD_UNIT_PATH));
+    if let Some(problem) = decky_verification_problem(&result, blocker.as_deref()) {
+        result.ok = false;
+        result.message.push_str(&format!("。复检未通过，{}。", problem.trim_end_matches('。')));
     } else {
         result.ok = channel_error.is_none();
-        result.message.push_str("。服务、自启、1337 端口和 CEF 标记已通过复检。请完全重启 Steam，回到游戏模式按「…」确认小插头。");
+        result.message.push_str("。服务路径与权限、自启、1337 端口和 CEF 标记已通过复检。请完全重启 Steam，回到游戏模式按「…」确认小插头。");
     }
     if let Some(err) = channel_error {
         result.message.push_str(&format!(" 频道设置未更新，{}", err));
@@ -10231,10 +10427,10 @@ pub fn repair_decky_service_and_cef() -> CoreResult<DeckyRecoveryActionResult> {
     #[cfg(target_os = "linux")]
     {
         let home = resolve_home_dir();
-        if !decky_loader_safe_to_reuse(&home.join("homebrew/services/PluginLoader")) {
-            return Err(CoreError::SecurityViolation(
-                "本地主程序缺失或未通过安全检查，请用正式版安装包修复。".into(),
-            ));
+        if let Some(issue) = decky_restart_issue(&home, Path::new(DECKY_SYSTEMD_UNIT_PATH)) {
+            if !matches!(issue, DeckyRestartIssue::Repair(_)) {
+                return Err(CoreError::SecurityViolation(issue.plan().1));
+            }
         }
         let backup_path = prepare_decky_recovery(&home)?;
 
@@ -10467,6 +10663,7 @@ pub fn batch_update_installed_plugins(
             });
         }
 
+        require_decky_restart_ready(&resolve_home_dir())?;
         let pref_is_github = catalog.selected_source.as_deref() == Some("github");
         let cache_dir = resolve_plugin_cache_dir();
         std::fs::create_dir_all(&cache_dir)?;
@@ -10584,13 +10781,19 @@ pub fn batch_update_installed_plugins(
             }
         }
 
-        let mut restarted_decky = false;
-        if updated_count > 0 && run_static_decky_helper(&["service", "restart"]).is_ok() {
-            restarted_decky = is_systemd_unit_active("plugin_loader.service");
-        }
+        let restart_note = if updated_count > 0 {
+            match run_static_decky_helper(&["service", "restart"]) {
+                Ok(()) if is_systemd_unit_active("plugin_loader.service") => None,
+                Ok(()) => Some("未确认 Decky 服务运行状态，请到「找回小插头」重新检测。".to_string()),
+                Err(err) => Some(format!("插件文件已更新，但 Decky 重启失败。{err}")),
+            }
+        } else {
+            None
+        };
+        let restarted_decky = updated_count > 0 && restart_note.is_none();
 
         let total = items.len();
-        let message = format!(
+        let mut message = format!(
             "批量更新完成：成功 {} 款，失败 {} 款{}{}",
             updated_count,
             failed_count,
@@ -10605,6 +10808,10 @@ pub fn batch_update_installed_plugins(
                 ""
             }
         );
+        if let Some(note) = restart_note {
+            message.push_str("。");
+            message.push_str(&note);
+        }
 
         Ok(BatchPluginUpdateResult {
             total,
@@ -11739,6 +11946,85 @@ multiplier = 2
     }
 
     #[test]
+    fn decky_services_drift_uses_explicit_offline_repair_only_for_a_trusted_loader() {
+        let healthy = DeckyRecoveryReport {
+            loader_binary_valid: true,
+            unit_active: true,
+            unit_enabled: true,
+            unit_exists: true,
+            cef_enabled: true,
+            permissions_ok: true,
+            backend_listening: Some(true),
+            ..Default::default()
+        };
+        assert!(decky_services_issue(0, 0, 0o40755).is_none());
+        for (uid, gid, mode) in [(1000, 1000, 0o755), (0, 1000, 0o755), (0, 0, 0o775), (0, 0, 0o757)] {
+            let dir = decky_services_issue(uid, gid, mode);
+            assert!(dir.is_some());
+            let offline = decky_loader_issue(dir.clone(), true, true);
+            let (action, hint) = decky_icon_plan(&healthy, offline.as_ref());
+            assert_eq!(action, "repair");
+            assert!(hint.contains("~/homebrew/services") && hint.contains("离线修复"));
+            let replace = decky_loader_issue(dir, false, true);
+            assert_eq!(decky_icon_plan(&healthy, replace.as_ref()).0, "stable");
+        }
+        assert!(decky_loader_issue(None, true, true).is_none());
+        assert_eq!(decky_loader_issue(None, true, false).unwrap().plan().0, "repair");
+        let blocked = DeckyRestartIssue::Blocked("异常路径".into());
+        assert_eq!(decky_icon_plan(&healthy, Some(&blocked)).0, "blocked");
+    }
+
+    #[test]
+    fn decky_start_path_must_match_the_expected_user_or_canonical_home() {
+        let home = Path::new("/home/deck");
+        let real = Path::new("/var/home/deck");
+        let check = |unit: &str| decky_exec_matches(unit, home, real);
+        assert!(check("[Service]\nExecStart=/home/deck/homebrew/services/PluginLoader"));
+        assert!(check("ExecStart=/var/home/deck/homebrew/services/PluginLoader\n"));
+        assert!(!check("# ExecStart=/home/deck/homebrew/services/PluginLoader"));
+        assert!(!check("ExecStart=/home/deck/homebrew/services/PluginLoader\nExecStart=/tmp/other"));
+    }
+
+    #[test]
+    fn decky_install_helpers_check_permissions_before_deploy_and_before_restart() {
+        for script in [normalized_decky_helper_script(), normalized_decky_root_plugin_script()] {
+            let install = script.split_once("install|install-no-restart)").unwrap().1;
+            let check = install.find("verify_plugin_loader_before_start").unwrap();
+            assert!(check < install.find("copy_work_to_dir_fd").unwrap());
+            assert!(check < install.find("os.rename(tmp_name, dir_name").unwrap());
+            assert!(script.contains("svc_st.st_uid != 0 or svc_st.st_gid != 0"));
+            assert!(script.contains("svc_st.st_mode & 0o022"));
+            assert!(script.contains("bin_st.st_uid != 0 or bin_st.st_nlink != 1"));
+            assert!(script.contains("verify_plugin_loader_before_start\n    systemctl restart plugin_loader.service"));
+        }
+        let helper = normalized_decky_helper_script();
+        let repair = helper.split_once("repair-unit-and-perms)").unwrap().1;
+        assert!(repair.find("if LOADER_UID != 0").unwrap() < repair.find("os.fchown(svc_fd, 0, 0)").unwrap());
+        assert!(repair.find("os.fchmod(svc_fd, 0o755)").unwrap() < repair.find("verify_plugin_loader_before_start").unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn decky_restart_preflight_rejects_links_without_changing_the_target() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let temp = crate::core::save_archive::StagingDirGuard::create_in(&std::env::temp_dir()).unwrap();
+        let hb = temp.path.join("homebrew");
+        let unit = temp.path.join("plugin_loader.service");
+        std::fs::create_dir(&hb).unwrap();
+        let target = temp.path.join("other");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o777)).unwrap();
+        symlink(&target, hb.join("services")).unwrap();
+        let issue = decky_restart_blocker(&temp.path, &unit).unwrap();
+        assert!(issue.contains("services") && issue.contains("无法安全自动修复"));
+        assert_eq!(std::fs::metadata(target).unwrap().permissions().mode() & 0o777, 0o777);
+        std::fs::remove_file(hb.join("services")).unwrap();
+        assert!(decky_restart_blocker(&temp.path, &unit).unwrap().contains("正式版"));
+        symlink("unexpected", &unit).unwrap();
+        assert!(decky_restart_blocker(&temp.path, &unit).unwrap().contains("无法安全自动修复"));
+    }
+
+    #[test]
     fn missing_plug_repair_plan_preserves_local_loader_unless_invalid() {
         let mut report = DeckyRecoveryReport {
             retained_plugin_count: 3,
@@ -11746,27 +12032,27 @@ multiplier = 2
             permissions_ok: true,
             ..Default::default()
         };
-        assert_eq!(decky_icon_plan(&report).0, "stable");
+        assert_eq!(decky_icon_plan(&report, None).0, "stable");
         report.loader_binary_exists = true;
-        assert_eq!(decky_icon_plan(&report).0, "stable");
+        assert_eq!(decky_icon_plan(&report, None).0, "stable");
         report.loader_binary_valid = true;
-        assert_eq!(decky_icon_plan(&report).0, "repair");
+        assert_eq!(decky_icon_plan(&report, None).0, "repair");
         report.unit_exists = true;
         report.unit_enabled = true;
         report.unit_active = true;
         report.backend_listening = Some(true);
-        assert_eq!(decky_icon_plan(&report).0, "cef");
+        assert_eq!(decky_icon_plan(&report, None).0, "cef");
         report.cef_enabled = true;
-        assert_eq!(decky_icon_plan(&report).0, "verify");
+        assert_eq!(decky_icon_plan(&report, None).0, "verify");
         report.backend_listening = Some(false);
-        assert_eq!(decky_icon_plan(&report).0, "repair");
+        assert_eq!(decky_icon_plan(&report, None).0, "repair");
         report.backend_listening = Some(true);
         report.crash_loop_detected = true;
-        assert_eq!(decky_icon_plan(&report).0, "safe_mode");
+        assert_eq!(decky_icon_plan(&report, None).0, "safe_mode");
         report.safe_mode_active = true;
-        assert_eq!(decky_icon_plan(&report).0, "restore");
+        assert_eq!(decky_icon_plan(&report, None).0, "restore");
         report.port_1337_conflict = Some("busy".into());
-        assert_eq!(decky_icon_plan(&report).0, "ports");
+        assert_eq!(decky_icon_plan(&report, None).0, "ports");
     }
 
     #[test]
@@ -11782,16 +12068,18 @@ multiplier = 2
             cef_enabled: true,
             ..Default::default()
         };
-        assert!(decky_verification_problem(&result).is_some());
+        assert!(decky_verification_problem(&result, None).is_some());
         result.backend_listening = Some(false);
-        assert!(decky_verification_problem(&result).is_some());
+        assert!(decky_verification_problem(&result, None).is_some());
         result.backend_listening = Some(true);
-        assert!(decky_verification_problem(&result).is_none());
+        assert!(decky_verification_problem(&result, None).is_none());
+        let blocker = "服务目录权限复检失败";
+        assert_eq!(decky_verification_problem(&result, Some(blocker)), Some(blocker));
         result.service_enabled = false;
-        assert!(decky_verification_problem(&result).is_some());
+        assert!(decky_verification_problem(&result, None).is_some());
         result.service_enabled = true;
         result.cef_enabled = false;
-        assert!(decky_verification_problem(&result).is_some());
+        assert!(decky_verification_problem(&result, None).is_some());
     }
 
     #[test]

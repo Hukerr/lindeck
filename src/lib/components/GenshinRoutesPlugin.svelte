@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { ChevronDown, Compass, Download, RefreshCw } from "lucide-svelte";
+  import { ChevronDown, Compass, Download, RefreshCw, Wrench } from "lucide-svelte";
+  import { diagnoseDeckyRecovery, installOrSwitchDeckyLoader, repairDeckyServiceAndCef } from "../gamemode_api";
   import {
     inspectGenshinRoutesPlugin,
     installGenshinRoutesPlugin,
@@ -12,15 +13,21 @@
   let confirming = $state(false);
   let checking = $state(false);
   let installing = $state(false);
+  let repair = $state<"repair" | "stable" | null>(null);
+  let repairing = $state(false);
+  let repairHint = $state("");
+  let busy = $derived(checking || installing || repairing);
   let result = $state("");
   let error = $state("");
   let disabled = $derived(status?.installed_version != null && !status.enabled);
-  let canInstall = $derived(status?.bundled && status.decky_ready && !status.safe_mode && !disabled);
+  let canInstall = $derived(status?.bundled && status.decky_ready && !status.restart_blocker && !status.safe_mode && !disabled);
 
   async function checkStatus() {
-    if (checking || installing) return;
+    if (busy) return;
     checking = true;
     confirming = false;
+    repair = null;
+    repairHint = "";
     error = "";
     result = "";
     try {
@@ -35,8 +42,67 @@
 
   onMount(() => { void checkStatus(); });
 
+  async function planRepair() {
+    if (busy) return;
+    checking = true;
+    error = result = repairHint = "";
+    repair = null;
+    try {
+      const report = await diagnoseDeckyRecovery(true);
+      status = await inspectGenshinRoutesPlugin();
+      if (!status.restart_blocker) {
+        result = "Decky 的重启条件已恢复，请到游戏模式确认插件是否出现。";
+      } else {
+        repairHint = report.icon_hint;
+        if (report.icon_action === "repair" || report.icon_action === "stable") {
+          repair = report.icon_action;
+        }
+      }
+    } catch (e) {
+      error = String(e);
+    } finally {
+      checking = false;
+    }
+  }
+
+  async function confirmRepair() {
+    if (busy || !repair) return;
+    repairing = true;
+    error = result = "";
+    try {
+      // Never reinstall the routes ZIP as a side effect of fixing the loader.
+      const report = await diagnoseDeckyRecovery(true);
+      if (report.icon_action !== repair) {
+        error = "Decky 状态已变化，请重新检测。";
+        return;
+      }
+      const done = repair === "stable"
+        ? await installOrSwitchDeckyLoader("stable")
+        : await repairDeckyServiceAndCef();
+      const message = done.message + (done.backup_path ? " 配置备份位于 " + done.backup_path : "");
+      if (done.ok) result = message;
+      else error = message;
+    } catch (e) {
+      error = String(e);
+    } finally {
+      repair = null;
+      repairHint = "";
+      await rereadAfterAction();
+      repairing = false;
+    }
+  }
+
+  async function rereadAfterAction() {
+    try {
+      status = await inspectGenshinRoutesPlugin();
+    } catch {
+      status = null;
+      error = [error, "未能复检插件状态，请重新检测。"].filter(Boolean).join(" ");
+    }
+  }
+
   async function confirmInstall() {
-    if (!confirming || !canInstall || installing || checking) return;
+    if (!confirming || !canInstall || busy) return;
     installing = true;
     confirming = false;
     error = "";
@@ -47,10 +113,10 @@
         ? "助手已安装，Decky 已重启。请在游戏模式按「…」检查插件列表。"
         : "助手已安装，未确认 Decky 运行状态。请到「游戏模式与插件」检查服务。";
       showGuide = true;
-      status = await inspectGenshinRoutesPlugin();
     } catch (e) {
       error = String(e);
     } finally {
+      await rereadAfterAction();
       installing = false;
     }
   }
@@ -67,8 +133,8 @@
           <h3 class="text-sm font-semibold text-ink">原神跑图助手</h3>
           <span class="text-xs text-ink-muted">独立 Decky 插件</span>
           {#if status?.installed_version != null}
-            <span class="text-xs {disabled ? 'text-warn' : 'text-ok'}">
-              {disabled ? "已停用" : "已安装"} {status.installed_version}
+            <span class="text-xs {disabled || status.restart_blocker ? 'text-warn' : 'text-ok'}">
+              {disabled ? "已停用" : status.restart_blocker ? "文件已写入" : "已安装"} {status.installed_version}
             </span>
           {/if}
         </div>
@@ -90,7 +156,7 @@
         <button
           type="button"
           class="ld-btn-pri inline-flex items-center gap-1.5 px-3 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-55"
-          disabled={installing || checking || confirming}
+          disabled={busy || confirming}
           onclick={() => (confirming = true)}
         >
           {#if installing}
@@ -103,7 +169,7 @@
       {:else}
         <button
           type="button"
-          disabled={checking || installing}
+          disabled={busy}
           class="ld-btn-ghost inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg cursor-pointer disabled:opacity-55"
           onclick={checkStatus}
         >
@@ -116,7 +182,31 @@
 
   {#if status && !canInstall}
     <div class="text-xs text-ink-muted leading-relaxed">
-      {#if !status.decky_ready}
+      {#if status.restart_blocker}
+        <div class="space-y-2 rounded-lg bg-warn/10 border border-warn/30 p-3">
+          <p class="font-semibold text-warn">Decky 服务暂时无法安全重启</p>
+          <p class="break-words text-ink-body">{status.restart_blocker}</p>
+          {#if status.installed_version && !disabled}
+            <p>已找到助手文件。先修复 Decky，再到游戏模式确认加载，无需反复安装助手。</p>
+          {/if}
+          {#if repairHint && repairHint !== status.restart_blocker}
+            <p class="text-ink-body">{repairHint}</p>
+          {/if}
+          {#if repair}
+            <p>将备份已有配置，{repair === "stable" ? "联网下载并安装正式版 Decky Loader" : "离线修复服务目录、系统服务和 CEF 标记"}，并重启 Decky。其他插件会短暂中断，可能需要管理员授权。</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" disabled={busy} class="ld-btn-pri rounded-lg px-3 py-2 cursor-pointer" onclick={confirmRepair}>
+                {repairing ? "正在修复并复检…" : "确认修复并重启 Decky"}
+              </button>
+              <button type="button" disabled={busy} class="ld-btn-ghost rounded-lg px-3 py-2 cursor-pointer" onclick={() => { repair = null; repairHint = ""; }}>取消</button>
+            </div>
+          {:else if !repairHint}
+            <button type="button" disabled={busy} class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-3 py-2 cursor-pointer disabled:opacity-50" onclick={planRepair}>
+              <Wrench class="h-3.5 w-3.5" />检查 Decky 修复方案
+            </button>
+          {/if}
+        </div>
+      {:else if !status.decky_ready}
         请先到「游戏模式与插件 → 找回小插头」安装或修复 Decky Loader。
       {:else if status.safe_mode}
         正处于安全模式，请在「游戏模式与插件」中退出安全模式后再安装。

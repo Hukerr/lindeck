@@ -136,6 +136,7 @@
   let uninstalling = $state(false);
 
   const iconActionLabel: Record<DeckyRecoveryReport["icon_action"], string> = {
+    blocked: "重新检查路径",
     ports: "重新检测端口",
     stable: "安装正式版并恢复入口",
     repair: "离线修复小插头",
@@ -148,6 +149,7 @@
     busyRecoveryAction || busyDeckyAction || busyCef || busyBatchUpdate || busyBackup ||
     installingPluginId || togglingPluginDir || uninstalling || importingZip || busyBatchI18n || busyI18nPluginDir
   ));
+  let repairBlocked = $derived(recoveryReport?.icon_action === "blocked" || recoveryReport?.icon_action === "ports");
 
   const STORE_CATEGORIES: { id: StoreCategoryFilter; label: string }[] = [
     { id: "all", label: "全部" },
@@ -579,6 +581,7 @@
   async function handleRestoreIcon() {
     if (recoveryBusy || loadingRecovery || !recoveryReport) return;
     switch (recoveryReport.icon_action) {
+      case "blocked":
       case "ports":
         return runRecoveryDiagnostics(true);
       case "cef":
@@ -2288,7 +2291,7 @@
                 disabled={loadingRecovery || recoveryBusy}
                 class="ld-btn-ghost rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-55"
               >本地复检</button>
-              {#if recoveryReport && recoveryReport.icon_action !== "ports"}
+              {#if recoveryReport && !repairBlocked}
                 <button
                   type="button"
                   onclick={handleRestoreIcon}
@@ -2451,7 +2454,7 @@
           <!-- Action 1 -->
           <button
             type="button"
-            disabled={recoveryBusy || loadingRecovery || !recoveryReport?.loader_binary_valid || recoveryReport?.icon_action === "ports"}
+            disabled={recoveryBusy || loadingRecovery || !recoveryReport?.loader_binary_valid || repairBlocked}
             onclick={() => repairDecky("local")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-accent/45 transition-colors cursor-pointer disabled:opacity-55"
           >
@@ -2476,7 +2479,7 @@
           <!-- Action 2 -->
           <button
             type="button"
-            disabled={recoveryBusy || recoveryReport?.icon_action === "ports"}
+            disabled={recoveryBusy || repairBlocked}
             onclick={() => repairDecky("stable")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 border-accent/30 hover:border-accent/60 transition-colors cursor-pointer disabled:opacity-55"
           >
@@ -2501,7 +2504,7 @@
           <!-- Action 3 -->
           <button
             type="button"
-            disabled={recoveryBusy || recoveryReport?.icon_action === "ports"}
+            disabled={recoveryBusy || repairBlocked}
             onclick={() => repairDecky("prerelease")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-amber-500/45 transition-colors cursor-pointer disabled:opacity-55"
           >

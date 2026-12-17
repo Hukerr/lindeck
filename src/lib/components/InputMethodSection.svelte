@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import {
     AlertTriangle,
     ArrowRight,
@@ -35,10 +35,12 @@
     applyImeConfig,
     clearRemoteInputHistory,
     configureChromiumWaylandIme,
+    configureSteamKeyboard,
     deployRimeSchema,
     getImeTaskProgress,
     getRemoteInputStatus,
     inspectImeHub,
+    inspectSteamKeyboard,
     manageCorekeyboard,
     openFcitx5Configtool,
     readDeckClipboard,
@@ -52,6 +54,8 @@
     type ImeTaskProgress,
     type ImeUserConfig,
     type RemoteInputStatus,
+    type SteamKeyboardAction,
+    type SteamKeyboardReport,
   } from "../ime_api";
   import { portal } from "../portal";
   import { toast } from "../toast.svelte";
@@ -121,6 +125,99 @@
   let restoreRemoveFlatpak = $state<boolean>(false);
   let restoreRemoveRimeData = $state<boolean>(false);
   let busyRestore = $state<boolean>(false);
+
+  // Both tabs share one manual Steam keyboard check, independent of the desktop IME status.
+  let tabs: HTMLDivElement;
+  let keyboardReport = $state<SteamKeyboardReport | null>(null);
+  let keyboardBusy = $state<"check" | SteamKeyboardAction | null>(null);
+  let keyboardConfirm = $state<SteamKeyboardAction | null>(null);
+  let keyboardNotice = $state("");
+  let keyboardError = $state("");
+  let keyboardBlocked = $derived(Boolean(
+    keyboardBusy || busySetupStart || taskProgress?.active || busyApply || busyRestart ||
+    busyDeployRime || busyRestore || busyConfigTool || busyChromiumFlags
+  ));
+  let daemonAction = $derived(hub?.is_wayland && hub.kwin_wayland_ime_configured ? "重载" : "重启");
+  const keyboardLabels: Record<SteamKeyboardReport["state"], string> = {
+    ready: "系统拼音已注册",
+    conflict: "IBus 接口冲突",
+    relogin: "需重新进入桌面",
+    inactive: "系统 IBus 未运行",
+    missing: "缺少系统组件",
+    unknown: "无法确认",
+    unsupported: "当前环境不支持",
+  };
+  const keyboardActions = {
+    isolate: {
+      title: "分开使用 Fcitx5 和 IBus",
+      confirm: "确认分开使用",
+      detail: "仅停用 Fcitx5 的 IBus 兼容接口，保留桌面 Rime 和 KWin 设置。依赖此接口的其他应用可能受影响。重新进入桌面后生效，可在这里还原。",
+    },
+    start: {
+      title: "本次启动系统 IBus",
+      confirm: "确认启动",
+      detail: "仅为当前用户会话启动系统 ibus-daemon，不接管 XIM，也不改自启动设置。启动后将自动复检。",
+    },
+    restore: {
+      title: "还原兼容接口",
+      confirm: "确认还原",
+      detail: "恢复调整前的 Fcitx5 IBus 兼容设置，需重新登录桌面。Steam + X 中文键盘可能再次提示加入预览通道。",
+    },
+  } satisfies Record<SteamKeyboardAction, { title: string; confirm: string; detail: string }>;
+
+  function resetKeyboardCheck() {
+    keyboardReport = null;
+    keyboardConfirm = null;
+    keyboardNotice = "";
+    keyboardError = "";
+  }
+
+  async function checkSteamKeyboard() {
+    if (keyboardBlocked) return;
+    resetKeyboardCheck();
+    keyboardBusy = "check";
+    try {
+      keyboardReport = await inspectSteamKeyboard();
+    } catch (e) {
+      keyboardError = `无法检查 Steam 软键盘。\n${String(e)}`;
+    } finally {
+      keyboardBusy = null;
+    }
+  }
+
+  async function confirmSteamKeyboardAction() {
+    const action = keyboardConfirm;
+    if (!action || keyboardBlocked || !keyboardReport) return;
+    if (action === "restore" ? !keyboardReport.can_restore : keyboardReport.action !== action) return;
+    keyboardBusy = action;
+    resetKeyboardCheck();
+    try {
+      const res = await configureSteamKeyboard(action);
+      const message = [res.message, res.detail].filter(Boolean).join(" ");
+      if (!res.ok) {
+        keyboardError = message || "操作未完成，请重新检查。";
+        return;
+      }
+      keyboardNotice = message;
+      if (action === "start") {
+        keyboardBusy = "check";
+        keyboardReport = await inspectSteamKeyboard();
+      } else {
+        keyboardNotice += " 请先保存工作，切到游戏模式再返回桌面，然后在这里重新检查。";
+      }
+    } catch (e) {
+      keyboardError = `${keyboardNotice ? "自动复检失败" : "操作未完成"}，请重新检查。\n${String(e)}`;
+    } finally {
+      keyboardBusy = null;
+    }
+  }
+
+  async function showPhoneClipboard() {
+    keyboardConfirm = null;
+    imeSubTab = "phone";
+    await tick();
+    tabs?.scrollIntoView({ block: "start" });
+  }
 
   let isFcitx5Installed = $derived(
     Boolean(hub?.fcitx5_flatpak_installed || hub?.fcitx5_native_installed),
@@ -295,6 +392,7 @@
   });
 
   function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") keyboardConfirm = null;
     if (e.key === "Escape" && showRestoreModal && !busyRestore) {
       showRestoreModal = false;
     }
@@ -420,7 +518,8 @@
   // ==================== Fcitx5 + rime-ice Handlers ====================
 
   async function handleStartSetup() {
-    if (busySetupStart || taskProgress?.active) return;
+    if (keyboardBlocked) return;
+    resetKeyboardCheck();
     busySetupStart = true;
     try {
       const res = await startImeSetup({
@@ -452,7 +551,8 @@
   }
 
   async function handleApplyConfig() {
-    if (busyApply) return;
+    if (keyboardBlocked) return;
+    resetKeyboardCheck();
     busyApply = true;
     try {
       const res = await applyImeConfig(draftConfig);
@@ -467,15 +567,17 @@
   }
 
   async function handleRestartDaemon() {
-    if (busyRestart) return;
+    if (keyboardBlocked) return;
+    resetKeyboardCheck();
     busyRestart = true;
     try {
       const res = await restartImeDaemon();
-      toast.ok(res.message);
+      if (res.ok) toast.ok(res.message);
+      else toast.warn(res.message);
       await refreshHub(false, false);
       onStatusUpdated?.();
     } catch (e) {
-      toast.error(`重启 Fcitx5 失败：${String(e)}`);
+      toast.error(`${daemonAction} Fcitx5 失败：${String(e)}`);
     } finally {
       busyRestart = false;
     }
@@ -541,7 +643,8 @@
   }
 
   async function handleConfirmRestore() {
-    if (busyRestore) return;
+    if (keyboardBlocked) return;
+    resetKeyboardCheck();
     busyRestore = true;
     try {
       const res = await uninstallOrRestoreIme(restoreRemoveFlatpak, restoreRemoveRimeData);
@@ -559,15 +662,131 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
+{#snippet steamKeyboardHelp()}
+  <section aria-label="Steam + X 中文键盘排障" class="rounded-xl border border-accent/35 bg-accent-soft/45 px-3.5 py-3 space-y-2.5 text-xs">
+    <div class="flex flex-wrap items-center gap-3">
+      <div class="flex-1 min-w-[230px] space-y-1">
+        <h3 class="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+          <Keyboard class="h-4 w-4 text-accent shrink-0" />
+          Steam + X 中文键盘提示「加入预览通道」？
+        </h3>
+        <p class="text-ink-body leading-relaxed">
+          通常是 Steam 找不到系统 IBus 拼音。桌面 Rime 可单独运行，先保留稳定版并检查。
+        </p>
+      </div>
+      <button
+        type="button"
+        onclick={checkSteamKeyboard}
+        disabled={keyboardBlocked}
+        class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-2 font-semibold cursor-pointer disabled:opacity-55"
+      >
+        {#if keyboardBusy}
+          <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+          {keyboardBusy === "check" ? "检查中…" : "处理中…"}
+        {:else}
+          <Stethoscope class="h-3.5 w-3.5" />
+          {keyboardReport || keyboardNotice || keyboardError ? "重新检查" : "检查 Steam 软键盘"}
+        {/if}
+      </button>
+    </div>
+
+    <div aria-live="polite" class="space-y-2 empty:hidden">
+      {#if keyboardNotice}
+        <p class="leading-relaxed text-ink-body break-words">{keyboardNotice}</p>
+      {/if}
+      {#if keyboardError}
+        <p class="leading-relaxed text-danger whitespace-pre-line break-words">{keyboardError}</p>
+      {/if}
+      {#if keyboardReport}
+        {@const report = keyboardReport}
+        <div class="border-t border-border/70 pt-2 space-y-1.5">
+          <p class="leading-relaxed text-ink-body break-words">
+            <strong class="mr-1.5 {report.state === 'ready' ? 'text-ok' : 'text-warn'}">{keyboardLabels[report.state]}</strong>
+            {report.message}
+          </p>
+          {#if report.state !== "unsupported"}
+            <div class="flex flex-wrap gap-x-4 gap-y-1 text-ink-muted">
+              <span>系统 IBus · {report.ibus_present ? "已安装" : "未检测到"}</span>
+              <span>pinyin · {report.pinyin_registered ? "已注册" : report.pinyin_installed ? "已安装，未确认注册" : "未检测到"}</span>
+              <span>Fcitx5 兼容接口 · {report.fcitx_owns_ibus ? "正占用 IBus" : report.ibus_frontend === null ? "状态未知" : report.ibus_frontend ? "已启用" : "已停用"}</span>
+            </div>
+          {/if}
+          {#if report.state === "ready"}
+            <p class="text-ink-body leading-relaxed">
+              点入文本框，按 Steam + X，点地球仪选「简体中文」并试打 nihao。若仍报错，请保存工作并重启 Steam 后再试。
+            </p>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    {#if keyboardReport && !keyboardBusy}
+      {@const action = keyboardReport.action}
+      {#if keyboardConfirm}
+        {@const info = keyboardActions[keyboardConfirm]}
+        <div class="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2.5 space-y-2">
+          <p class="text-ink leading-relaxed">{info.detail}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onclick={confirmSteamKeyboardAction}
+              disabled={keyboardBlocked}
+              class="ld-btn-pri rounded-lg px-3 py-2 font-semibold cursor-pointer disabled:opacity-55"
+            >{info.confirm}</button>
+            <button type="button" onclick={() => (keyboardConfirm = null)} class="ld-btn-ghost rounded-lg px-3 py-2 cursor-pointer">
+              取消
+            </button>
+          </div>
+        </div>
+      {:else if action !== "none" || keyboardReport.can_restore}
+        <div class="flex items-center gap-2 flex-wrap">
+          {#if action !== "none"}
+            <button
+              type="button"
+              onclick={() => (keyboardConfirm = action)}
+              disabled={keyboardBlocked}
+              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold cursor-pointer disabled:opacity-55"
+            >
+              <Wrench class="h-3.5 w-3.5" />
+              {keyboardActions[action].title}
+            </button>
+          {/if}
+          {#if keyboardReport.can_restore}
+            <button
+              type="button"
+              onclick={() => (keyboardConfirm = "restore")}
+              disabled={keyboardBlocked}
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-3 py-2 cursor-pointer disabled:opacity-55"
+            >
+              <RotateCcw class="h-3.5 w-3.5" />
+              {keyboardActions.restore.title}
+            </button>
+          {/if}
+        </div>
+      {/if}
+    {/if}
+    {#if keyboardReport || keyboardNotice || keyboardError}
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-muted">
+        <span>临时输入可用地球仪切到英语，或用手机发送中文后粘贴。</span>
+        <button type="button" onclick={showPhoneClipboard} class="inline-flex items-center gap-1 text-accent font-medium cursor-pointer hover:underline">
+          <Smartphone class="h-3.5 w-3.5" />
+          打开手机剪贴板
+          <ArrowRight class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    {/if}
+  </section>
+{/snippet}
+
 <div class="space-y-4 min-w-0">
   <!-- Focused Sub-Tab & Telemetry Strip -->
-  <div class="ld-glass-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  <div bind:this={tabs} class="ld-glass-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="ld-seg inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="输入助手功能切换">
       <button
         type="button"
         role="tab"
         aria-selected={imeSubTab === "phone"}
-        onclick={() => (imeSubTab = "phone")}
+        onclick={showPhoneClipboard}
         class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors {imeSubTab === 'phone'
           ? 'ld-seg-active text-ink'
           : 'text-ink-muted hover:text-ink'}"
@@ -583,7 +802,7 @@
         type="button"
         role="tab"
         aria-selected={imeSubTab === "fcitx5"}
-        onclick={() => (imeSubTab = "fcitx5")}
+        onclick={() => { keyboardConfirm = null; imeSubTab = "fcitx5"; }}
         class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors {imeSubTab === 'fcitx5'
           ? 'ld-seg-active text-ink'
           : 'text-ink-muted hover:text-ink'}"
@@ -599,7 +818,7 @@
         type="button"
         role="tab"
         aria-selected={imeSubTab === "gamemode"}
-        onclick={() => (imeSubTab = "gamemode")}
+        onclick={() => { keyboardConfirm = null; imeSubTab = "gamemode"; }}
         class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors {imeSubTab === 'gamemode'
           ? 'ld-seg-active text-ink'
           : 'text-ink-muted hover:text-ink'}"
@@ -612,7 +831,7 @@
     <div class="flex flex-wrap items-center gap-2 shrink-0">
       {#if hub}
         <span class="text-xs font-mono text-ink-muted hidden sm:inline">
-          {hub.is_wayland ? "Wayland" : hub.session_type.toUpperCase()} · Fcitx5 {hub.fcitx5_state_label}
+          {hub.is_wayland ? "Wayland" : hub.session_type.toUpperCase()} · 桌面 Fcitx5 {hub.fcitx5_state_label}
         </span>
       {/if}
       <button
@@ -649,7 +868,7 @@
                 </span>
               </div>
               <p class="text-sm text-ink-muted mt-0.5 leading-relaxed">
-                手机扫码即可直接用搜狗 / 讯飞 / 微信键盘或<strong class="text-ink">语音听写</strong>实时上屏，支持常用命令短语与双向剪贴板。
+                在同一可信局域网内开启扫码打字，用手机发送中文或语音听写结果。若无法自动上屏，请在目标输入框中粘贴。
               </p>
             </div>
           </div>
@@ -910,17 +1129,18 @@
               <button
                 type="button"
                 onclick={handleRestartDaemon}
-                disabled={busyRestart}
+                disabled={keyboardBlocked}
+                title={daemonAction === "重载" ? "保留 KWin 的输入法连接并重载配置。更改 IBus 兼容接口后仍需重新登录桌面。" : "重启桌面 Fcitx5"}
                 class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <RefreshCw class="h-3.5 w-3.5 {busyRestart ? 'animate-spin' : ''}" />
-                <span>重启</span>
+                <span>{busyRestart ? `${daemonAction}中…` : daemonAction}</span>
               </button>
               {#if hub.rime_ice_installed || hub.fcitx5_rime_addon_installed}
                 <button
                   type="button"
                   onclick={handleDeployRime}
-                  disabled={busyDeployRime}
+                  disabled={busyDeployRime || Boolean(keyboardBusy)}
                   class="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent hover:brightness-105 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   title="触发 Fcitx5 Controller1.SetConfig (addon/rime/deploy) 立即重新编译雾凇拼音词库与左 Shift 设置"
                 >
@@ -931,7 +1151,7 @@
               <button
                 type="button"
                 onclick={handleOpenConfigTool}
-                disabled={busyConfigTool}
+                disabled={busyConfigTool || Boolean(keyboardBusy)}
                 class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <Settings2 class="h-3.5 w-3.5" />
@@ -940,6 +1160,7 @@
               <button
                 type="button"
                 onclick={() => (showRestoreModal = true)}
+                disabled={keyboardBlocked}
                 class="inline-flex items-center gap-1 rounded-xl border border-danger/35 bg-danger/10 px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/18 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw class="h-3.5 w-3.5" />
@@ -962,7 +1183,7 @@
               <button
                 type="button"
                 onclick={handleApplyConfig}
-                disabled={busyApply}
+                disabled={keyboardBlocked}
                 class="ld-btn-pri rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
               >
                 一键自动修复
@@ -981,7 +1202,7 @@
               <button
                 type="button"
                 onclick={handleDeployRime}
-                disabled={busyDeployRime}
+                disabled={busyDeployRime || Boolean(keyboardBusy)}
                 class="ld-btn-pri rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
               >
                 {busyDeployRime ? "编译中…" : "立即部署词库"}
@@ -1075,7 +1296,7 @@
               </div>
             </div>
             <div class="ld-sub-tile p-2.5">
-              <div class="text-ink-subtle">后台守护状态</div>
+              <div class="text-ink-subtle">桌面 Fcitx5 状态</div>
               <div class="mt-0.5 font-semibold truncate {hub.fcitx5_running ? 'text-ok' : 'text-ink-muted'}">
                 {hub.fcitx5_state_label}
               </div>
@@ -1087,7 +1308,7 @@
             <div class="ld-sub-tile px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="text-ink-muted inline-flex items-center gap-1.5">
                 <Sparkles class="h-3.5 w-3.5 text-accent shrink-0" />
-                <span>已部署完成 · 需要更新最新雾凇词库或补装另一套拼音引擎时可展开操作</span>
+                <span>桌面 Fcitx5 已安装，可在此更新词库或补装拼音引擎。</span>
               </span>
               <button
                 type="button"
@@ -1176,7 +1397,7 @@
                 <button
                   type="button"
                   onclick={handleStartSetup}
-                  disabled={busySetupStart || Boolean(taskProgress?.active)}
+                  disabled={keyboardBlocked}
                   class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-55 shrink-0"
                 >
                   <Download class="h-3.5 w-3.5" />
@@ -1192,11 +1413,13 @@
             </div>
           {/if}
 
-          <!-- Golden Tuning Controls + Live Composition Typing Test (Above the Fold when installed!) -->
+          {@render steamKeyboardHelp()}
+
+          <!-- Desktop IME settings and typing test -->
           <div class="ld-sub-tile p-3.5 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="ld-card-title">手感偏好 & 实时打字测试</span>
+                <span class="ld-card-title">桌面输入偏好与实时打字测试</span>
                 {#if hasUnsavedConfig}
                   <span class="ld-pill border border-warn/40 bg-warn/12 text-warn">
                     有未保存修改
@@ -1206,7 +1429,7 @@
               <button
                 type="button"
                 onclick={handleApplyConfig}
-                disabled={busyApply}
+                disabled={keyboardBlocked}
                 class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-55 shrink-0"
               >
                 <Save class="h-3.5 w-3.5" />
@@ -1284,7 +1507,7 @@
             <div class="pt-2.5 border-t border-border/60 space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span class="font-medium text-ink">
-                  实时打字验证区（点入输入 <code class="font-mono text-accent">nihao</code>，再单按左 Shift 切英文）
+                  桌面输入测试（用实体键盘输入 <code class="font-mono text-accent">nihao</code>，观察候选词）
                 </span>
                 <span
                   class="ld-pill border {imeComposing
@@ -1313,12 +1536,12 @@
                   oncompositionupdate={(e) => {
                     imeComposingText = e.data || "";
                   }}
-                  oncompositionend={() => {
+                  oncompositionend={(event) => {
                     imeComposing = false;
                     imeComposingText = "";
-                    imeCommitCount += 1;
+                    if (event.data) imeCommitCount += 1;
                   }}
-                  placeholder="在这里测试：按 Ctrl+Space 或直接打拼音 nihao，单按左 Shift 切换英文 SteamDeck…"
+                  placeholder="用 Ctrl+Space 切换桌面输入法，再试打拼音 nihao…"
                   class="flex-1 min-w-0 rounded-xl border border-border bg-panel px-3 py-2 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
                 />
                 {#if testInputText}
@@ -1407,7 +1630,7 @@
                 <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
                   <div class="font-semibold text-ink">Steam 桌面客户端 / Proton / XWayland</div>
                   <p class="text-ink-muted leading-relaxed">
-                    通过 <code class="font-mono">XMODIFIERS=@im=fcitx</code> 与 <code class="font-mono">environment.d</code> 生效；若输入法切不出来，先点一下「部署词库」。
+                    外接键盘请先检查桌面 Fcitx5 和 <code class="font-mono">XMODIFIERS=@im=fcitx</code>。Steam + X 中文软键盘请用上方的「检查 Steam 软键盘」，重新部署 Rime 词库无法补齐系统 IBus 拼音。
                   </p>
                 </div>
                 <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
@@ -1434,7 +1657,7 @@
             <div class="min-w-0">
               <h2 class="ld-section-title">触屏软键盘 & 游戏模式键盘联动</h2>
               <p class="text-xs text-ink-muted mt-0.5 leading-relaxed">
-                覆盖桌面模式触屏备用（CoreKeyboard）与游戏模式 Gamescope <code class="font-mono text-ink">Steam + X</code> / Better Keyboard 外接键盘增强。
+                可单独检查 Steam + X 中文键盘、管理桌面触屏键盘，或查看游戏模式外接键盘工具。
               </p>
             </div>
           </div>
@@ -1452,6 +1675,8 @@
             </button>
           {/if}
         </div>
+
+        {@render steamKeyboardHelp()}
 
         <!-- Live Interactive Cards: CoreKeyboard & Decky Better Keyboard -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -1531,7 +1756,7 @@
                 </span>
               </div>
               <p class="text-xs text-ink-body leading-relaxed">
-                外接蓝牙 / USB 键盘在游戏模式打中文时，支持<b>左 Shift 秒切中英</b>、数字键选词与紧凑模式隐藏大键盘，不再挡游戏画面。
+                用于增强游戏模式下的蓝牙或 USB 键盘操作。若 Steam + X 中文键盘提示加入预览通道，请先检查系统 IBus 拼音。
               </p>
             </div>
 
@@ -1559,9 +1784,9 @@
             </p>
           </div>
           <div class="ld-sub-tile p-4 space-y-1.5">
-            <div class="ld-card-title">2. 切中英：只保留 2 种键盘布局</div>
+            <div class="ld-card-title">2. 切换中英文布局</div>
             <p class="text-xs text-ink-body leading-relaxed">
-              打开游戏模式 <b>设置 → 键盘 → 当前键盘</b>，仅勾选「英语」与「简体中文」，点左下角地球仪即可一下来回切换，不再乱跳。
+              在游戏模式的 <b>设置 → 键盘</b> 中启用「英语」和「简体中文」，打开软键盘后点地球仪选择所需布局。
             </p>
           </div>
           <div class="ld-sub-tile p-4 space-y-1.5">
@@ -1583,14 +1808,14 @@
       >
         <span class="inline-flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
           <Stethoscope class="h-4 w-4 text-accent" />
-          <span>输入法环境健康诊断清单（{hub.diagnostics.length} 项）</span>
+          <span>桌面输入法与手机通道诊断（{hub.diagnostics.length} 项）</span>
           {#if diagWarnCount > 0}
             <span class="ld-pill border border-warn/40 bg-warn/12 text-warn">
               {diagWarnCount} 项待关注
             </span>
           {:else}
             <span class="ld-pill border border-ok/35 bg-ok/12 text-ok">
-              全部就绪
+              未发现警告
             </span>
           {/if}
         </span>

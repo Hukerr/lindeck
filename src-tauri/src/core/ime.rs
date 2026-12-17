@@ -792,6 +792,73 @@ pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bo
     out
 }
 
+/// Preserve user options, particularly Behavior/EnabledAddons and DisabledAddons.
+/// Fcitx writes a populated hotkey list as a section but an empty one as
+/// a scalar. Replace both forms so changing engines cannot revive old keys.
+fn merge_fcitx5_global_config(existing: &str, generated: &str) -> String {
+    let mut blocks: Vec<(&str, Vec<&str>)> = vec![("", Vec::new())];
+    for block in generated.trim_end().split("\n\n") {
+        let mut lines = block.lines();
+        let header = lines.next().unwrap();
+        blocks.push((header, lines.collect()));
+    }
+    let managed_lengths: Vec<_> = blocks.iter().map(|(_, body)| body.len()).collect();
+    let owned = managed_lengths.len();
+    let mut current = Some(0);
+    for line in existing.trim_start_matches('\u{feff}').lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let index = blocks[..owned]
+                .iter()
+                .position(|(name, _)| *name == trimmed);
+            current = if matches!(trimmed, "[Hotkey]" | "[Behavior]") {
+                index
+            } else if index.is_some() || trimmed == "[Hotkey/AltTriggerKeys]" {
+                None // Always replace the entire numbered list, including stale tail entries.
+            } else {
+                blocks.push((line, Vec::new()));
+                Some(blocks.len() - 1)
+            };
+            continue;
+        }
+        let Some(i) = current else { continue };
+        if i > 0 && i < owned {
+            if let Some((key, _)) = trimmed.split_once('=') {
+                let key = key.trim();
+                let (header, body) = &blocks[i];
+                let managed_list = *header == "[Hotkey]"
+                    && blocks[..owned].iter().any(|(h, _)| {
+                        h.strip_prefix("[Hotkey/").and_then(|s| s.strip_suffix(']')) == Some(key)
+                    });
+                if managed_list
+                    || body[..managed_lengths[i]].iter().any(|l| {
+                        l.split_once('=')
+                            .is_some_and(|(k, _)| k.eq_ignore_ascii_case(key))
+                    })
+                {
+                    continue;
+                }
+            }
+        }
+        blocks[i].1.push(line);
+    }
+    let mut output = Vec::new();
+    for (header, mut body) in blocks {
+        while body.last().is_some_and(|l| l.trim().is_empty()) {
+            body.pop();
+        }
+        if !header.is_empty() {
+            if !output.is_empty() {
+                output.push("");
+            }
+            output.push(header);
+        }
+        output.extend(body);
+    }
+    output.push("");
+    output.join("\n")
+}
+
 /// Generate Fcitx5 `conf/rime.conf` using real upstream `fcitx5-rime` option keys:
 /// - `PreeditMode=Composing text` renders inline pinyin preedit inside applications
 /// - `InputState=No` isolates Chinese/English state per input window instead of global `All`
@@ -2208,8 +2275,6 @@ pub fn inspect_ime_hub_with_roots(
     let rime_ice_deployed = rime_dep_fp || rime_dep_nat;
     let rime_ice_version = rime_ver_fp.or(rime_ver_nat);
 
-    let (fcitx5_running, fcitx5_state_label) = probe_fcitx5_runtime_status();
-
     let env_path = plasma_env_script_path(home_dir);
     let env_content = fs::read_to_string(&env_path).ok();
     let env_hook_configured = env_content.is_some();
@@ -2225,6 +2290,23 @@ pub fn inspect_ime_hub_with_roots(
         .unwrap_or(false);
     let wayland_autostart_conflict =
         is_wayland && kwin_wayland_ime_configured && autostart_configured;
+
+    // Avoid implicitly starting Fcitx via D-Bus during the status check
+    // before a KWin-managed reload. Only KWin can pass the Wayland socket.
+    #[cfg(target_os = "linux")]
+    let (fcitx5_running, fcitx5_state_label) =
+        if kwin_manages_fcitx(is_wayland, kwin_wayland_ime_configured) {
+            match kwin_fcitx_call(&["State"]) {
+                Some(state) if state == "i 2" => (true, "运行中（输入法激活）".to_string()),
+                Some(state) if state == "i 1" => (true, "运行中（待命）".to_string()),
+                Some(_) => (true, "运行中".to_string()),
+                None => (false, "未连接到 Fcitx5".to_string()),
+            }
+        } else {
+            probe_fcitx5_runtime_status()
+        };
+    #[cfg(not(target_os = "linux"))]
+    let (fcitx5_running, fcitx5_state_label) = probe_fcitx5_runtime_status();
 
     let (chromium_wayland_ime_configured, chromium_wayland_ime_targets) =
         detect_chromium_wayland_ime_status(home_dir);
@@ -2472,12 +2554,24 @@ pub fn write_ime_config_files_with_roots(
         _ => has_rime,
     };
 
+    // Read before writing any file. An unreadable config is not an empty one.
+    let global_path = fcitx_cfg_dir.join("config");
+    ensure_not_symlink(&global_path)?;
+    let existing = match fs::read_to_string(&global_path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let global_cfg_text = merge_fcitx5_global_config(
+        &existing,
+        &build_fcitx5_global_config(&cfg, active_engine_is_rime),
+    );
+
     // 1. Fcitx5 profile, global config, classicui, pinyin, chttrans
     let profile_text = build_fcitx5_profile(&cfg, has_rime, has_chinese_addons);
     atomic_write_with_backup(&fcitx_cfg_dir.join("profile"), profile_text.as_bytes())?;
 
-    let global_cfg_text = build_fcitx5_global_config(&cfg, active_engine_is_rime);
-    atomic_write_with_backup(&fcitx_cfg_dir.join("config"), global_cfg_text.as_bytes())?;
+    atomic_write_with_backup(&global_path, global_cfg_text.as_bytes())?;
 
     let ui_cfg_text = build_fcitx5_classicui_config(&cfg);
     atomic_write_with_backup(&fcitx_conf_dir.join("classicui.conf"), ui_cfg_text.as_bytes())?;
@@ -2597,7 +2691,10 @@ pub fn apply_ime_config(
     // Keep Chromium/Electron Wayland IME flags synced with toggle state (both enable & disable)
     let _ = sync_chromium_wayland_ime_flags_with_roots(&home, saved.chromium_wayland_ime_flags);
 
-    let reload_note = reload_or_start_fcitx5_daemon(use_flatpak, has_rime, overview.is_wayland);
+    // The Wayland writer above has just bound the KWin input method.
+    let reload_note = reload_or_start_fcitx5_daemon(
+        use_flatpak, has_rime, kwin_manages_fcitx(overview.is_wayland, true),
+    );
 
     let shift_label = match saved.shift_toggle_mode.as_str() {
         "commit_code" => "左 Shift 秒切中英（上屏字母）",
@@ -2671,25 +2768,91 @@ fn wait_for_fcitx5_dbus_ready(max_wait: Duration) -> (bool, String) {
     }
 }
 
+fn kwin_manages_fcitx(is_wayland: bool, configured: bool) -> bool {
+    if !is_wayland || !configured {
+        return false;
+    }
+    // A user may have a kwinrc left behind after switching desktops.
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .or_else(|_| std::env::var("XDG_SESSION_DESKTOP"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    desktop.is_empty() || desktop.contains("kde") || desktop.contains("plasma")
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn kwin_fcitx_args<'a>(method: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "--user",
+        "--auto-start=no",
+        "call",
+        "org.fcitx.Fcitx5",
+        "/controller",
+        "org.fcitx.Fcitx.Controller1",
+    ];
+    args.extend_from_slice(method);
+    args
+}
+
+#[cfg(target_os = "linux")]
+fn kwin_fcitx_call(method: &[&str]) -> Option<String> {
+    let mut cmd = host_command("busctl");
+    cmd.args(kwin_fcitx_args(method));
+    let timeout = if method.first() == Some(&"SetConfig") {
+        12
+    } else {
+        3
+    };
+    let out = run_command_with_timeout(cmd, Duration::from_secs(timeout)).ok()?;
+    let reply = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && reply != "b false").then_some(reply)
+}
+
+#[cfg(any(target_os = "linux", test))]
+const KWIN_RIME_DEPLOY: &[&str] = &["SetConfig", "sv", FCITX5_RIME_DEPLOY_CONFIG_URI, "s", ""];
+
+/// With KWin, a restart must never terminate or replace the current process.
+/// A missing controller is a reason to re-enter Plasma, not to spawn a daemon.
+#[cfg(any(target_os = "linux", test))]
+fn reload_kwin_fcitx(
+    deploy_rime: bool,
+    mut call: impl FnMut(&[&str]) -> bool,
+) -> CoreResult<String> {
+    if !call(&["ReloadConfig"]) {
+        return Err(CoreError::CommandFailed(
+            "无法热重载 KWin 托管的 Fcitx5，请注销并重新进入桌面模式。".into(),
+        ));
+    }
+    if deploy_rime && (!call(&["ReloadAddonConfig", "s", "rime"]) || !call(KWIN_RIME_DEPLOY)) {
+        return Err(CoreError::CommandFailed(
+            "Fcitx5 已热重载，Rime 部署未确认。请检查 Rime 插件，必要时重新登录桌面。".into(),
+        ));
+    }
+    let action = if deploy_rime {
+        "并请求部署 Rime 词库"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "KWin 托管的 Fcitx5 已热重载{action}。若更改尚未生效，请重新登录桌面。"
+    ))
+}
+
 fn reload_or_start_fcitx5_daemon(
     use_flatpak: bool,
     deploy_rime: bool,
-    is_wayland: bool,
+    kwin_managed: bool,
 ) -> String {
     #[cfg(target_os = "linux")]
     {
-        if is_wayland {
+        if kwin_managed {
             let _ = notify_kwin_reconfigure();
             thread::sleep(Duration::from_millis(250));
+            return reload_kwin_fcitx(deploy_rime, |args| kwin_fcitx_call(args).is_some())
+                .unwrap_or_else(|e| e.to_string());
         }
 
-        let (mut running, _) = probe_fcitx5_runtime_status();
-        if !running && is_wayland {
-            // Give KWin a short moment to spawn Fcitx5 via the newly updated kwinrc
-            let (up, _) = wait_for_fcitx5_dbus_ready(Duration::from_millis(900));
-            running = up;
-        }
-
+        let (running, _) = probe_fcitx5_runtime_status();
         if running {
             let mut reload = host_command("dbus-send");
             reload.args([
@@ -2739,10 +2902,6 @@ fn reload_or_start_fcitx5_daemon(
                     let (up, _) = wait_for_fcitx5_dbus_ready(Duration::from_millis(1600));
                     if up && deploy_rime {
                         let _ = trigger_rime_dbus_deploy();
-                    }
-                    if is_wayland {
-                        "已在后台拉起 Fcitx5 并同步 KWin 配置（建议重新切回桌面一次以确保 Wayland 原生输入法接管）。".into()
-                    } else if up && deploy_rime {
                         "已在后台拉起 Fcitx5 并触发 Rime 词库编译部署。".into()
                     } else {
                         "已在后台拉起 Fcitx5 守护进程。".into()
@@ -2754,7 +2913,7 @@ fn reload_or_start_fcitx5_daemon(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (use_flatpak, deploy_rime, is_wayland);
+        let _ = (use_flatpak, deploy_rime, kwin_managed);
         "配置已写入（非 Linux 预览模式）。".into()
     }
 }
@@ -2768,6 +2927,12 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
 
     #[cfg(target_os = "linux")]
     {
+        if kwin_manages_fcitx(overview.is_wayland, overview.kwin_wayland_ime_configured) {
+            let msg = reload_kwin_fcitx(has_rime, |args| kwin_fcitx_call(args).is_some())?;
+            let _ = db.record_audit("ime", "reload", "fcitx5", &msg, 0, "ok");
+            return Ok(ImeActionResult { ok: true, message: msg, detail: None });
+        }
+
         // Ask running Fcitx5 to exit cleanly via D-Bus first
         let mut exit_cmd = host_command("dbus-send");
         exit_cmd.args([
@@ -2780,36 +2945,23 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
         let _ = run_command_with_timeout(exit_cmd, Duration::from_secs(2));
         thread::sleep(Duration::from_millis(450));
 
-        let (mut running, mut label) = if overview.is_wayland && overview.kwin_wayland_ime_configured {
-            // Prefer KWin launching Fcitx5 so Wayland zwp_input_method_v1 stays attached
-            let _ = notify_kwin_reconfigure();
-            wait_for_fcitx5_dbus_ready(Duration::from_millis(1200))
+        let mut start_cmd = if use_flatpak {
+            let mut c = host_command("flatpak");
+            c.args(["run", FLATPAK_FCITX5_ID, "-d", "-r"]);
+            c
         } else {
-            (false, String::new())
+            let mut c = host_command("fcitx5");
+            c.args(["-d", "-r"]);
+            c
         };
-
-        if !running {
-            let mut start_cmd = if use_flatpak {
-                let mut c = host_command("flatpak");
-                c.args(["run", FLATPAK_FCITX5_ID, "-d", "-r"]);
-                c
-            } else {
-                let mut c = host_command("fcitx5");
-                c.args(["-d", "-r"]);
-                c
-            };
-            start_cmd
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            start_cmd
-                .spawn()
-                .map_err(|e| CoreError::CommandFailed(format!("启动 Fcitx5 失败：{e}")))?;
-
-            let waited = wait_for_fcitx5_dbus_ready(Duration::from_millis(1600));
-            running = waited.0;
-            label = waited.1;
-        }
+        start_cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        start_cmd
+            .spawn()
+            .map_err(|e| CoreError::CommandFailed(format!("启动 Fcitx5 失败：{e}")))?;
+        let (running, label) = wait_for_fcitx5_dbus_ready(Duration::from_millis(1600));
 
         let mut rime_deployed = false;
         if running && has_rime {
@@ -2891,18 +3043,24 @@ pub fn deploy_rime_schema(
 
     #[cfg(target_os = "linux")]
     {
-        let (mut running, _) = probe_fcitx5_runtime_status();
-        if !running {
-            let _ = reload_or_start_fcitx5_daemon(use_flatpak, false, overview.is_wayland);
-            let (up, _) = wait_for_fcitx5_dbus_ready(Duration::from_millis(1200));
-            running = up;
-        }
-        if !running {
-            return Err(CoreError::CommandFailed(
-                "Fcitx5 未在运行，无法触发 Rime 词库部署；请先点击「重启」或重新进入桌面模式。".into(),
-            ));
-        }
-        let ok = trigger_rime_dbus_deploy();
+        let ok = if kwin_manages_fcitx(overview.is_wayland, overview.kwin_wayland_ime_configured) {
+            if !overview.fcitx5_running {
+                return Err(CoreError::CommandFailed(
+                    "未连接到 KWin 托管的 Fcitx5，请重新登录桌面后再部署词库。".into(),
+                ));
+            }
+            kwin_fcitx_call(KWIN_RIME_DEPLOY).is_some()
+        } else {
+            if !probe_fcitx5_runtime_status().0 {
+                let _ = reload_or_start_fcitx5_daemon(use_flatpak, false, false);
+                if !wait_for_fcitx5_dbus_ready(Duration::from_millis(1200)).0 {
+                    return Err(CoreError::CommandFailed(
+                        "Fcitx5 未在运行，无法触发 Rime 词库部署；请先点击「重启」或重新进入桌面模式。".into(),
+                    ));
+                }
+            }
+            trigger_rime_dbus_deploy()
+        };
         if !ok {
             return Err(CoreError::CommandFailed(
                 "调用 Fcitx5 Controller1.SetConfig (addon/rime/deploy) 失败（请确认已安装 Fcitx5 Rime 插件）".into(),
@@ -3584,11 +3742,13 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                     &tid,
                     "start_daemon",
                     96.0,
-                    "正在拉起 Fcitx5 守护进程并触发 Rime 雾凇词库编译部署…",
+                    "正在应用 Fcitx5 配置与词库设置…",
                     None,
                     false,
                 );
-                let daemon_note = reload_or_start_fcitx5_daemon(true, want_rime, is_wayland);
+                let daemon_note = reload_or_start_fcitx5_daemon(
+                    true, want_rime, kwin_manages_fcitx(is_wayland, true),
+                );
                 let summary = if rime_note.is_empty() {
                     format!("Fcitx5 中文输入法已安装并配置完成！{daemon_note}")
                 } else {
@@ -5240,6 +5400,126 @@ mod tests {
         assert!(gcfg_py.contains("[Hotkey/AltTriggerKeys]\n0=Shift_L"));
         assert!(gcfg_py.contains("ActiveByDefault=False"));
         assert!(gcfg_py.contains("DefaultPageSize=9"));
+    }
+
+    #[test]
+    fn global_config_preserves_addons_and_preferences_across_engine_changes() {
+        let existing = "\u{feff}# user preferences\r\n\
+            [Hotkey]\r\nAltTriggerKeys=\r\nTriggerKeys=\r\nUserShortcut=Keep\r\n\
+            [Hotkey/AltTriggerKeys]\n0=Shift_L\n1=Shift_R\n\
+            [Hotkey/EnumerateForwardKeys]\n0=Control+Shift_L\n\
+            [Hotkey/TogglePreedit]\n0=Control+Alt+p\n\
+            [Behavior]\nDefaultPageSize = 99\nCustomXkbOption=keep=me\n\
+            [Behavior/DisabledAddons]\n0=ibusfrontend\n1=emoji\n\
+            [Behavior/EnabledAddons]\n0=my-addon\n\
+            [Other]\n# unrelated\nEnabled=True\n";
+        let cfg = ImeUserConfig::default();
+        let rime = build_fcitx5_global_config(&cfg, true);
+        let pinyin = build_fcitx5_global_config(&cfg, false);
+        let merged = merge_fcitx5_global_config(existing, &rime);
+        assert_eq!(merge_fcitx5_global_config("", &rime), rime);
+        assert_eq!(merge_fcitx5_global_config(&merged, &rime), merged);
+        assert_eq!(merged.matches("AltTriggerKeys=\n").count(), 1);
+        assert!(!merged.contains("[Hotkey/AltTriggerKeys]"));
+        assert!(!merged.contains("Shift_L"));
+        assert!(!merged.contains("Shift_R"));
+        assert!(!merged.contains("\nTriggerKeys="));
+        assert!(merged.contains("0=Control+Alt+space"));
+        assert_eq!(merged.matches("DefaultPageSize").count(), 1);
+        let switched = merge_fcitx5_global_config(&merged, &pinyin);
+        assert!(!switched.contains("AltTriggerKeys="));
+        assert_eq!(
+            switched
+                .matches("[Hotkey/AltTriggerKeys]\n0=Shift_L")
+                .count(),
+            1
+        );
+        assert_eq!(merge_fcitx5_global_config(&switched, &rime), merged);
+        for preference in [
+            "# user preferences",
+            "UserShortcut=Keep",
+            "[Hotkey/TogglePreedit]\n0=Control+Alt+p",
+            "CustomXkbOption=keep=me",
+            "[Behavior/DisabledAddons]\n0=ibusfrontend\n1=emoji",
+            "[Behavior/EnabledAddons]\n0=my-addon",
+            "[Other]\n# unrelated\nEnabled=True",
+        ] {
+            assert!(switched.contains(preference), "lost {preference}");
+        }
+    }
+
+    #[test]
+    fn global_config_writer_preserves_flatpak_and_native_files_and_rejects_invalid_utf8() {
+        let dir =
+            crate::core::save_archive::StagingDirGuard::create_in(&std::env::temp_dir()).unwrap();
+        let home = &dir.path;
+        for flatpak in [false, true] {
+            let config = if flatpak {
+                flatpak_fcitx5_config_dir(home)
+            } else {
+                native_fcitx5_config_dir(home)
+            };
+            fs::create_dir_all(&config).unwrap();
+            let path = config.join("config");
+            let save = || {
+                write_ime_config_files_with_roots(
+                    home,
+                    &ImeUserConfig::default(),
+                    flatpak,
+                    Some("system"),
+                    true,
+                    true,
+                    true,
+                )
+            };
+            fs::write(&path, [0xff, 0xfe]).unwrap();
+            assert!(save().is_err());
+            assert_eq!(fs::read(&path).unwrap(), [0xff, 0xfe]);
+            assert!(!config.join("profile").exists());
+            let prefs = "[Behavior/DisabledAddons]\n0=ibusfrontend\n";
+            fs::write(&path, prefs).unwrap();
+            save().unwrap();
+            assert!(fs::read_to_string(&path).unwrap().contains(prefs));
+            assert_eq!(
+                fs::read_to_string(config.join("config.lindeck.bak")).unwrap(),
+                prefs
+            );
+        }
+    }
+
+    #[test]
+    fn kwin_reload_only_calls_existing_controller_and_handles_missing_daemon() {
+        let mut commands = Vec::new();
+        let message = reload_kwin_fcitx(true, |method| {
+            let args = kwin_fcitx_args(method);
+            assert!(args.contains(&"--auto-start=no"));
+            assert!(args.contains(&"org.fcitx.Fcitx.Controller1"));
+            commands.push(method.join(" "));
+            true
+        })
+        .unwrap();
+        assert!(message.contains("热重载"));
+        assert_eq!(
+            commands,
+            [
+                "ReloadConfig",
+                "ReloadAddonConfig s rime",
+                "SetConfig sv fcitx://config/addon/rime/deploy s ",
+            ]
+        );
+        let mut calls = 0;
+        let failure = reload_kwin_fcitx(true, |method| {
+            calls += 1;
+            assert_eq!(method, &["ReloadConfig"]);
+            false
+        })
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert!(failure.to_string().contains("重新进入桌面"));
+        assert!(reload_kwin_fcitx(false, |method| method == ["ReloadConfig"]).is_ok());
+        assert!(reload_kwin_fcitx(true, |method| method != KWIN_RIME_DEPLOY).is_err());
+        assert!(!kwin_manages_fcitx(false, true));
+        assert!(!kwin_manages_fcitx(true, false));
     }
 
     #[test]

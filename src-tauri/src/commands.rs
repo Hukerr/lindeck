@@ -2977,6 +2977,7 @@ const GENSHIN_ROUTES_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lind
 pub struct GenshinRoutesStatus {
     bundled: bool,
     decky_ready: bool,
+    restart_blocker: Option<String>,
     installed_version: Option<String>,
     enabled: bool,
     safe_mode: bool,
@@ -3013,11 +3014,15 @@ fn genshin_routes_status_in(
             }
         }
     }
+    let restart_blocker = homebrew.parent()
+        .and_then(|home| crate::core::gamemode::decky_restart_blocker(home, unit));
     GenshinRoutesStatus {
         bundled: GENSHIN_ROUTES_ZIP.starts_with(b"PK\x03\x04"),
-        decky_ready: std::fs::symlink_metadata(homebrew.join("services/PluginLoader"))
-            .is_ok_and(|m| m.is_file())
+        decky_ready: restart_blocker.is_none()
+            && std::fs::symlink_metadata(homebrew.join("services/PluginLoader"))
+                .is_ok_and(|m| m.is_file())
             && unit.is_file(),
+        restart_blocker,
         installed_version,
         enabled,
         safe_mode: homebrew
@@ -3044,6 +3049,9 @@ fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
     let status = genshin_routes_status();
     if !status.bundled {
         return Err("当前版本未内置跑图助手，请在「游戏模式与插件」导入本地 LinDeckGenshinRoutes-0.2.0.zip。".into());
+    }
+    if let Some(reason) = status.restart_blocker {
+        return Err(format!("Decky 暂时无法安全重启，未更改跑图助手。{reason}"));
     }
     if !status.decky_ready {
         return Err("请先在「游戏模式与插件 → 找回小插头」安装或修复 Decky Loader。".into());
@@ -6125,6 +6133,37 @@ pub async fn inspect_ime_hub(state: State<'_, AppState>) -> Result<ImeHubOvervie
 }
 
 #[tauri::command]
+pub async fn inspect_steam_keyboard(
+    state: State<'_, AppState>,
+) -> Result<crate::core::steam_keyboard::SteamKeyboardReport, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::steam_keyboard::inspect(&db).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn configure_steam_keyboard(
+    state: State<'_, AppState>,
+    action: String,
+) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = crate::core::steam_keyboard::configure(&db, &action);
+        let outcome = match &result {
+            Ok(r) if r.ok => "ok",
+            _ => "error",
+        };
+        let _ = db.record_audit("ime", "steam_keyboard", "desktop", &action, 0, outcome);
+        result.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn start_ime_setup(
     state: State<'_, AppState>,
     req: ImeSetupRequest,
@@ -6521,7 +6560,11 @@ mod tests {
         std::fs::write(hb.join("services/PluginLoader"), "fixture").unwrap();
         std::fs::write(disabled.join(crate::core::gamemode::DECKY_SAFEMODE_MANIFEST_FILE), "{}").unwrap();
         let status = genshin_routes_status_in(&hb, &unit);
-        assert!(status.decky_ready && status.safe_mode && !status.enabled);
+        assert!(status.safe_mode && !status.enabled);
+        #[cfg(target_os = "linux")]
+        assert!(!status.decky_ready && status.restart_blocker.is_some());
+        #[cfg(not(target_os = "linux"))]
+        assert!(status.decky_ready && status.restart_blocker.is_none());
     }
 
     #[test]

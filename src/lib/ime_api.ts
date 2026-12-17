@@ -113,6 +113,20 @@ export interface ImeActionResult {
   detail: string | null;
 }
 
+export type SteamKeyboardAction = "isolate" | "start" | "restore";
+
+export interface SteamKeyboardReport {
+  state: "ready" | "conflict" | "relogin" | "inactive" | "missing" | "unknown" | "unsupported";
+  message: string;
+  ibus_present: boolean;
+  pinyin_installed: boolean;
+  pinyin_registered: boolean;
+  fcitx_owns_ibus: boolean;
+  ibus_frontend: boolean | null;
+  can_restore: boolean;
+  action: Exclude<SteamKeyboardAction, "restore"> | "none";
+}
+
 // ==================== Browser Preview Mock State ====================
 
 let mockConfig: ImeUserConfig = {
@@ -257,6 +271,26 @@ export async function inspectImeHub(): Promise<ImeHubOverview> {
   return invoke<ImeHubOverview>("inspect_ime_hub");
 }
 
+export async function inspectSteamKeyboard(): Promise<SteamKeyboardReport> {
+  if (isTauriRuntime()) return invoke<SteamKeyboardReport>("inspect_steam_keyboard");
+  return {
+    state: "unsupported",
+    message: "浏览器预览无法检查系统 IBus，请在 SteamOS 桌面模式中打开 LinDeck。",
+    ibus_present: false,
+    pinyin_installed: false,
+    pinyin_registered: false,
+    fcitx_owns_ibus: false,
+    ibus_frontend: null,
+    can_restore: false,
+    action: "none",
+  };
+}
+
+export async function configureSteamKeyboard(action: SteamKeyboardAction): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) throw new Error("浏览器预览无法更改系统输入法。");
+  return invoke<ImeActionResult>("configure_steam_keyboard", { action });
+}
+
 export async function startImeSetup(req: ImeSetupRequest): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     mockInstalled = true;
@@ -292,7 +326,7 @@ export async function applyImeConfig(config: ImeUserConfig): Promise<ImeActionRe
 export async function restartImeDaemon(): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     mockRimeDeployed = true;
-    return { ok: true, message: "已重启 Fcitx5 守护进程并重新部署词库（预览模式）", detail: null };
+    return { ok: true, message: "已重载桌面 Fcitx5 配置（预览模式）", detail: null };
   }
   return invoke<ImeActionResult>("restart_ime_daemon");
 }

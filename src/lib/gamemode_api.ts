@@ -293,7 +293,7 @@ export interface DeckyCulpritPlugin {
 
 export interface DeckyRecoveryReport {
   checked_at: string;
-  icon_action: "ports" | "stable" | "repair" | "cef" | "safe_mode" | "restore" | "verify";
+  icon_action: "blocked" | "ports" | "stable" | "repair" | "cef" | "safe_mode" | "restore" | "verify";
   icon_hint: string;
   retained_plugin_count: number;
   settings_present: boolean;

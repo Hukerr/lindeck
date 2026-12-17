@@ -1395,6 +1395,7 @@ export async function installCommunityProtonRuntime(params: {
 export interface GenshinRoutesStatus {
   bundled: boolean;
   decky_ready: boolean;
+  restart_blocker: string | null;
   installed_version: string | null;
   enabled: boolean;
   safe_mode: boolean;
@@ -1402,7 +1403,7 @@ export interface GenshinRoutesStatus {
 
 export async function inspectGenshinRoutesPlugin(): Promise<GenshinRoutesStatus> {
   if (isTauriRuntime()) return invoke<GenshinRoutesStatus>("inspect_genshin_routes_plugin");
-  return { bundled: false, decky_ready: false, installed_version: null, enabled: false, safe_mode: false };
+  return { bundled: false, decky_ready: false, restart_blocker: null, installed_version: null, enabled: false, safe_mode: false };
 }
 
 export async function installGenshinRoutesPlugin(confirmRestart: boolean): Promise<PluginInstallResult> {
