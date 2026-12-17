@@ -327,6 +327,8 @@ pub fn run() {
             commands::get_community_proton_install_progress,
             commands::install_community_proton_runtime,
             commands::diagnose_genshin_crash_logs,
+            commands::inspect_genshin_routes_plugin,
+            commands::install_genshin_routes_plugin,
             commands::clean_proton_logs,
             commands::apply_game_display_fix,
             commands::register_cloud_web_shortcut,

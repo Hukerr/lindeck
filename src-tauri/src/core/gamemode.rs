@@ -1174,8 +1174,11 @@ try:
                 raise SystemExit(f"PluginLoader binary not found at {real_home}/homebrew/services/PluginLoader")
             try:
                 bin_st = os.fstat(bin_fd)
-                if not stat.S_ISREG(bin_st.st_mode):
-                    raise SystemExit("Refusing non-regular PluginLoader binary")
+                if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_mode & 0o022 or bin_st.st_nlink != 1:
+                    raise SystemExit("Unsafe PluginLoader binary. Reinstall the stable release.")
+                hdr = os.read(bin_fd, 20)
+                if not (1048576 <= bin_st.st_size <= 268435456 and hdr[:6] == b"\x7fELF\x02\x01" and hdr[18:20] == b"\x3e\x00"):
+                    raise SystemExit("Invalid PluginLoader ELF. Reinstall the stable release.")
                 LOADER_UID = bin_st.st_uid
                 if LOADER_UID != 0:
                     raise SystemExit(f"Refusing to start non-root-owned PluginLoader (uid={LOADER_UID}); please run explicit installer")
@@ -1264,7 +1267,8 @@ EOF
 
     systemctl daemon-reload
     verify_plugin_loader_before_start
-    systemctl enable --now plugin_loader.service
+    systemctl reset-failed plugin_loader.service 2>/dev/null || true
+    systemctl enable plugin_loader.service
     systemctl restart plugin_loader.service
     ;;
 
@@ -2770,6 +2774,7 @@ EOF
 fi
 
 systemctl daemon-reload
+systemctl reset-failed plugin_loader.service 2>/dev/null || true
 systemctl enable --now plugin_loader.service
 "#;
 
@@ -3104,6 +3109,12 @@ pub struct DeckyCulpritPlugin {
 #[serde(default)]
 pub struct DeckyRecoveryReport {
     pub checked_at: String,
+    pub icon_action: String,
+    pub icon_hint: String,
+    pub retained_plugin_count: usize,
+    pub settings_present: bool,
+    pub backend_listening: Option<bool>,
+    pub loader_binary_valid: bool,
     /// "healthy" | "degraded" | "broken" | "not_installed"
     pub overall_status: String,
     pub headline: String,
@@ -3144,6 +3155,8 @@ pub struct DeckyRecoveryReport {
 #[serde(default)]
 pub struct DeckyRecoveryActionResult {
     pub ok: bool,
+    pub backend_listening: Option<bool>,
+    pub backup_path: Option<String>,
     pub action: String,
     pub channel: Option<String>,
     pub version: Option<String>,
@@ -3356,7 +3369,7 @@ pub fn parse_resolv_conf_stale_proxy(content: &str, proxy_active: bool) -> (Vec<
 pub fn parse_ss_port_8080_conflict(ss_output: &str) -> Option<String> {
     let ports = parse_ss_listening(ss_output);
     for p in ports {
-        if p.port != 8080 {
+        if p.port != 8080 || !p.proto.starts_with("tcp") {
             continue;
         }
         let proc_lower = p.process.trim().to_lowercase();
@@ -5551,9 +5564,10 @@ fn is_systemd_unit_enabled(unit: &str) -> bool {
 }
 
 fn check_cef_marker_exists(home: &Path) -> bool {
-    home.join(".local/share/Steam/.cef-enable-remote-debugging")
-        .exists()
-        || home.join(".steam/steam/.cef-enable-remote-debugging").exists()
+    [".local/share/Steam", ".steam/steam"].iter().any(|dir| {
+        std::fs::symlink_metadata(home.join(dir).join(".cef-enable-remote-debugging"))
+            .is_ok_and(|m| m.is_file())
+    })
 }
 
 /// Build the 6 structured Chinese diagnostic check cards & actionable recommendations.
@@ -7267,13 +7281,14 @@ pub fn toggle_cef_marker_in_steam_dir(steam_dir: &Path, enable: bool) -> CoreRes
     if enable {
         std::fs::create_dir_all(steam_dir)?;
         if let Ok(meta) = std::fs::symlink_metadata(&marker) {
-            if meta.file_type().is_symlink() {
+            if !meta.is_file() {
                 return Err(CoreError::SecurityViolation(
-                    "拒绝操作符号链接类型的 CEF 标记文件".into(),
+                    "CEF 标记不是普通文件，已停止操作".into(),
                 ));
             }
+            return Ok(true);
         }
-        std::fs::write(&marker, b"")?;
+        File::create_new(&marker)?;
         Ok(true)
     } else {
         if let Ok(meta) = std::fs::symlink_metadata(&marker) {
@@ -8954,11 +8969,10 @@ pub fn sync_loader_json_branch_in(settings_dir: &Path, channel: &str) -> CoreRes
     }
 
     let mut obj: serde_json::Map<String, serde_json::Value> = if loader_path.is_file() {
-        std::fs::read_to_string(&loader_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
+        let raw = std::fs::read_to_string(&loader_path)?;
+        serde_json::from_str(&raw).map_err(|_| {
+            CoreError::InvalidInput("loader.json 格式异常，原配置已保留，未写入频道".into())
+        })?
     } else {
         serde_json::Map::new()
     };
@@ -8984,11 +8998,11 @@ pub fn sync_loader_json_branch_in(settings_dir: &Path, channel: &str) -> CoreRes
 pub fn parse_ss_port_1337_conflict(ss_output: &str, plugin_loader_active: bool) -> Option<String> {
     let ports = parse_ss_listening(ss_output);
     for p in ports {
-        if p.port != 1337 {
+        if p.port != 1337 || !p.proto.starts_with("tcp") {
             continue;
         }
         let proc_lower = p.process.trim().to_lowercase();
-        if matches!(proc_lower.as_str(), "pluginloader" | "plugin_loader") {
+        if matches!(proc_lower.as_str(), "pluginloader" | "plugin_loader" | "decky" | "decky loader") {
             continue;
         }
         if !p.process.trim().is_empty() {
@@ -9416,11 +9430,66 @@ fn read_safe_mode_manifest(homebrew_dir: &Path) -> Option<SafeModeManifest> {
     Some(manifest)
 }
 
-/// Pure read-only (0 root) 7-point Post-SteamOS-Update Decky Recovery & Forensics diagnosis.
-pub fn diagnose_decky_recovery(
-    gitcode_repo_raw: &str,
-    gitcode_token: &str,
-) -> DeckyRecoveryReport {
+/// Distinguish a missing QAM entry from a broken plugin. A listening backend
+/// alone cannot tell us whether Steam actually rendered the plug icon.
+fn decky_icon_plan(r: &DeckyRecoveryReport) -> (&'static str, String) {
+    if let Some(conflict) = r.port_8080_conflict.as_ref().or(r.port_1337_conflict.as_ref()) {
+        return ("ports", format!("{}。请先为占用程序更换端口，再重新检测。", conflict));
+    }
+    if !r.loader_binary_valid {
+        let why = if !r.loader_binary_exists {
+            "未找到 Decky 主程序"
+        } else {
+            "主程序的文件格式或权限不符合安全要求"
+        };
+        return ("stable", format!("{}。建议下载校验后的正式版，原有插件无需逐个重装。", why));
+    }
+    if !r.unit_exists || r.unit_masked || !r.unit_enabled || !r.unit_active || !r.permissions_ok {
+        return ("repair", "主程序仍在。可离线重建服务、自启和 Steam 注入开关，并修正目录权限。".into());
+    }
+    if !r.cef_enabled {
+        return ("cef", "Steam 的 CEF 注入开关已关闭。恢复开关后，请完全重启 Steam。".into());
+    }
+    if r.crash_loop_detected && !r.safe_mode_active && r.retained_plugin_count > 0 {
+        return ("safe_mode", "日志显示界面反复崩溃。可以暂时停用插件，确认小插头恢复后再退出安全模式。".into());
+    }
+    if r.backend_listening == Some(false) {
+        return ("repair", "服务已启动，但没有检测到 Decky 后台监听 1337 端口。可先重建并重启服务。".into());
+    }
+    if r.safe_mode_active {
+        return ("restore", "当前处于安全模式。确认游戏模式不再报错后，可恢复进入安全模式前启用的插件。".into());
+    }
+    ("verify", "服务和注入开关已就绪。请完全重启 Steam，回到游戏模式按「…」确认小插头。仍未出现时可重装正式版。".into())
+}
+
+fn decky_backend_listening(ss: &str) -> bool {
+    parse_ss_listening(ss).iter().any(|p| {
+        p.proto.starts_with("tcp") && p.port == 1337
+            && (p.is_loopback || matches!(p.local_addr.as_str(), "*" | "0.0.0.0" | "::"))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn decky_sockets() -> Option<String> {
+    let mut cmd = host_command("ss");
+    cmd.arg("-tulpnH");
+    crate::core::host_cmd::run_command_with_timeout(cmd, std::time::Duration::from_secs(2))
+        .ok().filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn decky_loader_safe_to_reuse(loader: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(loader)
+        .is_ok_and(|m| m.is_file() && m.uid() == 0 && m.nlink() == 1 && m.mode() & 0o022 == 0)
+        && crate::core::runtime_download::validate_elf64_x86_64_file(
+            loader, 1024 * 1024, 256 * 1024 * 1024,
+        ).is_ok()
+}
+
+/// The icon repair path and its post-check never wait for the remote catalog.
+pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryReport {
     let checked_at = Utc::now().to_rfc3339();
     let home = resolve_home_dir();
     let homebrew_dir = home.join("homebrew");
@@ -9450,7 +9519,17 @@ pub fn diagnose_decky_recovery(
         .map(|m| m.disabled_dirs.len())
         .unwrap_or(0);
 
-    let catalog = fetch_plugin_catalog(gitcode_repo_raw, gitcode_token);
+    let catalog = mirrors.map(|(repo, token)| fetch_plugin_catalog(repo, token)).unwrap_or_default();
+    let catalog_available = catalog.selected_source.is_some();
+    #[cfg(target_os = "linux")]
+    let sockets = decky_sockets();
+    #[cfg(not(target_os = "linux"))]
+    let sockets: Option<String> = None;
+    let backend_listening = sockets.as_deref().map(decky_backend_listening);
+    #[cfg(target_os = "linux")]
+    let loader_binary_valid = decky_loader_safe_to_reuse(&loader_bin);
+    #[cfg(not(target_os = "linux"))]
+    let loader_binary_valid = false;
     let outdated_plugin_ids: Vec<String> = catalog
         .plugins
         .iter()
@@ -9541,6 +9620,10 @@ pub fn diagnose_decky_recovery(
         }
         if loader_binary_exists && !loader_binary_root_owned {
             perm_issues.push("PluginLoader 二进制文件归属非 root，受保护服务将拒绝直接拉起".into());
+        } else if loader_binary_exists && !loader_binary_valid {
+            perm_issues.push("PluginLoader 格式、链接数或写入权限异常，请通过正式版安装包替换".into());
+        } else if loader_meta.as_ref().is_some_and(|m| m.mode() & 0o111 == 0) {
+            perm_issues.push("PluginLoader 缺少可执行权限，可通过离线修复恢复".into());
         }
         for sub in ["settings", "data", "logs"] {
             let p = homebrew_dir.join(sub);
@@ -9557,14 +9640,8 @@ pub fn diagnose_decky_recovery(
             }
         }
 
-        let ss_out = host_command("ss")
-            .args(["-tulpnH"])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        let p8080 = parse_ss_port_8080_conflict(&ss_out);
-        let p1337 = parse_ss_port_1337_conflict(&ss_out, unit_active);
+        let p8080 = sockets.as_deref().and_then(parse_ss_port_8080_conflict);
+        let p1337 = sockets.as_deref().and_then(|ss| parse_ss_port_1337_conflict(ss, unit_active));
 
         let os_branch = host_command("steamos-select-branch")
             .arg("-c")
@@ -9578,6 +9655,7 @@ pub fn diagnose_decky_recovery(
             .args([
                 "-u",
                 "plugin_loader.service",
+                "-b",
                 "-n",
                 "250",
                 "--no-pager",
@@ -9701,20 +9779,20 @@ pub fn diagnose_decky_recovery(
     let mut recommended_actions = Vec::new();
 
     // Check 1: Systemd Service & Ports
-    if !loader_binary_exists && !unit_exists {
+    if !loader_binary_valid {
         checks.push(SteamCheckItem {
             id: "decky_service".into(),
             title: "Decky 后台服务".into(),
             status: "error".into(),
-            summary: "尚未检测到 Decky Loader 主程序与系统服务".into(),
-            detail: "可通过「一键安装/恢复 Decky（国内镜像）」直连安装正式版，完整保留已有插件配置。".into(),
+            summary: "Decky Loader 主程序缺失或未通过安全检查".into(),
+            detail: "可通过国内镜像安装正式版，无需删除已有插件与配置。".into(),
         });
         recommended_actions.push("点击「一键安装/恢复 Decky（正式版）」通过国内镜像部署 Decky Loader".into());
     } else if !unit_exists || unit_masked || !unit_active || !unit_enabled {
         let reason = if unit_masked {
             "Decky 服务被系统屏蔽 (masked)"
         } else if !unit_exists {
-            "Decky 后台服务文件被 SteamOS 系统更新清掉了（插件与数据完好）"
+            "未找到 Decky 后台服务文件"
         } else if !unit_active {
             "Decky 后台服务当前未运行"
         } else {
@@ -9740,7 +9818,7 @@ pub fn diagnose_decky_recovery(
         });
         if loader_binary_exists && loader_binary_root_owned {
             recommended_actions
-                .push("点击「极速修复服务与注入开关」（免下载，1 秒重建服务与 SteamOS 保留清单）".into());
+                .push("点击「离线修复服务与 CEF」重建服务与 SteamOS 保留清单".into());
         } else {
             recommended_actions.push("点击「一键无损修复/升级 Decky（正式版）」重建主程序与服务".into());
         }
@@ -9757,6 +9835,18 @@ pub fn diagnose_decky_recovery(
             detail: "Steam CEF 依赖 8080 端口，Decky 依赖 1337 端口，端口冲突会导致插件图标消失。".into(),
         });
         recommended_actions.push(format!("关闭或修改占用端口的进程：{}", msg));
+    } else if backend_listening != Some(true) {
+        checks.push(SteamCheckItem {
+            id: "decky_service".into(),
+            title: "Decky 后台服务".into(),
+            status: "warn".into(),
+            summary: if backend_listening.is_none() {
+                "服务已运行，无法读取端口状态"
+            } else {
+                "服务已运行，尚未检测到 1337 端口监听"
+            }.into(),
+            detail: "稍候重新检测，仍无监听时检查服务日志与插件崩溃记录。".into(),
+        });
     } else {
         checks.push(SteamCheckItem {
             id: "decky_service".into(),
@@ -9774,7 +9864,7 @@ pub fn diagnose_decky_recovery(
             title: "游戏模式注入开关 (CEF)".into(),
             status: "ok".into(),
             summary: "已开启 .cef-enable-remote-debugging".into(),
-            detail: "Steam 客户端已允许 Decky 在游戏模式右侧快捷菜单挂载插件入口。".into(),
+            detail: "开关文件已就绪。重启 Steam 后，请在游戏模式下按「…」检查小插头。".into(),
         });
     } else {
         checks.push(SteamCheckItem {
@@ -9782,7 +9872,7 @@ pub fn diagnose_decky_recovery(
             title: "游戏模式注入开关 (CEF)".into(),
             status: "error".into(),
             summary: "缺少 .cef-enable-remote-debugging 标记（插件图标会消失）".into(),
-            detail: "Steam 客户端重置后可能丢失该文件，点击「极速修复服务与注入开关」即可零密码重建。".into(),
+            detail: "Steam 客户端重置后可能丢失该文件，恢复开关后需完全重启 Steam。".into(),
         });
         recommended_actions.push("重建 Steam CEF 远程调试标记文件以恢复插件图标".into());
     }
@@ -9880,7 +9970,7 @@ pub fn diagnose_decky_recovery(
             title: "SteamOS 更新防丢失保护".into(),
             status: "ok".into(),
             summary: "已写入 /etc/atomic-update.conf.d/lindeck-decky-loader.conf".into(),
-            detail: "下次 SteamOS 系统更新后会自动保留 plugin_loader.service，不再丢失插件入口。".into(),
+            detail: "此规则用于在 SteamOS 更新时保留服务文件，Steam 界面更新仍可能影响兼容性。".into(),
         });
     } else {
         checks.push(SteamCheckItem {
@@ -9888,7 +9978,7 @@ pub fn diagnose_decky_recovery(
             title: "SteamOS 更新防丢失保护".into(),
             status: "warn".into(),
             summary: "未配置 SteamOS 更新保留清单（官方脚本默认不写此文件）".into(),
-            detail: "点击「极速修复服务与注入开关」即可补齐保留规则，防止下次 SteamOS 更新后 Decky 再次消失。".into(),
+            detail: "支持此机制的 SteamOS 设备可通过「离线修复服务与 CEF」补齐保留规则。".into(),
         });
         recommended_actions.push("写入 SteamOS 更新保留清单，防止下次系统更新后再次丢失 Decky 服务".into());
     }
@@ -9925,6 +10015,14 @@ pub fn diagnose_decky_recovery(
             ),
             detail: "确认游戏模式不再报错后，点击「一键退出安全模式」即可精确恢复原有已启用插件。".into(),
         });
+    } else if !catalog_available {
+        checks.push(SteamCheckItem {
+            id: "decky_plugins_updates".into(),
+            title: "已装插件与安全模式".into(),
+            status: "ok".into(),
+            summary: format!("检测到 {} 款插件，未进入安全模式", installed_plugins.len()),
+            detail: "未核对在线版本，可点击联网体检检查可用更新。".into(),
+        });
     } else if outdated_plugins_count > 0 {
         checks.push(SteamCheckItem {
             id: "decky_plugins_updates".into(),
@@ -9952,12 +10050,12 @@ pub fn diagnose_decky_recovery(
     let (overall_status, headline) = if !loader_binary_exists && !unit_exists {
         (
             "not_installed".into(),
-            "当前尚未安装 Decky Loader，可通过国内镜像一键安装正式版".into(),
+            "未找到 Decky 主程序和服务，可通过国内镜像重新安装正式版".into(),
         )
     } else if has_error {
         (
             "broken".into(),
-            "检测到 Decky 服务、注入开关或崩溃异常，按下方推荐方案即可 1 键无损恢复".into(),
+            "检测到 Decky 服务、注入开关或崩溃异常，请按检测结果处理。".into(),
         )
     } else if has_warn {
         (
@@ -9967,12 +10065,18 @@ pub fn diagnose_decky_recovery(
     } else {
         (
             "healthy".into(),
-            "Decky Loader 与已装插件全部健康，且已开启 SteamOS 更新防丢失保护".into(),
+            "Decky 基础检查通过。小插头是否显示仍需在游戏模式中确认。".into(),
         )
     };
 
-    DeckyRecoveryReport {
+    let mut report = DeckyRecoveryReport {
         checked_at,
+        icon_action: String::new(),
+        icon_hint: String::new(),
+        retained_plugin_count: installed_plugins.len(),
+        settings_present: homebrew_dir.join("settings").is_dir(),
+        backend_listening,
+        loader_binary_valid,
         overall_status,
         headline,
         unit_exists,
@@ -10005,6 +10109,118 @@ pub fn diagnose_decky_recovery(
         checks,
         recommended_actions,
         decky_loader_mirrors: catalog.decky_loader,
+    };
+    let (action, hint) = decky_icon_plan(&report);
+    report.icon_action = action.into();
+    report.icon_hint = hint;
+    report
+}
+
+/// Snapshot regular settings files before a service rebuild or Loader replacement.
+/// The archive never contains plugins or saves and lives outside ~/homebrew.
+#[cfg(any(target_os = "linux", test))]
+fn snapshot_decky_settings(home: &Path, data_dir: &Path) -> CoreResult<Option<String>> {
+    use crate::core::save_archive::{
+        collect_regular_files_non_symlink, ensure_not_symlink, write_stored_zip_archive,
+    };
+    let hb = home.join("homebrew");
+    ensure_not_symlink(&hb)?;
+    ensure_not_symlink(&hb.join("services"))?;
+    let mut entries = Vec::new();
+    collect_regular_files_non_symlink(&hb.join("settings"), "settings", 32, 10000, &mut entries)?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let dir = data_dir.join("decky-recovery");
+    ensure_not_symlink(&dir)?;
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let path = dir.join(format!(
+        "settings-{}-{}.zip",
+        chrono::Local::now().format("%Y%m%d-%H%M%S"),
+        uuid::Uuid::new_v4().simple()
+    ));
+    write_stored_zip_archive(&path, &entries, &[])?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_decky_recovery(home: &Path) -> CoreResult<Option<String>> {
+    if let Some(ss) = decky_sockets() {
+        if let Some(conflict) = parse_ss_port_8080_conflict(&ss).or_else(|| {
+            parse_ss_port_1337_conflict(&ss, is_systemd_unit_active("plugin_loader.service"))
+        }) {
+            return Err(CoreError::InvalidInput(format!("{}。请处理端口冲突后重试。", conflict)));
+        }
+    }
+    snapshot_decky_settings(home, &resolve_data_dir()).map_err(|e| {
+        CoreError::CommandFailed(format!("无法安全备份 Decky 配置，未执行修复。{}", e))
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn decky_verification_problem(result: &DeckyRecoveryActionResult) -> Option<&'static str> {
+    if !result.service_enabled {
+        Some("服务未启用开机自启")
+    } else if !result.service_active {
+        Some("Decky 后台服务没有稳定运行")
+    } else if !result.cef_enabled {
+        Some("Steam 注入开关未成功写入")
+    } else {
+        match result.backend_listening {
+            Some(true) => None,
+            Some(false) => Some("尚未检测到 Decky 监听 1337 端口，稍候请重新检测"),
+            None => Some("无法读取 1337 端口状态，请检查服务日志"),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn finish_decky_recovery(
+    home: &Path,
+    mut result: DeckyRecoveryActionResult,
+    channel_error: Option<CoreError>,
+) -> DeckyRecoveryActionResult {
+    use std::time::{Duration, Instant};
+    // systemd Type=simple reports 'active' before PluginLoader binds its socket.
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut ready_once = false;
+    loop {
+        result.service_active = is_systemd_unit_active("plugin_loader.service");
+        result.backend_listening = decky_sockets().map(|ss| {
+            decky_backend_listening(&ss) && parse_ss_port_1337_conflict(&ss, result.service_active).is_none()
+        });
+        let ready = result.service_active && result.backend_listening == Some(true);
+        if (ready && ready_once) || result.backend_listening.is_none() || Instant::now() >= deadline {
+            break;
+        }
+        ready_once = ready;
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    result.service_enabled = is_systemd_unit_enabled("plugin_loader.service");
+    result.cef_enabled = check_cef_marker_exists(home);
+    result.atomic_keep_written = Path::new(STEAMOS_ATOMIC_DECKY_LOADER_KEEP_PATH).is_file();
+    if let Some(problem) = decky_verification_problem(&result) {
+        result.message.push_str(&format!("。复检未通过，{}。", problem));
+    } else {
+        result.ok = channel_error.is_none();
+        result.message.push_str("。服务、自启、1337 端口和 CEF 标记已通过复检。请完全重启 Steam，回到游戏模式按「…」确认小插头。");
+    }
+    if let Some(err) = channel_error {
+        result.message.push_str(&format!(" 频道设置未更新，{}", err));
+    }
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn decky_recovery_error(err: CoreError, backup: Option<&str>) -> CoreError {
+    match backup {
+        Some(path) => CoreError::CommandFailed(format!("{}。修复前的配置备份位于 {}", err, path)),
+        None => err,
     }
 }
 
@@ -10015,8 +10231,12 @@ pub fn repair_decky_service_and_cef() -> CoreResult<DeckyRecoveryActionResult> {
     #[cfg(target_os = "linux")]
     {
         let home = resolve_home_dir();
-        let steam_dir = home.join(".local/share/Steam");
-        let cef_enabled = toggle_cef_marker_in_steam_dir(&steam_dir, true)?;
+        if !decky_loader_safe_to_reuse(&home.join("homebrew/services/PluginLoader")) {
+            return Err(CoreError::SecurityViolation(
+                "本地主程序缺失或未通过安全检查，请用正式版安装包修复。".into(),
+            ));
+        }
+        let backup_path = prepare_decky_recovery(&home)?;
 
         let loader_json_raw =
             std::fs::read_to_string(home.join("homebrew/settings/loader.json")).unwrap_or_default();
@@ -10027,38 +10247,22 @@ pub fn repair_decky_service_and_cef() -> CoreResult<DeckyRecoveryActionResult> {
             "stable"
         };
 
-        run_static_decky_helper(&["repair-unit-and-perms", channel])?;
+        run_static_decky_helper(&["repair-unit-and-perms", channel])
+            .and_then(|_| toggle_cef_debugging(true))
+            .map_err(|e| decky_recovery_error(e, backup_path.as_deref()))?;
 
-        let service_active = is_systemd_unit_active("plugin_loader.service");
-        let service_enabled = is_systemd_unit_enabled("plugin_loader.service");
-        let atomic_keep_written = Path::new(STEAMOS_ATOMIC_DECKY_LOADER_KEEP_PATH).is_file();
-
-        let message = format!(
-            "已完成极速修复：CEF 注入开关已开启、plugin_loader 服务已重建并{}（{}），原有插件与配置 100% 保留",
-            if service_active { "正常运行" } else { "写入完成" },
-            if atomic_keep_written {
-                "已写入 SteamOS 更新防丢失保护"
-            } else {
-                "目录权限已修正"
-            }
-        );
-
-        Ok(DeckyRecoveryActionResult {
-            ok: service_active,
+        let result = DeckyRecoveryActionResult {
             action: "repair_service_and_cef".into(),
             channel: Some(channel.into()),
             version: std::fs::read_to_string(home.join("homebrew/services/.loader.version"))
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
-            source_used: None,
-            sha256_hex: None,
-            service_active,
-            service_enabled,
-            atomic_keep_written,
-            cef_enabled,
-            message,
-        })
+            backup_path,
+            message: "已重建并重启 Decky 服务".into(),
+            ..Default::default()
+        };
+        Ok(finish_decky_recovery(&home, result, None))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -10168,7 +10372,7 @@ pub fn install_or_switch_decky_loader(
         };
 
         let verified_sha = verify_elf64_x86_64_and_sha256(&staged_bin, &expected_digest)?;
-        let cef_enabled = toggle_cef_marker_in_steam_dir(&home.join(".local/share/Steam"), true)?;
+        let backup_path = prepare_decky_recovery(&home)?;
 
         // Tier-2 explicit `pkexec` prompt via stdin-piped static script (NEVER in Polkit passwordless rules!)
         let installer_script = normalized_decky_loader_install_script();
@@ -10182,14 +10386,12 @@ pub fn install_or_switch_decky_loader(
                 clean_version,
             ],
             "管理员授权已取消或 Decky Loader 安装失败（如未设置 deck 密码请先执行 passwd）",
-        )?;
+        )
+        .and_then(|_| toggle_cef_debugging(true))
+        .map_err(|e| decky_recovery_error(e, backup_path.as_deref()))?;
 
         // Sync user-owned ~/homebrew/settings/loader.json["branch"] in userspace
-        let _ = sync_loader_json_branch_in(&home.join("homebrew/settings"), &clean_channel);
-
-        let service_active = is_systemd_unit_active("plugin_loader.service");
-        let service_enabled = is_systemd_unit_enabled("plugin_loader.service");
-        let atomic_keep_written = Path::new(STEAMOS_ATOMIC_DECKY_LOADER_KEEP_PATH).is_file();
+        let channel_error = sync_loader_json_branch_in(&home.join("homebrew/settings"), &clean_channel).err();
 
         let channel_zh = if clean_channel == "prerelease" {
             "抢先测试版 (Pre-Release)"
@@ -10197,30 +10399,23 @@ pub fn install_or_switch_decky_loader(
             "正式版 (Stable)"
         };
         let message = format!(
-            "已通过{}无损安装 Decky Loader {} ({})，{}，原有全部插件与配置完整保留",
+            "已通过{}安装 Decky Loader {} ({})",
             chosen_source_label,
             channel_zh,
             clean_version,
-            if service_active {
-                "服务已启动运行"
-            } else {
-                "服务已注册"
-            }
         );
 
-        Ok(DeckyRecoveryActionResult {
-            ok: service_active,
+        let result = DeckyRecoveryActionResult {
             action: format!("install_loader_{}", clean_channel),
             channel: Some(clean_channel),
             version: Some(clean_version.to_string()),
             source_used: Some(chosen_source_label),
             sha256_hex: Some(verified_sha),
-            service_active,
-            service_enabled,
-            atomic_keep_written,
-            cef_enabled,
+            backup_path,
             message,
-        })
+            ..Default::default()
+        };
+        Ok(finish_decky_recovery(&home, result, channel_error))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -11541,6 +11736,96 @@ multiplier = 2
         let ss_hidden_proc = "tcp LISTEN 0 128 127.0.0.1:1337 0.0.0.0:*\n";
         assert!(parse_ss_port_1337_conflict(ss_hidden_proc, true).is_none());
         assert!(parse_ss_port_1337_conflict(ss_hidden_proc, false).is_some());
+    }
+
+    #[test]
+    fn missing_plug_repair_plan_preserves_local_loader_unless_invalid() {
+        let mut report = DeckyRecoveryReport {
+            retained_plugin_count: 3,
+            settings_present: true,
+            permissions_ok: true,
+            ..Default::default()
+        };
+        assert_eq!(decky_icon_plan(&report).0, "stable");
+        report.loader_binary_exists = true;
+        assert_eq!(decky_icon_plan(&report).0, "stable");
+        report.loader_binary_valid = true;
+        assert_eq!(decky_icon_plan(&report).0, "repair");
+        report.unit_exists = true;
+        report.unit_enabled = true;
+        report.unit_active = true;
+        report.backend_listening = Some(true);
+        assert_eq!(decky_icon_plan(&report).0, "cef");
+        report.cef_enabled = true;
+        assert_eq!(decky_icon_plan(&report).0, "verify");
+        report.backend_listening = Some(false);
+        assert_eq!(decky_icon_plan(&report).0, "repair");
+        report.backend_listening = Some(true);
+        report.crash_loop_detected = true;
+        assert_eq!(decky_icon_plan(&report).0, "safe_mode");
+        report.safe_mode_active = true;
+        assert_eq!(decky_icon_plan(&report).0, "restore");
+        report.port_1337_conflict = Some("busy".into());
+        assert_eq!(decky_icon_plan(&report).0, "ports");
+    }
+
+    #[test]
+    fn decky_repair_requires_live_backend_not_only_active_systemd() {
+        let udp = "udp UNCONN 0 0 127.0.0.1:1337 0.0.0.0:*";
+        assert!(!decky_backend_listening(udp));
+        assert!(parse_ss_port_1337_conflict(udp, false).is_none());
+        assert!(decky_backend_listening("tcp LISTEN 0 128 127.0.0.1:1337 0.0.0.0:*"));
+        assert!(!decky_backend_listening("tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*"));
+        let mut result = DeckyRecoveryActionResult {
+            service_active: true,
+            service_enabled: true,
+            cef_enabled: true,
+            ..Default::default()
+        };
+        assert!(decky_verification_problem(&result).is_some());
+        result.backend_listening = Some(false);
+        assert!(decky_verification_problem(&result).is_some());
+        result.backend_listening = Some(true);
+        assert!(decky_verification_problem(&result).is_none());
+        result.service_enabled = false;
+        assert!(decky_verification_problem(&result).is_some());
+        result.service_enabled = true;
+        result.cef_enabled = false;
+        assert!(decky_verification_problem(&result).is_some());
+    }
+
+    #[test]
+    fn decky_repair_snapshots_settings_without_overwriting_bad_json_or_cef_marker() {
+        let root = std::env::temp_dir().join(format!("lindeck_decky_backup_{}", Uuid::new_v4()));
+        let home = root.join("home");
+        let data_dir = root.join("data");
+        assert!(snapshot_decky_settings(&home, &data_dir).unwrap().is_none());
+        let settings = home.join("homebrew/settings");
+        std::fs::create_dir_all(settings.join("TestPlugin")).unwrap();
+        let loader = settings.join("loader.json");
+        std::fs::write(&loader, "{bad json").unwrap();
+        std::fs::write(settings.join("TestPlugin/config.json"), "{}").unwrap();
+        let archive = snapshot_decky_settings(&home, &data_dir).unwrap().unwrap();
+        let mut f = File::open(&archive).unwrap();
+        let (_, entries) = crate::core::save_archive::parse_zip_central_directory_with_limit(&mut f, 5).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().any(|e| e.name == "settings/TestPlugin/config.json"));
+        assert!(entries.iter().any(|e| e.name == "settings/loader.json"));
+        drop(f);
+        assert!(sync_loader_json_branch_in(&settings, "stable").is_err());
+        assert_eq!(std::fs::read_to_string(&loader).unwrap(), "{bad json");
+        let steam = home.join(".local/share/Steam");
+        assert!(toggle_cef_marker_in_steam_dir(&steam, true).unwrap());
+        let marker = steam.join(".cef-enable-remote-debugging");
+        std::fs::write(&marker, "existing").unwrap();
+        assert!(toggle_cef_marker_in_steam_dir(&steam, true).unwrap());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "existing");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&loader, settings.join("link")).unwrap();
+            assert!(snapshot_decky_settings(&home, &data_dir).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

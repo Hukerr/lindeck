@@ -8,6 +8,11 @@ on:
         required: false
         default: ''
         type: string
+      devilutionx_assets_tag:
+        description: 'Optional DevilutionX companion assets tag override'
+        required: false
+        default: ''
+        type: string
       soh_cn_tag:
         description: 'Optional Shipwright-CN release tag override'
         required: false
@@ -42,10 +47,12 @@ jobs:
           python3 -m unittest scripts/test_sync_native_ports.py -v
 
       - name: Download, validate, and stage native port runtimes
+        id: stage
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITCODE_REPO: ${{ secrets.GITCODE_REPO || 'alltogether/lindeck' }}
           DEV_TAG: ${{ inputs.devilutionx_tag || '' }}
+          DEV_ASSETS_TAG: ${{ inputs.devilutionx_assets_tag || '' }}
           SOH_CN_TAG: ${{ inputs.soh_cn_tag || '' }}
           SOH_UP_TAG: ${{ inputs.soh_upstream_tag || '' }}
         run: |
@@ -57,6 +64,9 @@ jobs:
           )
           if [ -n "${DEV_TAG}" ]; then
             args+=(--devilutionx-tag "${DEV_TAG}")
+          fi
+          if [ -n "${DEV_ASSETS_TAG}" ]; then
+            args+=(--devilutionx-assets-tag "${DEV_ASSETS_TAG}")
           fi
           if [ -n "${SOH_CN_TAG}" ]; then
             args+=(--soh-cn-tag "${SOH_CN_TAG}")
@@ -85,6 +95,7 @@ jobs:
           fi
 
       - name: Publish native-ports prerelease to GitHub
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}

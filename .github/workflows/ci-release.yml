@@ -89,6 +89,16 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test and bundle the optional Genshin route plugin
+        working-directory: decky-genshin
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+          node --experimental-strip-types --test tests/*.test.mjs
+          python3 -m unittest discover -s tests
+          python3 package_plugin.py --verify
+
       - name: Enforce pure core architecture guard
         run: |
           if grep -rn "tauri::" src-tauri/src/core/; then
@@ -104,8 +114,8 @@ jobs:
 
       - name: Run Python CI/sync unit tests
         run: |
-          python3 -m py_compile scripts/sync_proton_runtimes.py scripts/sync_decky_plugins.py scripts/sync_emulator_runtimes.py scripts/sync_epic_runtime.py scripts/sync_rime_ice.py scripts/sync_gitcode_release.py scripts/extract_changelog.py
-          python3 -m unittest scripts/test_sync_proton_runtimes.py scripts/test_sync_decky_plugins.py scripts/test_sync_emulator_runtimes.py scripts/test_sync_epic_runtime.py scripts/test_sync_rime_ice.py -v
+          python3 -m py_compile scripts/sync_proton_runtimes.py scripts/sync_decky_plugins.py scripts/sync_emulator_runtimes.py scripts/sync_epic_runtime.py scripts/sync_rime_ice.py scripts/sync_gitcode_release.py scripts/extract_changelog.py scripts/sync_native_ports.py
+          python3 -m unittest scripts/test_sync_proton_runtimes.py scripts/test_sync_decky_plugins.py scripts/test_sync_emulator_runtimes.py scripts/test_sync_epic_runtime.py scripts/test_sync_rime_ice.py scripts/test_sync_native_ports.py -v
 
       - name: Run Rust unit tests (Linux)
         working-directory: src-tauri

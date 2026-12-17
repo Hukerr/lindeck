@@ -293,6 +293,12 @@ export interface DeckyCulpritPlugin {
 
 export interface DeckyRecoveryReport {
   checked_at: string;
+  icon_action: "ports" | "stable" | "repair" | "cef" | "safe_mode" | "restore" | "verify";
+  icon_hint: string;
+  retained_plugin_count: number;
+  settings_present: boolean;
+  backend_listening: boolean | null;
+  loader_binary_valid: boolean;
   overall_status: "healthy" | "degraded" | "broken" | "not_installed" | string;
   headline: string;
   unit_exists: boolean;
@@ -329,6 +335,8 @@ export interface DeckyRecoveryReport {
 
 export interface DeckyRecoveryActionResult {
   ok: boolean;
+  backup_path: string | null;
+  backend_listening: boolean | null;
   action: string;
   channel: string | null;
   version: string | null;
@@ -2078,6 +2086,22 @@ function buildMockRecoveryReport(): DeckyRecoveryReport {
 
   return {
     checked_at: new Date().toISOString(),
+    icon_action: !mockDeckyState.service_active
+      ? "repair"
+      : !mockDeckyState.cef_enabled
+        ? "cef"
+        : mockDeckyState.safe_mode_active ? "restore" : "verify",
+    icon_hint: !mockDeckyState.service_active
+      ? "主程序仍在，可以离线重建并重启服务。"
+      : !mockDeckyState.cef_enabled
+        ? "请恢复 CEF 注入开关并重启 Steam。"
+        : mockDeckyState.safe_mode_active
+          ? "当前处于安全模式。确认游戏模式正常后可恢复此前启用的插件。"
+          : "请完全重启 Steam，回到游戏模式按「…」确认小插头。仍未出现时可重装正式版。",
+    retained_plugin_count: mockInstalledPlugins.length,
+    settings_present: true,
+    backend_listening: mockDeckyState.service_active,
+    loader_binary_valid: mockDeckyState.decky_installed,
     overall_status,
     headline,
     unit_exists: mockDeckyState.unit_exists,
@@ -2622,8 +2646,8 @@ export async function restoreInstalledPluginI18n(dirName: string): Promise<Decky
   };
 }
 
-export async function diagnoseDeckyRecovery(): Promise<DeckyRecoveryReport> {
-  if (isTauriRuntime()) return invoke<DeckyRecoveryReport>("diagnose_decky_recovery");
+export async function diagnoseDeckyRecovery(localOnly = false): Promise<DeckyRecoveryReport> {
+  if (isTauriRuntime()) return invoke<DeckyRecoveryReport>("diagnose_decky_recovery", { localOnly });
   await delay(160);
   return buildMockRecoveryReport();
 }
@@ -2643,6 +2667,8 @@ export async function repairDeckyServiceAndCef(): Promise<DeckyRecoveryActionRes
   return {
     ok: true,
     action: "repair_service_and_cef",
+    backup_path: null,
+    backend_listening: true,
     channel: mockDeckyState.loader_branch,
     version: mockDeckyState.installed_loader_version,
     source_used: null,
@@ -2679,6 +2705,8 @@ export async function installOrSwitchDeckyLoader(
   return {
     ok: true,
     action: "install_or_switch_loader",
+    backup_path: null,
+    backend_listening: true,
     channel,
     version: rel.version,
     source_used: "GitCode 国内源",

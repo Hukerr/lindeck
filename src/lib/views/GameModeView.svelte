@@ -89,7 +89,8 @@
   let loadingCatalog = $state(true);
   let loadingDecky = $state(true);
   let loadingRecovery = $state(false);
-  let recoveryLoadedOnce = $state(false);
+  let recoveryRequest = 0;
+  let recoveryFeedback = $state<{ ok: boolean; message: string; backup: string | null } | null>(null);
   let loadingDiag = $state(false);
   let diagLoadedOnce = $state(false);
 
@@ -133,6 +134,20 @@
   let uninstallTarget = $state<InstalledDeckyPlugin | null>(null);
   let uninstallRemoveSettings = $state(false);
   let uninstalling = $state(false);
+
+  const iconActionLabel: Record<DeckyRecoveryReport["icon_action"], string> = {
+    ports: "重新检测端口",
+    stable: "安装正式版并恢复入口",
+    repair: "离线修复小插头",
+    cef: "恢复 Steam 注入开关",
+    safe_mode: "进入安全模式排查",
+    restore: "恢复此前启用的插件",
+    verify: "仍未出现？重装正式版",
+  };
+  let recoveryBusy = $derived(Boolean(
+    busyRecoveryAction || busyDeckyAction || busyCef || busyBatchUpdate || busyBackup ||
+    installingPluginId || togglingPluginDir || uninstalling || importingZip || busyBatchI18n || busyI18nPluginDir
+  ));
 
   const STORE_CATEGORIES: { id: StoreCategoryFilter; label: string }[] = [
     { id: "all", label: "全部" },
@@ -319,11 +334,13 @@
     }
   }
 
-  async function runRecoveryDiagnostics(showSuccessToast = false) {
+  async function runRecoveryDiagnostics(showSuccessToast = false, localOnly = true) {
+    const request = ++recoveryRequest;
     loadingRecovery = true;
     try {
-      recoveryReport = await diagnoseDeckyRecovery();
-      recoveryLoadedOnce = true;
+      const report = await diagnoseDeckyRecovery(localOnly);
+      if (request !== recoveryRequest) return;
+      recoveryReport = report;
       if (showSuccessToast) {
         const issues = recoveryReport.checks.filter((c) => c.status !== "ok").length;
         if (issues === 0) {
@@ -333,9 +350,11 @@
         }
       }
     } catch (e) {
+      if (request !== recoveryRequest) return;
+      recoveryReport = null;
       toast.error(`执行 Decky 更新恢复体检失败：${String(e)}`);
     } finally {
-      loadingRecovery = false;
+      if (request === recoveryRequest) loadingRecovery = false;
     }
   }
 
@@ -369,7 +388,7 @@
   function switchSubTab(next: GameModeSubTab) {
     subTab = next;
     if (next === "recovery_fix") {
-      if (!recoveryLoadedOnce && !loadingRecovery) runRecoveryDiagnostics(false);
+      if (!busyRecoveryAction) runRecoveryDiagnostics(false);
       if (!diagLoadedOnce && !loadingDiag) runDiagnostics(false);
     }
   }
@@ -557,41 +576,46 @@
     }
   }
 
-  async function handleRepairServiceAndCef() {
-    if (busyRecoveryAction) return;
-    busyRecoveryAction = "repair_cef";
-    try {
-      const res = await repairDeckyServiceAndCef();
-      toast.ok(res.message || "已无损修复 Decky 服务与 CEF 注入开关");
-      await Promise.all([refreshDeckyEnv(true), runRecoveryDiagnostics(false), runDiagnostics(false)]);
-    } catch (e) {
-      toast.error(`修复 Decky 服务与 CEF 失败：${String(e)}`);
-    } finally {
-      busyRecoveryAction = null;
+  async function handleRestoreIcon() {
+    if (recoveryBusy || loadingRecovery || !recoveryReport) return;
+    switch (recoveryReport.icon_action) {
+      case "ports":
+        return runRecoveryDiagnostics(true);
+      case "cef":
+        return setCefMarker(true);
+      case "safe_mode":
+      case "restore":
+        return handleToggleSafeMode();
+      case "repair":
+        return repairDecky("local");
+      case "stable":
+      case "verify":
+        return repairDecky("stable");
     }
   }
 
-  async function handleInstallOrSwitchLoader(channel: "stable" | "prerelease") {
-    if (busyRecoveryAction) return;
-    busyRecoveryAction = channel === "stable" ? "loader_stable" : "loader_prerelease";
+  async function repairDecky(channel: "local" | "stable" | "prerelease") {
+    if (recoveryBusy) return;
+    busyRecoveryAction = channel === "local" ? "repair_cef" : channel === "stable" ? "loader_stable" : "loader_prerelease";
+    recoveryFeedback = null;
     try {
-      const res = await installOrSwitchDeckyLoader(channel);
-      toast.ok(
-        res.message ||
-          `已完成 Decky ${channel === "stable" ? "正式版" : "抢先测试版"}无损修复与部署`,
-      );
-      await Promise.all([refreshDeckyEnv(true), runRecoveryDiagnostics(false), runDiagnostics(false)]);
+      const res = channel === "local" ? await repairDeckyServiceAndCef() : await installOrSwitchDeckyLoader(channel);
+      recoveryFeedback = { ok: res.ok, message: res.message, backup: res.backup_path };
+      if (res.ok) toast.ok("Decky 复检通过，请重启 Steam 后在游戏模式确认小插头");
+      else toast.error("Decky 复检未完全通过，请查看修复结果");
     } catch (e) {
-      toast.error(
-        `修复/切换 Decky ${channel === "stable" ? "正式版" : "抢先测试版"}失败：${String(e)}`,
-      );
+      recoveryFeedback = { ok: false, message: String(e), backup: null };
+      toast.error("Decky 修复未完成，请查看修复结果");
     } finally {
+      await Promise.all([refreshDeckyEnv(true), runRecoveryDiagnostics(false)]);
+      void runDiagnostics(false);
       busyRecoveryAction = null;
     }
   }
 
   async function handleToggleSafeMode() {
-    if (busyRecoveryAction) return;
+    if (recoveryBusy) return;
+    recoveryFeedback = null;
     const enable = !Boolean(recoveryReport?.safe_mode_active);
     busyRecoveryAction = "safe_mode";
     try {
@@ -693,19 +717,24 @@
     }
   }
 
-  async function handleToggleCef() {
-    if (busyCef || !deckyEnv) return;
+  async function setCefMarker(next: boolean) {
+    if (recoveryBusy) return;
     busyCef = true;
-    const next = !deckyEnv.cef_enabled;
+    recoveryFeedback = null;
     try {
       const enabled = await toggleCefDebugging({ enable: next });
-      deckyEnv = { ...deckyEnv, cef_enabled: enabled };
-      toast.ok(enabled ? "已开启 Steam CEF 远程调试（Decky 注入必需）" : "已关闭 Steam CEF 远程调试");
-      await Promise.all([
-        recoveryLoadedOnce ? runRecoveryDiagnostics(false) : Promise.resolve(),
-        diagLoadedOnce ? runDiagnostics(false) : Promise.resolve(),
-      ]);
+      await Promise.all([refreshDeckyEnv(true), runRecoveryDiagnostics(false)]);
+      if (enabled !== next || recoveryReport?.cef_enabled !== next) {
+        throw new Error("复检未能确认 CEF 标记状态，请检查 Steam 安装目录权限。");
+      }
+      const message = enabled
+        ? "已恢复 CEF 注入开关，请完全重启 Steam，回到游戏模式按「…」确认小插头。"
+        : "已关闭 Steam CEF 远程调试，重启 Steam 后生效。";
+      recoveryFeedback = { ok: true, message, backup: null };
+      toast.ok(message);
+      if (diagLoadedOnce) void runDiagnostics(false);
     } catch (e) {
+      recoveryFeedback = { ok: false, message: String(e), backup: null };
       toast.error(`切换 CEF 调试开关失败：${String(e)}`);
     } finally {
       busyCef = false;
@@ -987,6 +1016,17 @@
           <Shield class="h-3.5 w-3.5 shrink-0" />
           安全模式 ({recoveryReport.safe_mode_saved_count})
         </span>
+      {/if}
+      {#if subTab !== "recovery_fix"}
+        <button
+          type="button"
+          class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-accent cursor-pointer"
+          onclick={() => switchSubTab("recovery_fix")}
+          title="SteamOS 或 Steam 更新后，游戏模式里没有插件入口时使用"
+        >
+          <Plug class="h-3.5 w-3.5" />
+          找回小插头
+        </button>
       {/if}
     </div>
 
@@ -1486,8 +1526,8 @@
                 role="switch"
                 aria-checked={Boolean(deckyEnv?.cef_enabled)}
                 aria-label="切换 Steam CEF 远程调试"
-                disabled={busyCef || !deckyEnv}
-                onclick={handleToggleCef}
+                disabled={recoveryBusy || !deckyEnv}
+                onclick={() => setCefMarker(!deckyEnv?.cef_enabled)}
                 class="ld-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 cursor-pointer disabled:opacity-50"
               >
                 <span
@@ -2177,7 +2217,7 @@
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-sm font-semibold text-ink">
-                  SteamOS / Steam 更新后 Decky 一键体检与恢复
+                  SteamOS / Steam 更新后恢复 Decky
                 </h2>
                 {#if recoveryReport}
                   {@const statusMeta = recoveryStatusMeta(recoveryReport.overall_status)}
@@ -2213,15 +2253,76 @@
             {/if}
             <button
               type="button"
-              disabled={loadingRecovery}
-              onclick={() => runRecoveryDiagnostics(true)}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
+              disabled={loadingRecovery || recoveryBusy}
+              onclick={() => runRecoveryDiagnostics(true, false)}
+              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
             >
               <RefreshCw class="h-3.5 w-3.5 {loadingRecovery ? 'animate-spin' : ''}" />
-              {loadingRecovery ? "正在体检..." : "重新体检"}
+              {loadingRecovery ? "正在检测…" : "联网体检与检查更新"}
             </button>
           </div>
         </div>
+
+        <section class="rounded-xl border border-accent/30 bg-accent-soft/45 p-3.5 space-y-2.5" aria-label="修复游戏模式小插头">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex-1 min-w-[230px] space-y-1">
+              <h3 class="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                <Plug class="h-4 w-4 text-accent shrink-0" />
+                游戏模式下插件和小插头都不见了？
+              </h3>
+              <p class="text-xs leading-relaxed text-ink-body">
+                {recoveryReport?.icon_hint ?? (loadingRecovery ? "正在检查本地服务和插件目录…" : "本地检测未完成，请重试。")}
+              </p>
+              {#if recoveryReport}
+                <p class="text-xs leading-relaxed text-ink-muted">
+                  本机找到 {recoveryReport.retained_plugin_count} 款插件 ·
+                  {recoveryReport.settings_present ? "配置目录仍在" : "未找到配置目录"} ·
+                  后台端口 {recoveryReport.backend_listening === null ? "未知" : recoveryReport.backend_listening ? "已监听" : "未监听"}
+                </p>
+              {/if}
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onclick={() => runRecoveryDiagnostics(true)}
+                disabled={loadingRecovery || recoveryBusy}
+                class="ld-btn-ghost rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-55"
+              >本地复检</button>
+              {#if recoveryReport && recoveryReport.icon_action !== "ports"}
+                <button
+                  type="button"
+                  onclick={handleRestoreIcon}
+                  disabled={loadingRecovery || recoveryBusy}
+                  class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-55"
+                >
+                  {#if busyRecoveryAction || busyCef}
+                    <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+                    正在处理并复检…
+                  {:else}
+                    <Wrench class="h-3.5 w-3.5" />
+                    {iconActionLabel[recoveryReport.icon_action]}
+                  {/if}
+                </button>
+              {/if}
+            </div>
+          </div>
+          <p class="text-xs leading-relaxed text-ink-muted">
+            重建服务或重装前会备份已有配置，并重启 Decky。不会卸载插件或自动重启 Steam。
+          </p>
+          {#if recoveryFeedback}
+            <div
+              role="status"
+              class="border-t border-border pt-2 text-xs leading-relaxed break-words space-y-1 {recoveryFeedback.ok ? 'text-ok' : 'text-warn'}"
+            >
+              <p>{recoveryFeedback.message}</p>
+              {#if recoveryFeedback.backup}
+                <p class="text-ink-muted break-all select-text">
+                  配置备份 <code>{recoveryFeedback.backup}</code>
+                </p>
+              {/if}
+            </div>
+          {/if}
+        </section>
 
         <!-- Compact Core Telemetry Bar -->
         {#if recoveryReport}
@@ -2240,7 +2341,7 @@
             <div class="ld-sub-tile px-3 py-2 min-w-0">
               <div class="text-xs text-ink-subtle">.cef-enable-remote-debugging</div>
               <div class="mt-0.5 font-semibold truncate {recoveryReport.cef_enabled ? 'text-ok' : 'text-danger'}">
-                {recoveryReport.cef_enabled ? "已开启（图标可注入）" : "已丢失（需重建）"}
+                {recoveryReport.cef_enabled ? "已开启（重启 Steam 生效）" : "未开启（需重建）"}
               </div>
             </div>
 
@@ -2249,7 +2350,7 @@
               <div class="mt-0.5 font-mono text-xs font-semibold text-ink truncate">
                 {recoveryReport.installed_loader_version ?? "未记录"}
                 <span class="font-normal text-ink-subtle">
-                  / 正式 {recoveryReport.mirrored_stable_version ?? "—"} · 抢先 {recoveryReport.mirrored_prerelease_version ?? "—"}
+                  / 正式 {recoveryReport.mirrored_stable_version ?? catalog?.decky_loader?.stable?.version ?? "—"} · 抢先 {recoveryReport.mirrored_prerelease_version ?? catalog?.decky_loader?.prerelease?.version ?? "—"}
                 </span>
               </div>
             </div>
@@ -2350,8 +2451,8 @@
           <!-- Action 1 -->
           <button
             type="button"
-            disabled={Boolean(busyRecoveryAction)}
-            onclick={handleRepairServiceAndCef}
+            disabled={recoveryBusy || loadingRecovery || !recoveryReport?.loader_binary_valid || recoveryReport?.icon_action === "ports"}
+            onclick={() => repairDecky("local")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-accent/45 transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2361,22 +2462,22 @@
                 {:else}
                   <Zap class="h-3.5 w-3.5 text-ok shrink-0" />
                 {/if}
-                <span>一键修复服务与 CEF</span>
+                <span>离线修复服务与 CEF</span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                免密 · 不覆盖主程序，秒级重建 <code class="font-mono">plugin_loader.service</code>、CEF 开关与 SteamOS 更新保留规则
+                复用本机主程序，重建服务、CEF 开关与 SteamOS 更新保留规则，可能需要管理员授权
               </p>
             </div>
             <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok shrink-0">
-              免密极速
+              免下载
             </span>
           </button>
 
           <!-- Action 2 -->
           <button
             type="button"
-            disabled={Boolean(busyRecoveryAction)}
-            onclick={() => handleInstallOrSwitchLoader("stable")}
+            disabled={recoveryBusy || recoveryReport?.icon_action === "ports"}
+            onclick={() => repairDecky("stable")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 border-accent/30 hover:border-accent/60 transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2389,7 +2490,7 @@
                 <span>国内镜像无损修复 Decky（正式版 · 推荐）</span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                保留全部插件与配置，确认 1 次密码 · ELF64 + SHA-256 校验（镜像 {recoveryReport?.mirrored_stable_version ?? "Stable"}）
+                保留插件与配置，需管理员授权 · ELF64 + SHA-256 校验（镜像 {recoveryReport?.mirrored_stable_version ?? catalog?.decky_loader?.stable?.version ?? "Stable"}）
               </p>
             </div>
             <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 text-xs font-semibold text-accent shrink-0">
@@ -2400,8 +2501,8 @@
           <!-- Action 3 -->
           <button
             type="button"
-            disabled={Boolean(busyRecoveryAction)}
-            onclick={() => handleInstallOrSwitchLoader("prerelease")}
+            disabled={recoveryBusy || recoveryReport?.icon_action === "ports"}
+            onclick={() => repairDecky("prerelease")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-amber-500/45 transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2414,7 +2515,7 @@
                 <span>切换 Decky 抢先测试版（Steam 刚更新急救）</span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                Steam Beta 或刚推送大更新导致界面白屏时使用 · 保留全部插件（镜像 {recoveryReport?.mirrored_prerelease_version ?? "Pre-Release"}）
+                正式版修复后仍然无法显示时再尝试 · 需管理员授权（镜像 {recoveryReport?.mirrored_prerelease_version ?? catalog?.decky_loader?.prerelease?.version ?? "Pre-Release"}）
               </p>
             </div>
             <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-xs font-medium text-warn shrink-0">

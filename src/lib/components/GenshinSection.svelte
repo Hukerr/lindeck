@@ -63,6 +63,7 @@
     type SmartProtonLaunchResult,
   } from "../games_api";
   import { toast } from "../toast.svelte";
+  import GenshinRoutesPlugin from "./GenshinRoutesPlugin.svelte";
 
   type GenshinStageId = "prereq" | "setup" | "runtime";
 
@@ -951,6 +952,8 @@
       </div>
     {/if}
   </div>
+
+  <GenshinRoutesPlugin />
 
   <!-- ==================== Local Proton Editions: Clear 3-Stage Architecture ==================== -->
   {#if activeEdition && activeEdition.supports_proton_install}

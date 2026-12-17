@@ -518,7 +518,10 @@ fn merge_tags_field(fields: &mut Vec<(String, BinaryVdfValue)>, extra_tags: &[St
     set_field(fields, "tags", BinaryVdfValue::Map(tag_entries));
 }
 
-fn extract_shortcut_entry(index: usize, fields: &[(String, BinaryVdfValue)]) -> SteamShortcutEntry {
+pub(super) fn extract_shortcut_entry(
+    index: usize,
+    fields: &[(String, BinaryVdfValue)],
+) -> SteamShortcutEntry {
     let app_name = find_field_str(fields, "AppName").unwrap_or("").to_string();
     let exe = find_field_str(fields, "Exe").unwrap_or("").to_string();
     let start_dir = find_field_str(fields, "StartDir").unwrap_or("").to_string();

@@ -1,0 +1,11 @@
+{
+  "name": "原神跑图助手",
+  "author": "LinDeck",
+  "version": "0.1.0",
+  "api_version": 1,
+  "flags": [],
+  "publish": {
+    "tags": ["map", "utility", "genshin"],
+    "description": "在游戏模式中对照提瓦特地图，手动记录宝箱和神瞳的探索进度。"
+  }
+}

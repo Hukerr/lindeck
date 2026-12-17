@@ -61,6 +61,13 @@
 - **SteamOS / Steam 更新后 7 项深度体检与无损恢复**：0-root 排查服务状态、`.cef-enable-remote-debugging`、端口占用、Steam Beta 频道与 Decky 分支匹配度、权限漂移与日志故障取证；提供**一键修复服务与 CEF**、**国内镜像无损修复/切换正式版与测试版**（完整保留已装插件与数据）以及**一键安全模式**。
 - **小黄鸭补帧专区 & 卡登录急救**：深度适配正版 `Lossless Scaling`（`Decky LSFG-VK v2.0`），支持离线部署 Vulkan 底层与清理旧版 v1 残留；内置 Steam 卡登录转圈 3 步脱困指南与 SSH 隔空逃生指引。
 
+更新后整个插件入口消失时，打开 **游戏模式与插件 → 找回小插头**。本地检查会区分服务、自启、Steam 调试标记、端口占用和安全模式。重建服务或重装前会备份可读取的插件配置。按提示完全重启 Steam 后，在游戏模式按「…」确认入口恢复。
+
+### 《原神》探索路线与经典原生移植（开发分支）
+
+- **原神跑图助手**是独立的 Decky 插件。可在「游戏专区 → 原神」安装，或通过本地 ZIP 导入。按「…」选择蒙德、璃月的宝箱或神瞳路线，手动记录进度。详见[路线、地图来源和使用说明](decky-genshin/README.md)。
+- **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
+
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
 - 随插件商店内置 MIT 开源 Decky v3 插件 [`LinDeckCompanion`](decky-companion/)，在游戏模式按下 **`...`** 键即可：
   - **Wi-Fi 热点快切**：基于异步 `nmcli` 秒扫周边与已保存热点，无需退回桌面或翻找系统设置即可切换网络，支持虚拟键盘输密与隐藏 SSID。
@@ -139,7 +146,10 @@ cd src-tauri && cargo test --lib && cd ..
 # 3. 自研游戏模式伴侣插件（LinDeck 助手）构建与校验
 cd decky-companion && pnpm install && pnpm run build && python3 package_plugin.py --verify && cd ..
 
-# 4. Linux 本地打包便携 AppImage（需 WebKitGTK / GTK3 开发依赖）
+# 4. 准备原神跑图插件 ZIP，供桌面应用内置安装
+cd decky-genshin && pnpm install --frozen-lockfile && pnpm run build && python3 package_plugin.py --verify && cd ..
+
+# 5. Linux 本地打包便携 AppImage（需 WebKitGTK / GTK3 开发依赖）
 APPIMAGE_EXTRACT_AND_RUN=1 pnpm tauri build --bundles appimage
 ```
 

@@ -30,27 +30,28 @@ use crate::core::error::{CoreError, CoreResult};
 #[cfg(target_os = "linux")]
 use crate::core::host_cmd::{host_command, run_command_with_timeout};
 #[cfg(target_os = "linux")]
-use crate::core::runtime_download::{
-    compute_file_sha256_hex, ct_eq_sha256, validate_elf64_x86_64_file,
-};
+use crate::core::runtime_download::validate_elf64_x86_64_file;
+#[cfg(any(target_os = "linux", test))]
+use crate::core::runtime_download::{compute_file_sha256_hex, ct_eq_sha256};
 use crate::core::save_archive::{
     collect_regular_files_non_symlink, ensure_not_symlink, write_stored_zip_archive_with_policy,
-    ZipCompressionPolicy, ZipSecurityPolicy,
+    StagingDirGuard, ZipCompressionPolicy, ZipSecurityPolicy,
 };
 #[cfg(target_os = "linux")]
 use crate::core::save_archive::{
     extract_deflate_zip_to_staging_linux, parse_zip_central_directory_with_limit,
-    safe_install_staged_file, validate_zip_cd_entry_security, StagingDirGuard,
+    safe_install_staged_file, validate_zip_cd_entry_security,
 };
 #[cfg(target_os = "linux")]
 use crate::core::steam_vdf::reap_child_process;
 use crate::core::steam_vdf::{
-    compute_shortcut_appid, compute_shortcut_rungameid, discover_steam_accounts,
-    find_primary_steam_root, has_steam_grid_portrait, is_steam_running, read_shortcuts_file,
-    relaunch_steam_silent, remove_compat_tool_mapping_file, remove_shortcut_in_file,
-    remove_steam_grid_artwork, shutdown_steam_gracefully, steam_grid_dir_for_shortcuts,
-    upsert_shortcut_file, write_steam_grid_artwork_file, SteamAccountInfo, SteamGridSlot,
-    SteamShortcutEntry, UpsertShortcutParams,
+    atomic_write_with_backup, compute_shortcut_appid, compute_shortcut_rungameid,
+    discover_steam_accounts, extract_shortcut_entry, find_primary_steam_root, has_steam_grid_portrait,
+    is_steam_running, parse_binary_vdf, relaunch_steam_silent, remove_compat_tool_mapping_file,
+    remove_shortcut_in_doc, serialize_binary_vdf, shutdown_steam_gracefully,
+    steam_grid_dir_for_shortcuts, upsert_shortcut_in_doc, write_steam_grid_artwork_file,
+    BinaryVdfValue, ShortcutsDoc, SteamAccountInfo, SteamGridSlot, SteamShortcutEntry,
+    UpsertShortcutParams,
 };
 #[cfg(target_os = "linux")]
 use crate::core::updater::parse_http_redirect_header;
@@ -1087,35 +1088,133 @@ fn list_backup_summary(backups_dir: &Path) -> (usize, Option<String>) {
     (count, latest.map(|(_, s)| s))
 }
 
+fn select_account<'a>(
+    accounts: &'a [SteamAccountInfo],
+    account_id: Option<&str>,
+) -> Option<&'a SteamAccountInfo> {
+    match account_id {
+        Some(id) => accounts.iter().find(|a| a.account_id == id),
+        None => accounts
+            .iter()
+            .find(|a| a.most_recent)
+            .or_else(|| accounts.first()),
+    }
+}
+
+// The ordinary Steam shortcut listing deduplicates by AppID for display.
+// Mutations must see all raw entries: a removal by ID would affect *every*
+// duplicate, and an update by ID would overwrite whichever record came first.
+struct PortShortcuts {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+    doc: ShortcutsDoc,
+    entries: Vec<SteamShortcutEntry>,
+}
+
+impl PortShortcuts {
+    fn read(path: &Path) -> CoreResult<Option<Vec<u8>>> {
+        for part in path.ancestors().take(4) {
+            ensure_not_symlink(part)?;
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn load(account: &SteamAccountInfo) -> CoreResult<Self> {
+        let path = PathBuf::from(&account.shortcuts_vdf_path);
+        let original = Self::read(&path)?;
+        let doc = parse_binary_vdf(original.as_deref().unwrap_or_default())?;
+        if !doc.is_empty()
+            && doc
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("shortcuts"))
+                .count()
+                != 1
+        {
+            return Err(CoreError::InvalidInput(
+                "无法确认唯一的 Steam 快捷方式列表，已停止操作".into(),
+            ));
+        }
+        let mut entries = Vec::new();
+        for (key, value) in &doc {
+            if !key.eq_ignore_ascii_case("shortcuts") {
+                continue;
+            }
+            let BinaryVdfValue::Map(slots) = value else {
+                return Err(CoreError::InvalidInput(
+                    "Steam 快捷方式格式异常，未修改文件".into(),
+                ));
+            };
+            for (index, (_, slot)) in slots.iter().enumerate() {
+                if let BinaryVdfValue::Map(fields) = slot {
+                    entries.push(extract_shortcut_entry(index, fields));
+                }
+            }
+        }
+        Ok(Self {
+            path,
+            original,
+            doc,
+            entries,
+        })
+    }
+
+    fn save(&self) -> CoreResult<()> {
+        if Self::read(&self.path)? != self.original {
+            return Err(CoreError::InvalidInput(
+                "Steam 快捷方式已变化，请刷新后重试".into(),
+            ));
+        }
+        atomic_write_with_backup(&self.path, &serialize_binary_vdf(&self.doc))
+    }
+}
+
 fn find_port_shortcut(
     shortcuts: &[SteamShortcutEntry],
     wrapper_path: &Path,
     port_id: &str,
-) -> Option<SteamShortcutEntry> {
-    let wrapper_norm = wrapper_path.to_string_lossy().to_ascii_lowercase();
-    let expected_tag = match port_id {
-        PORT_ID_SOH_OOT => "soh",
-        PORT_ID_DEVILUTIONX => "devilutionx",
-        _ => "",
+) -> CoreResult<Option<SteamShortcutEntry>> {
+    let (tag, name) = match port_id {
+        PORT_ID_SOH_OOT => ("SoH", SOH_SHORTCUT_NAME),
+        PORT_ID_DEVILUTIONX => ("DevilutionX", DEVILUTIONX_SHORTCUT_NAME),
+        _ => return Err(CoreError::InvalidInput("未知原生移植项目".into())),
     };
-    let expected_wrapper_file = match port_id {
-        PORT_ID_SOH_OOT => SOH_WRAPPER_NAME,
-        PORT_ID_DEVILUTIONX => DEVILUTIONX_WRAPPER_NAME,
-        _ => "",
-    };
-    shortcuts
-        .iter()
-        .find(|sc| {
-            let exe = sc.exe_unquoted.to_ascii_lowercase();
-            exe == wrapper_norm
-                || exe.ends_with(expected_wrapper_file)
-                || (sc
-                    .tags
-                    .iter()
-                    .any(|t| t.eq_ignore_ascii_case("NativePort"))
-                    && sc.tags.iter().any(|t| t.eq_ignore_ascii_case(expected_tag)))
-        })
-        .cloned()
+    let wrapper = wrapper_path.to_string_lossy();
+    let mut managed = None;
+    for entry in shortcuts {
+        // A similar script name, a tag alone, or even an untagged entry using
+        // this wrapper is not proof that LinDeck owns the shortcut.
+        if !entry.exe_unquoted.eq_ignore_ascii_case(&wrapper) {
+            continue;
+        }
+        if managed.is_some()
+            || entry.exe_unquoted != wrapper
+            || !["LinDeck", "NativeLinux", "NativePort", tag]
+                .iter()
+                .all(|expected| entry.tags.iter().any(|t| t.eq_ignore_ascii_case(expected)))
+        {
+            return Err(CoreError::InvalidInput(format!(
+                "启动脚本已被其他快捷方式使用，未修改「{}」。请在 Steam 中核对入口",
+                entry.app_name
+            )));
+        }
+        managed = Some(entry.clone());
+    }
+    let id = managed
+        .as_ref()
+        .map(|e| e.appid_u32)
+        .unwrap_or_else(|| compute_shortcut_appid(&wrapper, name));
+    let matches = shortcuts.iter().filter(|e| e.appid_u32 == id).count();
+    if matches != managed.is_some() as usize {
+        return Err(CoreError::InvalidInput(format!(
+            "Steam AppID {} 与其他快捷方式冲突，已停止操作",
+            id
+        )));
+    }
+    Ok(managed)
 }
 
 // ==================== Steam Deck Golden Presets ====================
@@ -1411,15 +1510,10 @@ pub fn inspect_native_ports_hub_with_roots(
         .as_deref()
         .map(discover_steam_accounts)
         .unwrap_or_default();
-    let active_account = account_id
-        .and_then(|aid| accounts.iter().find(|a| a.account_id == aid))
-        .or_else(|| accounts.iter().find(|a| a.most_recent))
-        .or_else(|| accounts.first())
-        .cloned();
-
-    let shortcuts: Vec<SteamShortcutEntry> = active_account
-        .as_ref()
-        .and_then(|acc| read_shortcuts_file(Path::new(&acc.shortcuts_vdf_path)).ok())
+    let active_account = select_account(&accounts, account_id).cloned();
+    let shortcuts = active_account.as_ref()
+        .and_then(|acc| PortShortcuts::load(acc).ok())
+        .map(|file| file.entries)
         .unwrap_or_default();
     let grid_dir = active_account
         .as_ref()
@@ -1548,7 +1642,7 @@ fn inspect_soh_port(
         },
     ];
 
-    let sc = find_port_shortcut(shortcuts, &wrapper_path, pid);
+    let sc = find_port_shortcut(shortcuts, &wrapper_path, pid).ok().flatten();
     let steam_shortcut_appid = sc.as_ref().map(|s| s.appid_u32);
     let steam_uri = sc
         .as_ref()
@@ -1728,7 +1822,7 @@ fn inspect_devilutionx_port(
         },
     ];
 
-    let sc = find_port_shortcut(shortcuts, &wrapper_path, pid);
+    let sc = find_port_shortcut(shortcuts, &wrapper_path, pid).ok().flatten();
     let steam_shortcut_appid = sc.as_ref().map(|s| s.appid_u32);
     let steam_uri = sc
         .as_ref()
@@ -1955,175 +2049,344 @@ fn copy_normalized_z64_atomic(src: &Path, dest: &Path, order: N64RomByteOrder) -
     }
 }
 
+// Validate and stage the entire selection before touching any live asset. ROMs
+// share one slot, and MPQ/O2R filenames identify slots case-insensitively.
+struct AssetImport {
+    source: PathBuf,
+    target: PathBuf,
+    staged: Option<PathBuf>,
+    backup_source: bool,
+}
+
+fn is_rom_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| {
+            ["z64", "v64", "n64"]
+                .iter()
+                .any(|kind| ext.eq_ignore_ascii_case(kind))
+        })
+}
+
+fn stage_asset(
+    staging: &Path,
+    imports: &mut Vec<AssetImport>,
+    src: &Path,
+    target: PathBuf,
+    order: Option<N64RomByteOrder>,
+) -> CoreResult<()> {
+    let dir = target.parent().expect("asset directory");
+    ensure_not_symlink(dir)?;
+    std::fs::create_dir_all(dir)?;
+    let name = target.file_name().unwrap();
+    if imports.iter().any(|i| {
+        i.target.parent() == Some(dir)
+            && (i.target.file_name().unwrap().eq_ignore_ascii_case(name)
+                || (order.is_some() && is_rom_path(&i.target)))
+    }) {
+        return Err(CoreError::InvalidInput(format!(
+            "同时选择了多个同名素材或原版 ROM，请每次只选择一个版本：{}",
+            target.display()
+        )));
+    }
+
+    let source = std::fs::canonicalize(src)?;
+    let mut backup_source = false;
+    let mut reuse = false;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_name().eq_ignore_ascii_case(name) && !(order.is_some() && is_rom_path(&path))
+        {
+            continue;
+        }
+        if !entry.file_type()?.is_file() || std::fs::canonicalize(&path)? != source {
+            return Err(CoreError::InvalidInput(format!(
+                "已有另一份素材或 ROM，未覆盖任何文件。请先将冲突文件移出素材目录：{}",
+                path.display()
+            )));
+        }
+        // Already in place. Keep user-chosen .z64 names and avoid copying
+        // potentially huge same-directory MPQs onto themselves.
+        reuse = match order {
+            Some(N64RomByteOrder::Z64) => path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("z64")),
+            Some(_) => false,
+            None => entry.file_name() == name,
+        };
+        backup_source = !reuse;
+    }
+
+    let target = if reuse {
+        dir.join(source.file_name().unwrap())
+    } else {
+        target
+    };
+    let staged = if reuse {
+        None
+    } else {
+        let path = staging.join(imports.len().to_string());
+        let expected = std::fs::metadata(&source)?.len();
+        let copied = match order {
+            Some(order) => copy_normalized_z64_atomic(&source, &path, order)?,
+            None => copy_file_atomic_binary(&source, &path)?,
+        };
+        if copied != expected {
+            return Err(CoreError::InvalidInput(
+                "素材在导入时发生变化，请重试".into(),
+            ));
+        }
+        Some(path)
+    };
+    imports.push(AssetImport {
+        source,
+        target,
+        staged,
+        backup_source,
+    });
+    Ok(())
+}
+
+fn publish_assets(data_dir: &Path, imports: &[AssetImport]) -> CoreResult<Option<PathBuf>> {
+    let backups = data_dir.join("backups");
+    let batch = backups.join(format!("import-{}", uuid::Uuid::new_v4()));
+    let mut saved = Vec::new();
+    let mut published = Vec::new();
+    let result = (|| -> CoreResult<()> {
+        for item in imports {
+            let Some(staged) = &item.staged else { continue };
+            if item.backup_source {
+                if saved.is_empty() {
+                    ensure_not_symlink(&backups)?;
+                    std::fs::create_dir_all(&backups)?;
+                    std::fs::create_dir(&batch)?;
+                }
+                let backup = batch.join(item.source.file_name().unwrap());
+                // If this filesystem does not support hard links, fail while
+                // the source is still in place. Never overwrite a backup.
+                std::fs::hard_link(&item.source, &backup)?;
+                saved.push((&item.source, backup));
+                std::fs::remove_file(&item.source)?;
+            }
+            // Staging is on the same filesystem. Linking publishes complete
+            // bytes atomically and, unlike rename, never replaces a late arrival.
+            std::fs::hard_link(staged, &item.target)?;
+            published.push((&item.target, staged));
+        }
+        Ok(())
+    })();
+    if let Err(err) = result {
+        for (target, _staged) in published.into_iter().rev() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let (Ok(a), Ok(b)) = (
+                    std::fs::symlink_metadata(target),
+                    std::fs::metadata(_staged),
+                ) else {
+                    continue;
+                };
+                if a.dev() != b.dev() || a.ino() != b.ino() {
+                    continue;
+                }
+            }
+            let _ = std::fs::remove_file(target);
+        }
+        for (original, backup) in &saved {
+            // Never replace a file that appeared while restoring the batch.
+            let _ = std::fs::hard_link(backup, original);
+        }
+        if !saved.is_empty() {
+            return Err(CoreError::CommandFailed(format!(
+                "导入失败：{}。原文件备份保存在 {}",
+                err,
+                batch.display()
+            )));
+        }
+        return Err(err);
+    }
+    Ok((!saved.is_empty()).then_some(batch))
+}
+
+static IMPORT_LOCK: Mutex<()> = Mutex::new(());
+
+// A re-download can target a user-provided font, demo or mod. Apply the same
+// backup and rollback rules as a local import. Never replace a different case
+// variant silently on case-sensitive Linux filesystems.
+#[cfg(any(target_os = "linux", test))]
+fn install_companion_asset(
+    data_dir: &Path,
+    staged: &Path,
+    target: &Path,
+) -> CoreResult<Option<PathBuf>> {
+    let _guard = IMPORT_LOCK.lock();
+    let result = (|| {
+        ensure_not_symlink(data_dir)?;
+        let dir = target
+            .parent()
+            .ok_or_else(|| CoreError::InvalidInput("素材目录无效".into()))?;
+        ensure_not_symlink(dir)?;
+        let name = target
+            .file_name()
+            .ok_or_else(|| CoreError::InvalidInput("素材文件名无效".into()))?;
+        let mut exists = false;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_name().eq_ignore_ascii_case(name) {
+                if entry.file_name() != name || !entry.file_type()?.is_file() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "已有同名素材或链接，未覆盖：{}",
+                        entry.path().display()
+                    )));
+                }
+                exists = true;
+            }
+        }
+        if exists && compute_file_sha256_hex(target)? == compute_file_sha256_hex(staged)? {
+            return Ok(None);
+        }
+        publish_assets(
+            data_dir,
+            &[AssetImport {
+                source: target.to_owned(),
+                target: target.to_owned(),
+                staged: Some(staged.to_owned()),
+                backup_source: exists,
+            }],
+        )
+    })();
+    let _ = std::fs::remove_file(staged);
+    result
+}
+
 pub fn import_native_port_assets_with_roots(
     roots: &NativePortsRoots,
     port_id: &str,
     paths: &[String],
 ) -> CoreResult<NativePortImportResult> {
+    let _guard = IMPORT_LOCK.lock();
     let pid = validate_port_id(port_id)?;
     if paths.is_empty() {
         return Err(CoreError::InvalidInput("请至少选择一个素材文件".into()));
     }
+    if pid == PORT_ID_SOH_OOT && paths.iter().filter(|p| is_rom_path(Path::new(p))).count() > 1 {
+        return Err(CoreError::InvalidInput(
+            "一次只能导入一个原版 ROM，请单独选择一个版本".into(),
+        ));
+    }
     let data_dir = roots.game_data_dir(pid)?;
-    std::fs::create_dir_all(&data_dir)?;
-
-    let mut imported_files = Vec::new();
+    let staging = StagingDirGuard::create_with_prefix(&data_dir, ".lindeck-import-")?;
+    let mut imports = Vec::new();
     let mut skipped_files = Vec::new();
-    let mut rom_check: Option<NativePortRomCheck> = None;
-
-    match pid {
-        PORT_ID_SOH_OOT => {
-            let mods_dir = data_dir.join("mods");
-            for raw in paths {
-                let src = Path::new(raw.trim());
-                let fname = src
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                let lower = fname.to_ascii_lowercase();
-
-                if lower == "oot.o2r" || lower == "oot-mq.o2r" {
-                    let meta = std::fs::symlink_metadata(src)?;
-                    if meta.file_type().is_symlink() || !meta.is_file() {
-                        skipped_files.push(format!("{}（不支持符号链接）", fname));
-                        continue;
-                    }
-                    let mut magic = [0u8; 4];
-                    std::fs::File::open(src)?.read_exact(&mut magic)?;
-                    if &magic != b"PK\x03\x04" {
-                        skipped_files.push(format!("{}（不是有效的 O2R 数据包）", fname));
-                        continue;
-                    }
-                    copy_file_atomic_binary(src, &data_dir.join(&lower))?;
-                    imported_files.push(lower);
-                    continue;
-                }
-
-                if lower.ends_with(".o2r") || lower.ends_with(".otr") {
-                    let meta = std::fs::symlink_metadata(src)?;
-                    if meta.file_type().is_symlink() || !meta.is_file() {
-                        skipped_files.push(format!("{}（不支持符号链接）", fname));
-                        continue;
-                    }
-                    std::fs::create_dir_all(&mods_dir)?;
-                    copy_file_atomic_binary(src, &mods_dir.join(&fname))?;
-                    imported_files.push(format!("mods/{}", fname));
-                    continue;
-                }
-
-                // Treat as N64/GC ROM and run strict SHA-1 validation
-                let check = validate_soh_rom_file(src)?;
-                if !check.valid {
-                    return Err(CoreError::InvalidInput(check.message));
-                }
-                let order = match check.byte_order.as_str() {
-                    "v64" => N64RomByteOrder::V64,
-                    "n64" => N64RomByteOrder::N64,
-                    _ => N64RomByteOrder::Z64,
-                };
-                let safe_stem = check
-                    .matched_version
-                    .as_deref()
-                    .unwrap_or("OoT")
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect::<String>();
-                let target_name = format!("OoT_{}.z64", safe_stem.trim_matches('_'));
-                // Remove older unextracted ROMs so SoH won't be confused by multiple ROMs
-                if let Ok(entries) = std::fs::read_dir(&data_dir) {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        let ext = p
-                            .extension()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("")
-                            .to_ascii_lowercase();
-                        if matches!(ext.as_str(), "z64" | "v64" | "n64") {
-                            let _ = std::fs::remove_file(&p);
-                        }
-                    }
-                }
-                copy_normalized_z64_atomic(src, &data_dir.join(&target_name), order)?;
-                imported_files.push(target_name);
-                rom_check = Some(check);
-            }
-
-            if imported_files.is_empty() {
-                return Err(CoreError::InvalidInput(
-                    "未导入任何有效文件，请选择原版《时之笛》.z64/.v64/.n64 ROM 或 .o2r 数据包".into(),
-                ));
-            }
-            let message = if let Some(ref rc) = rom_check {
-                format!(
-                    "已通过 SHA-1 校验并导入 {}（{}）；首次启动外壳时将自动提取数据包",
-                    imported_files.join("、"),
-                    rc.matched_version.as_deref().unwrap_or("官方原版")
-                )
-            } else {
-                format!("已导入 {} 个文件：{}", imported_files.len(), imported_files.join("、"))
+    let mut rom_check = None;
+    for raw in paths {
+        let src = Path::new(raw);
+        let name = src.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let lower = name.to_ascii_lowercase();
+        if pid == PORT_ID_DEVILUTIONX {
+            let Some(canonical) = canonical_devilutionx_mpq_name(name) else {
+                skipped_files.push(format!("{}（非暗黑 1 识别的 MPQ 文件名）", name));
+                continue;
             };
-            Ok(NativePortImportResult {
-                port_id: pid.into(),
-                imported_files,
-                skipped_files,
-                rom_check,
-                message,
-            })
-        }
-        PORT_ID_DEVILUTIONX => {
-            for raw in paths {
-                let src = Path::new(raw.trim());
-                let fname = src
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                let Some(canonical) = canonical_devilutionx_mpq_name(&fname) else {
-                    skipped_files.push(format!("{}（非暗黑 1 识别的 MPQ 文件名）", fname));
-                    continue;
-                };
-                validate_mpq_file_header(src)?;
-                // Remove differently-cased duplicate if present
-                if let Some((old_path, _)) = find_case_insensitive_file(&data_dir, canonical) {
-                    if old_path.file_name().and_then(|s| s.to_str()) != Some(canonical) {
-                        let _ = std::fs::remove_file(&old_path);
-                    }
-                }
-                copy_file_atomic_binary(src, &data_dir.join(canonical))?;
-                imported_files.push(canonical.to_string());
-            }
-
-            if imported_files.is_empty() {
+            validate_mpq_file_header(src)?;
+            stage_asset(
+                &staging.path,
+                &mut imports,
+                src,
+                data_dir.join(canonical),
+                None,
+            )?;
+        } else if lower.ends_with(".o2r") || lower.ends_with(".otr") {
+            if !std::fs::symlink_metadata(src)?.is_file() {
                 return Err(CoreError::InvalidInput(format!(
-                    "未导入有效素材（{}）。请选择 DIABDAT.MPQ、spawn.mpq、fonts.mpq 或地狱火资料片 MPQ",
-                    skipped_files.join("；")
+                    "{} 不是普通素材文件",
+                    name
                 )));
             }
-            // If user just imported fonts.mpq, ensure diablo.ini has zh_CN preset synced if ini exists
-            if imported_files.iter().any(|f| f.eq_ignore_ascii_case("fonts.mpq")) {
-                let _ = apply_native_port_preset_with_roots(roots, PORT_ID_DEVILUTIONX);
+            let target = if matches!(lower.as_str(), "oot.o2r" | "oot-mq.o2r") {
+                let mut magic = [0u8; 4];
+                std::fs::File::open(src)?.read_exact(&mut magic)?;
+                if &magic != b"PK\x03\x04" {
+                    return Err(CoreError::InvalidInput(format!(
+                        "{} 不是有效的 O2R 数据包",
+                        name
+                    )));
+                }
+                data_dir.join(lower)
+            } else {
+                data_dir.join("mods").join(name)
+            };
+            stage_asset(&staging.path, &mut imports, src, target, None)?;
+        } else {
+            let check = validate_soh_rom_file(src)?;
+            if !check.valid {
+                return Err(CoreError::InvalidInput(check.message));
             }
-            Ok(NativePortImportResult {
-                port_id: pid.into(),
-                message: format!(
-                    "已校验并导入 {} 个素材文件：{}",
-                    imported_files.len(),
-                    imported_files.join("、")
-                ),
-                imported_files,
-                skipped_files,
-                rom_check: None,
-            })
+            let order = match check.byte_order.as_str() {
+                "v64" => N64RomByteOrder::V64,
+                "n64" => N64RomByteOrder::N64,
+                _ => N64RomByteOrder::Z64,
+            };
+            let safe_stem = check
+                .matched_version
+                .as_deref()
+                .unwrap_or("OoT")
+                .replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_");
+            let target = data_dir.join(format!("OoT_{}.z64", safe_stem.trim_matches('_')));
+            stage_asset(&staging.path, &mut imports, src, target, Some(order))?;
+            rom_check = Some(check);
         }
-        _ => unreachable!(),
     }
+    if imports.is_empty() {
+        return Err(CoreError::InvalidInput(format!(
+            "未导入有效素材，请选择游戏对应的原版文件。{}",
+            skipped_files.join("；")
+        )));
+    }
+    let backup = publish_assets(&data_dir, &imports)?;
+    let imported_files: Vec<_> = imports
+        .iter()
+        .map(|item| {
+            item.target
+                .strip_prefix(&data_dir)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+
+    let mut message = format!(
+        "已校验 {} 个素材文件：{}",
+        imported_files.len(),
+        imported_files.join("、")
+    );
+    if let Some(ref rc) = rom_check {
+        message.push_str(&format!(
+            "（SHA-1 校验通过，{}）",
+            rc.matched_version.as_deref().unwrap_or("官方原版")
+        ));
+    }
+    if let Some(dir) = backup {
+        message.push_str(&format!("。转换前的原文件已保存在 {}", dir.display()));
+    }
+    if pid == PORT_ID_DEVILUTIONX
+        && !data_dir.join("diablo.ini").exists()
+        && imported_files
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case("fonts.mpq"))
+    {
+        if let Err(err) = apply_native_port_preset_with_roots(roots, pid) {
+            message.push_str(&format!("。未能应用中文预设：{}", err));
+        }
+    }
+    Ok(NativePortImportResult {
+        port_id: pid.into(),
+        imported_files,
+        skipped_files,
+        rom_check,
+        message,
+    })
 }
 
 pub fn import_native_port_assets(
@@ -2146,6 +2409,93 @@ fn bundled_grid_art_for_port(port_id: &str) -> (&'static [u8], &'static [u8]) {
     }
 }
 
+enum ShortcutAction {
+    Sync,
+    Remove,
+}
+
+// Recheck ownership against exactly the document being changed, after Steam
+// has flushed its own changes. Do not silently switch accounts if one vanished.
+fn edit_port_shortcuts<T>(
+    roots: &NativePortsRoots,
+    pid: &str,
+    account_id: Option<&str>,
+    restart_steam: bool,
+    action: ShortcutAction,
+    edit: impl FnOnce(&mut PortShortcuts, Option<SteamShortcutEntry>) -> CoreResult<T>,
+) -> CoreResult<(T, bool)> {
+    static STEAM_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = STEAM_LOCK.lock();
+    let steam_root = roots
+        .steam_root
+        .as_deref()
+        .ok_or_else(|| CoreError::NotFound("未检测到本机 Steam 安装目录".into()))?;
+    let accounts = discover_steam_accounts(steam_root);
+    if account_id.is_none() && accounts.len() > 1 {
+        return Err(CoreError::InvalidInput(
+            "发现多个 Steam 账号，请先选择目标账号".into(),
+        ));
+    }
+    let account = select_account(&accounts, account_id)
+        .ok_or_else(|| CoreError::NotFound("未找到指定的 Steam 账号，请刷新后重新选择".into()))?;
+    let wrapper = roots.wrapper_path(pid)?;
+    let mut file = PortShortcuts::load(account)?;
+    let mut existing = find_port_shortcut(&file.entries, &wrapper, pid)?;
+    let will_change = existing.is_some() || matches!(action, ShortcutAction::Sync);
+    let stopped =
+        will_change && restart_steam && shutdown_steam_gracefully(&roots.home_dir, 10_000)?;
+    let result = (|| {
+        if stopped {
+            let latest = discover_steam_accounts(steam_root);
+            let current = select_account(&latest, Some(&account.account_id))
+                .ok_or_else(|| CoreError::NotFound("Steam 账号已变化，未修改快捷方式".into()))?;
+            file = PortShortcuts::load(current)?;
+            existing = find_port_shortcut(&file.entries, &wrapper, pid)?;
+        }
+        edit(&mut file, existing)
+    })();
+    let restarted = stopped && relaunch_steam_silent().is_ok();
+    result.map(|value| (value, restarted))
+}
+
+fn grid_artwork(pid: &str) -> [(SteamGridSlot, &'static [u8]); 4] {
+    let (portrait, landscape) = bundled_grid_art_for_port(pid);
+    [
+        (SteamGridSlot::Portrait, portrait),
+        (SteamGridSlot::Landscape, landscape),
+        (SteamGridSlot::Hero, landscape),
+        (SteamGridSlot::Icon, portrait),
+    ]
+}
+
+fn bundled_artwork_matches(path: &Path, bytes: &[u8]) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        && std::fs::read(path).is_ok_and(|contents| contents == bytes)
+}
+
+// CompatToolMapping is global, unlike shortcuts and Grid images. Never strip
+// a Proton setting from another account's entry just because the AppIDs match.
+fn clear_private_mapping(roots: &NativePortsRoots, path: &Path, id: u32) {
+    let Some(steam) = roots.steam_root.as_deref() else {
+        return;
+    };
+    let config = steam.join("config/config.vdf");
+    if !config.is_file() || ensure_not_symlink(&config).is_err() {
+        return;
+    }
+    for account in discover_steam_accounts(steam) {
+        if Path::new(&account.shortcuts_vdf_path) == path {
+            continue;
+        }
+        if !PortShortcuts::load(&account)
+            .is_ok_and(|other| !other.entries.iter().any(|entry| entry.appid_u32 == id))
+        {
+            return;
+        }
+    }
+    let _ = remove_compat_tool_mapping_file(&config, id);
+}
+
 pub fn sync_native_port_steam_shortcut_with_roots(
     roots: &NativePortsRoots,
     port_id: &str,
@@ -2153,147 +2503,99 @@ pub fn sync_native_port_steam_shortcut_with_roots(
     restart_steam: bool,
 ) -> CoreResult<NativePortShortcutSyncResult> {
     let pid = validate_port_id(port_id)?;
-    let (health, _) = inspect_runtime_health(roots, pid);
-    if health != "ready" {
-        if health == "missing_wrapper" || health == "missing_exec_perm" {
-            let app = roots.appimage_path(pid)?;
-            set_mode_0755(&app)?;
-            write_wrapper_script(roots, pid)?;
-        } else {
-            return Err(CoreError::InvalidInput(
-                "请先在步骤 ① 安装开源 Linux 外壳后再写入 Steam 游戏模式".into(),
-            ));
-        }
-    }
-
-    let steam_root = roots
-        .steam_root
-        .as_deref()
-        .ok_or_else(|| CoreError::NotFound("未检测到本机 Steam 安装目录".into()))?;
-    let accounts = discover_steam_accounts(steam_root);
-    let account = account_id
-        .and_then(|aid| accounts.iter().find(|a| a.account_id == aid))
-        .or_else(|| accounts.iter().find(|a| a.most_recent))
-        .or_else(|| accounts.first())
-        .ok_or_else(|| CoreError::NotFound("未检测到已登录的 Steam 账号".into()))?;
-
-    let wrapper = roots.wrapper_path(pid)?;
-    let data_dir = roots.game_data_dir(pid)?;
-    std::fs::create_dir_all(&data_dir)?;
-
-    let (app_name, tags) = match pid {
-        PORT_ID_SOH_OOT => (
-            SOH_SHORTCUT_NAME,
-            vec![
-                "LinDeck".into(),
-                "NativeLinux".into(),
-                "NativePort".into(),
-                "SoH".into(),
-            ],
-        ),
-        PORT_ID_DEVILUTIONX => (
-            DEVILUTIONX_SHORTCUT_NAME,
-            vec![
-                "LinDeck".into(),
-                "NativeLinux".into(),
-                "NativePort".into(),
-                "DevilutionX".into(),
-            ],
-        ),
+    let (app_name, tag) = match pid {
+        PORT_ID_SOH_OOT => (SOH_SHORTCUT_NAME, "SoH"),
+        PORT_ID_DEVILUTIONX => (DEVILUTIONX_SHORTCUT_NAME, "DevilutionX"),
         _ => unreachable!(),
     };
-
-    let shortcuts_path = PathBuf::from(&account.shortcuts_vdf_path);
-    let existing = read_shortcuts_file(&shortcuts_path).unwrap_or_default();
-    let existing_sc = find_port_shortcut(&existing, &wrapper, pid);
-
-    let exe_str = wrapper.to_string_lossy().into_owned();
-    let start_dir_str = data_dir.to_string_lossy().into_owned();
-    let target_appid = existing_sc
-        .as_ref()
-        .map(|s| s.appid_u32)
-        .unwrap_or_else(|| compute_shortcut_appid(&exe_str, app_name));
-
-    let was_running = is_steam_running(&roots.home_dir);
-    if restart_steam && was_running {
-        shutdown_steam_gracefully(&roots.home_dir, 10_000)?;
+    let wrapper = roots.wrapper_path(pid)?;
+    let data_dir = roots.game_data_dir(pid)?;
+    let (health, _) = inspect_runtime_health(roots, pid);
+    if !matches!(
+        health.as_str(),
+        "ready" | "missing_wrapper" | "missing_exec_perm"
+    ) {
+        return Err(CoreError::InvalidInput(
+            "请先在步骤 ① 安装开源 Linux 外壳后再写入 Steam 游戏模式".into(),
+        ));
     }
+    let ((id, artwork_files_written), steam_restarted) = edit_port_shortcuts(
+        roots,
+        pid,
+        account_id,
+        restart_steam,
+        ShortcutAction::Sync,
+        |file, existing| {
+            if health != "ready" {
+                set_mode_0755(&roots.appimage_path(pid)?)?;
+                write_wrapper_script(roots, pid)?;
+            }
+            std::fs::create_dir_all(&data_dir)?;
+            let exe = wrapper.to_string_lossy().into_owned();
+            let id = existing
+                .as_ref()
+                .map(|e| e.appid_u32)
+                .unwrap_or_else(|| compute_shortcut_appid(&exe, app_name));
+            let grid = steam_grid_dir_for_shortcuts(&file.path).expect("Steam config directory");
+            ensure_not_symlink(&grid)?;
+            let icon = ["png", "jpg"].map(|ext| grid.join(SteamGridSlot::Icon.filename(id, ext)));
+            let icon_path = icon.iter().find(|p| p.is_file()).unwrap_or(&icon[0]);
+            // An existing managed entry already targets this exact wrapper.
+            // Refreshing its artwork must not reset edits made in Steam.
+            if existing.is_none() {
+                upsert_shortcut_in_doc(
+                    &mut file.doc,
+                    &UpsertShortcutParams {
+                        existing_appid_u32: Some(id),
+                        app_name: app_name.into(),
+                        exe,
+                        start_dir: data_dir.to_string_lossy().into_owned(),
+                        icon: Some(icon_path.to_string_lossy().into_owned()),
+                        launch_options: None,
+                        allow_desktop_config: true,
+                        allow_overlay: true,
+                        tags: vec![
+                            "LinDeck".into(),
+                            "NativeLinux".into(),
+                            "NativePort".into(),
+                            tag.into(),
+                        ],
+                    },
+                )?;
+                file.save()?;
+            }
+            clear_private_mapping(roots, &file.path, id);
 
-    // Write offline bundled PNG Steam Grid covers first so icon path can be linked cleanly
-    let mut artwork_files_written = 0usize;
-    let mut icon_path: Option<String> = None;
-    let (portrait_png, landscape_png) = bundled_grid_art_for_port(pid);
-    if let Some(grid_dir) = steam_grid_dir_for_shortcuts(&shortcuts_path) {
-        if write_steam_grid_artwork_file(&grid_dir, target_appid, SteamGridSlot::Portrait, portrait_png)
-            .is_ok()
-        {
-            artwork_files_written += 1;
-        }
-        if write_steam_grid_artwork_file(
-            &grid_dir,
-            target_appid,
-            SteamGridSlot::Landscape,
-            landscape_png,
-        )
-        .is_ok()
-        {
-            artwork_files_written += 1;
-        }
-        if write_steam_grid_artwork_file(&grid_dir, target_appid, SteamGridSlot::Hero, landscape_png)
-            .is_ok()
-        {
-            artwork_files_written += 1;
-        }
-        if let Ok(icon_file) =
-            write_steam_grid_artwork_file(&grid_dir, target_appid, SteamGridSlot::Icon, portrait_png)
-        {
-            artwork_files_written += 1;
-            icon_path = Some(icon_file.to_string_lossy().into_owned());
-        }
-    }
-
-    let entry = upsert_shortcut_file(
-        &shortcuts_path,
-        &UpsertShortcutParams {
-            existing_appid_u32: existing_sc.as_ref().map(|s| s.appid_u32),
-            app_name: app_name.into(),
-            exe: exe_str,
-            start_dir: start_dir_str,
-            icon: icon_path,
-            launch_options: Some(String::new()),
-            allow_desktop_config: true,
-            allow_overlay: true,
-            tags,
+            // Fill empty slots only. Never replace custom art on refresh.
+            let mut written = 0;
+            for (slot, bytes) in grid_artwork(pid) {
+                if ["png", "jpg"]
+                    .iter()
+                    .any(|ext| std::fs::symlink_metadata(grid.join(slot.filename(id, ext))).is_ok())
+                {
+                    continue;
+                }
+                if write_steam_grid_artwork_file(&grid, id, slot, bytes).is_ok() {
+                    written += 1;
+                }
+            }
+            Ok((id, written))
         },
     )?;
-
-    // Explicitly strip any stale CompatToolMapping so Steam NEVER attaches Proton to native Linux
-    let config_vdf = steam_root.join("config").join("config.vdf");
-    if config_vdf.is_file() {
-        let _ = remove_compat_tool_mapping_file(&config_vdf, entry.appid_u32);
-    }
-
-    let steam_restarted = if restart_steam && was_running {
-        relaunch_steam_silent().is_ok()
-    } else {
-        false
-    };
-
-    let rungameid = compute_shortcut_rungameid(entry.appid_u32);
-    let steam_uri = format!("steam://rungameid/{}", rungameid);
+    let rungameid = compute_shortcut_rungameid(id);
     Ok(NativePortShortcutSyncResult {
         port_id: pid.into(),
-        appid_u32: entry.appid_u32,
+        appid_u32: id,
         rungameid,
-        steam_uri,
+        steam_uri: format!("steam://rungameid/{}", rungameid),
         artwork_files_written,
         steam_restarted,
         message: format!(
-            "已将「{}」写入 Steam 游戏模式（原生 Linux 零 Proton，写入 {} 张高清封面{}）",
+            "已将「{}」写入 Steam 游戏模式，新增 {} 张封面{}",
             app_name,
             artwork_files_written,
             if steam_restarted {
-                "，已自动重启 Steam 生效"
+                "，已重启 Steam"
             } else {
                 ""
             }
@@ -2320,49 +2622,39 @@ pub fn remove_native_port_steam_shortcut_with_roots(
     restart_steam: bool,
 ) -> CoreResult<NativePortActionResult> {
     let pid = validate_port_id(port_id)?;
-    let steam_root = roots
-        .steam_root
-        .as_deref()
-        .ok_or_else(|| CoreError::NotFound("未检测到本机 Steam 安装目录".into()))?;
-    let accounts = discover_steam_accounts(steam_root);
-    let account = account_id
-        .and_then(|aid| accounts.iter().find(|a| a.account_id == aid))
-        .or_else(|| accounts.iter().find(|a| a.most_recent))
-        .or_else(|| accounts.first())
-        .ok_or_else(|| CoreError::NotFound("未检测到已登录的 Steam 账号".into()))?;
-
-    let wrapper = roots.wrapper_path(pid)?;
-    let shortcuts_path = PathBuf::from(&account.shortcuts_vdf_path);
-    let existing = read_shortcuts_file(&shortcuts_path).unwrap_or_default();
-    let Some(sc) = find_port_shortcut(&existing, &wrapper, pid) else {
-        return Ok(NativePortActionResult {
-            ok: true,
-            message: "未找到对应的 Steam 快捷方式，无需移除".into(),
-        });
-    };
-
-    let was_running = is_steam_running(&roots.home_dir);
-    if restart_steam && was_running {
-        shutdown_steam_gracefully(&roots.home_dir, 10_000)?;
-    }
-
-    let _ = remove_shortcut_in_file(&shortcuts_path, sc.appid_u32)?;
-    let config_vdf = steam_root.join("config").join("config.vdf");
-    if config_vdf.is_file() {
-        let _ = remove_compat_tool_mapping_file(&config_vdf, sc.appid_u32);
-    }
-    if let Some(grid_dir) = steam_grid_dir_for_shortcuts(&shortcuts_path) {
-        let _ = remove_steam_grid_artwork(&grid_dir, sc.appid_u32);
-    }
-
-    if restart_steam && was_running {
-        let _ = relaunch_steam_silent();
-    }
-
-    Ok(NativePortActionResult {
-        ok: true,
-        message: format!("已从 Steam 移除「{}」快捷方式与封面（游戏素材与存档均完整保留）", sc.app_name),
-    })
+    let (message, _) = edit_port_shortcuts(
+        roots,
+        pid,
+        account_id,
+        restart_steam,
+        ShortcutAction::Remove,
+        |file, existing| {
+            let Some(sc) = existing else {
+                return Ok("未找到 LinDeck 管理的快捷方式，无需移除".to_string());
+            };
+            let id = sc.appid_u32;
+            if !remove_shortcut_in_doc(&mut file.doc, id) {
+                return Err(CoreError::NotFound("快捷方式已变化，请刷新后重试".into()));
+            }
+            file.save()?;
+            clear_private_mapping(roots, &file.path, id);
+            if let Some(grid) = steam_grid_dir_for_shortcuts(&file.path) {
+                if ensure_not_symlink(&grid).is_ok() {
+                    for (slot, bytes) in grid_artwork(pid) {
+                        let path = grid.join(slot.filename(id, "png"));
+                        if bundled_artwork_matches(&path, bytes) {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    }
+                }
+            }
+            Ok(format!(
+                "已移除「{}」入口和内置封面，保留自定义图片、素材与存档",
+                sc.app_name
+            ))
+        },
+    )?;
+    Ok(NativePortActionResult { ok: true, message })
 }
 
 pub fn remove_native_port_steam_shortcut(
@@ -2511,7 +2803,7 @@ pub fn launch_native_port_desktop(
             match child.try_wait() {
                 Ok(Some(status)) => {
                     let mut stderr_buf = Vec::new();
-                    if let Some(mut err) = child.stderr.take() {
+                    if let Some(err) = child.stderr.take() {
                         let _ = err.take(8 * 1024).read_to_end(&mut stderr_buf);
                     }
                     let err_txt = String::from_utf8_lossy(&stderr_buf).trim().to_string();
@@ -2796,7 +3088,9 @@ fn curl_fetch_json_allowlisted(url: &str, timeout_secs: u64) -> CoreResult<Strin
     for _hop in 0..=5 {
         let mut cmd = host_command("curl");
         cmd.args([
+            "--disable",
             "-sS",
+            "--suppress-connect-headers",
             "--proto",
             "=https",
             "--connect-timeout",
@@ -2843,16 +3137,68 @@ fn curl_fetch_json_allowlisted(url: &str, timeout_secs: u64) -> CoreResult<Strin
     Err(CoreError::CommandFailed("HTTP 重定向次数过多".into()))
 }
 
+#[cfg(any(target_os = "linux", test))]
+struct DownloadAsset {
+    url: String,
+    len: u64,
+    sha256: String,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl DownloadAsset {
+    fn from_github(asset: &Value) -> CoreResult<Self> {
+        let url = asset["browser_download_url"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let len = asset["size"].as_u64().unwrap_or(0);
+        let sha256 = asset["digest"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("sha256:"))
+            .unwrap_or_default()
+            .to_owned();
+        let file = Self { url, len, sha256 };
+        file.check_metadata(u64::MAX)?;
+        Ok(file)
+    }
+
+    fn check_metadata(&self, limit: u64) -> CoreResult<()> {
+        if self.url.is_empty()
+            || self.len == 0
+            || self.len > limit
+            || self.sha256.len() != 64
+            || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(CoreError::SecurityViolation(
+                "下载信息缺少有效的大小或 SHA-256，已停止使用此来源".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify(&self, file: &Path) -> CoreResult<()> {
+        if std::fs::metadata(file)?.len() != self.len
+            || !ct_eq_sha256(&compute_file_sha256_hex(file)?, &self.sha256)
+        {
+            return Err(CoreError::SecurityViolation(
+                "文件大小或 SHA-256 与发布记录不符".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn curl_download_allowlisted(
-    initial_url: &str,
+    asset: &DownloadAsset,
     dest: &Path,
     max_bytes: u64,
     source_label: &str,
     display_label: &str,
     cancel: &AtomicBool,
 ) -> CoreResult<u64> {
-    let mut current = validate_allowlisted_https_url(initial_url)?;
+    asset.check_metadata(max_bytes)?;
+    let mut current = validate_allowlisted_https_url(&asset.url)?;
     let mut content_length: u64 = 0;
 
     for _hop in 0..=6 {
@@ -2861,7 +3207,9 @@ fn curl_download_allowlisted(
         }
         let mut probe = host_command("curl");
         probe.args([
+            "--disable",
             "-sS",
+            "--suppress-connect-headers",
             "--proto",
             "=https",
             "--connect-timeout",
@@ -2935,6 +3283,7 @@ fn curl_download_allowlisted(
     let max_str = max_bytes.to_string();
     let mut cmd = host_command("curl");
     cmd.args([
+        "--disable",
         "-sS",
         "--fail",
         "--proto",
@@ -2976,7 +3325,7 @@ fn curl_download_allowlisted(
         match child.try_wait() {
             Ok(Some(status)) => {
                 let mut err_buf = Vec::new();
-                if let Some(mut s) = child.stderr.take() {
+                if let Some(s) = child.stderr.take() {
                     let _ = s.take(4096).read_to_end(&mut err_buf);
                 }
                 if !status.success() {
@@ -3004,7 +3353,17 @@ fn curl_download_allowlisted(
         return Err(CoreError::InvalidInput("已取消下载".into()));
     }
 
-    let final_size = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+    let final_size = asset.len;
+    update_progress("verifying", source_label, final_size, final_size,
+        format!("正在校验 {} SHA-256...", display_label));
+    if let Err(error) = asset.verify(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if cancel.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CoreError::InvalidInput("已取消下载".into()));
+    }
     std::fs::rename(&tmp, dest).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         CoreError::Io(e)
@@ -3044,12 +3403,13 @@ fn fetch_mirror_manifest_dual_source() -> Option<(NativePortsMirrorManifest, Str
 
 #[cfg(target_os = "linux")]
 fn download_mirror_asset_verified(
-    rec: &MirrorAssetRecord,
+    record: Option<&MirrorAssetRecord>,
     dest: &Path,
     max_bytes: u64,
     display_label: &str,
     cancel: &AtomicBool,
-) -> CoreResult<String> {
+) -> CoreResult<Option<String>> {
+    let Some(rec) = record else { return Ok(None) };
     let urls = [
         ("GitCode 国内镜像", rec.download_url_gitcode.as_str()),
         ("GitHub 镜像", rec.download_url_github.as_str()),
@@ -3062,23 +3422,13 @@ fn download_mirror_asset_verified(
         if cancel.load(Ordering::SeqCst) {
             return Err(CoreError::InvalidInput("已取消下载".into()));
         }
-        match curl_download_allowlisted(url, dest, max_bytes, src_label, display_label, cancel) {
-            Ok(_) => {
-                update_progress(
-                    "verifying",
-                    src_label,
-                    rec.size_bytes,
-                    rec.size_bytes,
-                    format!("正在校验 {} SHA-256...", display_label),
-                );
-                let actual = compute_file_sha256_hex(dest)?;
-                if !rec.sha256.is_empty() && !ct_eq_sha256(&actual, &rec.sha256) {
-                    let _ = std::fs::remove_file(dest);
-                    last_err = format!("{} SHA-256 校验不匹配", src_label);
-                    continue;
-                }
-                return Ok(src_label.into());
-            }
+        let asset = DownloadAsset {
+            url: url.into(),
+            len: rec.size_bytes,
+            sha256: rec.sha256.clone(),
+        };
+        match curl_download_allowlisted(&asset, dest, max_bytes, src_label, display_label, cancel) {
+            Ok(_) => return Ok(Some(src_label.into())),
             Err(e) => {
                 if cancel.load(Ordering::SeqCst) {
                     return Err(e);
@@ -3087,17 +3437,24 @@ fn download_mirror_asset_verified(
             }
         }
     }
-    Err(CoreError::CommandFailed(format!(
-        "双源下载 {} 失败：{}",
-        display_label, last_err
-    )))
+    update_progress(
+        "fetching_manifest",
+        "GitHub 官方源",
+        0,
+        0,
+        format!(
+            "{} 镜像不可用，改用上游校验下载。{}",
+            display_label, last_err
+        ),
+    );
+    Ok(None)
 }
 
 #[cfg(target_os = "linux")]
 fn fetch_upstream_release_asset(
     repo: &str,
     matcher: impl Fn(&str) -> bool,
-) -> CoreResult<(String, String, String)> {
+) -> CoreResult<(String, String, DownloadAsset)> {
     let latest_url = format!("https://api.github.com/repos/{}/releases/latest", repo);
     let body = curl_fetch_json_allowlisted(&latest_url, 18).or_else(|_| {
         let list_url = format!("https://api.github.com/repos/{}/releases?per_page=5", repo);
@@ -3130,7 +3487,7 @@ fn fetch_upstream_release_asset(
             .and_then(|v| v.as_str())
             .unwrap_or("");
         if matcher(name) && !url.is_empty() {
-            return Ok((tag, name.to_string(), url.to_string()));
+            return Ok((tag, name.to_string(), DownloadAsset::from_github(asset)?));
         }
     }
     Err(CoreError::NotFound(format!(
@@ -3260,7 +3617,7 @@ fn run_native_port_install_inner(
         PORT_ID_DEVILUTIONX => {
             let app_dest = roots.appimage_path(pid)?;
             let mut version = String::new();
-            let mut source_used = String::new();
+            let source_used: String;
 
             if !req.extras_only || !app_dest.is_file() {
                 let tmp_app = runtime_dir.join(format!(".dev-{}.appimage", uuid::Uuid::new_v4()));
@@ -3268,22 +3625,22 @@ fn run_native_port_install_inner(
                     .as_ref()
                     .and_then(|(m, _)| m.ports.get("devilutionx"));
 
-                if let Some(rec) = dev_mirror.and_then(|p| p.runtime.as_ref()) {
-                    source_used = download_mirror_asset_verified(
-                        rec,
-                        &tmp_app,
-                        MAX_APPIMAGE_BYTES,
-                        "DevilutionX 开源外壳",
-                        cancel,
-                    )?;
+                if let Some(source) = download_mirror_asset_verified(
+                    dev_mirror.and_then(|p| p.runtime.as_ref()),
+                    &tmp_app,
+                    MAX_APPIMAGE_BYTES,
+                    "DevilutionX 开源外壳",
+                    cancel,
+                )? {
+                    source_used = source;
                     version = dev_mirror
                         .map(|p| p.version.clone())
                         .unwrap_or_else(|| "latest".into());
                 } else {
-                    let (tag, _, url) = fetch_upstream_release_asset(
-                        "diasurgical/DevilutionX",
-                        |n| n.eq_ignore_ascii_case("devilutionx-linux-x86_64.appimage"),
-                    )?;
+                    let (tag, _, url) =
+                        fetch_upstream_release_asset("diasurgical/DevilutionX", |n| {
+                            n.eq_ignore_ascii_case("devilutionx-linux-x86_64.appimage")
+                        })?;
                     curl_download_allowlisted(
                         &url,
                         &tmp_app,
@@ -3296,8 +3653,15 @@ fn run_native_port_install_inner(
                     version = tag;
                 }
 
-                update_progress("verifying", &source_used, 0, 0, "正在校验 ELF64 x86_64 外壳...");
-                let size = validate_elf64_x86_64_file(&tmp_app, MIN_APPIMAGE_BYTES, MAX_APPIMAGE_BYTES)?;
+                update_progress(
+                    "verifying",
+                    &source_used,
+                    0,
+                    0,
+                    "正在校验 ELF64 x86_64 外壳...",
+                );
+                let size =
+                    validate_elf64_x86_64_file(&tmp_app, MIN_APPIMAGE_BYTES, MAX_APPIMAGE_BYTES)?;
                 let sha = compute_file_sha256_hex(&tmp_app)?;
                 set_mode_0755(&tmp_app)?;
                 std::fs::rename(&tmp_app, &app_dest)?;
@@ -3330,19 +3694,19 @@ fn run_native_port_install_inner(
                     .as_ref()
                     .and_then(|(m, _)| m.ports.get("devilutionx"))
                     .and_then(|p| p.fonts_mpq.as_ref());
-                if let Some(rec) = fonts_mirror {
-                    let _ = download_mirror_asset_verified(
-                        rec,
-                        &tmp_fonts,
-                        MAX_COMPANION_ASSET_BYTES,
-                        "官方中文字库 fonts.mpq",
-                        cancel,
-                    )?;
-                } else {
-                    let (_, _, url) = fetch_upstream_release_asset(
-                        "diasurgical/devilutionx-assets",
-                        |n| n.eq_ignore_ascii_case("fonts.mpq"),
-                    )?;
+                if download_mirror_asset_verified(
+                    fonts_mirror,
+                    &tmp_fonts,
+                    MAX_COMPANION_ASSET_BYTES,
+                    "官方中文字库 fonts.mpq",
+                    cancel,
+                )?
+                .is_none()
+                {
+                    let (_, _, url) =
+                        fetch_upstream_release_asset("diasurgical/devilutionx-assets", |n| {
+                            n.eq_ignore_ascii_case("fonts.mpq")
+                        })?;
                     curl_download_allowlisted(
                         &url,
                         &tmp_fonts,
@@ -3353,7 +3717,9 @@ fn run_native_port_install_inner(
                     )?;
                 }
                 validate_mpq_file_header(&tmp_fonts)?;
-                std::fs::rename(&tmp_fonts, &fonts_dest)?;
+                if let Some(dir) = install_companion_asset(&data_dir, &tmp_fonts, &fonts_dest)? {
+                    installed_notes.push(format!("原字库备份于 {}", dir.display()));
+                }
                 installed_notes.push("中文字库 fonts.mpq".into());
             }
 
@@ -3364,19 +3730,19 @@ fn run_native_port_install_inner(
                     .as_ref()
                     .and_then(|(m, _)| m.ports.get("devilutionx"))
                     .and_then(|p| p.spawn_mpq.as_ref());
-                if let Some(rec) = spawn_mirror {
-                    let _ = download_mirror_asset_verified(
-                        rec,
-                        &tmp_spawn,
-                        MAX_COMPANION_ASSET_BYTES,
-                        "暴雪官方免费试玩版 spawn.mpq",
-                        cancel,
-                    )?;
-                } else {
-                    let (_, _, url) = fetch_upstream_release_asset(
-                        "diasurgical/devilutionx-assets",
-                        |n| n.eq_ignore_ascii_case("spawn.mpq"),
-                    )?;
+                if download_mirror_asset_verified(
+                    spawn_mirror,
+                    &tmp_spawn,
+                    MAX_COMPANION_ASSET_BYTES,
+                    "暴雪官方免费试玩版 spawn.mpq",
+                    cancel,
+                )?
+                .is_none()
+                {
+                    let (_, _, url) =
+                        fetch_upstream_release_asset("diasurgical/devilutionx-assets", |n| {
+                            n.eq_ignore_ascii_case("spawn.mpq")
+                        })?;
                     curl_download_allowlisted(
                         &url,
                         &tmp_spawn,
@@ -3387,7 +3753,9 @@ fn run_native_port_install_inner(
                     )?;
                 }
                 validate_mpq_file_header(&tmp_spawn)?;
-                std::fs::rename(&tmp_spawn, &spawn_dest)?;
+                if let Some(dir) = install_companion_asset(&data_dir, &tmp_spawn, &spawn_dest)? {
+                    installed_notes.push(format!("原试玩素材备份于 {}", dir.display()));
+                }
                 installed_notes.push("免费试玩版 spawn.mpq".into());
             }
 
@@ -3407,23 +3775,23 @@ fn run_native_port_install_inner(
             };
             let app_dest = roots.appimage_path(pid)?;
             let mut version = String::new();
-            let mut source_used = String::new();
+            let source_used: String;
 
             if !req.extras_only || !app_dest.is_file() {
                 let tmp_app = runtime_dir.join(format!(".soh-{}.appimage", uuid::Uuid::new_v4()));
                 let soh_mirror = mirror.as_ref().and_then(|(m, _)| m.ports.get(mirror_key));
-                if let Some(rec) = soh_mirror.and_then(|p| p.runtime.as_ref()) {
-                    source_used = download_mirror_asset_verified(
-                        rec,
-                        &tmp_app,
-                        MAX_APPIMAGE_BYTES,
-                        if variant == "cn" {
-                            "Ship of Harkinian 中文版外壳"
-                        } else {
-                            "Ship of Harkinian 官方原版外壳"
-                        },
-                        cancel,
-                    )?;
+                if let Some(source) = download_mirror_asset_verified(
+                    soh_mirror.and_then(|p| p.runtime.as_ref()),
+                    &tmp_app,
+                    MAX_APPIMAGE_BYTES,
+                    if variant == "cn" {
+                        "Ship of Harkinian 中文版外壳"
+                    } else {
+                        "Ship of Harkinian 官方原版外壳"
+                    },
+                    cancel,
+                )? {
+                    source_used = source;
                     version = soh_mirror
                         .map(|p| p.version.clone())
                         .unwrap_or_else(|| "latest".into());
@@ -3448,7 +3816,13 @@ fn run_native_port_install_inner(
                             "Ship of Harkinian Linux 包",
                             cancel,
                         )?;
-                        update_progress("installing", "GitHub 官方源", 0, 0, "正在安全解压 AppImage...");
+                        update_progress(
+                            "installing",
+                            "GitHub 官方源",
+                            0,
+                            0,
+                            "正在安全解压 AppImage...",
+                        );
                         let extract_res =
                             extract_single_suffix_from_zip_linux(&tmp_zip, &tmp_app, ".appimage");
                         let _ = std::fs::remove_file(&tmp_zip);
@@ -3467,8 +3841,15 @@ fn run_native_port_install_inner(
                     version = tag;
                 }
 
-                update_progress("verifying", &source_used, 0, 0, "正在校验 ELF64 x86_64 外壳...");
-                let size = validate_elf64_x86_64_file(&tmp_app, MIN_APPIMAGE_BYTES, MAX_APPIMAGE_BYTES)?;
+                update_progress(
+                    "verifying",
+                    &source_used,
+                    0,
+                    0,
+                    "正在校验 ELF64 x86_64 外壳...",
+                );
+                let size =
+                    validate_elf64_x86_64_file(&tmp_app, MIN_APPIMAGE_BYTES, MAX_APPIMAGE_BYTES)?;
                 let sha = compute_file_sha256_hex(&tmp_app)?;
                 set_mode_0755(&tmp_app)?;
                 std::fs::rename(&tmp_app, &app_dest)?;
@@ -3494,7 +3875,11 @@ fn run_native_port_install_inner(
                 installed_notes.push(format!(
                     "Ship of Harkinian {}（{}）",
                     version,
-                    if variant == "cn" { "简体中文版" } else { "官方原版" }
+                    if variant == "cn" {
+                        "简体中文版"
+                    } else {
+                        "官方原版"
+                    }
                 ));
             }
 
@@ -3504,18 +3889,8 @@ fn run_native_port_install_inner(
                 let soh_cn_mirror = mirror.as_ref().and_then(|(m, _)| m.ports.get("soh-cn"));
 
                 for (field_kind, target_name, label, upstream_substr) in [
-                    (
-                        "font",
-                        SOH_HD_FONT_O2R,
-                        "高清中文字体包",
-                        "chinese_font_hd",
-                    ),
-                    (
-                        "menu",
-                        SOH_HD_MENU_O2R,
-                        "高清中文菜单包",
-                        "chinese_menu_hd",
-                    ),
+                    ("font", SOH_HD_FONT_O2R, "高清中文字体包", "chinese_font_hd"),
+                    ("menu", SOH_HD_MENU_O2R, "高清中文菜单包", "chinese_menu_hd"),
                 ] {
                     let dest_o2r = mods_dir.join(target_name);
                     let mirror_rec = soh_cn_mirror.and_then(|p| {
@@ -3525,25 +3900,22 @@ fn run_native_port_install_inner(
                             p.hd_menu_o2r.as_ref()
                         }
                     });
-                    if let Some(rec) = mirror_rec {
-                        let tmp = mods_dir.join(format!(".{}.part", target_name));
-                        let _ = download_mirror_asset_verified(
-                            rec,
-                            &tmp,
-                            MAX_COMPANION_ASSET_BYTES,
-                            label,
-                            cancel,
-                        )?;
-                        std::fs::rename(&tmp, &dest_o2r)?;
-                        installed_notes.push(label.into());
-                    } else if let Ok((_, _, url)) = fetch_upstream_release_asset(
-                        "wonderfulnx/Shipwright-CN",
-                        |n| {
-                            let l = n.to_ascii_lowercase();
-                            l.contains(upstream_substr) && l.ends_with(".zip")
-                        },
-                    ) {
-                        let tmp_zip = mods_dir.join(format!(".{}.zip", target_name));
+                    let tmp = mods_dir.join(format!(".{}.part", uuid::Uuid::new_v4()));
+                    if download_mirror_asset_verified(
+                        mirror_rec,
+                        &tmp,
+                        MAX_COMPANION_ASSET_BYTES,
+                        label,
+                        cancel,
+                    )?
+                    .is_none()
+                    {
+                        let (_, _, url) =
+                            fetch_upstream_release_asset("wonderfulnx/Shipwright-CN", |n| {
+                                let l = n.to_ascii_lowercase();
+                                l.contains(upstream_substr) && l.ends_with(".zip")
+                            })?;
+                        let tmp_zip = mods_dir.join(format!(".{}.zip", uuid::Uuid::new_v4()));
                         curl_download_allowlisted(
                             &url,
                             &tmp_zip,
@@ -3552,11 +3924,14 @@ fn run_native_port_install_inner(
                             label,
                             cancel,
                         )?;
-                        let ex = extract_single_suffix_from_zip_linux(&tmp_zip, &dest_o2r, ".o2r");
+                        let ex = extract_single_suffix_from_zip_linux(&tmp_zip, &tmp, ".o2r");
                         let _ = std::fs::remove_file(&tmp_zip);
                         ex?;
-                        installed_notes.push(label.into());
                     }
+                    if let Some(dir) = install_companion_asset(&data_dir, &tmp, &dest_o2r)? {
+                        installed_notes.push(format!("原 Mod 备份于 {}", dir.display()));
+                    }
+                    installed_notes.push(label.into());
                 }
             }
 
@@ -3650,6 +4025,249 @@ mod tests {
         std::fs::write(&app, &hdr).unwrap();
         set_mode_0755(&app).unwrap();
         write_wrapper_script(roots, port_id).unwrap();
+    }
+
+    fn fake_mpq(path: &Path, fill: u8) -> Vec<u8> {
+        let mut data = vec![fill; MIN_MPQ_IMPORT_BYTES as usize];
+        data[..4].copy_from_slice(MPQ_MAGIC);
+        std::fs::write(path, &data).unwrap();
+        data
+    }
+
+    #[test]
+    fn mpq_in_place_case_conversion_keeps_original_and_reimport_is_a_noop() {
+        let (root, roots) = make_temp_roots();
+        let pid = PORT_ID_DEVILUTIONX;
+        let dir = roots.game_data_dir(pid).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("diabdat.mpq");
+        let bytes = fake_mpq(&src, 7);
+        let import = |path: &Path| {
+            import_native_port_assets_with_roots(&roots, pid, &[path.to_string_lossy().into()])
+        };
+        import(&src).unwrap();
+        let backup = std::fs::read_dir(dir.join("backups"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(std::fs::read(backup.join("diabdat.mpq")).unwrap(), bytes);
+        let target = dir.join("DIABDAT.MPQ");
+        import(&target).unwrap();
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+        let external = root.join("DiabDat.MpQ");
+        let other = fake_mpq(&external, 9);
+        assert!(import(&external).is_err());
+        assert_eq!(std::fs::read(target).unwrap(), bytes);
+        assert_eq!(std::fs::read(external).unwrap(), other);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejected_batch_and_failed_publication_leave_assets_intact() {
+        let (root, roots) = make_temp_roots();
+        let pid = PORT_ID_DEVILUTIONX;
+        let dir = roots.game_data_dir(pid).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("FONTS.MPQ");
+        let bytes = fake_mpq(&source, 9);
+        let bad = root.join("spawn.mpq");
+        std::fs::write(&bad, b"bad file").unwrap();
+        let paths = [
+            source.to_string_lossy().into(),
+            bad.to_string_lossy().into(),
+        ];
+        assert!(import_native_port_assets_with_roots(&roots, pid, &paths).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        assert!(!dir.join("backups").exists());
+        assert!(!dir.join("diablo.ini").exists());
+
+        let staging = StagingDirGuard::create_in(&dir).unwrap();
+        let mut imports = Vec::new();
+        stage_asset(
+            &staging.path,
+            &mut imports,
+            &source,
+            dir.join("fonts.mpq"),
+            None,
+        )
+        .unwrap();
+        let demo = dir.join("spawn.mpq");
+        stage_asset(&staging.path, &mut imports, &bad, demo.clone(), None).unwrap();
+        // A conflicting file appearing between preflight and publication must survive.
+        std::fs::write(&demo, b"keep this").unwrap();
+        assert!(publish_assets(&dir, &imports).is_err());
+        assert_eq!(std::fs::read(demo).unwrap(), b"keep this");
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        drop(staging);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rom_slot_preserves_other_versions_and_handles_in_place_conversion() {
+        let (root, roots) = make_temp_roots();
+        let pid = PORT_ID_SOH_OOT;
+        let dir = roots.game_data_dir(pid).unwrap();
+        let staging = StagingDirGuard::create_in(&dir).unwrap();
+        let source = dir.join("my-game.v64");
+        let external = root.join("other.z64");
+        let target = dir.join("OoT_Test.z64");
+        std::fs::write(&source, [2, 1, 4, 3]).unwrap();
+        std::fs::write(&external, [5, 6, 7, 8]).unwrap();
+        let paths = [
+            source.to_string_lossy().into(),
+            external.to_string_lossy().into(),
+        ];
+        let err = import_native_port_assets_with_roots(&roots, pid, &paths).unwrap_err();
+        assert!(err.to_string().contains("一个原版 ROM"));
+        // Exercise the post-SHA-1 conversion with synthetic words, no game data.
+        let mut imports = Vec::new();
+        let stage = |items: &mut Vec<AssetImport>, path: &Path, order| {
+            stage_asset(&staging.path, items, path, target.clone(), Some(order))
+        };
+        assert!(stage(&mut imports, &external, N64RomByteOrder::Z64).is_err());
+        assert_eq!(std::fs::read(&external).unwrap(), [5, 6, 7, 8]);
+        stage(&mut imports, &source, N64RomByteOrder::V64).unwrap();
+        let backup = publish_assets(&dir, &imports).unwrap().unwrap();
+        assert_eq!(
+            std::fs::read(backup.join("my-game.v64")).unwrap(),
+            [2, 1, 4, 3]
+        );
+        imports.clear();
+        stage(&mut imports, &target, N64RomByteOrder::Z64).unwrap();
+        assert!(imports[0].staged.is_none());
+        assert_eq!(std::fs::read(&target).unwrap(), [1, 2, 3, 4]);
+        drop(staging);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shortcut_mutations_require_a_matching_account_wrapper_tags_and_unique_id() {
+        use crate::core::steam_vdf::upsert_shortcut_file;
+        let (root, roots) = make_temp_roots();
+        let pid = PORT_ID_SOH_OOT;
+        write_fake_elf_and_wrapper(&roots, pid);
+        let steam = roots.steam_root.as_ref().unwrap();
+        let path = steam.join("userdata/12345/config/shortcuts.vdf");
+        let other = steam.join("userdata/456/config");
+        std::fs::create_dir_all(&other).unwrap();
+        let sync =
+            |account| sync_native_port_steam_shortcut_with_roots(&roots, pid, account, false);
+        let remove =
+            |account| remove_native_port_steam_shortcut_with_roots(&roots, pid, account, false);
+        let account = Some("12345");
+        let mut params = UpsertShortcutParams {
+            app_name: SOH_SHORTCUT_NAME.into(),
+            exe: root.join(SOH_WRAPPER_NAME).to_string_lossy().into(),
+            start_dir: root.to_string_lossy().into(),
+            launch_options: Some("--keep-user-options".into()),
+            tags: vec!["NativePort".into(), "SoH".into()],
+            ..Default::default()
+        };
+        let user = upsert_shortcut_file(&path, &params).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        assert!(remove(account).unwrap().ok);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let managed = sync(account).unwrap();
+        assert_ne!(user.appid_u32, managed.appid_u32);
+        let snapshot = std::fs::read(&path).unwrap();
+        for invalid in [None, Some(""), Some("unknown")] {
+            assert!(sync(invalid).is_err());
+            assert!(remove(invalid).is_err());
+        }
+        assert!(inspect_native_ports_hub_with_roots(&roots, Some("unknown"))
+            .active_account_id
+            .is_none());
+        assert!(!other.join("shortcuts.vdf").exists());
+        assert_eq!(std::fs::read(&path).unwrap(), snapshot);
+
+        let grid = path.parent().unwrap().join("grid");
+        let custom = grid.join(SteamGridSlot::Hero.filename(managed.appid_u32, "png"));
+        std::fs::write(&custom, b"user artwork").unwrap();
+        upsert_shortcut_file(&path, &UpsertShortcutParams {
+            existing_appid_u32: Some(managed.appid_u32),
+            app_name: "Custom title".into(),
+            exe: roots.wrapper_path(pid).unwrap().to_string_lossy().into(),
+            start_dir: root.to_string_lossy().into(),
+            launch_options: Some("--keep".into()),
+            allow_overlay: false,
+            ..Default::default()
+        }).unwrap();
+        let customized = std::fs::read(&path).unwrap();
+        sync(account).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), customized);
+        remove(account).unwrap();
+        assert_eq!(std::fs::read(custom).unwrap(), b"user artwork");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        // Same exact path and name, but no LinDeck identity. Upsert by
+        // computed AppID must not accidentally adopt this user entry.
+        params.exe = roots.wrapper_path(pid).unwrap().to_string_lossy().into();
+        upsert_shortcut_file(&path, &params).unwrap();
+        let unowned = std::fs::read(&path).unwrap();
+        assert!(sync(account).is_err());
+        assert!(remove(account).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), unowned);
+
+        // A duplicate ID must be detected before the ordinary VDF view
+        // deduplicates it and hides one of the two records.
+        let mut doc = parse_binary_vdf(&snapshot).unwrap();
+        let BinaryVdfValue::Map(slots) = &mut doc[0].1 else {
+            panic!()
+        };
+        let BinaryVdfValue::Map(fields) = &mut slots[0].1 else {
+            panic!()
+        };
+        fields.iter_mut().find(|(key, _)| key == "appid").unwrap().1 =
+            BinaryVdfValue::Int32(managed.appid_u32 as i32);
+        let duplicate = serialize_binary_vdf(&doc);
+        std::fs::write(&path, &duplicate).unwrap();
+        assert!(sync(account).is_err());
+        assert!(remove(account).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), duplicate);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replacing_a_downloaded_companion_preserves_custom_files() {
+        let (root, roots) = make_temp_roots();
+        let dir = roots.game_data_dir(PORT_ID_DEVILUTIONX).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("fonts.mpq");
+        let staged = dir.join("staged");
+        std::fs::write(&dest, b"my custom font").unwrap();
+        std::fs::write(&staged, b"new").unwrap();
+        let backup = install_companion_asset(&dir, &staged, &dest).unwrap().unwrap();
+        assert_eq!(std::fs::read(backup.join("fonts.mpq")).unwrap(), b"my custom font");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert!(!staged.exists());
+        std::fs::write(&staged, b"new").unwrap();
+        assert!(install_companion_asset(&dir, &staged, &dest).unwrap().is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn require_release_size_and_sha256_before_installing_runtime_or_archive() {
+        let mut asset = serde_json::json!({
+            "size": 3, "browser_download_url": "https://github.com/example/release.zip"
+        });
+        assert!(DownloadAsset::from_github(&asset).is_err());
+        asset["digest"] = Value::String("sha256:".into());
+        assert!(DownloadAsset::from_github(&asset).is_err());
+        asset["digest"] = Value::String(
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+        );
+        let release = DownloadAsset::from_github(&asset).unwrap();
+        assert!(release.check_metadata(2).is_err());
+        let path = std::env::temp_dir().join(format!("lindeck-asset-{}", Uuid::new_v4()));
+        std::fs::write(&path, b"abc").unwrap();
+        release.verify(&path).unwrap();
+        std::fs::write(&path, b"bad").unwrap();
+        assert!(release.verify(&path).is_err());
+        std::fs::write(&path, b"abcd").unwrap();
+        assert!(release.verify(&path).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

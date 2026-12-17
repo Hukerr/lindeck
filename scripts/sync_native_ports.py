@@ -14,7 +14,7 @@ GitCode (CN primary) and GitHub under release tag `native-ports`:
   - Ship of Harkinian - Upstream Official (Ocarina of Time):
       * soh-upstream-linux-x86_64.appimage  (from HarbourMasters/Shipwright)
 
-ZERO copyrighted game ROMs, ZERO retail DIABDAT.MPQ, and ZERO proprietary data are bundled.
+No game ROM or retail DIABDAT.MPQ is included.
 """
 
 from __future__ import annotations
@@ -31,11 +31,17 @@ import shutil
 import stat
 import struct
 import subprocess
-import sys
+import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+
+if __package__:
+    from . import sync_decky_plugins as gitcode
+else:
+    import sync_decky_plugins as gitcode
 
 MANIFEST_SCHEMA_VERSION = 1
 DEFAULT_TAG = "native-ports"
@@ -50,6 +56,16 @@ DEFAULT_SOH_UPSTREAM_REPO = "HarbourMasters/Shipwright"
 MANIFEST_FILENAME = "native-ports.json"
 SUMS_FILENAME = "NATIVE_PORTS_SHA256SUMS.txt"
 ATTRIBUTION_FILENAME = "ATTRIBUTION.md"
+RELEASE_TITLE = "LinDeck Native Ports Mirror (Ship of Harkinian & DevilutionX)"
+ASSET_NAMES = {
+    ("devilutionx", "runtime"): "devilutionx-linux-x86_64.appimage",
+    ("devilutionx", "fonts_mpq"): "devilutionx-fonts.mpq",
+    ("devilutionx", "spawn_mpq"): "devilutionx-spawn.mpq",
+    ("soh-cn", "runtime"): "soh-cn-linux-x86_64.appimage",
+    ("soh-cn", "hd_font_o2r"): "soh-cn-chinese_font_hd.o2r",
+    ("soh-cn", "hd_menu_o2r"): "soh-cn-chinese_menu_hd.o2r",
+    ("soh-upstream", "runtime"): "soh-upstream-linux-x86_64.appimage",
+}
 
 GITHUB_API_BASE = "https://api.github.com"
 USER_AGENT = "LinDeck-NativePorts-Mirror/1.0"
@@ -171,7 +187,7 @@ def validate_o2r_file(
             if unix_mode == stat.S_IFLNK:
                 raise ValueError(f"{path.name} contains disallowed symlink entry: {info.filename}")
             norm = info.filename.replace("\\", "/")
-            if norm.startswith("/") or norm == ".." or norm.startswith("../") or "/../" in norm:
+            if norm.startswith("/") or ".." in norm.split("/") or re.match(r"^[a-zA-Z]:", norm):
                 raise ValueError(f"{path.name} contains unsafe entry path: {info.filename}")
             total_uncompressed += info.file_size
             if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
@@ -199,7 +215,7 @@ def extract_single_matching_from_zip(
             if unix_mode == stat.S_IFLNK:
                 raise ValueError(f"Refusing symlink entry in {zip_path.name}: {info.filename}")
             norm = info.filename.replace("\\", "/")
-            if norm.startswith("/") or norm == ".." or norm.startswith("../") or "/../" in norm:
+            if norm.startswith("/") or ".." in norm.split("/") or re.match(r"^[a-zA-Z]:", norm):
                 raise ValueError(f"Unsafe entry path in {zip_path.name}: {info.filename}")
             total_uncompressed += info.file_size
             if total_uncompressed > max_uncompressed_bytes:
@@ -289,28 +305,49 @@ def select_asset_by_predicate(release: dict, pred, label: str) -> dict:
     raise ValueError(f"Could not locate {label} asset in release {release.get('tag_name')!r}")
 
 
-def download_https_allowlisted(url: str, dest: Path, max_bytes: int) -> None:
+def validate_download_url(url: str) -> None:
     parsed = urllib.parse.urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or host not in ALLOWED_DOWNLOAD_HOSTS:
-        raise ValueError(f"Refusing download from non-allowlisted URL: {url}")
+    if (parsed.scheme != "https" or parsed.hostname not in ALLOWED_DOWNLOAD_HOSTS
+            or parsed.port not in (None, 443) or parsed.username is not None):
+        raise ValueError(f"Refusing download from non-allowlisted host: {parsed.hostname}")
+
+
+class DownloadRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download_release_asset(asset: dict, dest: Path, max_bytes: int) -> None:
+    """Verify the original GitHub asset, including the *outer* ZIP, before extraction."""
+    url = asset["browser_download_url"]
+    validate_download_url(url)
+    expected_size = asset.get("size")
+    expected_digest = str(asset.get("digest") or "")
+    if not isinstance(expected_size, int) or not 0 < expected_size <= max_bytes:
+        raise ValueError(f"Invalid GitHub asset size for {dest.name}: {expected_size}")
+    if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", expected_digest):
+        raise ValueError(f"Missing or invalid GitHub SHA-256 digest for {dest.name}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.part")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    opener = urllib.request.build_opener(DownloadRedirectHandler())
+    digest = hashlib.sha256()
     written = 0
     try:
-        with urllib.request.urlopen(req, timeout=240) as resp, tmp.open("wb") as out:
-            final_host = (urllib.parse.urlparse(resp.geturl()).hostname or "").lower()
-            if final_host not in ALLOWED_DOWNLOAD_HOSTS:
-                raise ValueError(f"Refusing redirect to non-allowlisted host: {final_host}")
+        with opener.open(req, timeout=240) as resp, tmp.open("wb") as out:
             while True:
                 chunk = resp.read(256 * 1024)
                 if not chunk:
                     break
                 written += len(chunk)
-                if written > max_bytes:
-                    raise ValueError(f"Download exceeded safety cap ({max_bytes} bytes)")
+                if written > expected_size:
+                    raise ValueError(f"Download exceeded expected size for {dest.name}")
+                digest.update(chunk)
                 out.write(chunk)
+        if written != expected_size:
+            raise ValueError(f"Truncated GitHub asset {dest.name}: {written} of {expected_size} bytes")
+        verify_sha256(digest.hexdigest(), expected_digest, dest.name)
         tmp.replace(dest)
     except Exception:
         tmp.unlink(missing_ok=True)
@@ -361,28 +398,28 @@ def stage_native_ports_from_local(
 
     dev_runtime = stage_one(
         devilutionx_appimage,
-        "devilutionx-linux-x86_64.appimage",
+        ASSET_NAMES["devilutionx", "runtime"],
         lambda p: validate_elf64_x86_64(p, min_bytes=min_appimage_bytes),
     )
     dev_fonts = stage_one(
         devilutionx_fonts_mpq,
-        "devilutionx-fonts.mpq",
+        ASSET_NAMES["devilutionx", "fonts_mpq"],
         lambda p: validate_mpq_file(p, min_bytes=min_mpq_bytes),
     )
     dev_spawn = stage_one(
         devilutionx_spawn_mpq,
-        "devilutionx-spawn.mpq",
+        ASSET_NAMES["devilutionx", "spawn_mpq"],
         lambda p: validate_mpq_file(p, min_bytes=min_mpq_bytes),
     )
     soh_cn_runtime = stage_one(
         soh_cn_appimage,
-        "soh-cn-linux-x86_64.appimage",
+        ASSET_NAMES["soh-cn", "runtime"],
         lambda p: validate_elf64_x86_64(p, min_bytes=min_appimage_bytes),
     )
     soh_cn_font = (
         stage_one(
             soh_cn_hd_font_o2r,
-            "soh-cn-chinese_font_hd.o2r",
+            ASSET_NAMES["soh-cn", "hd_font_o2r"],
             lambda p: validate_o2r_file(p, min_bytes=min_o2r_bytes),
         )
         if soh_cn_hd_font_o2r is not None
@@ -391,7 +428,7 @@ def stage_native_ports_from_local(
     soh_cn_menu = (
         stage_one(
             soh_cn_hd_menu_o2r,
-            "soh-cn-chinese_menu_hd.o2r",
+            ASSET_NAMES["soh-cn", "hd_menu_o2r"],
             lambda p: validate_o2r_file(p, min_bytes=min_o2r_bytes),
         )
         if soh_cn_hd_menu_o2r is not None
@@ -399,7 +436,7 @@ def stage_native_ports_from_local(
     )
     soh_up_runtime = stage_one(
         soh_upstream_appimage,
-        "soh-upstream-linux-x86_64.appimage",
+        ASSET_NAMES["soh-upstream", "runtime"],
         lambda p: validate_elf64_x86_64(p, min_bytes=min_appimage_bytes),
     )
 
@@ -452,11 +489,14 @@ def render_attribution(manifest: dict) -> str:
     dev = ports["devilutionx"]
     soh_cn = ports["soh-cn"]
     soh_up = ports["soh-upstream"]
+    mods = "".join(
+        f"  - HD Chinese mod: `{item['asset_name']}` (SHA-256 `{item['sha256']}`)\n"
+        for key in ("hd_font_o2r", "hd_menu_o2r")
+        if (item := soh_cn.get(key))
+    )
     return (
         "# LinDeck Open-Source Native Ports Mirror\n\n"
-        "> **Strict Compliance Notice**: This release mirrors ONLY open-source Linux x86_64 engines, "
-        "open-source CJK font packs, and Blizzard's freely distributable Diablo Shareware demo (`spawn.mpq`). "
-        "ZERO copyrighted game ROMs and ZERO retail `DIABDAT.MPQ` files are included.\n\n"
+        "Includes Linux x86_64 engines and companion assets. No game ROMs or retail `DIABDAT.MPQ` files are included.\n\n"
         "## Mirrored Components\n\n"
         f"- **DevilutionX** (`{dev['upstream_repo']}` @ `{dev['version']}`, `{dev['license']}`)\n"
         f"  - Runtime: `{dev['runtime']['asset_name']}` (SHA-256 `{dev['runtime']['sha256']}`)\n"
@@ -464,14 +504,29 @@ def render_attribution(manifest: dict) -> str:
         f"  - Free Shareware Demo: `{dev['spawn_mpq']['asset_name']}` (SHA-256 `{dev['spawn_mpq']['sha256']}`)\n"
         f"- **Ship of Harkinian · Simplified Chinese** (`{soh_cn['upstream_repo']}` @ `{soh_cn['version']}`, `{soh_cn['license']}`)\n"
         f"  - Runtime: `{soh_cn['runtime']['asset_name']}` (SHA-256 `{soh_cn['runtime']['sha256']}`)\n"
+        f"{mods}"
         f"- **Ship of Harkinian · Upstream** (`{soh_up['upstream_repo']}` @ `{soh_up['version']}`, `{soh_up['license']}`)\n"
         f"  - Runtime: `{soh_up['runtime']['asset_name']}` (SHA-256 `{soh_up['runtime']['sha256']}`)\n"
     )
 
 
+def download_soh_runtime(release: dict, dest: Path) -> None:
+    asset = select_asset_by_predicate(
+        release,
+        lambda n: n.lower().endswith(".appimage") or ("linux" in n.lower() and n.lower().endswith(".zip")),
+        "Shipwright Linux build",
+    )
+    if asset["name"].lower().endswith(".zip"):
+        archive = dest.with_suffix(".zip")
+        download_release_asset(asset, archive, MAX_APPIMAGE_BYTES)
+        extract_single_matching_from_zip(archive, dest, ".appimage")
+    else:
+        download_release_asset(asset, dest, MAX_APPIMAGE_BYTES)
+
+
 def fetch_and_stage_all(args: argparse.Namespace) -> list[Path]:
-    work_dir = args.output_dir / ".staging"
-    work_dir.mkdir(parents=True, exist_ok=True)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix=".staging-", dir=args.output_dir))
     try:
         # 1. DevilutionX runtime
         dev_rel = fetch_github_release(DEFAULT_DEVILUTIONX_REPO, args.devilutionx_tag)
@@ -482,9 +537,7 @@ def fetch_and_stage_all(args: argparse.Namespace) -> list[Path]:
             "DevilutionX Linux x86_64 AppImage",
         )
         dev_app = work_dir / "devilutionx.appimage"
-        download_https_allowlisted(dev_asset["browser_download_url"], dev_app, MAX_APPIMAGE_BYTES)
-        if dev_asset.get("digest"):
-            verify_sha256(sha256_file(dev_app)[0], str(dev_asset["digest"]), "devilutionx.appimage")
+        download_release_asset(dev_asset, dev_app, MAX_APPIMAGE_BYTES)
 
         # 2. DevilutionX assets (fonts.mpq + spawn.mpq)
         dev_assets_rel = fetch_github_release(DEFAULT_DEVILUTIONX_ASSETS_REPO, args.devilutionx_assets_tag)
@@ -493,24 +546,14 @@ def fetch_and_stage_all(args: argparse.Namespace) -> list[Path]:
         spawn_asset = select_asset_by_predicate(dev_assets_rel, lambda n: n.lower() == "spawn.mpq", "spawn.mpq")
         fonts_path = work_dir / "fonts.mpq"
         spawn_path = work_dir / "spawn.mpq"
-        download_https_allowlisted(fonts_asset["browser_download_url"], fonts_path, MAX_MPQ_BYTES)
-        download_https_allowlisted(spawn_asset["browser_download_url"], spawn_path, MAX_MPQ_BYTES)
+        download_release_asset(fonts_asset, fonts_path, MAX_MPQ_BYTES)
+        download_release_asset(spawn_asset, spawn_path, MAX_MPQ_BYTES)
 
         # 3. Shipwright-CN (Linux zip -> soh.appimage + optional HD Chinese o2r zips)
         soh_cn_rel = fetch_github_release(DEFAULT_SOH_CN_REPO, args.soh_cn_tag)
         soh_cn_ver = str(soh_cn_rel["tag_name"])
-        soh_cn_linux_asset = select_asset_by_predicate(
-            soh_cn_rel,
-            lambda n: "linux" in n.lower() and (n.lower().endswith(".zip") or n.lower().endswith(".appimage")),
-            "Shipwright-CN Linux build",
-        )
         soh_cn_app = work_dir / "soh-cn.appimage"
-        if soh_cn_linux_asset["name"].lower().endswith(".zip"):
-            cn_zip = work_dir / "soh-cn-linux.zip"
-            download_https_allowlisted(soh_cn_linux_asset["browser_download_url"], cn_zip, MAX_APPIMAGE_BYTES)
-            extract_single_matching_from_zip(cn_zip, soh_cn_app, ".appimage")
-        else:
-            download_https_allowlisted(soh_cn_linux_asset["browser_download_url"], soh_cn_app, MAX_APPIMAGE_BYTES)
+        download_soh_runtime(soh_cn_rel, soh_cn_app)
 
         hd_font_o2r: Path | None = None
         hd_menu_o2r: Path | None = None
@@ -518,28 +561,18 @@ def fetch_and_stage_all(args: argparse.Namespace) -> list[Path]:
             aname = str(asset.get("name") or "").lower()
             if "chinese_font_hd" in aname and aname.endswith(".zip"):
                 z = work_dir / "chinese_font_hd.o2r.zip"
-                download_https_allowlisted(asset["browser_download_url"], z, MAX_O2R_BYTES)
+                download_release_asset(asset, z, MAX_O2R_BYTES)
                 hd_font_o2r = extract_single_matching_from_zip(z, work_dir / "chinese_font_hd.o2r", ".o2r")
             elif "chinese_menu_hd" in aname and aname.endswith(".zip"):
                 z = work_dir / "chinese_menu_hd.o2r.zip"
-                download_https_allowlisted(asset["browser_download_url"], z, MAX_O2R_BYTES)
+                download_release_asset(asset, z, MAX_O2R_BYTES)
                 hd_menu_o2r = extract_single_matching_from_zip(z, work_dir / "chinese_menu_hd.o2r", ".o2r")
 
         # 4. HarbourMasters/Shipwright upstream Linux AppImage
         soh_up_rel = fetch_github_release(DEFAULT_SOH_UPSTREAM_REPO, args.soh_upstream_tag)
         soh_up_ver = str(soh_up_rel["tag_name"])
-        soh_up_asset = select_asset_by_predicate(
-            soh_up_rel,
-            lambda n: n.lower().endswith(".appimage") or ("linux" in n.lower() and n.lower().endswith(".zip")),
-            "Shipwright Upstream Linux build",
-        )
         soh_up_app = work_dir / "soh-upstream.appimage"
-        if soh_up_asset["name"].lower().endswith(".zip"):
-            up_zip = work_dir / "soh-upstream-linux.zip"
-            download_https_allowlisted(soh_up_asset["browser_download_url"], up_zip, MAX_APPIMAGE_BYTES)
-            extract_single_matching_from_zip(up_zip, soh_up_app, ".appimage")
-        else:
-            download_https_allowlisted(soh_up_asset["browser_download_url"], soh_up_app, MAX_APPIMAGE_BYTES)
+        download_soh_runtime(soh_up_rel, soh_up_app)
 
         manifest, staged = stage_native_ports_from_local(
             output_dir=args.output_dir,
@@ -567,70 +600,119 @@ def fetch_and_stage_all(args: argparse.Namespace) -> list[Path]:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def list_staged_assets(output_dir: Path) -> list[str]:
-    manifest_path = output_dir / MANIFEST_FILENAME
+def list_staged_assets(output_dir: Path, tag: str = DEFAULT_TAG) -> list[Path]:
+    """Recheck the staged bundle before --upload-only can replace any remote files."""
+    def staged(name: str) -> Path:
+        path = output_dir / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing or unsafe staged file: {name}")
+        return path
+
+    manifest_path = staged(MANIFEST_FILENAME)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    names: list[str] = []
-    ports = manifest.get("ports") or {}
-    for entry in ports.values():
-        if not isinstance(entry, dict):
+    if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION or manifest.get("tag") != tag:
+        raise ValueError("Wrong native ports manifest schema or tag")
+    assets = []
+    sums = []
+    for (port, key), name in ASSET_NAMES.items():
+        item = manifest["ports"][port].get(key)
+        if item is None and key in ("hd_font_o2r", "hd_menu_o2r"):
             continue
-        for key in ("runtime", "fonts_mpq", "spawn_mpq", "hd_font_o2r", "hd_menu_o2r"):
-            item = entry.get(key)
-            if isinstance(item, dict) and item.get("asset_name"):
-                names.append(str(item["asset_name"]))
-    names.extend([MANIFEST_FILENAME, SUMS_FILENAME, ATTRIBUTION_FILENAME])
-    return [str(output_dir / name) for name in names]
+        if not isinstance(item, dict) or item.get("asset_name") != name:
+            raise ValueError(f"Missing or unexpected asset for {port}.{key}")
+        path = staged(name)
+        digest, size = sha256_file(path)
+        if size != item.get("size_bytes") or digest != item.get("sha256"):
+            raise ValueError(f"Staged asset size or SHA-256 mismatch: {name}")
+        assets.append(path)
+        sums.append(f"{digest}  {name}")
+    checksum_path = staged(SUMS_FILENAME)
+    notes_path = staged(ATTRIBUTION_FILENAME)
+    if checksum_path.read_text(encoding="utf-8").splitlines() != sums:
+        raise ValueError(f"Stale {SUMS_FILENAME}")
+    if notes_path.read_text(encoding="utf-8") != render_attribution(manifest):
+        raise ValueError(f"Stale {ATTRIBUTION_FILENAME}")
+    return [*assets, checksum_path, notes_path, manifest_path]
+
+
+def verify_published_release(fetch_release, assets: list[Path]) -> None:
+    """Allow for the release APIs to briefly serve the previous attachment metadata."""
+    expected = {p.name: sha256_file(p) for p in assets}
+    notes = assets[0].with_name(ATTRIBUTION_FILENAME).read_text(encoding="utf-8").strip()
+    for attempt in range(4):
+        if attempt:
+            time.sleep(2 ** attempt)
+        release = fetch_release()
+        remote = {}
+        for key in ("assets", "attach_files"):
+            for item in release.get(key) or []:
+                name = item.get("name") or item.get("file_name")
+                digest = str(item.get("digest") or "").lower().removeprefix("sha256:")
+                remote[name] = (digest, item.get("size"))
+        stale = [name for name, info in expected.items() if remote.get(name) != info]
+        if str(release.get("body") or "").replace("\r\n", "\n").strip() != notes:
+            stale.append("release notes")
+        if not stale:
+            return
+    raise RuntimeError(f"Release verification failed for: {', '.join(stale)}")
 
 
 def sync_to_github(output_dir: Path, github_repo: str, tag: str, target_sha: str | None) -> None:
-    assets = list_staged_assets(output_dir)
+    assets = list_staged_assets(output_dir, tag)
     view = subprocess.run(
         ["gh", "release", "view", tag, "--repo", github_repo],
         capture_output=True,
         text=True,
     )
+    metadata = [
+        tag, "--repo", github_repo, "--prerelease", "--title", RELEASE_TITLE,
+        "--notes-file", str(output_dir / ATTRIBUTION_FILENAME),
+    ]
     if view.returncode != 0:
-        cmd = [
-            "gh",
-            "release",
-            "create",
-            tag,
-            "--repo",
-            github_repo,
-            "--prerelease",
-            "--title",
-            "LinDeck Native Ports Mirror (Ship of Harkinian & DevilutionX)",
-            "--notes-file",
-            str(output_dir / ATTRIBUTION_FILENAME),
-        ]
+        cmd = ["gh", "release", "create", *metadata]
         if target_sha:
             cmd.extend(["--target", target_sha])
         subprocess.run(cmd, check=True)
-    subprocess.run(
-        ["gh", "release", "upload", tag, "--repo", github_repo, "--clobber", *assets],
-        check=True,
-    )
+    # gh uploads each batch concurrently. Expose the new manifest only after its files.
+    for batch in (assets[:-1], assets[-1:]):
+        subprocess.run(
+            ["gh", "release", "upload", tag, "--repo", github_repo, "--clobber", *map(str, batch)],
+            check=True,
+        )
+    if view.returncode == 0:
+        subprocess.run(["gh", "release", "edit", *metadata], check=True)
+    verify_published_release(lambda: fetch_github_release(github_repo, tag), assets)
 
 
 def sync_to_gitcode(output_dir: Path, gitcode_repo: str, tag: str) -> None:
     token = os.environ.get("GITCODE_TOKEN", "").strip()
     if not token:
         raise RuntimeError("GITCODE_TOKEN is required for --sync-gitcode")
-    script = Path(__file__).resolve().parent / "sync_gitcode_release.py"
-    assets = list_staged_assets(output_dir)
-    subprocess.run(
-        [
-            sys.executable,
-            str(script),
-            "--notes-file",
-            str(output_dir / ATTRIBUTION_FILENAME),
-            gitcode_repo,
-            tag,
-            *assets,
-        ],
-        check=True,
-    )
+    assets = list_staged_assets(output_dir, tag)
+    notes = (output_dir / ATTRIBUTION_FILENAME).read_text(encoding="utf-8")
+
+    def fetch_release() -> dict:
+        url = f"{gitcode.GITCODE_API_BASE}/repos/{gitcode_repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+        status, body = gitcode.gitcode_api_request("GET", url, token)
+        if status != 200:
+            raise RuntimeError(f"GitCode release verification returned HTTP {status}")
+        return json.loads(body)
+
+    # The normal AppImage release uploader creates a stable release. Use the shared
+    # mirror helpers for prereleases, replacing only files named in our manifest.
+    try:
+        release = gitcode.ensure_gitcode_prerelease(gitcode_repo, tag, token, notes, RELEASE_TITLE)
+        for batch in (assets[:-1], assets[-1:]):
+            pending = gitcode.reconcile_gitcode_attachments(
+                gitcode_repo, tag, release, batch, token, prune_extra_zips=False
+            )
+            for path in pending:
+                url, headers = gitcode.request_gitcode_upload_url(gitcode_repo, tag, path.name, token)
+                gitcode.upload_file_via_curl(url, headers, path)
+                time.sleep(gitcode.GITCODE_UPLOAD_PACING_SECS)
+        verify_published_release(fetch_release, assets)
+    finally:
+        gitcode.restore_gitcode_latest_semver_release(gitcode_repo, token)
 
 
 def main(argv: list[str] | None = None) -> int:

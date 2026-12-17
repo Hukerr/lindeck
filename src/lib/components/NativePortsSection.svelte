@@ -164,6 +164,11 @@
   );
 
   let isInstallActive = $derived<boolean>(Boolean(progress?.active));
+  const steamAccount = $derived(hub?.steam_accounts.find(
+    (account) => account.account_id === hub?.active_account_id &&
+      (selectedAccountId ? account.account_id === selectedAccountId : hub?.steam_accounts.length === 1),
+  ));
+  const steamActionsDisabled = $derived(loading || !steamAccount || busySyncSteam || busyRemoveSteam);
 
   let installedCount = $derived<number>(
     (hub?.ports ?? []).filter((p) => p.runtime_installed).length,
@@ -181,6 +186,7 @@
     try {
       const data = await inspectNativePortsHub(selectedAccountId || null);
       if (destroyed || seq !== hubReqSeq) return;
+      if (hub?.active_account_id !== data.active_account_id) confirmRemoveSteam = false;
       hub = data;
       const soh = data.ports.find((p) => p.port_id === "soh-oot");
       if (soh?.runtime_installed && (soh.runtime_variant === "cn" || soh.runtime_variant === "upstream")) {
@@ -239,7 +245,6 @@
     if (initialPortId) {
       selectedPortId = initialPortId;
     }
-    await refreshHub(false);
     try {
       const cur = await getNativePortInstallProgress();
       if (!destroyed && cur.active) {
@@ -259,6 +264,14 @@
   // Sync external initialPortId jumps (e.g. from Managed Shortcuts tab or re-clicking tab)
   $effect(() => {
     selectedPortId = initialPortId ?? null;
+    confirmRemoveSteam = false;
+  });
+
+  $effect(() => {
+    // Refresh on mount and whenever the parent switches Steam accounts.
+    void selectedAccountId;
+    confirmRemoveSteam = false;
+    void refreshHub(false);
   });
 
   // ==================== Helpers ====================
@@ -302,7 +315,7 @@
     downloadDemo: boolean;
     extrasOnly: boolean;
   }) {
-    if (busyStartInstall || isInstallActive) return;
+    if (busyStartInstall || isInstallActive || busyImport) return;
     busyStartInstall = true;
     try {
       const snap = await startNativePortInstall({
@@ -342,8 +355,9 @@
   }
 
   async function handlePickAndImport(port: NativePortStatus) {
-    if (busyImport) return;
+    if (busyImport || isInstallActive || busyStartInstall) return;
     busyImport = true;
+    lastRomCheck = null;
     lastRomError = null;
     try {
       const paths = await pickNativePortAssetFiles(port.port_id);
@@ -353,13 +367,12 @@
         lastRomCheck = res.rom_check;
       }
       toast.ok(res.message);
+      if (res.skipped_files.length) toast.warn(`已跳过 ${res.skipped_files.join("、")}`);
       await refreshHub(false);
       onHubChanged?.();
     } catch (e) {
       const msg = String(e);
-      if (port.port_id === "soh-oot") {
-        lastRomError = msg;
-      }
+      lastRomError = msg;
       toast.error(`导入素材失败：${msg}`);
     } finally {
       busyImport = false;
@@ -381,10 +394,11 @@
   }
 
   async function handleSyncSteam(port: NativePortStatus) {
-    if (busySyncSteam) return;
+    if (steamActionsDisabled || !steamAccount) return;
     busySyncSteam = true;
+    confirmRemoveSteam = false;
     try {
-      const acc = selectedAccountId || hub?.active_account_id || null;
+      const acc = steamAccount.account_id;
       const res = await syncNativePortSteamShortcut(port.port_id, acc, restartSteamOnSync);
       toast.ok(res.message);
       await refreshHub(false);
@@ -397,10 +411,10 @@
   }
 
   async function handleRemoveSteam(port: NativePortStatus) {
-    if (busyRemoveSteam) return;
+    if (steamActionsDisabled || !steamAccount || !confirmRemoveSteam) return;
     busyRemoveSteam = true;
     try {
-      const acc = selectedAccountId || hub?.active_account_id || null;
+      const acc = steamAccount.account_id;
       const res = await removeNativePortSteamShortcut(port.port_id, acc, restartSteamOnSync);
       toast.ok(res.message);
       confirmRemoveSteam = false;
@@ -427,7 +441,7 @@
   }
 
   async function handleLaunchViaSteam(port: NativePortStatus) {
-    if (!port.steam_shortcut_appid || busyLaunchSteam) return;
+    if (!port.steam_shortcut_appid || busyLaunchSteam || steamActionsDisabled) return;
     busyLaunchSteam = true;
     try {
       const res = await launchManagedGame(port.steam_shortcut_appid);
@@ -767,7 +781,7 @@
             <button
               type="button"
               onclick={() => handleLaunchViaSteam(port)}
-              disabled={busyLaunchSteam}
+              disabled={busyLaunchSteam || steamActionsDisabled}
               class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Gamepad2 class="h-3.5 w-3.5 text-accent" />
@@ -928,7 +942,7 @@
                 downloadDemo: false,
                 extrasOnly: false,
               })}
-            disabled={busyStartInstall || isInstallActive}
+            disabled={busyStartInstall || isInstallActive || busyImport}
             class="ld-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <Download class="h-3.5 w-3.5" />
@@ -950,7 +964,7 @@
                   downloadDemo: false,
                   extrasOnly: true,
                 })}
-              disabled={busyStartInstall || isInstallActive}
+              disabled={busyStartInstall || isInstallActive || busyImport}
               class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Sparkles class="h-3.5 w-3.5 text-accent" />
@@ -978,7 +992,7 @@
                 downloadDemo: false,
                 extrasOnly: false,
               })}
-            disabled={busyStartInstall || isInstallActive}
+            disabled={busyStartInstall || isInstallActive || busyImport}
             class="ld-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <Download class="h-3.5 w-3.5" />
@@ -997,7 +1011,7 @@
                   downloadDemo: false,
                   extrasOnly: true,
                 })}
-              disabled={busyStartInstall || isInstallActive}
+              disabled={busyStartInstall || isInstallActive || busyImport}
               class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               <Download class="h-3.5 w-3.5 text-accent" />
@@ -1027,8 +1041,8 @@
             </h3>
             <p class="text-xs text-ink-muted">
               {port.port_id === "soh-oot"
-                ? "支持 .z64 / .v64 / .n64 格式，LinDeck 会自动转换字节序并核对官方 19 个原版指纹；首次启动外壳会自动提取 oot.o2r。"
-                : "从 GOG / 正版光盘选择 DIABDAT.MPQ（可选附带地狱火 4 文件）自动验头导入；暂时没有完整版也可免费下试玩版先玩！"}
+                ? "一次选择一个 .z64、.v64 或 .n64 文件。更换版本前请先移出旧 ROM。转换目录内的 ROM 时，原文件会保存在 backups 下。"
+                : "选择 DIABDAT.MPQ，可同时导入地狱火资料片。遇到同名素材会停止导入。规范目录内文件名的大小写时，原文件会保存在 backups 下。"}
             </p>
           </div>
         </div>
@@ -1088,7 +1102,7 @@
         <button
           type="button"
           onclick={() => handlePickAndImport(port)}
-          disabled={busyImport}
+          disabled={busyImport || isInstallActive || busyStartInstall}
           class="ld-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
         >
           <Upload class="h-3.5 w-3.5" />
@@ -1111,7 +1125,7 @@
                 downloadDemo: true,
                 extrasOnly: port.runtime_installed,
               })}
-            disabled={busyStartInstall || isInstallActive}
+            disabled={busyStartInstall || isInstallActive || busyImport}
             class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
           >
             <Sparkles class="h-3.5 w-3.5 text-accent" />
@@ -1212,8 +1226,13 @@
               </span>
             </div>
             <p class="text-xs text-ink-muted leading-relaxed">
-              原子写入 shortcuts.vdf（保留 .lindeck.bak 备份），强制使用原生 Linux 启动（零 Proton 损耗），并自动填充竖版、横版、英雄背景与图标 4 张 PNG 封面。
+              仅管理 LinDeck 创建的入口。写入前备份 shortcuts.vdf，保留自定义封面。
             </p>
+            {#if steamAccount}
+              <p class="text-xs text-ink-body break-all">目标账号　{steamAccount.persona_name}（{steamAccount.account_id}）</p>
+            {:else if !loading}
+              <p class="text-xs text-warn">未找到目标 Steam 账号，请刷新或重新选择账号。</p>
+            {/if}
             <label class="inline-flex items-center gap-2 text-xs text-ink-body cursor-pointer select-none pt-0.5">
               <input
                 type="checkbox"
@@ -1228,7 +1247,7 @@
             <button
               type="button"
               onclick={() => handleSyncSteam(port)}
-              disabled={busySyncSteam || !port.runtime_installed}
+              disabled={steamActionsDisabled || !port.runtime_installed}
               class="ld-btn-primary flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               <Gamepad2 class="h-3.5 w-3.5" />
@@ -1246,7 +1265,7 @@
                 <button
                   type="button"
                   onclick={() => handleRemoveSteam(port)}
-                  disabled={busyRemoveSteam}
+                  disabled={steamActionsDisabled}
                   class={BTN_DANGER_SOFT}
                 >
                   <Trash2 class="h-3.5 w-3.5" />
@@ -1263,6 +1282,7 @@
                 <button
                   type="button"
                   onclick={() => (confirmRemoveSteam = true)}
+                  disabled={steamActionsDisabled}
                   class={BTN_DANGER_SOFT}
                 >
                   <Trash2 class="h-3.5 w-3.5" />

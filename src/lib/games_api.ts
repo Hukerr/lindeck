@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./api";
+import type { PluginInstallResult } from "./gamemode_api";
 import type { DesktopShortcutResult } from "./types";
 
 // ==================== Exact Tauri IPC Types (1:1 with core/steam_vdf.rs & core/games.rs) ====================
@@ -1389,6 +1390,24 @@ export async function installCommunityProtonRuntime(params: {
     steam_restarted: params.restartSteam,
     message: mockProtonInstallProgress.message,
   };
+}
+
+export interface GenshinRoutesStatus {
+  bundled: boolean;
+  decky_ready: boolean;
+  installed_version: string | null;
+  enabled: boolean;
+  safe_mode: boolean;
+}
+
+export async function inspectGenshinRoutesPlugin(): Promise<GenshinRoutesStatus> {
+  if (isTauriRuntime()) return invoke<GenshinRoutesStatus>("inspect_genshin_routes_plugin");
+  return { bundled: false, decky_ready: false, installed_version: null, enabled: false, safe_mode: false };
+}
+
+export async function installGenshinRoutesPlugin(confirmRestart: boolean): Promise<PluginInstallResult> {
+  if (!isTauriRuntime()) throw new Error("浏览器预览无法安装 Decky 插件。");
+  return invoke<PluginInstallResult>("install_genshin_routes_plugin", { confirmRestart });
 }
 
 export async function diagnoseGenshinCrashLogs(appidU32: number): Promise<GameCrashDiagnosis> {

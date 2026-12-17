@@ -1,0 +1,108 @@
+"""Exercise the packager with synthetic files, independent of pnpm and real build output."""
+
+import json
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_plugin import build_plugin_zip, verify_plugin_zip  # noqa: E402
+
+
+class TestPackage(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.files = {
+            "plugin.json": json.dumps({
+                "name": "原神跑图助手", "version": "0.1.0", "api_version": 1, "flags": [],
+            }).encode(),
+            "package.json": b'{"name":"lindeck-genshin-routes","version":"0.1.0","type":"module"}',
+            "LICENSE": b"MIT",
+            "main.py": b"class Plugin:\r\n    pass\r\n",
+            "overlay.py": b"def draw():\r    pass\r",
+            "dist/index.js": b"export default function plugin() {}",
+        }
+        (self.root / "dist").mkdir()
+        for name, data in self.files.items():
+            (self.root / name).write_bytes(data)
+
+    def test_reproducible_allowlist_and_lf_without_editing_sources(self):
+        for name in ("dist/index.js.map", "tests/private.py", "node_modules/lib.js", ".env"):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"ignore")
+        path = build_plugin_zip(self.root)
+        self.assertEqual(path, self.root / "out/LinDeckGenshinRoutes-0.1.0.zip")
+        original = path.read_bytes()
+        self.assertEqual(verify_plugin_zip(path)["file_count"], 6)
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.namelist(), [f"LinDeckGenshinRoutes/{n}" for n in self.files])
+            for name, data in self.files.items():
+                self.assertEqual((self.root / name).read_bytes(), data)
+                if name.endswith(".py"):
+                    data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                    (self.root / name).write_bytes(data)
+                self.assertEqual(archive.read(f"LinDeckGenshinRoutes/{name}"), data)
+        self.assertEqual(build_plugin_zip(self.root).read_bytes(), original)
+
+    def test_failure_keeps_previous_verified_output(self):
+        path = build_plugin_zip(self.root)
+        original = path.read_bytes()
+        (self.root / "overlay.py").write_bytes(b"if\n")
+        with self.assertRaises(SyntaxError):
+            build_plugin_zip(self.root)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+        (self.root / "package.json").write_bytes(b'{"version":"0.2.0"}')
+        with self.assertRaisesRegex(ValueError, "versions differ"):
+            build_plugin_zip(self.root)
+        (self.root / "dist/index.js").unlink()
+        with self.assertRaisesRegex(ValueError, "dist/index.js"):
+            build_plugin_zip(self.root)
+
+    def test_rejects_linked_runtime_or_dist_directory(self):
+        target = self.root / "other"
+        (self.root / "dist").rename(target)
+        try:
+            (self.root / "dist").symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            # Windows without Developer Mode cannot create unprivileged links.
+            # Exercise both path checks against the same temporary tree.
+            target.rename(self.root / "dist")
+            for linked in (self.root / "dist", self.root / "main.py"):
+                with mock.patch.object(Path, "is_symlink", lambda path: path == linked):
+                    with self.assertRaisesRegex(ValueError, "linked path"):
+                        build_plugin_zip(self.root)
+            return
+        with self.assertRaisesRegex(ValueError, "linked path"):
+            build_plugin_zip(self.root)
+        (self.root / "dist").unlink()
+        target.rename(self.root / "dist")
+        (self.root / "main.py").unlink()
+        (self.root / "main.py").symlink_to(self.root / "overlay.py")
+        with self.assertRaisesRegex(ValueError, "linked path"):
+            build_plugin_zip(self.root)
+
+    def test_rejects_unexpected_paths_and_archive_symlinks(self):
+        path = build_plugin_zip(self.root)
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("other/main.py", b"extra")
+        with self.assertRaisesRegex(ValueError, "unique runtime files"):
+            verify_plugin_zip(path)
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in self.files.items():
+                member = zipfile.ZipInfo(f"LinDeckGenshinRoutes/{name}")
+                member.create_system = 3
+                mode = stat.S_IFLNK if name == "main.py" else stat.S_IFREG
+                member.external_attr = (mode | 0o644) << 16
+                archive.writestr(member, data)
+        with self.assertRaisesRegex(ValueError, "Non-regular ZIP member"):
+            verify_plugin_zip(path)
