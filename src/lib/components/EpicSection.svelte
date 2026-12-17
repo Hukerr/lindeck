@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import EpicDeckBadge from "./EpicDeckBadge.svelte";
   import {
     AlertTriangle,
     AppWindow,
@@ -32,7 +34,8 @@
   import {
     cancelEpicGameTask,
     cancelEpicRuntimeInstall,
-    fetchEpicGameCovers,
+    clearRecentEpicCovers,
+    streamEpicCards,
     getEpicAutoLoginStatus,
     getEpicGameTaskProgress,
     getEpicRuntimeInstallProgress,
@@ -58,6 +61,7 @@
     uninstallEpicGame,
     updateEpicSettings,
     type EpicAutoLoginStatus,
+    type EpicDeckRating,
     type EpicGameEntry,
     type EpicGameSizeInfo,
     type EpicGameTaskProgress,
@@ -70,10 +74,12 @@
 
   interface Props {
     selectedAccountId: string;
+    initialOverview: EpicHubOverview | null;
+    onInspected: (data: EpicHubOverview) => void;
     onMutated?: () => void;
   }
 
-  let { selectedAccountId, onMutated }: Props = $props();
+  let { selectedAccountId, initialOverview, onInspected, onMutated }: Props = $props();
 
   type FilterTab = "all" | "installed" | "in_steam" | "updates" | "not_installed";
   type SortMode = "installed_first" | "size_desc" | "title_asc";
@@ -88,7 +94,11 @@
 
   // ==================== Core State ====================
 
-  let overview = $state<EpicHubOverview | null>(null);
+  // The tab counter already inspected the library. Paint it while rechecking local state.
+  let overview = $state<EpicHubOverview | null>(untrack(() =>
+    initialOverview && (!selectedAccountId || initialOverview.active_steam_account_id === selectedAccountId)
+      ? { ...initialOverview } : null,
+  ));
   let loading = $state<boolean>(true);
   let loadSeq = 0;
 
@@ -130,10 +140,11 @@
   let filterTab = $state<FilterTab>("all");
   let sortMode = $state<SortMode>("installed_first");
   let currentPage = $state<number>(1);
-  let coverMap = $state<Record<string, string>>({});
+  const coverMap = new SvelteMap<string, string>();
+  const deckMap = new SvelteMap<string, EpicDeckRating>();
+  const pendingCovers = new SvelteSet<string>();
   let zhTitleMap = $state<Record<string, string>>({});
-  let requestedCovers = new Set<string>();
-  let busyFetchCovers = $state<boolean>(false);
+  const busyFetchCovers = $derived(pendingCovers.size > 0);
   let showEpicInfoTip = $state<boolean>(false);
 
   function shortStorageLabel(label: string): string {
@@ -246,16 +257,16 @@
           return b.install_size_bytes - a.install_size_bytes;
         }
         if (a.installed !== b.installed) return a.installed ? -1 : 1;
-        return resolveDisplayTitle(a)
+        return (a.zh_title || a.app_title)
           .toLowerCase()
-          .localeCompare(resolveDisplayTitle(b).toLowerCase(), "zh-CN");
+          .localeCompare((b.zh_title || b.app_title).toLowerCase(), "zh-CN");
       });
     }
     if (sortMode === "title_asc") {
       return [...list].sort((a, b) =>
-        resolveDisplayTitle(a)
+        (a.zh_title || a.app_title)
           .toLowerCase()
-          .localeCompare(resolveDisplayTitle(b).toLowerCase(), "zh-CN"),
+          .localeCompare((b.zh_title || b.app_title).toLowerCase(), "zh-CN"),
       );
     }
     return list;
@@ -290,64 +301,69 @@
     refreshOverview(false);
   });
 
-  // Lazy-load local CSP-safe covers AND authoritative zh-CN titles for all visible page games
-  $effect(() => {
-    const visible = pagedGames;
-    const toFetch = visible
-      .filter((g) => !requestedCovers.has(g.app_name))
-      .map((g) => g.app_name);
-    if (toFetch.length > 0) {
-      for (const name of toFetch) requestedCovers.add(name);
-      loadCoverBatch(toFetch, false, false);
-    }
-  });
+  // Keep sort order stable while translations stream in. React only to a
+  // different page, account, or library snapshot.
+  const cardPage = $derived(
+    overview?.account.logged_in && overview.runtime_installed && pagedGames.length
+      ? JSON.stringify([
+          overview.account.account_id ?? overview.account.display_name,
+          overview.library_cached_at,
+          pagedGames.map((g) => g.app_name).sort(),
+        ])
+      : "",
+  );
+  let stopCards: (() => void) | undefined;
+  let cardTimer: ReturnType<typeof setTimeout> | undefined;
 
-  async function loadCoverBatch(appNames: string[], showToast = false, force = false) {
-    if (appNames.length === 0) return;
-    busyFetchCovers = true;
-    try {
-      const items = await fetchEpicGameCovers(appNames, force);
-      let coverChanged = false;
-      let zhChanged = false;
-      const nextCover = { ...coverMap };
-      const nextZh = { ...zhTitleMap };
-      let loadedCount = 0;
-      for (const it of items) {
-        if (it.data_url) {
-          loadedCount += 1;
-          if (nextCover[it.app_name] !== it.data_url) {
-            nextCover[it.app_name] = it.data_url;
-            coverChanged = true;
-          }
-        }
-        if (it.zh_title && nextZh[it.app_name] !== it.zh_title) {
-          nextZh[it.app_name] = it.zh_title;
-          zhChanged = true;
-        }
-      }
-      if (coverChanged) {
-        coverMap = nextCover;
-      }
-      if (zhChanged) {
-        zhTitleMap = nextZh;
-      }
-      if (showToast) {
-        toast.info(`已完成本页封面与主流中文译名刷新（加载封面 ${loadedCount}/${items.length} 款）`);
-      }
-    } catch {
-      // Allow retry if network call threw
-      for (const name of appNames) requestedCovers.delete(name);
-    } finally {
-      busyFetchCovers = false;
+  function loadCards(names: string[], force: boolean) {
+    clearTimeout(cardTimer);
+    stopCards?.();
+    const visible = new Set(names);
+    for (const app of coverMap.keys()) {
+      if (!visible.has(app)) coverMap.delete(app);
     }
+    pendingCovers.clear();
+    for (const app of names) pendingCovers.add(app);
+    stopCards = streamEpicCards(names, force, (event) => {
+      const app = event.app_name;
+      if (event.kind === "cover") {
+        if (event.data_url) coverMap.set(app, event.data_url);
+        pendingCovers.delete(app);
+        if (force && !pendingCovers.size) {
+          toast.info(`本页已有 ${coverMap.size}/${names.length} 张封面`);
+        }
+      } else if (event.kind === "title") {
+        if (zhTitleMap[app] !== event.zh_title) zhTitleMap[app] = event.zh_title;
+      } else {
+        deckMap.set(app, event.rating);
+      }
+    }, () => {
+      pendingCovers.clear();
+      for (const app of names) {
+        if (!deckMap.has(app)) {
+          deckMap.set(app, { status: "unavailable", appid: null, name: null, checked_at: "" });
+        }
+      }
+      if (force) toast.warn("暂时无法刷新游戏资料，已保留本地缓存");
+    });
   }
 
-  async function handleRetryVisibleCovers() {
-    if (busyFetchCovers) return;
-    const names = pagedGames.map((g) => g.app_name);
-    for (const n of names) requestedCovers.delete(n);
-    for (const n of names) requestedCovers.add(n);
-    await loadCoverBatch(names, true, true);
+  $effect(() => {
+    if (!cardPage) return;
+    const names = untrack(() => pagedGames.map((g) => g.app_name));
+    // A burst of search keystrokes should not create a download batch per character.
+    const delay = untrack(() => searchQuery.trim() ? 160 : 0);
+    cardTimer = setTimeout(() => loadCards(names, false), delay);
+    return () => {
+      clearTimeout(cardTimer);
+      stopCards?.();
+      stopCards = undefined;
+      pendingCovers.clear();
+    };
+  });
+
+  function handleRetryVisibleCovers() {
+    if (!busyFetchCovers) loadCards(pagedGames.map((g) => g.app_name), true);
   }
 
   // ==================== Lifecycle & Polling ====================
@@ -359,6 +375,7 @@
       const data = await inspectEpicHub(selectedAccountId.trim() || null);
       if (seq !== loadSeq) return;
       overview = data;
+      onInspected(data);
 
       // Sync per-game Proton drafts for installed games (replacing missing/uninstalled Proton with default)
       const installedIds = new Set(
@@ -463,7 +480,6 @@
         autoLoginStatus = st;
         if (st.stage === "success") {
           stopAutoLoginPolling();
-          requestedCovers.clear();
           toast.ok(st.message || "Epic 账号自动登录成功！");
           await refreshOverview(false);
           onMutated?.();
@@ -512,6 +528,7 @@
   });
 
   onDestroy(() => {
+    ++loadSeq;
     stopRuntimePolling();
     stopGameTaskPolling();
     stopAutoLoginPolling();
@@ -610,7 +627,6 @@
       if (st.stage === "waiting" || st.stage === "logging_in") {
         startAutoLoginPolling();
       } else if (st.stage === "success") {
-        requestedCovers.clear();
         await refreshOverview(false);
         onMutated?.();
       }
@@ -649,7 +665,6 @@
     try {
       const res = await loginEpicWithCode(authCodeInput);
       authCodeInput = "";
-      requestedCovers.clear();
       toast.ok(res.message);
       await refreshOverview(false);
       onMutated?.();
@@ -665,7 +680,6 @@
     busyImportSession = true;
     try {
       const res = await importExistingEpicSession();
-      requestedCovers.clear();
       toast.ok(res.message);
       await refreshOverview(false);
       onMutated?.();
@@ -681,8 +695,10 @@
     busyLogout = true;
     try {
       const res = await logoutEpicAccount();
-      requestedCovers.clear();
-      coverMap = {};
+      stopCards?.();
+      clearRecentEpicCovers();
+      coverMap.clear();
+      deckMap.clear();
       zhTitleMap = {};
       autoLoginStatus = null;
       toast.ok(res.message);
@@ -700,7 +716,6 @@
     busyRefreshLibrary = true;
     try {
       const res = await refreshEpicLibrary(selectedAccountId.trim() || null, true);
-      requestedCovers.clear();
       toast.ok(res.message);
       await refreshOverview(false);
       onMutated?.();
@@ -1645,10 +1660,10 @@
             onclick={handleRetryVisibleCovers}
             disabled={busyFetchCovers || pagedGames.length === 0}
             class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            title="重新拉取当前页的游戏封面与主流中文译名（绕过失败缓存）"
+            title="重新获取本页的封面、Steam Deck 兼容性和中文名"
           >
             <Image class="h-3.5 w-3.5 text-accent" />
-            <span>{busyFetchCovers ? "加载…" : "刷封面"}</span>
+            <span class="tabular-nums">{busyFetchCovers ? `封面 ${pagedGames.length - pendingCovers.size}/${pagedGames.length}` : "刷新资料"}</span>
           </button>
           <select
             bind:value={sortMode}
@@ -1713,8 +1728,8 @@
       </div>
     {:else}
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-        {#each pagedGames as game (game.app_name)}
-          {@const coverSrc = coverMap[game.app_name]}
+        {#each pagedGames as game, index (game.app_name)}
+          {@const coverSrc = coverMap.get(game.app_name)}
           {@const isTaskTarget = gameProgress?.active && gameProgress.app_name === game.app_name}
           <div
             class="ld-glass-card overflow-hidden flex flex-col justify-between transition-all hover:border-border-strong {game.in_steam &&
@@ -1732,7 +1747,8 @@
                   <img
                     src={coverSrc}
                     alt={resolveDisplayTitle(game)}
-                    loading="lazy"
+                    loading={index < 6 ? "eager" : "lazy"}
+                    decoding="async"
                     class="absolute inset-0 h-full w-full object-cover"
                   />
                   <div
@@ -1740,7 +1756,7 @@
                   ></div>
                 {:else}
                   <div
-                    class="absolute inset-0 flex items-center justify-center pb-8 select-none pointer-events-none {busyFetchCovers
+                    class="absolute inset-0 flex items-center justify-center pb-8 select-none pointer-events-none {pendingCovers.has(game.app_name)
                       ? 'animate-pulse'
                       : ''}"
                   >
@@ -1824,6 +1840,7 @@
 
               <!-- Uniform Single-Line Metadata Strip (Aligns all card heights cleanly!) -->
               <div class="px-3.5 py-2.5 space-y-1.5">
+                <EpicDeckBadge rating={deckMap.get(game.app_name)} />
                 <div class="flex items-center gap-1.5 text-xs text-ink-muted truncate min-h-[1.25rem]">
                   {#if game.installed && game.install_size_bytes > 0}
                     <span class="font-mono font-medium text-ink shrink-0">

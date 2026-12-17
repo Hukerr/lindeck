@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./api";
 import type { ProtonToolOption, SteamAccountInfo } from "./games_api";
 
@@ -215,11 +215,17 @@ export interface EpicBatchSteamSyncResult {
   message: string;
 }
 
-export interface EpicCoverBatchItem {
-  app_name: string;
-  data_url: string | null;
-  zh_title: string | null;
+export interface EpicDeckRating {
+  status: "verified" | "playable" | "unsupported" | "unknown" | "unmatched" | "unavailable";
+  appid: number | null;
+  name: string | null;
+  checked_at: string;
 }
+
+type EpicCardEvent =
+  | { kind: "cover"; app_name: string; data_url: string | null }
+  | { kind: "deck"; app_name: string; rating: EpicDeckRating }
+  | { kind: "title"; app_name: string; zh_title: string };
 
 export interface EpicActionResult {
   ok: boolean;
@@ -756,21 +762,75 @@ export async function refreshEpicLibrary(
   };
 }
 
-export async function fetchEpicGameCovers(
-  appNames: string[],
-  force = false,
-): Promise<EpicCoverBatchItem[]> {
-  if (isTauriRuntime()) {
-    return invoke<EpicCoverBatchItem[]>("fetch_epic_game_covers", { appNames, force });
+// Preserve recently seen images across section unmounts without retaining an entire
+// library of base64 strings. The disk cache remains authoritative after eviction.
+const recentCovers = new Map<string, string>();
+const COVER_CHAR_LIMIT = 16 * 1024 * 1024;
+let coverChars = 0;
+
+function rememberCover(app: string, url: string) {
+  coverChars -= recentCovers.get(app)?.length ?? 0;
+  recentCovers.delete(app);
+  recentCovers.set(app, url);
+  coverChars += url.length;
+  while (coverChars > COVER_CHAR_LIMIT || recentCovers.size > 72) {
+    const oldest = recentCovers.keys().next().value;
+    if (oldest === undefined) break;
+    coverChars -= recentCovers.get(oldest)!.length;
+    recentCovers.delete(oldest);
   }
-  return appNames.map((app_name) => {
-    const found = mockGames.find((g) => g.app_name === app_name);
-    return {
-      app_name,
-      data_url: MOCK_COVER_DATA_URLS[app_name] ?? null,
-      zh_title: found?.zh_title ?? null,
+}
+
+export function clearRecentEpicCovers() {
+  recentCovers.clear();
+  coverChars = 0;
+}
+
+export function streamEpicCards(
+  appNames: string[],
+  force: boolean,
+  receive: (event: EpicCardEvent) => void,
+  onError: () => void,
+): () => void {
+  let live = true;
+  const send = (event: EpicCardEvent) => {
+    if (!live) return;
+    if (event.kind === "cover" && event.data_url) rememberCover(event.app_name, event.data_url);
+    receive(event);
+  };
+  const cachedCovers: string[] = [];
+  if (!force) {
+    for (const app_name of appNames) {
+      const data_url = recentCovers.get(app_name);
+      if (data_url) {
+        cachedCovers.push(app_name);
+        send({ kind: "cover", app_name, data_url });
+      }
+    }
+  }
+  if (!isTauriRuntime()) {
+    const preview: Record<string, EpicDeckRating["status"]> = {
+      Catnip: "verified", Min: "verified", Cyber2077: "verified",
+      "9d2d0eb64d5c44529cece33fe2a46482": "unsupported",
+      aw2_alanwake2: "unmatched",
     };
+    for (const app_name of appNames) {
+      if (!cachedCovers.includes(app_name)) {
+        send({ kind: "cover", app_name, data_url: MOCK_COVER_DATA_URLS[app_name] ?? null });
+      }
+      const rating = { status: preview[app_name] ?? "unknown", appid: null, name: null, checked_at: "" };
+      send({ kind: "deck", app_name, rating });
+    }
+    return () => { live = false; };
+  }
+  const onEvent = new Channel<EpicCardEvent>(send);
+  void invoke("stream_epic_cards", { appNames, cachedCovers, force, onEvent }).catch(() => {
+    if (live) onError();
   });
+  return () => {
+    live = false;
+    void invoke("cancel_epic_cards", { channelId: onEvent.id }).catch(() => {});
+  };
 }
 
 export async function inspectEpicGameSize(

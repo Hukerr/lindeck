@@ -11,6 +11,7 @@ pub mod desktop_shortcut;
 pub mod emulators;
 pub mod env;
 pub mod epic;
+pub mod epic_deck;
 pub mod epic_zh_titles;
 pub mod error;
 pub mod files;

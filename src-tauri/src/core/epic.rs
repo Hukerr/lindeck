@@ -19,6 +19,10 @@
 //! - Strictly pure Rust: ZERO UI runtime framework imports; ALL external binaries execute via
 //!   `crate::core::host_cmd::host_command`; ALL IPC & persisted structs carry `#[serde(default)]`.
 
+mod card_art;
+mod cards;
+pub use cards::{stream_epic_cards, EpicCardEvent};
+
 use crate::core::db::Database;
 use crate::core::env::{resolve_data_dir, resolve_home_dir};
 #[cfg(target_os = "linux")]
@@ -613,14 +617,6 @@ pub struct EpicBatchSteamSyncResult {
     pub artwork_files_written: usize,
     pub steam_restarted: bool,
     pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct EpicCoverBatchItem {
-    pub app_name: String,
-    pub data_url: Option<String>,
-    pub zh_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2486,7 +2482,9 @@ pub fn inspect_epic_hub_with_roots(
     let cache = load_library_cache(data_dir);
     let zh_cache = load_zh_titles_cache(data_dir);
     let installed_map = load_installed_map(&config_dir);
-    let covers_dir = epic_covers_dir(data_dir);
+    // One directory scan instead of probing every possible extension and
+    // orientation for every game, including games outside the current page.
+    let local_covers = card_art::cached_stems(&epic_covers_dir(data_dir));
 
     let mut catalog_by_name: BTreeMap<String, CachedEpicCatalogGame> = BTreeMap::new();
     if let Some(ref c) = cache {
@@ -2577,22 +2575,11 @@ pub fn inspect_epic_hub_with_roots(
             }
         }
         let steam_shortcut_healthy = in_steam && steam_issues.is_empty();
-        let has_local_cover = find_local_cover_file(&covers_dir, &app_name, "tall").is_some()
-            || find_local_cover_file(&covers_dir, &app_name, "wide").is_some();
+        let has_local_cover = local_covers.contains(&safe_epic_file_stem(&app_name));
         let zh_title = resolve_cached_or_curated_zh_title(&cat.app_title, &zh_cache);
-        let (cover_tall_url, cover_wide_url, cover_logo_url) = if cat.cover_tall_url.is_none()
-            || cat.cover_wide_url.is_none()
-        {
-            let (mt, mw, ml) = load_key_images_from_legendary_meta_file(&config_dir, &app_name);
-            (
-                cat.cover_tall_url.or(mt),
-                cat.cover_wide_url.or(mw),
-                cat.cover_logo_url.or(ml),
-            )
-        } else {
-            (cat.cover_tall_url, cat.cover_wide_url, cat.cover_logo_url)
-        };
-
+        // Only visible games with missing artwork need their legacy metadata opened.
+        let (cover_tall_url, cover_wide_url, cover_logo_url) =
+            (cat.cover_tall_url, cat.cover_wide_url, cat.cover_logo_url);
         games.push(EpicGameEntry {
             app_name,
             app_title: cat.app_title,
@@ -3773,7 +3760,7 @@ pub fn refresh_epic_library(
 }
 
 #[cfg(target_os = "linux")]
-fn curl_download_epic_cover_once(url: &str, dest_path: &Path) -> CoreResult<Vec<u8>> {
+fn curl_download_epic_cover_once(url: &str, dest_path: &Path, timeout_secs: u64) -> CoreResult<Vec<u8>> {
     let valid_url = validate_epic_cdn_url(url)?;
     let max_bytes_str = MAX_EPIC_COVER_BYTES.to_string();
     let dest_str = dest_path.to_string_lossy().to_string();
@@ -3788,7 +3775,7 @@ fn curl_download_epic_cover_once(url: &str, dest_path: &Path) -> CoreResult<Vec<
         "--connect-timeout",
         "8",
         "--max-time",
-        "15",
+        &timeout_secs.to_string(),
         "--max-filesize",
         max_bytes_str.as_str(),
         "-A",
@@ -3799,7 +3786,7 @@ fn curl_download_epic_cover_once(url: &str, dest_path: &Path) -> CoreResult<Vec<
         dest_str.as_str(),
         valid_url.as_str(),
     ]);
-    let out = run_command_with_timeout(cmd, Duration::from_secs(18))
+    let out = run_command_with_timeout(cmd, Duration::from_secs(timeout_secs + 3))
         .map_err(|e| CoreError::CommandFailed(format!("封面下载超时或失败：{}", e)))?;
     if !out.status.success() {
         let _ = std::fs::remove_file(dest_path);
@@ -3853,7 +3840,7 @@ fn download_and_cache_epic_image(
             stem,
             uuid::Uuid::new_v4().simple()
         ));
-        match curl_download_epic_cover_once(&candidate_url, &tmp) {
+        match curl_download_epic_cover_once(&candidate_url, &tmp, 15) {
             Ok(bytes) => {
                 let detected_ext = if require_steam_compatible {
                     detect_steam_grid_image_ext(&bytes)
@@ -3887,270 +3874,6 @@ fn download_and_cache_epic_image(
     }
 
     Err(last_err.unwrap_or_else(|| CoreError::CommandFailed("封面下载失败".into())))
-}
-
-/// Fetch or read locally cached covers AND resolve authoritative mainstream Chinese titles
-/// for a batch of visible Epic games in parallel (up to 6 concurrent workers).
-/// When `force == true`, bypasses negative title-cache entries and stale `.webp` covers to retry fresh fetches.
-pub fn fetch_epic_game_covers(app_names: &[String], force: bool) -> Vec<EpicCoverBatchItem> {
-    let data_dir = resolve_data_dir();
-    let covers_dir = epic_covers_dir(&data_dir);
-    let cache = load_library_cache(&data_dir);
-    let zh_cache = load_zh_titles_cache(&data_dir);
-    let now = Utc::now();
-
-    struct BatchTarget {
-        app_name: String,
-        app_title: String,
-        tall_url: Option<String>,
-        wide_url: Option<String>,
-        existing_zh: Option<String>,
-        needs_online_zh_lookup: bool,
-        cached_steam_appid: Option<u64>,
-    }
-
-    let catalog_map: HashMap<String, CachedEpicCatalogGame> = cache
-        .map(|c| c.games.into_iter().map(|g| (g.app_name.clone(), g)).collect())
-        .unwrap_or_default();
-    let cfg_dir = epic_legendary_config_dir(&data_dir);
-    let installed_map = load_installed_map(&cfg_dir);
-
-    let mut targets: Vec<BatchTarget> = Vec::new();
-    for raw in app_names.iter().take(MAX_COVER_BATCH_SIZE) {
-        let Ok(app_name) = validate_epic_app_name(raw) else {
-            continue;
-        };
-        let cat = catalog_map.get(&app_name);
-        let app_title = cat
-            .map(|g| g.app_title.clone())
-            .or_else(|| installed_map.get(&app_name).map(|i| i.title.clone()))
-            .unwrap_or_else(|| app_name.clone());
-        let existing_zh = resolve_cached_or_curated_zh_title(&app_title, &zh_cache);
-        let title_key = normalize_game_title_key(&app_title);
-        let cached_entry = zh_cache.entries.get(&title_key);
-        let needs_online_zh_lookup = if existing_zh.is_some() {
-            false
-        } else {
-            match cached_entry {
-                None => true,
-                Some(entry) => force || is_zh_cache_entry_stale(entry, now),
-            }
-        };
-        let cached_steam_appid = lookup_cached_steam_appid(&app_title, &zh_cache);
-
-        let (meta_tall, meta_wide, _) = if cat
-            .map(|g| g.cover_tall_url.is_none() && g.cover_wide_url.is_none())
-            .unwrap_or(true)
-        {
-            load_key_images_from_legendary_meta_file(&cfg_dir, &app_name)
-        } else {
-            (None, None, None)
-        };
-
-        targets.push(BatchTarget {
-            app_name,
-            app_title,
-            tall_url: cat.and_then(|g| g.cover_tall_url.clone()).or(meta_tall),
-            wide_url: cat.and_then(|g| g.cover_wide_url.clone()).or(meta_wide),
-            existing_zh,
-            needs_online_zh_lookup,
-            cached_steam_appid,
-        });
-    }
-
-    if targets.is_empty() {
-        return Vec::new();
-    }
-
-    let new_zh_entries = std::sync::Arc::new(Mutex::new(Vec::<(
-        String,
-        crate::core::epic_zh_titles::EpicZhTitleCacheEntry,
-    )>::new()));
-    let results = std::sync::Arc::new(Mutex::new(Vec::<(usize, EpicCoverBatchItem)>::with_capacity(
-        targets.len(),
-    )));
-    let next_idx = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let targets = std::sync::Arc::new(targets);
-
-    let worker_count = targets.len().min(6).max(1);
-    std::thread::scope(|scope| {
-        for _ in 0..worker_count {
-            let targets_ref = std::sync::Arc::clone(&targets);
-            let results_ref = std::sync::Arc::clone(&results);
-            let zh_ref = std::sync::Arc::clone(&new_zh_entries);
-            let idx_ref = std::sync::Arc::clone(&next_idx);
-            let covers_ref = &covers_dir;
-
-            scope.spawn(move || loop {
-                let idx = idx_ref.fetch_add(1, Ordering::Relaxed);
-                let Some(t) = targets_ref.get(idx) else {
-                    break;
-                };
-
-                // 1. Resolve authoritative Chinese title (curated/cached -> online Steam CN / Wikidata)
-                let mut resolved_zh = t.existing_zh.clone();
-                let mut steam_appid = t.cached_steam_appid;
-                if t.needs_online_zh_lookup {
-                    let entry = resolve_authoritative_zh_title_online(&t.app_title);
-                    if entry.zh_title.is_some() {
-                        resolved_zh = entry.zh_title.clone();
-                    }
-                    if entry.steam_appid.is_some() {
-                        steam_appid = entry.steam_appid;
-                    }
-                    let key = normalize_game_title_key(&t.app_title);
-                    zh_ref.lock().push((key, entry));
-                }
-
-                // 2. Resolve cover image: prefer Steam-compatible local JPEG/PNG (skipping stale WebP when force=true),
-                //    then Epic tall -> Epic wide -> Steam CDN fallback (even for curated titles!)
-                let cached_local = if force {
-                    find_local_steam_cover_file(covers_ref, &t.app_name, "tall")
-                        .or_else(|| find_local_steam_cover_file(covers_ref, &t.app_name, "wide"))
-                } else {
-                    find_local_steam_cover_file(covers_ref, &t.app_name, "tall")
-                        .or_else(|| find_local_steam_cover_file(covers_ref, &t.app_name, "wide"))
-                        .or_else(|| find_local_cover_file(covers_ref, &t.app_name, "tall"))
-                        .or_else(|| find_local_cover_file(covers_ref, &t.app_name, "wide"))
-                };
-
-                let local_path = cached_local.or_else(|| {
-                    #[cfg(target_os = "linux")]
-                    {
-                        if let Some(ref u) = t.tall_url {
-                            if let Ok(p) = download_and_cache_epic_image(
-                                covers_ref,
-                                &t.app_name,
-                                "tall",
-                                u,
-                                true,
-                            ) {
-                                return Some(p);
-                            }
-                        }
-                        if let Some(ref u) = t.wide_url {
-                            if let Ok(p) = download_and_cache_epic_image(
-                                covers_ref,
-                                &t.app_name,
-                                "wide",
-                                u,
-                                true,
-                            ) {
-                                return Some(p);
-                            }
-                        }
-                        // Even for curated titles, look up verified Steam AppID if Epic CDN failed
-                        if steam_appid.is_none() {
-                            if let Some(found_aid) = lookup_steam_appid_online(&t.app_title) {
-                                steam_appid = Some(found_aid);
-                                let key = normalize_game_title_key(&t.app_title);
-                                zh_ref.lock().push((
-                                    key,
-                                    crate::core::epic_zh_titles::EpicZhTitleCacheEntry {
-                                        zh_title: resolved_zh.clone(),
-                                        steam_appid: Some(found_aid),
-                                        source: if resolved_zh.is_some() {
-                                            "curated".into()
-                                        } else {
-                                            "none".into()
-                                        },
-                                        checked_at: Utc::now().to_rfc3339(),
-                                    },
-                                ));
-                            }
-                        }
-                        if let Some(aid) = steam_appid {
-                            for (slot, steam_url) in [
-                                (
-                                    "tall",
-                                    format!(
-                                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900_2x.jpg",
-                                        aid
-                                    ),
-                                ),
-                                (
-                                    "tall",
-                                    format!(
-                                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
-                                        aid
-                                    ),
-                                ),
-                                (
-                                    "wide",
-                                    format!(
-                                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
-                                        aid
-                                    ),
-                                ),
-                            ] {
-                                if let Ok(p) = download_and_cache_epic_image(
-                                    covers_ref,
-                                    &t.app_name,
-                                    slot,
-                                    &steam_url,
-                                    true,
-                                ) {
-                                    return Some(p);
-                                }
-                            }
-                        }
-                        // Last resort: accept WebP if Epic CDN only serves WebP for UI display
-                        if let Some(ref u) = t.tall_url {
-                            if let Ok(p) = download_and_cache_epic_image(
-                                covers_ref,
-                                &t.app_name,
-                                "tall",
-                                u,
-                                false,
-                            ) {
-                                return Some(p);
-                            }
-                        }
-                        None
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    {
-                        let _ = (&t.tall_url, &t.wide_url, steam_appid);
-                        None
-                    }
-                });
-
-                let data_url = local_path.and_then(|p| {
-                    let bytes = std::fs::read(&p).ok()?;
-                    if bytes.is_empty() || bytes.len() > MAX_EPIC_COVER_BYTES {
-                        return None;
-                    }
-                    let (mime, _) = detect_image_mime_and_ext(&bytes)?;
-                    Some(format!("data:{};base64,{}", mime, encode_base64(&bytes)))
-                });
-
-                results_ref.lock().push((
-                    idx,
-                    EpicCoverBatchItem {
-                        app_name: t.app_name.clone(),
-                        data_url,
-                        zh_title: resolved_zh,
-                    },
-                ));
-            });
-        }
-    });
-
-    // Persist any newly resolved online authoritative Chinese titles atomically (race-free)
-    let newly_resolved = std::mem::take(&mut *new_zh_entries.lock());
-    if !newly_resolved.is_empty() {
-        let _ = update_zh_titles_cache_atomic(&data_dir, |updated_cache| {
-            for (k, v) in newly_resolved {
-                if !k.is_empty() {
-                    updated_cache.entries.insert(k, v);
-                }
-            }
-        });
-    }
-
-    let mut ordered = std::mem::take(&mut *results.lock());
-    ordered.sort_by_key(|(idx, _)| *idx);
-    ordered.into_iter().map(|(_, item)| item).collect()
 }
 
 // ==================== Game Size Inspection, Download, Update, Verify, Uninstall & Cloud Saves ====================
