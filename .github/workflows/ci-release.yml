@@ -124,6 +124,21 @@ jobs:
       - name: Build x86_64 AppImage (glibc 2.35 / SteamOS 3.5+ compatible)
         run: APPIMAGE_EXTRACT_AND_RUN=1 pnpm tauri build --bundles appimage
 
+      - name: Verify the compiled desktop executable contains the packaged route plugin
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path("decky-genshin")
+          version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
+          plugin = (root / "out" / f"LinDeckGenshinRoutes-{version}.zip").read_bytes()
+          release = pathlib.Path("src-tauri/target/release")
+          candidates = [release / "lindeck", release / "LinDeck"]
+          candidates.extend(release.glob("bundle/appimage/*.AppDir/usr/bin/*"))
+          if not plugin or not any(p.is_file() and plugin in p.read_bytes() for p in candidates):
+              raise SystemExit("The desktop executable is missing the expected route plugin")
+          print(f"Bundled LinDeckGenshinRoutes {version} SHA256 {hashlib.sha256(plugin).hexdigest()}")
+          PY
+
       - name: Verify ELF magic and generate SHA256SUMS.txt
         run: |
           mkdir -p release-assets

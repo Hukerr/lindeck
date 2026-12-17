@@ -63,7 +63,7 @@
 
 更新后整个插件入口消失时，打开 **游戏模式与插件 → 找回小插头**。本地检查会区分服务、自启、Steam 调试标记、端口占用和安全模式。重建服务或重装前会备份可读取的插件配置。按提示完全重启 Steam 后，在游戏模式按「…」确认入口恢复。
 
-### 《原神》探索路线与经典原生移植（开发分支）
+### 《原神》探索路线与经典原生移植
 
 - **原神跑图助手**是独立的 Decky 插件。可在「游戏专区 → 原神」安装，或通过本地 ZIP 导入。按「…」选择蒙德、璃月的宝箱或神瞳路线，手动记录进度。可选的视觉导航在本机从小地图估算位置和朝向，显示到目标的方向。详见[路线、校准和使用说明](decky-genshin/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
@@ -92,7 +92,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.8.3/LinDeck-0.8.3-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.17/LinDeck-0.9.17-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -101,13 +101,13 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/latest/download/LinDeck-0.8.3-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.17/LinDeck-0.9.17-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
 
 ### 方式二：图形化直接下载（零命令行）
-1. 在 Steam Deck 桌面模式打开 [GitCode 最新版](https://gitcode.com/alltogether/lindeck/releases/latest) 或 [GitHub Releases](https://github.com/Hukerr/lindeck/releases/latest)，下载 `LinDeck-0.8.3-x86_64.AppImage`。
+1. 在 Steam Deck 桌面模式打开 [GitCode 最新版](https://gitcode.com/alltogether/lindeck/releases/latest) 或 [GitHub Releases](https://github.com/Hukerr/lindeck/releases/latest)，下载对应版本的 `LinDeck-版本号-x86_64.AppImage`。
 2. 在 Dolphin 文件管理器右键文件 → **属性 (Properties)** → **权限 (Permissions)** → 勾选 **可执行 (Is executable)**，双击启动。
 
 > **首次启动后无需再次手动下载**：在 **偏好设置** 点击 **「创建桌面与开始菜单图标」** 即可像原生应用一样从桌面双击打开；后续版本只需点击左下角 **「检查更新」**，LinDeck 将自动并行测速择优（GitCode / GitHub）、校验常量时间 SHA-256 与 ELF64 魔数后原子替换并平滑重启。

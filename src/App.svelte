@@ -51,7 +51,7 @@
 
   let activeTab = $state<NavTab>("overview");
   let mainScrollEl = $state<HTMLElement | null>(null);
-  let appVersion = $state("0.9.16");
+  let appVersion = $state("0.9.17");
 
   $effect(() => {
     // Always reset main viewport scroll to top when switching top-level tabs
