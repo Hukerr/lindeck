@@ -10,6 +10,7 @@
     Copy,
     Download,
     Gamepad2,
+    Globe,
     Info,
     Keyboard,
     Languages,
@@ -18,6 +19,7 @@
     RefreshCw,
     RotateCcw,
     Save,
+    Send,
     Settings2,
     ShieldCheck,
     Smartphone,
@@ -25,11 +27,15 @@
     Stethoscope,
     Trash2,
     Wifi,
+    Wrench,
     X,
   } from "lucide-svelte";
   import { formatTimeShort } from "../format";
   import {
     applyImeConfig,
+    clearRemoteInputHistory,
+    configureChromiumWaylandIme,
+    deployRimeSchema,
     getImeTaskProgress,
     getRemoteInputStatus,
     inspectImeHub,
@@ -41,11 +47,13 @@
     startRemoteInputServer,
     stopRemoteInputServer,
     uninstallOrRestoreIme,
+    writeDeckClipboard,
     type ImeHubOverview,
     type ImeTaskProgress,
     type ImeUserConfig,
     type RemoteInputStatus,
   } from "../ime_api";
+  import { portal } from "../portal";
   import { toast } from "../toast.svelte";
 
   let {
@@ -63,13 +71,17 @@
   // Phone QR Remote Keyboard state
   let selectedLanIp = $state<string>("");
   let busyRemote = $state<boolean>(false);
+  let busyClearHistory = $state<boolean>(false);
   let remotePollTimer: ReturnType<typeof setInterval> | null = null;
-  let clipboardPreview = $state<string>("");
+  let phoneTestInput = $state<string>("");
+  let clipboardDraft = $state<string>("");
   let readingClipboard = $state<boolean>(false);
+  let writingClipboard = $state<boolean>(false);
 
   // One-click Fcitx5 + rime-ice installer state
   let setupEngine = $state<"rime_ice" | "pinyin" | "both">("rime_ice");
   let setupWithCoreKeyboard = $state<boolean>(false);
+  let showInstallerPanel = $state<boolean>(false);
   let busySetupStart = $state<boolean>(false);
   let taskProgress = $state<ImeTaskProgress | null>(null);
   let taskPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -84,17 +96,26 @@
     vertical_candidates: false,
     font_size: 13,
     auto_paste_terminal_mode: false,
+    chromium_wayland_ime_flags: false,
   });
   let busyApply = $state<boolean>(false);
   let busyRestart = $state<boolean>(false);
+  let busyDeployRime = $state<boolean>(false);
+  let busyChromiumFlags = $state<boolean>(false);
   let busyConfigTool = $state<boolean>(false);
   let busyCoreKeyboard = $state<boolean>(false);
-  let testInputText = $state<string>("");
 
-  // Focused 3-tab view switcher so every IME workflow fits cleanly inside 1280x800 without wall-of-text scrolling
+  // Live IME composition test area state (Tab 2)
+  let testInputText = $state<string>("");
+  let imeComposing = $state<boolean>(false);
+  let imeComposingText = $state<string>("");
+  let imeCommitCount = $state<number>(0);
+
+  // Focused 3-tab view switcher so every IME workflow fits cleanly inside 1280x800
   let imeSubTab = $state<"phone" | "fcitx5" | "gamemode">("phone");
 
-  // Diagnostics & Restore modal
+  // Collapsible panels & Restore modal
+  let showAppGuide = $state<boolean>(false);
   let showDiagnostics = $state<boolean>(false);
   let showRestoreModal = $state<boolean>(false);
   let restoreRemoveFlatpak = $state<boolean>(false);
@@ -106,13 +127,63 @@
   );
   let remote = $derived<RemoteInputStatus | null>(hub?.remote ?? null);
 
-  function syncDraftFromHub(ov: ImeHubOverview) {
-    draftConfig = { ...ov.config };
-    if (!selectedLanIp && ov.remote.available_ips.length > 0) {
-      selectedLanIp = ov.remote.selected_ip || ov.remote.available_ips[0].ip;
+  let hasUnsavedConfig = $derived.by<boolean>(() => {
+    if (!hub) return false;
+    const c = hub.config;
+    return (
+      draftConfig.engine !== c.engine ||
+      draftConfig.shift_toggle_mode !== c.shift_toggle_mode ||
+      draftConfig.candidate_page_size !== c.candidate_page_size ||
+      draftConfig.traditional_chinese !== c.traditional_chinese ||
+      draftConfig.enable_cloud_pinyin !== c.enable_cloud_pinyin ||
+      draftConfig.vertical_candidates !== c.vertical_candidates ||
+      draftConfig.font_size !== c.font_size ||
+      draftConfig.auto_paste_terminal_mode !== c.auto_paste_terminal_mode ||
+      draftConfig.chromium_wayland_ime_flags !== c.chromium_wayland_ime_flags
+    );
+  });
+
+  let diagWarnCount = $derived(
+    (hub?.diagnostics ?? []).filter((d) => d.severity === "warn").length,
+  );
+
+  let envStartupReady = $derived.by<boolean>(() => {
+    if (!hub) return false;
+    if (hub.is_wayland) {
+      return (
+        hub.env_hook_configured &&
+        hub.kwin_wayland_ime_configured &&
+        !hub.wayland_autostart_conflict
+      );
     }
+    return hub.env_hook_configured && hub.autostart_configured;
+  });
+
+  function reconcileSelectedIp(status: RemoteInputStatus) {
+    const ips = status.available_ips ?? [];
+    if (ips.length === 0) {
+      selectedLanIp = "";
+      return;
+    }
+    if (status.selected_ip && ips.some((c) => c.ip === status.selected_ip)) {
+      selectedLanIp = status.selected_ip;
+      return;
+    }
+    if (!selectedLanIp || !ips.some((c) => c.ip === selectedLanIp)) {
+      selectedLanIp = ips[0].ip;
+    }
+  }
+
+  function syncDraftFromHub(ov: ImeHubOverview, forceConfig = false) {
+    if (forceConfig || !hasUnsavedConfig) {
+      draftConfig = { ...ov.config };
+    }
+    reconcileSelectedIp(ov.remote);
     if (ov.task && (ov.task.active || ov.task.message || ov.task.error)) {
       taskProgress = ov.task;
+    }
+    if (!ov.fcitx5_flatpak_installed && !ov.fcitx5_native_installed) {
+      showInstallerPanel = true;
     }
   }
 
@@ -137,8 +208,9 @@
             toast.error(prog.message || prog.error);
           } else if (prog.completed && prog.message) {
             toast.ok(prog.message);
+            showInstallerPanel = false;
           }
-          await refreshHub(false);
+          await refreshHub(false, true);
           onStatusUpdated?.();
         }
       } catch {
@@ -162,23 +234,26 @@
         const status = await getRemoteInputStatus();
         if (destroyed || !hub) return;
         hub = { ...hub, remote: status };
+        reconcileSelectedIp(status);
         if (!status.running) {
           stopRemotePoller();
         }
       } catch {
-        // ignore
+        // ignore transient poll error
       }
     }, 1500);
   }
 
-  async function refreshHub(showToast = false) {
+  async function refreshHub(showToast = false, forceConfig = false) {
     loading = true;
     try {
       const ov = await inspectImeHub();
       if (destroyed) return;
+      const firstLoad = hub === null;
       hub = ov;
-      syncDraftFromHub(ov);
+      syncDraftFromHub(ov, firstLoad || forceConfig);
       if (ov.task.active) {
+        showInstallerPanel = true;
         startTaskPoller();
       }
       if (ov.remote.running) {
@@ -199,7 +274,7 @@
   }
 
   onMount(() => {
-    void refreshHub(false);
+    void refreshHub(false, true);
   });
 
   onDestroy(() => {
@@ -208,9 +283,15 @@
     stopRemotePoller();
   });
 
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape" && showRestoreModal && !busyRestore) {
+      showRestoreModal = false;
+    }
+  }
+
   // ==================== Remote Phone QR Keyboard Handlers ====================
 
-  async function handleStartRemote() {
+  async function handleStartRemote(rotateNotice = false) {
     if (busyRemote) return;
     busyRemote = true;
     try {
@@ -221,11 +302,13 @@
       if (hub) {
         hub = { ...hub, remote: status };
       }
-      if (status.selected_ip) {
-        selectedLanIp = status.selected_ip;
-      }
+      reconcileSelectedIp(status);
       startRemotePoller();
-      toast.ok("手机扫码远程键盘已开启：用手机微信或相机扫码即可中文/语音直输");
+      toast.ok(
+        rotateNotice
+          ? "已更换新配对令牌与二维码，请重新扫码连接"
+          : "手机扫码远程键盘已开启：用微信或系统相机扫码即可中文/语音直输",
+      );
     } catch (e) {
       toast.error(`开启扫码键盘失败：${String(e)}`);
     } finally {
@@ -242,6 +325,7 @@
       if (hub) {
         hub = { ...hub, remote: status };
       }
+      reconcileSelectedIp(status);
       toast.info("已关闭手机扫码远程键盘服务");
     } catch (e) {
       toast.error(`关闭扫码键盘失败：${String(e)}`);
@@ -253,7 +337,14 @@
   async function handleSwitchLanIp(newIp: string) {
     selectedLanIp = newIp;
     if (remote?.running) {
-      await handleStartRemote();
+      await handleStartRemote(false);
+    }
+  }
+
+  async function handleToggleTerminalDefault(checked: boolean) {
+    draftConfig.auto_paste_terminal_mode = checked;
+    if (remote?.running) {
+      await handleStartRemote(false);
     }
   }
 
@@ -268,17 +359,50 @@
     }
   }
 
+  async function handleClearRemoteHistory() {
+    if (busyClearHistory) return;
+    busyClearHistory = true;
+    try {
+      const status = await clearRemoteInputHistory();
+      if (hub) {
+        hub = { ...hub, remote: status };
+      }
+      toast.info("已清空远程输入回执记录");
+    } catch (e) {
+      toast.error(`清空回执失败：${String(e)}`);
+    } finally {
+      busyClearHistory = false;
+    }
+  }
+
   async function handleReadDeckClipboard() {
     if (readingClipboard) return;
     readingClipboard = true;
     try {
       const text = await readDeckClipboard();
-      clipboardPreview = text || "（当前 Steam Deck 剪贴板为空）";
-      toast.info("已读取当前 Steam Deck 剪贴板");
+      clipboardDraft = text;
+      toast.info(text ? "已拉取当前 Steam Deck 剪贴板" : "当前 Steam Deck 剪贴板为空");
     } catch (e) {
       toast.error(`读取剪贴板失败：${String(e)}`);
     } finally {
       readingClipboard = false;
+    }
+  }
+
+  async function handleWriteDeckClipboard() {
+    if (writingClipboard) return;
+    if (!clipboardDraft) {
+      toast.warn("请先输入要写入 Steam Deck 剪贴板的文字");
+      return;
+    }
+    writingClipboard = true;
+    try {
+      const backend = await writeDeckClipboard(clipboardDraft);
+      toast.ok(`已写入 Steam Deck 剪贴板（${backend}），手机端可直接拉取`);
+    } catch (e) {
+      toast.error(`写入剪贴板失败：${String(e)}`);
+    } finally {
+      writingClipboard = false;
     }
   }
 
@@ -322,7 +446,7 @@
     try {
       const res = await applyImeConfig(draftConfig);
       toast.ok(res.detail ? `${res.message}（${res.detail}）` : res.message);
-      await refreshHub(false);
+      await refreshHub(false, true);
       onStatusUpdated?.();
     } catch (e) {
       toast.error(`保存输入法配置失败：${String(e)}`);
@@ -337,12 +461,41 @@
     try {
       const res = await restartImeDaemon();
       toast.ok(res.message);
-      await refreshHub(false);
+      await refreshHub(false, false);
       onStatusUpdated?.();
     } catch (e) {
       toast.error(`重启 Fcitx5 失败：${String(e)}`);
     } finally {
       busyRestart = false;
+    }
+  }
+
+  async function handleDeployRime() {
+    if (busyDeployRime) return;
+    busyDeployRime = true;
+    try {
+      const res = await deployRimeSchema();
+      toast.ok(res.message);
+      await refreshHub(false, false);
+      onStatusUpdated?.();
+    } catch (e) {
+      toast.error(`部署 Rime 词库失败：${String(e)}`);
+    } finally {
+      busyDeployRime = false;
+    }
+  }
+
+  async function handleToggleChromiumFlags(enable: boolean) {
+    if (busyChromiumFlags) return;
+    busyChromiumFlags = true;
+    try {
+      const res = await configureChromiumWaylandIme(enable);
+      toast.ok(res.detail ? `${res.message}：${res.detail}` : res.message);
+      await refreshHub(false, true);
+    } catch (e) {
+      toast.error(`配置浏览器 Wayland 输入法失败：${String(e)}`);
+    } finally {
+      busyChromiumFlags = false;
     }
   }
 
@@ -359,17 +512,18 @@
     }
   }
 
-  async function handleCoreKeyboard(action: "install" | "launch") {
+  async function handleCoreKeyboard(action: "install" | "launch" | "uninstall") {
     if (busyCoreKeyboard) return;
     busyCoreKeyboard = true;
     try {
       const res = await manageCorekeyboard(action);
       toast.ok(res.message);
-      if (action === "install") {
-        await refreshHub(false);
+      if (action === "install" || action === "uninstall") {
+        await refreshHub(false, false);
       }
     } catch (e) {
-      toast.error(`${action === "install" ? "安装" : "唤起"} CoreKeyboard 失败：${String(e)}`);
+      const label = action === "install" ? "安装" : action === "uninstall" ? "卸载" : "唤起";
+      toast.error(`${label} CoreKeyboard 失败：${String(e)}`);
     } finally {
       busyCoreKeyboard = false;
     }
@@ -382,7 +536,7 @@
       const res = await uninstallOrRestoreIme(restoreRemoveFlatpak, restoreRemoveRimeData);
       toast.ok(res.message);
       showRestoreModal = false;
-      await refreshHub(false);
+      await refreshHub(false, true);
       onStatusUpdated?.();
     } catch (e) {
       toast.error(`还原失败：${String(e)}`);
@@ -392,8 +546,10 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <div class="space-y-4 min-w-0">
-  <!-- Clean Focused Sub-Tab & Status Strip -->
+  <!-- Focused Sub-Tab & Telemetry Strip -->
   <div class="ld-glass-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="ld-seg inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="输入助手功能切换">
       <button
@@ -437,8 +593,8 @@
           ? 'ld-seg-active text-ink'
           : 'text-ink-muted hover:text-ink'}"
       >
-        <Gamepad2 class="h-3.5 w-3.5 {imeSubTab === 'gamemode' ? 'text-purple-400' : ''}" />
-        <span>游戏模式键盘</span>
+        <Gamepad2 class="h-3.5 w-3.5 {imeSubTab === 'gamemode' ? 'text-accent' : ''}" />
+        <span>软键盘与游戏模式</span>
       </button>
     </div>
 
@@ -450,7 +606,7 @@
       {/if}
       <button
         type="button"
-        onclick={() => refreshHub(true)}
+        onclick={() => refreshHub(true, false)}
         disabled={loading}
         class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
       >
@@ -468,654 +624,976 @@
   {:else if hub}
     <!-- ==================== Tab 1: Phone QR Remote Chinese Keyboard ==================== -->
     {#if imeSubTab === "phone"}
-    <section class="ld-glass-card overflow-hidden min-w-0">
-      <div class="px-5 py-4 border-b border-border/80 flex items-center justify-between gap-4">
-        <div class="flex items-center gap-3.5 min-w-0 flex-1">
-          <div class="rounded-xl p-2.5 bg-accent-soft text-accent shrink-0">
-            <Smartphone class="h-5 w-5" />
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="ld-section-title">手机扫码远程中文键盘 & 双向剪贴板</h2>
-              <span class="ld-pill border border-emerald-500/30 bg-emerald-500/12 text-ok">
-                掌机免外设首选
-              </span>
+      <section class="ld-glass-card overflow-hidden min-w-0">
+        <div class="px-5 py-4 border-b border-border/80 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3.5 min-w-0 flex-1">
+            <div class="rounded-xl p-2.5 bg-accent-soft text-accent shrink-0">
+              <Smartphone class="h-5 w-5" />
             </div>
-            <p class="text-sm text-ink-muted mt-1 leading-relaxed">
-              手机扫码即可直接用搜狗 / 讯飞 / 微信键盘或<strong class="text-ink">语音听写</strong>实时上屏，并支持双向剪贴板互传。
-            </p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 shrink-0">
-          {#if remote?.running}
-            <button
-              type="button"
-              onclick={handleStopRemote}
-              disabled={busyRemote}
-              class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium text-danger hover:bg-danger/10 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <Power class="h-4 w-4" />
-              <span>{busyRemote ? "关闭中…" : "停止服务"}</span>
-            </button>
-          {:else}
-            <button
-              type="button"
-              onclick={handleStartRemote}
-              disabled={busyRemote}
-              class="ld-btn-pri inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <QrCode class="h-4 w-4" />
-              <span>{busyRemote ? "启动中…" : "开启手机扫码打字"}</span>
-            </button>
-          {/if}
-        </div>
-      </div>
-
-      <div class="p-5 grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-5 items-start">
-        <!-- Left QR Code Display -->
-        <div class="ld-sub-tile p-4 flex flex-col items-center justify-center gap-3">
-          {#if remote?.running && remote.qr_svg_path && remote.qr_size > 0}
-            <div class="rounded-xl bg-white p-2.5 shadow-sm">
-              <svg
-                viewBox={`0 0 ${remote.qr_size} ${remote.qr_size}`}
-                class="h-44 w-44 block"
-                role="img"
-                aria-label="手机扫码打开远程中文键盘二维码"
-              >
-                <rect width={remote.qr_size} height={remote.qr_size} fill="#ffffff" />
-                <path d={remote.qr_svg_path} fill="#0f172a" />
-              </svg>
-            </div>
-            <div class="text-center space-y-1.5 w-full">
-              <div class="text-xs font-semibold text-ok flex items-center justify-center gap-1.5">
-                <Wifi class="h-3.5 w-3.5" />
-                <span>纯局域网直连 · 随时扫码</span>
-              </div>
-              {#if remote.url}
-                <div class="flex items-center gap-1 justify-center">
-                  <code class="text-xs text-ink-muted truncate max-w-[175px]" title={remote.url}>
-                    {remote.url}
-                  </code>
-                  <button
-                    type="button"
-                    onclick={handleCopyRemoteUrl}
-                    class="ld-btn-ghost rounded-md p-1 text-ink-muted hover:text-accent cursor-pointer"
-                    title="复制网址"
-                  >
-                    <Copy class="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              {/if}
-            </div>
-          {:else}
-            <div class="h-44 w-44 rounded-xl border border-dashed border-border-strong flex flex-col items-center justify-center gap-2.5 text-center px-4 text-ink-muted">
-              <QrCode class="h-10 w-10 opacity-50" />
-              <span class="text-xs leading-relaxed">
-                默认关闭，零端口占用<br />点右上角按钮立即生成
-              </span>
-            </div>
-            <div class="text-xs text-ink-subtle text-center leading-snug">
-              {hub.clipboard_backend}
-            </div>
-          {/if}
-        </div>
-
-        <!-- Right Controls, Network Selector, Live Status & Clipboard Quick Tool -->
-        <div class="space-y-4 min-w-0">
-          <!-- LAN IP Selector & Capability Badges -->
-          <div class="flex flex-wrap items-center gap-2.5 text-xs">
-            {#if (remote?.available_ips.length ?? 0) > 0}
-              <label class="inline-flex items-center gap-2 text-ink-muted">
-                <span>局域网网卡</span>
-                <select
-                  value={selectedLanIp}
-                  onchange={(e) => handleSwitchLanIp((e.currentTarget as HTMLSelectElement).value)}
-                  class="rounded-xl border border-border bg-panel px-3 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
-                >
-                  {#each remote?.available_ips ?? [] as cand}
-                    <option value={cand.ip}>{cand.label}</option>
-                  {/each}
-                </select>
-              </label>
-            {:else}
-              <span class="text-warn inline-flex items-center gap-1.5 font-medium">
-                <AlertTriangle class="h-4 w-4" />
-                未检测到局域网 IPv4，请先连接 Wi-Fi
-              </span>
-            {/if}
-
-            <span
-              class="ld-pill border {hub.key_injection_available
-                ? 'border-emerald-500/30 bg-emerald-500/12 text-ok'
-                : 'border-amber-500/30 bg-amber-500/12 text-warn'}"
-            >
-              {hub.key_injection_available
-                ? `自动上屏：${hub.key_injection_backend}`
-                : `剪贴板直传：${hub.key_injection_backend}`}
-            </span>
-          </div>
-
-          <!-- 3 Crisp Scannable Capabilities -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div class="ld-sub-tile p-3.5 space-y-1">
-              <div class="text-sm font-semibold text-ink">1. 语音与手机打字</div>
-              <p class="text-xs text-ink-muted leading-relaxed">
-                用手机搜狗 / 讯飞语音直接打字，点发送瞬间填入 Deck 输入框。
-              </p>
-            </div>
-            <div class="ld-sub-tile p-3.5 space-y-1">
-              <div class="text-sm font-semibold text-ink">2. 手机遥控快捷键</div>
-              <p class="text-xs text-ink-muted leading-relaxed">
-                内置回车、退格、方向键、Ctrl+C/V 与 Konsole 终端粘贴模式。
-              </p>
-            </div>
-            <div class="ld-sub-tile p-3.5 space-y-1">
-              <div class="text-sm font-semibold text-ink">3. 双向剪贴板互传</div>
-              <p class="text-xs text-ink-muted leading-relaxed">
-                手机一键「拉取 Deck 剪贴板」，立刻把 Deck 上的文字拷回手机。
-              </p>
-            </div>
-          </div>
-
-          <!-- Recent Received Activity & Clipboard Peek -->
-          <div class="ld-sub-tile p-4 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-sm font-semibold text-ink flex items-center gap-2">
-                <Clipboard class="h-4 w-4 text-accent" />
-                <span>
-                  实时回执（已接收 {remote?.sent_count ?? 0} 条 · 仅存内存）
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="ld-section-title">手机扫码远程中文键盘 & 双向剪贴板</h2>
+                <span class="ld-pill border border-ok/35 bg-ok/12 text-ok">
+                  掌机免外设首选
                 </span>
-              </span>
-              <button
-                type="button"
-                onclick={handleReadDeckClipboard}
-                disabled={readingClipboard}
-                class="ld-btn-ghost rounded-xl px-3 py-1.5 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
-              >
-                {readingClipboard ? "读取中…" : "查看 Deck 剪贴板"}
-              </button>
-            </div>
-
-            {#if clipboardPreview}
-              <div class="rounded-lg border border-border bg-panel px-3 py-2 font-mono text-xs text-ink break-all max-h-24 overflow-auto">
-                {clipboardPreview}
               </div>
-            {/if}
-
-            {#if (remote?.recent_items.length ?? 0) > 0}
-              <div class="space-y-1.5 max-h-28 overflow-auto">
-                {#each (remote?.recent_items ?? []).slice(0, 5) as item}
-                  <div class="flex items-center justify-between gap-2 text-xs text-ink-muted">
-                    <span class="truncate text-ink">{item.preview}</span>
-                    <span class="shrink-0 font-mono text-xs text-ink-subtle">
-                      {item.injected ? "已上屏" : "剪贴板"} · {formatTimeShort(item.received_at)}
-                    </span>
-                  </div>
-                {/each}
-              </div>
-            {:else}
-              <p class="text-xs text-ink-muted">
-                手机扫码发送的文本或快捷键会在这里显示简短回执，关闭服务后自动清空。
+              <p class="text-sm text-ink-muted mt-0.5 leading-relaxed">
+                手机扫码即可直接用搜狗 / 讯飞 / 微信键盘或<strong class="text-ink">语音听写</strong>实时上屏，支持常用命令短语与双向剪贴板。
               </p>
-            {/if}
-          </div>
-        </div>
-      </div>
-    </section>
-    {/if}
-
-    <!-- ==================== Tab 2: Desktop Mode Fcitx5 + rime-ice Replacement ==================== -->
-    {#if imeSubTab === "fcitx5"}
-    <section class="ld-glass-card overflow-hidden min-w-0">
-      <div class="px-4 py-3.5 border-b border-border/80 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-start gap-3 min-w-0">
-          <div class="rounded-xl p-2.5 bg-emerald-500/15 text-ok shrink-0">
-            <Languages class="h-5 w-5" />
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-sm sm:text-base font-semibold text-ink">
-                桌面模式中文输入法替代（Fcitx5 + 雾凇拼音）
-              </h2>
-              <span class="rounded-md border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
-                Flatpak 沙盒 · SteamOS 更新不丢失
-              </span>
             </div>
-            <p class="text-sm text-ink-muted mt-0.5 leading-relaxed">
-              一键替换系统默认输入法，内置<b class="text-ink">左 Shift 秒切中英文</b>、现代开源雾凇拼音大词库（GitCode 国内加速直连），自动适配 SteamOS X11 与 Plasma 6 Wayland 环境变量及开机自启。
-            </p>
-          </div>
-        </div>
-
-        {#if isFcitx5Installed}
-          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onclick={handleRestartDaemon}
-              disabled={busyRestart}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw class="h-3.5 w-3.5 {busyRestart ? 'animate-spin' : ''}" />
-              <span>重启输入法</span>
-            </button>
-            <button
-              type="button"
-              onclick={handleOpenConfigTool}
-              disabled={busyConfigTool}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-            >
-              <Settings2 class="h-3.5 w-3.5" />
-              <span>高级配置</span>
-            </button>
-            <button
-              type="button"
-              onclick={() => (showRestoreModal = true)}
-              class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-danger/10 cursor-pointer"
-            >
-              <RotateCcw class="h-3.5 w-3.5" />
-              <span>还原/卸载</span>
-            </button>
-          </div>
-        {/if}
-      </div>
-
-      <div class="p-4 space-y-4">
-        <!-- Relogin Hint Banner -->
-        {#if hub.needs_relogin_hint}
-          <div class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-warn">
-            <AlertTriangle class="h-4 w-4 shrink-0 mt-0.5" />
-            <div class="leading-relaxed">
-              <b>首次配置提示：</b>Plasma 输入法环境变量已写入 <code class="font-mono text-xs">~/.config/plasma-workspace/env/lindeck-fcitx5.sh</code>。为让浏览器、Steam 与所有桌面窗口全面接管 Fcitx5，请<b>切回游戏模式再切回桌面模式</b>（或重启一次）。
-            </div>
-          </div>
-        {/if}
-
-        <!-- Live Background Setup Progress -->
-        {#if taskProgress && (taskProgress.active || taskProgress.error)}
-          <div
-            class="rounded-xl border p-3.5 space-y-2 {taskProgress.error
-              ? 'border-danger/35 bg-danger/10'
-              : 'border-accent/35 bg-accent-soft/40'}"
-          >
-            <div class="flex items-center justify-between gap-2 text-xs">
-              <span class="font-medium {taskProgress.error ? 'text-danger' : 'text-ink'}">
-                {taskProgress.message}
-              </span>
-              {#if taskProgress.active}
-                <span class="font-mono text-xs text-accent tabular-nums">
-                  {Math.round(taskProgress.percent)}%
-                </span>
-              {/if}
-            </div>
-            {#if taskProgress.active}
-              <div class="h-1.5 w-full rounded-full bg-panel-alt overflow-hidden">
-                <div
-                  class="h-full rounded-full bg-accent transition-all duration-300"
-                  style={`width: ${Math.max(5, Math.min(100, taskProgress.percent))}%`}
-                ></div>
-              </div>
-            {/if}
-          </div>
-        {/if}
-
-        <!-- Status Pill Row -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-          <div class="rounded-xl border border-border/80 bg-panel-alt/50 p-2.5">
-            <div class="text-ink-subtle">Fcitx5 主框架</div>
-            <div class="mt-0.5 font-semibold {isFcitx5Installed ? 'text-ok' : 'text-warn'}">
-              {hub.fcitx5_flatpak_installed
-                ? `已安装 (Flatpak · ${hub.fcitx5_flatpak_scope ?? "system"})`
-                : hub.fcitx5_native_installed
-                  ? "宿主机原生已装"
-                  : "未安装"}
-            </div>
-          </div>
-          <div class="rounded-xl border border-border/80 bg-panel-alt/50 p-2.5">
-            <div class="text-ink-subtle">中文词库引擎</div>
-            <div class="mt-0.5 font-semibold {hub.rime_ice_installed || hub.fcitx5_chinese_addons_installed ? 'text-ok' : 'text-ink-muted'}">
-              {hub.rime_ice_installed
-                ? `雾凇拼音 (${hub.rime_ice_version ?? "就绪"})`
-                : hub.fcitx5_chinese_addons_installed
-                  ? "Fcitx5 中文拼音"
-                  : "待部署"}
-            </div>
-          </div>
-          <div class="rounded-xl border border-border/80 bg-panel-alt/50 p-2.5">
-            <div class="text-ink-subtle">环境变量 & 自启动</div>
-            <div class="mt-0.5 font-semibold {hub.env_hook_configured && hub.autostart_configured ? 'text-ok' : 'text-ink-muted'}">
-              {hub.env_hook_configured && hub.autostart_configured
-                ? `已就绪 (${hub.env_hook_mode.toUpperCase()})`
-                : "未配置"}
-            </div>
-          </div>
-          <div class="rounded-xl border border-border/80 bg-panel-alt/50 p-2.5">
-            <div class="text-ink-subtle">后台守护状态</div>
-            <div class="mt-0.5 font-semibold {hub.fcitx5_running ? 'text-ok' : 'text-ink-muted'}">
-              {hub.fcitx5_state_label}
-            </div>
-          </div>
-        </div>
-
-        <!-- One-Click Install / Repair Card -->
-        <div class="rounded-xl border border-border/85 bg-panel-alt/45 p-3.5 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-xs font-semibold text-ink flex items-center gap-1.5">
-              <Sparkles class="h-3.5 w-3.5 text-accent" />
-              <span>{isFcitx5Installed ? "补装 / 更新词库与引擎" : "一键免密码部署中文输入法"}</span>
-            </div>
-            <span class="text-xs text-ink-subtle">
-              开源 GPL-3.0 协议 · 雾凇拼音国内直连镜像优先
-            </span>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <button
-              type="button"
-              onclick={() => (setupEngine = "rime_ice")}
-              class="rounded-xl border p-2.5 text-left transition-colors cursor-pointer {setupEngine === 'rime_ice'
-                ? 'border-accent bg-accent-soft/50'
-                : 'border-border bg-panel/60 hover:border-border-strong'}"
-            >
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-xs font-semibold text-ink">雾凇拼音 (Rime)</span>
-                <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs font-medium text-ok">推荐</span>
-              </div>
-              <p class="text-xs text-ink-muted mt-1 leading-snug">
-                现代超大中文词库、智能中英混输、左 Shift 秒切，手感最接近搜狗/微信输入法。
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onclick={() => (setupEngine = "pinyin")}
-              class="rounded-xl border p-2.5 text-left transition-colors cursor-pointer {setupEngine === 'pinyin'
-                ? 'border-accent bg-accent-soft/50'
-                : 'border-border bg-panel/60 hover:border-border-strong'}"
-            >
-              <div class="text-xs font-semibold text-ink">Fcitx5 中文拼音</div>
-              <p class="text-xs text-ink-muted mt-1 leading-snug">
-                轻量开箱即用（ChineseAddons），支持全拼/双拼/可选云拼音，体积最小。
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onclick={() => (setupEngine = "both")}
-              class="rounded-xl border p-2.5 text-left transition-colors cursor-pointer {setupEngine === 'both'
-                ? 'border-accent bg-accent-soft/50'
-                : 'border-border bg-panel/60 hover:border-border-strong'}"
-            >
-              <div class="text-xs font-semibold text-ink">双引擎全装</div>
-              <p class="text-xs text-ink-muted mt-1 leading-snug">
-                同时安装雾凇拼音与 Fcitx5 拼音，下方随时一键切换对比手感。
-              </p>
-            </button>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label class="inline-flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
-              <input
-                type="checkbox"
-                bind:checked={setupWithCoreKeyboard}
-                class="rounded border-border accent-accent"
-              />
-              <span>顺带安装 <b>CoreKeyboard</b> 桌面悬浮软键盘（没带手机时的掌机触屏备用）</span>
-            </label>
-
-            <button
-              type="button"
-              onclick={handleStartSetup}
-              disabled={busySetupStart || Boolean(taskProgress?.active)}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium cursor-pointer disabled:opacity-55 shrink-0"
-            >
-              <Download class="h-3.5 w-3.5" />
-              <span>
-                {taskProgress?.active
-                  ? "正在部署中…"
-                  : isFcitx5Installed
-                    ? "重新部署 / 补齐组件"
-                    : "一键安装并自动配置"}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Golden Tuning Controls (Instant Hot-Reload) -->
-        <div class="rounded-xl border border-border/80 bg-panel-alt/35 p-3.5 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-xs font-semibold text-ink">中英文切换与手感偏好（保存即热生效）</div>
-            <button
-              type="button"
-              onclick={handleApplyConfig}
-              disabled={busyApply}
-              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
-            >
-              <Save class="h-3.5 w-3.5" />
-              <span>{busyApply ? "应用中…" : "保存并热生效"}</span>
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <label class="space-y-1">
-              <span class="text-xs text-ink-muted block">首选中文引擎</span>
-              <select
-                bind:value={draftConfig.engine}
-                class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
-              >
-                <option value="rime_ice">雾凇拼音 (Rime)</option>
-                <option value="pinyin">Fcitx5 中文拼音</option>
-              </select>
-            </label>
-
-            <label class="space-y-1">
-              <span class="text-xs text-ink-muted block">左 Shift 切中英文</span>
-              <select
-                bind:value={draftConfig.shift_toggle_mode}
-                class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
-              >
-                <option value="commit_code">秒切 · 上屏字母（推荐）</option>
-                <option value="commit_text">秒切 · 上屏汉字</option>
-                <option value="disabled">仅 Ctrl+Space 切换</option>
-              </select>
-            </label>
-
-            <label class="space-y-1">
-              <span class="text-xs text-ink-muted block">每页候选词数量</span>
-              <select
-                bind:value={draftConfig.candidate_page_size}
-                class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
-              >
-                <option value={5}>5 个（大字防误触）</option>
-                <option value={7}>7 个（推荐均衡）</option>
-                <option value={9}>9 个（高效选词）</option>
-              </select>
-            </label>
-
-            <label class="space-y-1">
-              <span class="text-xs text-ink-muted block">候选框字号（掌机适配）</span>
-              <select
-                bind:value={draftConfig.font_size}
-                class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
-              >
-                <option value={12}>12 pt（紧凑）</option>
-                <option value={13}>13 pt（Steam Deck 推荐）</option>
-                <option value={15}>15 pt（大号易读）</option>
-                <option value={17}>17 pt（超大号）</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted pt-1">
-            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" bind:checked={draftConfig.traditional_chinese} class="accent-accent" />
-              <span>繁体中文输出</span>
-            </label>
-            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" bind:checked={draftConfig.vertical_candidates} class="accent-accent" />
-              <span>竖排候选栏</span>
-            </label>
-            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" bind:checked={draftConfig.enable_cloud_pinyin} class="accent-accent" />
-              <span>Fcitx5 拼音启用云候选</span>
-            </label>
-            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" bind:checked={draftConfig.auto_paste_terminal_mode} class="accent-accent" />
-              <span>手机扫码默认终端粘贴 (Ctrl+Shift+V)</span>
-            </label>
-          </div>
-
-          <!-- Instant Live Test Input -->
-          <div class="pt-2 border-t border-border/60 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <input
-              type="text"
-              bind:value={testInputText}
-              placeholder={'现场测试输入框：按 Ctrl+Space 唤醒中文，单按左 Shift 秒切中英，或直接用手机扫码往这里发字…'}
-              class="flex-1 rounded-xl border border-border bg-panel px-3 py-2 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
-            />
-            {#if testInputText}
-              <button
-                type="button"
-                onclick={() => (testInputText = "")}
-                class="ld-btn-ghost rounded-xl px-3 py-2 text-xs text-ink-muted cursor-pointer shrink-0"
-              >
-                清空测试
-              </button>
-            {/if}
-          </div>
-        </div>
-
-        <!-- CoreKeyboard Floating Desktop Touch Keyboard Bar -->
-        <div class="rounded-xl border border-border/80 bg-panel-alt/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div class="min-w-0">
-            <div class="text-xs font-medium text-ink flex items-center gap-1.5">
-              <Keyboard class="h-3.5 w-3.5 text-accent" />
-              <span>桌面模式触屏备用软键盘：CoreKeyboard (Flatpak)</span>
-              {#if hub.corekeyboard_installed}
-                <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs text-ok">已安装</span>
-              {/if}
-            </div>
-            <p class="text-sm leading-relaxed text-ink-muted mt-0.5">
-              当桌面模式下 Steam + X 弹不出来、手边又没带手机时，可一键唤出独立的开源浮动触摸键盘。
-            </p>
           </div>
 
           <div class="flex items-center gap-2 shrink-0">
-            {#if hub.corekeyboard_installed}
+            {#if remote?.running}
               <button
                 type="button"
-                onclick={() => handleCoreKeyboard("launch")}
-                disabled={busyCoreKeyboard}
-                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-55"
+                onclick={() => handleStartRemote(true)}
+                disabled={busyRemote}
+                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                title="作废当前二维码并生成全新 256 位令牌"
               >
-                <Keyboard class="h-3.5 w-3.5" />
-                <span>{busyCoreKeyboard ? "唤起中…" : "立即唤起软键盘"}</span>
+                <RefreshCw class="h-3.5 w-3.5" />
+                <span>更换令牌</span>
+              </button>
+              <button
+                type="button"
+                onclick={handleStopRemote}
+                disabled={busyRemote}
+                class="inline-flex items-center gap-1.5 rounded-xl border border-danger/35 bg-danger/10 px-4 py-2 text-sm font-semibold text-danger hover:bg-danger/18 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Power class="h-4 w-4" />
+                <span>{busyRemote ? "关闭中…" : "停止服务"}</span>
               </button>
             {:else}
               <button
                 type="button"
-                onclick={() => handleCoreKeyboard("install")}
-                disabled={busyCoreKeyboard}
-                class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-accent cursor-pointer disabled:opacity-55"
+                onclick={() => handleStartRemote(false)}
+                disabled={busyRemote}
+                class="ld-btn-pri inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
-                <Download class="h-3.5 w-3.5" />
-                <span>{busyCoreKeyboard ? "安装中…" : "一键安装 CoreKeyboard"}</span>
+                <QrCode class="h-4 w-4" />
+                <span>{busyRemote ? "启动中…" : "开启手机扫码打字"}</span>
               </button>
             {/if}
           </div>
         </div>
-      </div>
-    </section>
-    {/if}
 
-    <!-- ==================== Tab 3: Gaming Mode Steam + X Optimization & Better Keyboard ==================== -->
-    {#if imeSubTab === "gamemode"}
-    <section class="ld-glass-card p-5 space-y-4 min-w-0">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="flex items-start gap-3 min-w-0">
-          <div class="rounded-xl p-2.5 bg-purple-500/15 text-purple-400 shrink-0">
-            <Gamepad2 class="h-5 w-5" />
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-sm font-semibold text-ink">
-                游戏模式虚拟键盘优化 & Better Keyboard 插件联动
-              </h2>
-              {#if hub.better_keyboard_installed}
-                <span class="rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-ok">
-                  Better Keyboard 已安装
+        <div class="p-5 grid grid-cols-1 lg:grid-cols-[264px_1fr] gap-5 items-start">
+          <!-- Left QR Code Display -->
+          <div class="ld-sub-tile p-4 flex flex-col items-center justify-center gap-3">
+            {#if remote?.running && remote.qr_svg_path && remote.qr_size > 0}
+              <div class="rounded-xl bg-white p-2.5 shadow-sm">
+                <svg
+                  viewBox={`0 0 ${remote.qr_size} ${remote.qr_size}`}
+                  shape-rendering="crispEdges"
+                  class="h-48 w-48 block"
+                  role="img"
+                  aria-label="手机扫码打开远程中文键盘二维码"
+                >
+                  <rect width={remote.qr_size} height={remote.qr_size} fill="#ffffff" />
+                  <path d={remote.qr_svg_path} fill="#0f172a" />
+                </svg>
+              </div>
+              <div class="text-center space-y-1.5 w-full">
+                <div class="text-xs font-semibold text-ok flex items-center justify-center gap-1.5">
+                  <Wifi class="h-3.5 w-3.5" />
+                  <span>
+                    {remote.last_client_seen_at
+                      ? `手机已连接 · ${formatTimeShort(remote.last_client_seen_at)}`
+                      : "等待手机扫码连接"}
+                  </span>
+                </div>
+                {#if remote.url}
+                  <div class="flex items-center gap-1 justify-center">
+                    <code class="text-xs text-ink-muted truncate max-w-[180px]" title={remote.url}>
+                      {remote.url}
+                    </code>
+                    <button
+                      type="button"
+                      onclick={handleCopyRemoteUrl}
+                      class="rounded-md border border-accent/35 bg-accent-soft p-1 text-accent hover:brightness-105 cursor-pointer"
+                      title="复制局域网网址"
+                    >
+                      <Copy class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                {/if}
+                <p class="text-xs text-ink-subtle leading-snug">
+                  仅限同一局域网访问 · 扫码后地址栏自动隐藏令牌
+                </p>
+              </div>
+            {:else}
+              <div class="h-48 w-48 rounded-xl border border-dashed border-border-strong flex flex-col items-center justify-center gap-2.5 text-center px-4 text-ink-muted">
+                <QrCode class="h-10 w-10 opacity-50" />
+                <span class="text-xs leading-relaxed">
+                  默认关闭，零端口占用<br />点右上角按钮立即生成
                 </span>
+              </div>
+              <div class="text-xs text-ink-subtle text-center leading-snug">
+                剪贴板：{hub.clipboard_backend}
+              </div>
+            {/if}
+          </div>
+
+          <!-- Right Controls, Network Selector, Live Test & Bidirectional Clipboard -->
+          <div class="space-y-3.5 min-w-0">
+            <!-- LAN IP Selector, Terminal Default & Capability Badges -->
+            <div class="flex flex-wrap items-center gap-2.5 text-xs">
+              {#if (remote?.available_ips.length ?? 0) > 0}
+                <label class="inline-flex items-center gap-2 text-ink-muted">
+                  <span class="shrink-0">局域网网卡</span>
+                  <select
+                    value={selectedLanIp}
+                    onchange={(e) => handleSwitchLanIp((e.currentTarget as HTMLSelectElement).value)}
+                    class="rounded-xl border border-border bg-panel px-3 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+                  >
+                    {#each remote?.available_ips ?? [] as cand}
+                      <option value={cand.ip}>{cand.label}</option>
+                    {/each}
+                  </select>
+                </label>
               {:else}
-                <span class="rounded-md border border-border bg-panel-alt px-2 py-0.5 text-xs text-ink-muted">
-                  Decky 商店可一键装
+                <span class="text-warn inline-flex items-center gap-1.5 font-medium">
+                  <AlertTriangle class="h-4 w-4" />
+                  未检测到局域网 IPv4（已自动过滤 TUN/Tailscale/Docker 虚拟网卡）
                 </span>
               {/if}
+
+              <span
+                class="ld-pill border {hub.key_injection_available
+                  ? 'border-ok/35 bg-ok/12 text-ok'
+                  : 'border-warn/35 bg-warn/12 text-warn'}"
+              >
+                {hub.key_injection_available
+                  ? `直输：${hub.key_injection_backend}`
+                  : hub.key_injection_backend}
+              </span>
             </div>
-            <p class="text-sm text-ink-muted mt-0.5 leading-relaxed">
-              说明：游戏模式（Gamescope）的 <code class="font-mono">Steam + X</code> 软键盘是 Valve 闭源内置组件，第三方无法直接删除替换。但配合以下实操设置与开源插件，可以大幅改善中英文切换、遮挡与选词体验：
+
+            <!-- Terminal Paste Default + Instant Phone Typing Test Box -->
+            <div class="ld-sub-tile p-3.5 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-ink">
+                  现场接收测试框（扫码后点此光标，用手机发字或按快捷键测试）
+                </span>
+                <label class="inline-flex items-center gap-1.5 text-xs text-ink-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draftConfig.auto_paste_terminal_mode}
+                    onchange={(e) =>
+                      handleToggleTerminalDefault((e.currentTarget as HTMLInputElement).checked)}
+                    class="accent-accent"
+                  />
+                  <span>手机端默认 Konsole 终端模式 (^⇧C/^⇧V)</span>
+                </label>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  bind:value={phoneTestInput}
+                  placeholder="点这里放光标，手机点「发送并上屏」立即验证效果…"
+                  class="flex-1 min-w-0 rounded-xl border border-border bg-panel px-3 py-2 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+                />
+                {#if phoneTestInput}
+                  <button
+                    type="button"
+                    onclick={() => (phoneTestInput = "")}
+                    class="ld-btn-ghost rounded-xl px-3 py-2 text-xs cursor-pointer shrink-0"
+                  >
+                    清空
+                  </button>
+                {/if}
+              </div>
+            </div>
+
+            <!-- Bidirectional Clipboard & Recent Activity -->
+            <div class="ld-sub-tile p-3.5 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-ink flex items-center gap-1.5">
+                  <Clipboard class="h-4 w-4 text-accent" />
+                  <span>双向剪贴板 & 实时回执（已收 {remote?.sent_count ?? 0} 条 · 仅存内存）</span>
+                </span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick={handleReadDeckClipboard}
+                    disabled={readingClipboard}
+                    class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    {readingClipboard ? "读取中…" : "拉取 Deck 剪贴板"}
+                  </button>
+                  <button
+                    type="button"
+                    onclick={handleWriteDeckClipboard}
+                    disabled={writingClipboard || !clipboardDraft}
+                    class="inline-flex items-center gap-1 rounded-lg border border-accent/35 bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent hover:brightness-105 cursor-pointer disabled:opacity-45"
+                  >
+                    <Send class="h-3 w-3" />
+                    <span>{writingClipboard ? "写入中…" : "推给手机拉取"}</span>
+                  </button>
+                  {#if (remote?.recent_items.length ?? 0) > 0}
+                    <button
+                      type="button"
+                      onclick={handleClearRemoteHistory}
+                      disabled={busyClearHistory}
+                      class="ld-btn-ghost rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      清空回执
+                    </button>
+                  {/if}
+                </div>
+              </div>
+
+              <textarea
+                rows="2"
+                bind:value={clipboardDraft}
+                placeholder="点「拉取 Deck 剪贴板」查看，或在此输入文字点「推给手机拉取」同步给手机端…"
+                class="w-full rounded-lg border border-border bg-panel px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent resize-none"
+              ></textarea>
+
+              {#if (remote?.recent_items.length ?? 0) > 0}
+                <div class="space-y-1 max-h-24 overflow-auto pt-1 border-t border-border/60">
+                  {#each (remote?.recent_items ?? []).slice(0, 5) as item}
+                    <div class="flex items-center justify-between gap-2 text-xs text-ink-muted">
+                      <span class="truncate text-ink">{item.preview}</span>
+                      <span class="shrink-0 font-mono text-xs text-ink-subtle">
+                        {item.injected ? "已上屏" : "剪贴板"} · {formatTimeShort(item.received_at)}
+                      </span>
+                    </div>
+                  {/each}
+                </div>
+              {:else}
+                <p class="text-xs text-ink-subtle">
+                  手机发送的文字、常用命令片段或快捷键回执会显示在这里，关闭服务后自动清空。
+                </p>
+              {/if}
+            </div>
+          </div>
+        </div>
+      </section>
+    {/if}
+
+    <!-- ==================== Tab 2: Desktop Mode Fcitx5 + rime-ice ==================== -->
+    {#if imeSubTab === "fcitx5"}
+      <section class="ld-glass-card overflow-hidden min-w-0">
+        <div class="px-5 py-3.5 border-b border-border/80 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            <div class="rounded-xl p-2 bg-ok/15 text-ok shrink-0">
+              <Languages class="h-5 w-5" />
+            </div>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="ld-section-title">桌面输入法（Fcitx5 + 雾凇拼音）</h2>
+                <span class="ld-pill border border-accent/35 bg-accent-soft text-accent">
+                  Flatpak 沙盒 · 更新不丢失
+                </span>
+              </div>
+              <p class="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                免密码部署开源雾凇拼音词库，原生适配 SteamOS Plasma 6 Wayland / X11、左 Shift 秒切中英与 7 寸掌机大字候选栏。
+              </p>
+            </div>
+          </div>
+
+          {#if isFcitx5Installed}
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onclick={handleRestartDaemon}
+                disabled={busyRestart}
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw class="h-3.5 w-3.5 {busyRestart ? 'animate-spin' : ''}" />
+                <span>重启</span>
+              </button>
+              {#if hub.rime_ice_installed || hub.fcitx5_rime_addon_installed}
+                <button
+                  type="button"
+                  onclick={handleDeployRime}
+                  disabled={busyDeployRime}
+                  class="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent hover:brightness-105 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  title="触发 D-Bus Rime1.Deploy 立即重新编译雾凇拼音词库与左 Shift 设置"
+                >
+                  <Sparkles class="h-3.5 w-3.5" />
+                  <span>{busyDeployRime ? "部署中…" : "部署词库"}</span>
+                </button>
+              {/if}
+              <button
+                type="button"
+                onclick={handleOpenConfigTool}
+                disabled={busyConfigTool}
+                class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Settings2 class="h-3.5 w-3.5" />
+                <span>高级设置</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => (showRestoreModal = true)}
+                class="inline-flex items-center gap-1 rounded-xl border border-danger/35 bg-danger/10 px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/18 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw class="h-3.5 w-3.5" />
+                <span>还原/卸载</span>
+              </button>
+            </div>
+          {/if}
+        </div>
+
+        <div class="p-4 space-y-3.5">
+          <!-- Critical Actionable Callouts (Wayland Conflict / Uncompiled Rime / Relogin) -->
+          {#if hub.wayland_autostart_conflict}
+            <div class="ld-callout ld-callout-warn flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div class="flex items-start gap-2 min-w-0 flex-1 text-ink">
+                <AlertTriangle class="h-4 w-4 text-warn shrink-0 mt-0.5" />
+                <span>
+                  <b>检测到 Wayland 双重启动冲突：</b>当前同时启用了 KWin 虚拟键盘与 autostart，可能导致原生 Wayland 窗口无法打中文。
+                </span>
+              </div>
+              <button
+                type="button"
+                onclick={handleApplyConfig}
+                disabled={busyApply}
+                class="ld-btn-pri rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
+              >
+                一键自动修复
+              </button>
+            </div>
+          {/if}
+
+          {#if hub.rime_ice_installed && !hub.rime_ice_deployed}
+            <div class="ld-callout ld-callout-info flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div class="flex items-start gap-2 min-w-0 flex-1 text-ink">
+                <Sparkles class="h-4 w-4 text-accent shrink-0 mt-0.5" />
+                <span>
+                  <b>雾凇拼音待首次编译：</b>词库文件已就绪，点击右侧触发 <code class="font-mono">Rime1.Deploy</code> 编译缓存后候选词与左 Shift 即刻生效。
+                </span>
+              </div>
+              <button
+                type="button"
+                onclick={handleDeployRime}
+                disabled={busyDeployRime}
+                class="ld-btn-pri rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
+              >
+                {busyDeployRime ? "编译中…" : "立即部署词库"}
+              </button>
+            </div>
+          {/if}
+
+          {#if hub.needs_relogin_hint}
+            <div class="ld-callout ld-callout-warn flex items-start gap-2.5 text-xs text-ink">
+              <AlertTriangle class="h-4 w-4 text-warn shrink-0 mt-0.5" />
+              <div>
+                <b>首次配置提示：</b>环境变量已同步至 <code class="font-mono">plasma-workspace/env</code> 与 <code class="font-mono">environment.d</code>。请<b>切回游戏模式再切回桌面模式</b>（或重启一次）让所有桌面应用与 Flatpak 全面加载。
+              </div>
+            </div>
+          {/if}
+
+          <!-- Live Background Setup Progress -->
+          {#if taskProgress && (taskProgress.active || taskProgress.error)}
+            <div
+              class="rounded-xl border p-3.5 space-y-2 {taskProgress.error
+                ? 'border-danger/35 bg-danger/10'
+                : 'border-accent/35 bg-accent-soft/45'}"
+            >
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-medium {taskProgress.error ? 'text-danger' : 'text-ink'}">
+                  {taskProgress.message}
+                </span>
+                {#if taskProgress.active}
+                  <span class="font-mono text-xs text-accent tabular-nums">
+                    {Math.round(taskProgress.percent)}%
+                  </span>
+                {/if}
+              </div>
+              {#if taskProgress.active}
+                <div class="h-1.5 w-full rounded-full bg-panel-alt overflow-hidden">
+                  <div
+                    class="h-full rounded-full bg-accent transition-all duration-300"
+                    style={`width: ${Math.max(5, Math.min(100, taskProgress.percent))}%`}
+                  ></div>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          <!-- 4-Pill Status Row -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div class="ld-sub-tile p-2.5">
+              <div class="text-ink-subtle">Fcitx5 主框架</div>
+              <div class="mt-0.5 font-semibold truncate {isFcitx5Installed ? 'text-ok' : 'text-warn'}">
+                {hub.fcitx5_flatpak_installed
+                  ? `Flatpak (${hub.fcitx5_flatpak_scope ?? "system"})`
+                  : hub.fcitx5_native_installed
+                    ? "宿主机原生已装"
+                    : "未安装"}
+              </div>
+            </div>
+            <div class="ld-sub-tile p-2.5">
+              <div class="text-ink-subtle">中文词库引擎</div>
+              <div
+                class="mt-0.5 font-semibold truncate {hub.rime_ice_installed
+                  ? hub.rime_ice_deployed
+                    ? 'text-ok'
+                    : 'text-warn'
+                  : hub.fcitx5_chinese_addons_installed
+                    ? 'text-ok'
+                    : 'text-ink-muted'}"
+              >
+                {hub.rime_ice_installed
+                  ? `雾凇拼音 (${hub.rime_ice_deployed ? hub.rime_ice_version ?? "已编译" : "待部署"})`
+                  : hub.fcitx5_chinese_addons_installed
+                    ? "Fcitx5 中文拼音"
+                    : "待部署"}
+              </div>
+            </div>
+            <div class="ld-sub-tile p-2.5">
+              <div class="text-ink-subtle">{hub.is_wayland ? "KWin Wayland & 环境" : "X11 环境 & 自启动"}</div>
+              <div
+                class="mt-0.5 font-semibold truncate {envStartupReady
+                  ? 'text-ok'
+                  : hub.wayland_autostart_conflict
+                    ? 'text-warn'
+                    : 'text-ink-muted'}"
+              >
+                {#if hub.wayland_autostart_conflict}
+                  双重启动冲突（待修复）
+                {:else if envStartupReady}
+                  {hub.is_wayland ? "KWin 接管 + env" : "X11 + 开机自启"}
+                {:else}
+                  未配置
+                {/if}
+              </div>
+            </div>
+            <div class="ld-sub-tile p-2.5">
+              <div class="text-ink-subtle">后台守护状态</div>
+              <div class="mt-0.5 font-semibold truncate {hub.fcitx5_running ? 'text-ok' : 'text-ink-muted'}">
+                {hub.fcitx5_state_label}
+              </div>
+            </div>
+          </div>
+
+          <!-- Installer Panel: expanded when not installed; collapsed to a compact bar once installed so tuning + live typing test sit above the fold on 1280x800 -->
+          {#if isFcitx5Installed && !showInstallerPanel && !taskProgress?.active}
+            <div class="ld-sub-tile px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="text-ink-muted inline-flex items-center gap-1.5">
+                <Sparkles class="h-3.5 w-3.5 text-accent shrink-0" />
+                <span>已部署完成 · 需要更新最新雾凇词库或补装另一套拼音引擎时可展开操作</span>
+              </span>
+              <button
+                type="button"
+                onclick={() => (showInstallerPanel = true)}
+                class="inline-flex items-center gap-1 rounded-lg border border-accent/35 bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent hover:brightness-105 cursor-pointer shrink-0"
+              >
+                <Download class="h-3.5 w-3.5" />
+                <span>更新词库 / 补装引擎</span>
+              </button>
+            </div>
+          {:else}
+            <div class="ld-sub-tile p-3.5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs font-semibold text-ink flex items-center gap-1.5">
+                  <Sparkles class="h-3.5 w-3.5 text-accent" />
+                  <span>{isFcitx5Installed ? "更新雾凇词库 / 补装引擎" : "一键免密码部署中文输入法"}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs text-ink-subtle">开源 GPL-3.0 · GitCode 国内加速优先</span>
+                  {#if isFcitx5Installed}
+                    <button
+                      type="button"
+                      onclick={() => (showInstallerPanel = false)}
+                      class="ld-btn-ghost rounded-lg px-2 py-0.5 text-xs cursor-pointer"
+                    >
+                      收起
+                    </button>
+                  {/if}
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onclick={() => (setupEngine = "rime_ice")}
+                  class="rounded-xl border p-2.5 text-left transition-colors cursor-pointer {setupEngine === 'rime_ice'
+                    ? 'border-accent bg-accent-soft/50'
+                    : 'border-border bg-panel/60 hover:border-border-strong'}"
+                >
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-xs font-semibold text-ink">雾凇拼音 (Rime)</span>
+                    <span class="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">推荐</span>
+                  </div>
+                  <p class="text-xs text-ink-muted mt-1 leading-snug">
+                    现代超大中文词库、中英混输、左 Shift 秒切，手感接近搜狗/微信输入法。
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onclick={() => (setupEngine = "pinyin")}
+                  class="rounded-xl border p-2.5 text-left transition-colors cursor-pointer {setupEngine === 'pinyin'
+                    ? 'border-accent bg-accent-soft/50'
+                    : 'border-border bg-panel/60 hover:border-border-strong'}"
+                >
+                  <div class="text-xs font-semibold text-ink">Fcitx5 中文拼音</div>
+                  <p class="text-xs text-ink-muted mt-1 leading-snug">
+                    轻量开箱即用（ChineseAddons），支持全拼/双拼/可选云拼音，体积最小。
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onclick={() => (setupEngine = "both")}
+                  class="rounded-xl border p-2.5 text-left transition-colors cursor-pointer {setupEngine === 'both'
+                    ? 'border-accent bg-accent-soft/50'
+                    : 'border-border bg-panel/60 hover:border-border-strong'}"
+                >
+                  <div class="text-xs font-semibold text-ink">双引擎全装</div>
+                  <p class="text-xs text-ink-muted mt-1 leading-snug">
+                    同时安装雾凇拼音与 Fcitx5 拼音，下方随时一键切换对比手感。
+                  </p>
+                </button>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                <label class="inline-flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    bind:checked={setupWithCoreKeyboard}
+                    class="rounded border-border accent-accent"
+                  />
+                  <span>顺带安装 <b class="text-ink">CoreKeyboard</b> 桌面悬浮软键盘（掌机触屏备用）</span>
+                </label>
+
+                <button
+                  type="button"
+                  onclick={handleStartSetup}
+                  disabled={busySetupStart || Boolean(taskProgress?.active)}
+                  class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-55 shrink-0"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  <span>
+                    {taskProgress?.active
+                      ? "正在部署中…"
+                      : isFcitx5Installed
+                        ? "重新部署 / 补齐组件"
+                        : "一键安装并自动配置"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          {/if}
+
+          <!-- Golden Tuning Controls + Live Composition Typing Test (Above the Fold when installed!) -->
+          <div class="ld-sub-tile p-3.5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="ld-card-title">手感偏好 & 实时打字测试</span>
+                {#if hasUnsavedConfig}
+                  <span class="ld-pill border border-warn/40 bg-warn/12 text-warn">
+                    有未保存修改
+                  </span>
+                {/if}
+              </div>
+              <button
+                type="button"
+                onclick={handleApplyConfig}
+                disabled={busyApply}
+                class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-55 shrink-0"
+              >
+                <Save class="h-3.5 w-3.5" />
+                <span>{busyApply ? "应用中…" : "保存并热生效"}</span>
+              </button>
+            </div>
+
+            <!-- 2-col grid prevents select truncation across Standard / Comfort / Large scales at 1280x800 -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <label class="space-y-1">
+                <span class="text-xs text-ink-muted block">首选中文引擎</span>
+                <select
+                  bind:value={draftConfig.engine}
+                  class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+                >
+                  <option value="rime_ice">雾凇拼音 (Rime · 推荐大词库)</option>
+                  <option value="pinyin">Fcitx5 中文拼音 (ChineseAddons)</option>
+                </select>
+              </label>
+
+              <label class="space-y-1">
+                <span class="text-xs text-ink-muted block">左 Shift 切中英文（已规避 Konsole 快捷键冲突）</span>
+                <select
+                  bind:value={draftConfig.shift_toggle_mode}
+                  class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+                >
+                  <option value="commit_code">秒切中英 · 上屏已敲字母（推荐）</option>
+                  <option value="commit_text">秒切中英 · 上屏候选汉字</option>
+                  <option value="disabled">关闭左 Shift，仅用 Ctrl+Space</option>
+                </select>
+              </label>
+
+              <label class="space-y-1">
+                <span class="text-xs text-ink-muted block">每页候选词数量</span>
+                <select
+                  bind:value={draftConfig.candidate_page_size}
+                  class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+                >
+                  <option value={5}>5 个（7 寸屏大字防误触）</option>
+                  <option value={7}>7 个（Steam Deck 均衡推荐）</option>
+                  <option value={9}>9 个（外接键盘高效选词）</option>
+                </select>
+              </label>
+
+              <label class="space-y-1">
+                <span class="text-xs text-ink-muted block">候选框字号（7 寸 1280×800 适配）</span>
+                <select
+                  bind:value={draftConfig.font_size}
+                  class="w-full rounded-lg border border-border bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
+                >
+                  <option value={12}>12 pt（紧凑）</option>
+                  <option value={13}>13 pt（Steam Deck 默认推荐）</option>
+                  <option value={15}>15 pt（舒适大字）</option>
+                  <option value={17}>17 pt（掌机超大号易读）</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" bind:checked={draftConfig.traditional_chinese} class="accent-accent" />
+                <span>繁体中文输出</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" bind:checked={draftConfig.vertical_candidates} class="accent-accent" />
+                <span>竖排候选栏</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" bind:checked={draftConfig.enable_cloud_pinyin} class="accent-accent" />
+                <span>Fcitx5 拼音启用云候选</span>
+              </label>
+            </div>
+
+            <!-- Built-in Live Typing Test Area with Real-Time IME Composition Telemetry -->
+            <div class="pt-2.5 border-t border-border/60 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span class="font-medium text-ink">
+                  实时打字验证区（点入输入 <code class="font-mono text-accent">nihao</code>，再单按左 Shift 切英文）
+                </span>
+                <span
+                  class="ld-pill border {imeComposing
+                    ? 'border-accent/40 bg-accent-soft text-accent'
+                    : imeCommitCount > 0
+                      ? 'border-ok/35 bg-ok/12 text-ok'
+                      : 'border-border bg-panel text-ink-subtle'}"
+                >
+                  {#if imeComposing}
+                    正在合成中文：{imeComposingText || "…"}
+                  {:else if imeCommitCount > 0}
+                    已通过输入法上屏 {imeCommitCount} 次
+                  {:else}
+                    等待输入法测试
+                  {/if}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  bind:value={testInputText}
+                  oncompositionstart={() => {
+                    imeComposing = true;
+                    imeComposingText = "";
+                  }}
+                  oncompositionupdate={(e) => {
+                    imeComposingText = e.data || "";
+                  }}
+                  oncompositionend={() => {
+                    imeComposing = false;
+                    imeComposingText = "";
+                    imeCommitCount += 1;
+                  }}
+                  placeholder="在这里测试：按 Ctrl+Space 或直接打拼音 nihao，单按左 Shift 切换英文 SteamDeck…"
+                  class="flex-1 min-w-0 rounded-xl border border-border bg-panel px-3 py-2 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+                />
+                {#if testInputText}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      testInputText = "";
+                      imeCommitCount = 0;
+                    }}
+                    class="ld-btn-ghost rounded-xl px-3 py-2 text-xs cursor-pointer shrink-0"
+                  >
+                    清空
+                  </button>
+                {/if}
+              </div>
+            </div>
+          </div>
+
+          <!-- Chromium / Electron / Flatpak App Compatibility Helper & Per-App Guide -->
+          <div class="ld-sub-tile p-3.5 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-semibold text-ink flex flex-wrap items-center gap-2">
+                  <Globe class="h-3.5 w-3.5 text-accent shrink-0" />
+                  <span>浏览器 / Electron 应用 Wayland 输入法一键适配</span>
+                  {#if hub.chromium_wayland_ime_configured}
+                    <span class="ld-pill border border-ok/35 bg-ok/12 text-ok">
+                      已启用（{hub.chromium_wayland_ime_targets.length} 项）
+                    </span>
+                  {/if}
+                </div>
+                <p class="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                  向用户目录写入可逆标记块 <code class="font-mono text-ink">--enable-wayland-ime --wayland-text-input-version=3</code>，解决 Chrome / Edge / VS Code / Discord 在 Wayland 下无法打中文，还原时自动清理。
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                {#if hub.chromium_wayland_ime_configured}
+                  <button
+                    type="button"
+                    onclick={() => handleToggleChromiumFlags(false)}
+                    disabled={busyChromiumFlags}
+                    class="inline-flex items-center gap-1 rounded-xl border border-danger/35 bg-danger/10 px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger/18 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <span>{busyChromiumFlags ? "处理中…" : "移除适配参数"}</span>
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => handleToggleChromiumFlags(true)}
+                    disabled={busyChromiumFlags}
+                    class="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:brightness-105 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Wrench class="h-3.5 w-3.5" />
+                    <span>{busyChromiumFlags ? "写入中…" : "一键适配浏览器"}</span>
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  onclick={() => (showAppGuide = !showAppGuide)}
+                  class="ld-btn-ghost inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+                >
+                  <span>分应用排障</span>
+                  {#if showAppGuide}
+                    <ChevronUp class="h-3.5 w-3.5" />
+                  {:else}
+                    <ChevronDown class="h-3.5 w-3.5" />
+                  {/if}
+                </button>
+              </div>
+            </div>
+
+            {#if showAppGuide}
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-border/60 text-xs">
+                <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
+                  <div class="font-semibold text-ink">Chrome / Edge / VS Code / Electron</div>
+                  <p class="text-ink-muted leading-relaxed">
+                    点击上方「一键适配浏览器」并完全重启浏览器即可；如用 Flatpak 浏览器，已自动识别 <code class="font-mono">~/.var/app/</code> 下的配置文件。
+                  </p>
+                </div>
+                <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
+                  <div class="font-semibold text-ink">Konsole / Dolphin / Firefox（原生 Wayland）</div>
+                  <p class="text-ink-muted leading-relaxed">
+                    依赖 KWin 虚拟键盘接管，切勿额外手动创建 Fcitx5 自启动；若切换后仍无反应，请切回游戏模式再切回桌面一次。
+                  </p>
+                </div>
+                <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
+                  <div class="font-semibold text-ink">Steam 桌面客户端 / Proton / XWayland</div>
+                  <p class="text-ink-muted leading-relaxed">
+                    通过 <code class="font-mono">XMODIFIERS=@im=fcitx</code> 与 <code class="font-mono">environment.d</code> 生效；若输入法切不出来，先点一下「部署词库」。
+                  </p>
+                </div>
+                <div class="rounded-lg border border-border/75 bg-panel p-2.5 space-y-1">
+                  <div class="font-semibold text-ink">候选词仍为旧版 / 繁体异常</div>
+                  <p class="text-ink-muted leading-relaxed">
+                    修改雾凇拼音设置后需编译缓存，点击顶部「部署词库」调用 <code class="font-mono">Rime1.Deploy</code> 即可立即刷新。
+                  </p>
+                </div>
+              </div>
+            {/if}
+          </div>
+        </div>
+      </section>
+    {/if}
+
+    <!-- ==================== Tab 3: CoreKeyboard & Gaming Mode Keyboard Linkage ==================== -->
+    {#if imeSubTab === "gamemode"}
+      <section class="ld-glass-card p-5 space-y-4 min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            <div class="rounded-xl p-2.5 bg-accent-soft text-accent shrink-0">
+              <Gamepad2 class="h-5 w-5" />
+            </div>
+            <div class="min-w-0">
+              <h2 class="ld-section-title">触屏软键盘 & 游戏模式键盘联动</h2>
+              <p class="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                覆盖桌面模式触屏备用（CoreKeyboard）与游戏模式 Gamescope <code class="font-mono text-ink">Steam + X</code> / Better Keyboard 外接键盘增强。
+              </p>
+            </div>
+          </div>
+
+          {#if onNavigateGameMode}
+            <button
+              type="button"
+              onclick={() => onNavigateGameMode?.()}
+              class="inline-flex items-center gap-1.5 rounded-xl border border-accent/35 bg-accent-soft px-3.5 py-2 text-xs font-semibold text-accent hover:brightness-105 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <span>
+                {hub.better_keyboard_installed ? "管理 Better Keyboard" : "去商店装 Better Keyboard"}
+              </span>
+              <ArrowRight class="h-3.5 w-3.5" />
+            </button>
+          {/if}
+        </div>
+
+        <!-- Live Interactive Cards: CoreKeyboard & Decky Better Keyboard -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div class="ld-sub-tile p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="ld-card-title flex items-center gap-2">
+                  <Keyboard class="h-4 w-4 text-accent shrink-0" />
+                  <span>CoreKeyboard 桌面悬浮软键盘</span>
+                </div>
+                <span
+                  class="ld-pill border {hub.corekeyboard_installed
+                    ? 'border-ok/35 bg-ok/12 text-ok'
+                    : 'border-border bg-panel text-ink-muted'}"
+                >
+                  {hub.corekeyboard_installed ? "已安装 (Flatpak)" : "未安装"}
+                </span>
+              </div>
+              <p class="text-xs text-ink-body leading-relaxed">
+                桌面模式下 Steam + X 弹不出来、手边又没带手机时，可一键唤出独立的开源浮动触屏键盘（免密码 Flatpak 安装）。
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              {#if hub.corekeyboard_installed}
+                <button
+                  type="button"
+                  onclick={() => handleCoreKeyboard("launch")}
+                  disabled={busyCoreKeyboard}
+                  class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-55"
+                >
+                  <Keyboard class="h-3.5 w-3.5" />
+                  <span>{busyCoreKeyboard ? "唤起中…" : "立即唤起软键盘"}</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => handleCoreKeyboard("uninstall")}
+                  disabled={busyCoreKeyboard}
+                  class="inline-flex items-center gap-1 rounded-xl border border-danger/35 bg-danger/10 px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger/18 cursor-pointer disabled:opacity-55"
+                >
+                  <Trash2 class="h-3.5 w-3.5" />
+                  <span>卸载</span>
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => handleCoreKeyboard("install")}
+                  disabled={busyCoreKeyboard}
+                  class="inline-flex items-center gap-1.5 rounded-xl border border-accent/35 bg-accent-soft px-3.5 py-1.5 text-xs font-semibold text-accent hover:brightness-105 cursor-pointer disabled:opacity-55"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  <span>{busyCoreKeyboard ? "安装中…" : "一键安装 CoreKeyboard"}</span>
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          <div class="ld-sub-tile p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="ld-card-title flex items-center gap-2">
+                  <Sparkles class="h-4 w-4 text-ok shrink-0" />
+                  <span>Better Keyboard（游戏模式 Decky 插件）</span>
+                </div>
+                <span
+                  class="ld-pill border {hub.better_keyboard_installed
+                    ? 'border-ok/35 bg-ok/12 text-ok'
+                    : hub.decky_installed
+                      ? 'border-accent/35 bg-accent-soft text-accent'
+                      : 'border-border bg-panel text-ink-muted'}"
+                >
+                  {hub.better_keyboard_installed
+                    ? "已安装"
+                    : hub.decky_installed
+                      ? "Decky 已就绪 · 可一键装"
+                      : "需先安装 Decky Loader"}
+                </span>
+              </div>
+              <p class="text-xs text-ink-body leading-relaxed">
+                外接蓝牙 / USB 键盘在游戏模式打中文时，支持<b>左 Shift 秒切中英</b>、数字键选词与紧凑模式隐藏大键盘，不再挡游戏画面。
+              </p>
+            </div>
+
+            {#if onNavigateGameMode}
+              <div>
+                <button
+                  type="button"
+                  onclick={() => onNavigateGameMode?.()}
+                  class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <span>打开游戏模式插件商店</span>
+                  <ArrowRight class="h-3.5 w-3.5" />
+                </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+
+        <!-- 3 Uniform Gaming Mode Ergonomic Tips -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="ld-sub-tile p-4 space-y-1.5">
+            <div class="ld-card-title">1. 防遮挡：Menu (☰) 秒挪键盘</div>
+            <p class="text-xs text-ink-body leading-relaxed">
+              游戏模式按 <code class="font-mono text-ink">Steam + X</code> 呼出软键盘挡住输入框时，按右上角 <b>Menu (☰) 键</b>即可瞬间将键盘移到屏幕顶部或底部。
+            </p>
+          </div>
+          <div class="ld-sub-tile p-4 space-y-1.5">
+            <div class="ld-card-title">2. 切中英：只保留 2 种键盘布局</div>
+            <p class="text-xs text-ink-body leading-relaxed">
+              打开游戏模式 <b>设置 → 键盘 → 当前键盘</b>，仅勾选「英语」与「简体中文」，点左下角地球仪即可一下来回切换，不再乱跳。
+            </p>
+          </div>
+          <div class="ld-sub-tile p-4 space-y-1.5">
+            <div class="ld-card-title">3. 触控板双指高效输入</div>
+            <p class="text-xs text-ink-body leading-relaxed">
+              游戏模式软键盘支持<b>左/右触控板分区指哪打哪</b>，按 <code class="font-mono text-ink">L2 / R2</code> 确认敲击、按 <code class="font-mono text-ink">Y</code> 键空格、<code class="font-mono text-ink">X</code> 键退格。
             </p>
           </div>
         </div>
-
-        {#if onNavigateGameMode}
-          <button
-            type="button"
-            onclick={() => onNavigateGameMode?.()}
-            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-accent cursor-pointer shrink-0"
-          >
-            <span>
-              {hub.better_keyboard_installed ? "在游戏模式插件中管理" : "去商店一键装 Better Keyboard"}
-            </span>
-            <ArrowRight class="h-3.5 w-3.5" />
-          </button>
-        {/if}
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-        <div class="rounded-xl border border-border/80 bg-panel-alt/45 p-3 space-y-1">
-          <div class="font-semibold text-ink">防遮挡神器：Menu (☰) 键秒挪键盘</div>
-          <p class="text-ink-muted leading-relaxed">
-            游戏模式按 <code class="font-mono text-ink">Steam + X</code> 呼出软键盘挡住输入框时，直接按右上角 <b>Menu (☰) 键</b>即可瞬间将键盘切换到屏幕顶部或底部。
-          </p>
-        </div>
-        <div class="rounded-xl border border-border/80 bg-panel-alt/45 p-3 space-y-1">
-          <div class="font-semibold text-ink">一键切中英：只保留 2 种键盘布局</div>
-          <p class="text-ink-muted leading-relaxed">
-            打开游戏模式 <b>设置 → 键盘 → 当前键盘</b>，只勾选「英语」与「简体中文」两项，之后点左下角地球仪（或快捷切换键）只需按一下就能在中英文之间来回切换，不再乱跳。
-          </p>
-        </div>
-        <div class="rounded-xl border border-border/80 bg-panel-alt/45 p-3.5 space-y-1.5">
-          <div class="text-sm font-semibold text-ink">Better Keyboard（外接键盘必备）</div>
-          <p class="text-xs text-ink-body leading-relaxed">
-            已内置于 LinDeck 插件商店：接蓝牙/USB 键盘在游戏模式打中文时，支持<b>左 Shift 秒切中英</b>、数字键直接选词、紧凑模式隐藏大键盘，不再挡画面。
-          </p>
-        </div>
-      </div>
-    </section>
+      </section>
     {/if}
 
-    <!-- ==================== Card 4: Collapsible Diagnostics ==================== -->
+    <!-- ==================== Collapsible Health Diagnostics ==================== -->
     <section class="ld-glass-card overflow-hidden min-w-0">
       <button
         type="button"
         onclick={() => (showDiagnostics = !showDiagnostics)}
         class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-panel-alt/40 transition-colors"
       >
-        <span class="inline-flex items-center gap-2 text-xs font-semibold text-ink">
+        <span class="inline-flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
           <Stethoscope class="h-4 w-4 text-accent" />
           <span>输入法环境健康诊断清单（{hub.diagnostics.length} 项）</span>
+          {#if diagWarnCount > 0}
+            <span class="ld-pill border border-warn/40 bg-warn/12 text-warn">
+              {diagWarnCount} 项待关注
+            </span>
+          {:else}
+            <span class="ld-pill border border-ok/35 bg-ok/12 text-ok">
+              全部就绪
+            </span>
+          {/if}
         </span>
         {#if showDiagnostics}
-          <ChevronUp class="h-4 w-4 text-ink-muted" />
+          <ChevronUp class="h-4 w-4 text-ink-muted shrink-0" />
         {:else}
-          <ChevronDown class="h-4 w-4 text-ink-muted" />
+          <ChevronDown class="h-4 w-4 text-ink-muted shrink-0" />
         {/if}
       </button>
 
       {#if showDiagnostics}
         <div class="px-4 pb-4 space-y-2 border-t border-border/60 pt-3">
           {#each hub.diagnostics as item}
-            <div class="rounded-xl border border-border/75 bg-panel-alt/40 px-3 py-2 flex items-start gap-2.5 text-xs">
+            <div class="ld-sub-tile px-3 py-2 flex items-start gap-2.5 text-xs">
               {#if item.severity === "ok"}
                 <CheckCircle2 class="h-4 w-4 text-ok shrink-0 mt-0.5" />
               {:else if item.severity === "warn"}
@@ -1124,14 +1602,14 @@
                 <Info class="h-4 w-4 text-accent shrink-0 mt-0.5" />
               {/if}
               <div class="min-w-0">
-                <div class="font-medium text-ink">{item.title}</div>
+                <div class="font-semibold text-ink">{item.title}</div>
                 <p class="text-ink-muted mt-0.5 leading-snug">{item.detail}</p>
               </div>
             </div>
           {/each}
           <div class="text-xs text-ink-subtle flex items-center gap-1.5 pt-1">
             <ShieldCheck class="h-3.5 w-3.5 text-ok shrink-0" />
-            <span>所有配置文件均原子写入用户目录（~/.config 与 ~/.var/app/org.fcitx.Fcitx5），零系统只读分区修改，随时可一键还原。</span>
+            <span>所有配置仅原子写入用户目录（~/.config 与 ~/.var/app/org.fcitx.Fcitx5），零系统只读分区修改，随时可一键无痕还原。</span>
           </div>
         </div>
       {/if}
@@ -1139,9 +1617,10 @@
   {/if}
 </div>
 
-<!-- Restore / Uninstall Confirmation Modal -->
+<!-- Restore / Uninstall Confirmation Modal (teleported to body via use:portal so backdrop-filter never clips it!) -->
 {#if showRestoreModal}
   <div
+    use:portal
     class="fixed inset-0 z-50 flex items-center justify-center p-4"
     role="dialog"
     aria-modal="true"
@@ -1150,36 +1629,37 @@
     <button
       type="button"
       aria-label="关闭确认弹窗"
-      onclick={() => (showRestoreModal = false)}
+      onclick={() => !busyRestore && (showRestoreModal = false)}
       class="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
     ></button>
 
-    <div class="ld-glass-card relative z-10 w-full max-w-md p-5 space-y-4">
+    <div class="ld-glass-card relative z-10 w-full max-w-md max-h-[88vh] overflow-y-auto p-5 space-y-4">
       <div class="flex items-start justify-between gap-3">
-        <div class="flex items-start gap-2.5">
+        <div class="flex items-start gap-2.5 min-w-0">
           <div class="rounded-xl p-2 bg-danger/15 text-danger shrink-0">
             <Trash2 class="h-4 w-4" />
           </div>
-          <div>
-            <h3 class="text-sm font-semibold text-ink">还原 / 卸载桌面输入法</h3>
-            <p class="text-sm text-ink-muted mt-0.5 leading-relaxed">
-              默认仅移除 LinDeck 写入的环境变量脚本、自启动项与 Wayland KWin 钩子，立即恢复系统原始行为。
+          <div class="min-w-0">
+            <h3 class="ld-card-title">还原 / 卸载桌面输入法</h3>
+            <p class="text-xs text-ink-muted mt-1 leading-relaxed">
+              默认仅清理 LinDeck 写入的 <code class="font-mono text-ink">lindeck-fcitx5.sh</code>、<code class="font-mono text-ink">90-lindeck-fcitx5.conf</code>、KWin Wayland 钩子、受管自启项与浏览器 IME 标记块（保留你自定义的配置）。
             </p>
           </div>
         </div>
         <button
           type="button"
-          onclick={() => (showRestoreModal = false)}
-          class="ld-btn-ghost rounded-lg p-1 text-ink-muted cursor-pointer"
+          aria-label="关闭弹窗"
+          onclick={() => !busyRestore && (showRestoreModal = false)}
+          class="ld-btn-ghost rounded-lg p-1 cursor-pointer shrink-0"
         >
           <X class="h-4 w-4" />
         </button>
       </div>
 
-      <div class="space-y-2 text-xs text-ink-muted">
+      <div class="ld-sub-tile p-3 space-y-2.5 text-xs text-ink-body">
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" bind:checked={restoreRemoveFlatpak} class="accent-danger" />
-          <span>同时卸载 Flatpak 版 <code class="font-mono text-ink">org.fcitx.Fcitx5</code> 及插件</span>
+          <span>同时卸载 Flatpak 版 <code class="font-mono text-ink">org.fcitx.Fcitx5</code> 及插件（user/system 双作用域清理）</span>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" bind:checked={restoreRemoveRimeData} class="accent-danger" />
@@ -1191,7 +1671,8 @@
         <button
           type="button"
           onclick={() => (showRestoreModal = false)}
-          class="ld-btn-ghost rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+          disabled={busyRestore}
+          class="ld-btn-ghost rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
         >
           取消
         </button>
@@ -1199,7 +1680,7 @@
           type="button"
           onclick={handleConfirmRestore}
           disabled={busyRestore}
-          class="rounded-xl bg-danger px-4 py-1.5 text-xs font-medium text-white hover:opacity-90 cursor-pointer disabled:opacity-55"
+          class="rounded-xl bg-danger px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer disabled:opacity-55"
         >
           {busyRestore ? "正在还原…" : "确认还原"}
         </button>

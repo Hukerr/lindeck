@@ -28,6 +28,8 @@ use crate::core::host_cmd::{host_command, run_command_with_timeout};
 use crate::core::lan_drop::{detect_lan_ipv4_candidates, generate_qr_svg_path, LanIpCandidate};
 #[cfg(target_os = "linux")]
 use crate::core::runtime_download::{compute_file_sha256_hex, ct_eq_sha256};
+#[cfg(target_os = "linux")]
+use crate::core::runtime_download::resolve_runtime_redirect_url;
 use crate::core::save_archive::ensure_not_symlink;
 use crate::core::steam_vdf::atomic_write_with_backup;
 #[cfg(target_os = "linux")]
@@ -38,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -70,8 +72,11 @@ pub const FLATHUB_REPO_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakr
 
 /// Managed file names under `~/.config`.
 pub const PLASMA_ENV_SCRIPT_NAME: &str = "lindeck-fcitx5.sh";
+pub const SYSTEMD_ENV_CONF_NAME: &str = "90-lindeck-fcitx5.conf";
 pub const AUTOSTART_DESKTOP_NAME: &str = "org.fcitx.Fcitx5.desktop";
 pub const LINDECK_MANAGED_MARKER: &str = "# Managed by LinDeck IME Hub";
+pub const CHROMIUM_IME_BLOCK_BEGIN: &str = "# >>> LinDeck IME Wayland Flags >>>";
+pub const CHROMIUM_IME_BLOCK_END: &str = "# <<< LinDeck IME Wayland Flags <<<";
 pub const RIME_ICE_META_FILE: &str = ".lindeck-rime-ice.json";
 
 /// Bounds for `rime-ice.zip` archive downloads (1 MiB ..= 120 MiB).
@@ -79,7 +84,7 @@ pub const MIN_RIME_ICE_ZIP_BYTES: u64 = 1 * 1024 * 1024;
 pub const MAX_RIME_ICE_ZIP_BYTES: u64 = 120 * 1024 * 1024;
 
 /// Remote input LAN server limits & timeouts.
-const MAX_REMOTE_CONNECTIONS: usize = 4;
+const MAX_REMOTE_CONNECTIONS: usize = 8;
 const MAX_REMOTE_HEADER_BYTES: usize = 16 * 1024;
 const MAX_REMOTE_BODY_BYTES: usize = 64 * 1024;
 const MAX_REMOTE_TEXT_CHARS: usize = 8_192;
@@ -90,10 +95,10 @@ const REMOTE_POLL_TIMEOUT: Duration = Duration::from_millis(400);
 const MAX_REMOTE_HISTORY: usize = 20;
 const STRICT_API_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
-/// Python helper that safely extracts `rime-ice.zip` with Zip-Slip, symlink, and size guards,
-/// preserving user's `*.userdb` directories and `installation.yaml`.
+/// Python helper that safely extracts `rime-ice.zip` with Zip-Slip, symlink, and streamed size guards,
+/// preserving user's `*.userdb` directories and `installation.yaml`, while clearing stale `build/`.
 #[cfg(target_os = "linux")]
-const RIME_SAFE_EXTRACT_PY: &str = r#"import os, stat, sys, zipfile
+const RIME_SAFE_EXTRACT_PY: &str = r#"import os, shutil, stat, sys, zipfile
 
 zip_path, target_dir = sys.argv[1], sys.argv[2]
 MAX_ENTRIES = 12000
@@ -102,6 +107,11 @@ PRESERVE_ROOT_NAMES = {"installation.yaml", "user.yaml", "default.custom.yaml", 
 
 os.makedirs(target_dir, exist_ok=True)
 real_target = os.path.realpath(target_dir)
+
+# Remove stale compiled build directory (non-symlink) so librime cleanly recompiles on Deploy
+build_dir = os.path.join(real_target, "build")
+if os.path.isdir(build_dir) and not os.path.islink(build_dir):
+    shutil.rmtree(build_dir, ignore_errors=True)
 
 with zipfile.ZipFile(zip_path, "r") as zf:
     infos = zf.infolist()
@@ -127,7 +137,7 @@ with zipfile.ZipFile(zip_path, "r") as zf:
         only = next(iter(top_dirs))
         strip_prefix = only + "/"
 
-    total_bytes = 0
+    actual_bytes = 0
     extracted = 0
     has_schema = False
 
@@ -148,20 +158,22 @@ with zipfile.ZipFile(zip_path, "r") as zf:
         if not parts or any(p in (".", "..") for p in parts):
             raise SystemExit(f"Unsafe relative path: {rel}")
         # Skip repository metadata/docs not needed by Rime runtime
-        if parts[0] in (".git", ".github", "others"):
+        if parts[0] in (".git", ".github", "others", "build"):
             continue
         if parts[0].endswith(".userdb") or parts[0] in PRESERVE_ROOT_NAMES:
             continue
 
-        total_bytes += info.file_size
-        if total_bytes > MAX_UNCOMPRESSED:
-            raise SystemExit("Archive exceeds maximum safe uncompressed size")
+        # Check intermediate directories for symlinks before creating or writing
+        cur = real_target
+        for seg in parts[:-1]:
+            cur = os.path.join(cur, seg)
+            if os.path.islink(cur):
+                raise SystemExit(f"Refusing symlink directory in path: {cur}")
+            os.makedirs(cur, exist_ok=True)
 
         dest = os.path.realpath(os.path.join(real_target, *parts))
         if not (dest == real_target or dest.startswith(real_target + os.sep)):
             raise SystemExit(f"Path escape detected: {rel}")
-
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
         if os.path.islink(dest):
             raise SystemExit(f"Refusing to overwrite symlink: {dest}")
 
@@ -170,6 +182,9 @@ with zipfile.ZipFile(zip_path, "r") as zf:
                 chunk = src.read(65536)
                 if not chunk:
                     break
+                actual_bytes += len(chunk)
+                if actual_bytes > MAX_UNCOMPRESSED:
+                    raise SystemExit("Archive exceeds maximum safe uncompressed size")
                 dst.write(chunk)
         extracted += 1
         if rel == "rime_ice.schema.yaml":
@@ -238,6 +253,10 @@ try:
     XK_BACKSPACE = 0xFF08
     XK_TAB = 0xFF09
     XK_ESCAPE = 0xFF1B
+    XK_SPACE = 0x0020
+    XK_DELETE = 0xFFFF
+    XK_HOME = 0xFF50
+    XK_END = 0xFF57
     XK_LEFT = 0xFF51
     XK_UP = 0xFF52
     XK_RIGHT = 0xFF53
@@ -246,6 +265,7 @@ try:
     XK_C = 0x0063
     XK_V = 0x0076
     XK_X = 0x0078
+    XK_Y = 0x0079
     XK_Z = 0x007A
 
     COMBOS = {
@@ -253,15 +273,21 @@ try:
         "backspace": ([], XK_BACKSPACE),
         "tab": ([], XK_TAB),
         "escape": ([], XK_ESCAPE),
+        "space": ([], XK_SPACE),
+        "delete": ([], XK_DELETE),
+        "home": ([], XK_HOME),
+        "end": ([], XK_END),
         "up": ([], XK_UP),
         "down": ([], XK_DOWN),
         "left": ([], XK_LEFT),
         "right": ([], XK_RIGHT),
         "ctrl_a": ([XK_CTRL_L], XK_A),
         "ctrl_c": ([XK_CTRL_L], XK_C),
+        "ctrl_shift_c": ([XK_CTRL_L, XK_SHIFT_L], XK_C),
         "ctrl_v": ([XK_CTRL_L], XK_V),
         "ctrl_shift_v": ([XK_CTRL_L, XK_SHIFT_L], XK_V),
         "ctrl_x": ([XK_CTRL_L], XK_X),
+        "ctrl_y": ([XK_CTRL_L], XK_Y),
         "ctrl_z": ([XK_CTRL_L], XK_Z),
         "shift_toggle": ([], XK_SHIFT_L),
     }
@@ -322,6 +348,8 @@ pub struct ImeUserConfig {
     pub font_size: u8,
     /// Default terminal paste mode (`Ctrl+Shift+V`) on Phone QR Remote Keyboard.
     pub auto_paste_terminal_mode: bool,
+    /// Manage user-level Chromium / Electron Wayland IME flags (`--enable-wayland-ime`).
+    pub chromium_wayland_ime_flags: bool,
 }
 
 impl Default for ImeUserConfig {
@@ -335,6 +363,7 @@ impl Default for ImeUserConfig {
             vertical_candidates: false,
             font_size: 13,
             auto_paste_terminal_mode: false,
+            chromium_wayland_ime_flags: false,
         }
     }
 }
@@ -365,6 +394,7 @@ impl ImeUserConfig {
             vertical_candidates: self.vertical_candidates,
             font_size,
             auto_paste_terminal_mode: self.auto_paste_terminal_mode,
+            chromium_wayland_ime_flags: self.chromium_wayland_ime_flags,
         }
     }
 }
@@ -416,6 +446,7 @@ pub struct RemoteInputStatus {
     pub key_injection_available: bool,
     pub sent_count: usize,
     pub recent_items: Vec<RemoteInputHistoryItem>,
+    pub last_client_seen_at: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -435,13 +466,18 @@ pub struct ImeHubOverview {
     pub fcitx5_rime_addon_installed: bool,
     pub fcitx5_chinese_addons_installed: bool,
     pub rime_ice_installed: bool,
+    pub rime_ice_deployed: bool,
     pub rime_ice_version: Option<String>,
     pub fcitx5_running: bool,
     pub fcitx5_state_label: String,
     pub env_hook_configured: bool,
     pub env_hook_mode: String,
+    pub systemd_env_configured: bool,
     pub autostart_configured: bool,
     pub kwin_wayland_ime_configured: bool,
+    pub wayland_autostart_conflict: bool,
+    pub chromium_wayland_ime_configured: bool,
+    pub chromium_wayland_ime_targets: Vec<String>,
     pub corekeyboard_installed: bool,
     pub clipboard_backend: String,
     pub key_injection_backend: String,
@@ -551,7 +587,10 @@ pub fn build_plasma_env_script(is_wayland: bool) -> String {
             "#!/usr/bin/env sh\n\
              {marker}\n\
              # Session mode: wayland (Plasma 6 Wayland native text-input-v3 + XWayland XIM)\n\
-             export XMODIFIERS='@im=fcitx'\n",
+             export XMODIFIERS='@im=fcitx'\n\
+             export QT_IM_MODULES='wayland;fcitx;ibus'\n\
+             export SDL_IM_MODULE='fcitx'\n\
+             export GLFW_IM_MODULE='ibus'\n",
             marker = LINDECK_MANAGED_MARKER
         )
     } else {
@@ -563,7 +602,38 @@ pub fn build_plasma_env_script(is_wayland: bool) -> String {
              export QT_IM_MODULE='fcitx'\n\
              export XMODIFIERS='@im=fcitx'\n\
              export XIM='fcitx'\n\
-             export SDL_IM_MODULE='fcitx'\n",
+             export INPUT_METHOD='fcitx'\n\
+             export SDL_IM_MODULE='fcitx'\n\
+             export GLFW_IM_MODULE='ibus'\n",
+            marker = LINDECK_MANAGED_MARKER
+        )
+    }
+}
+
+/// Generate `~/.config/environment.d/90-lindeck-fcitx5.conf` so `systemd --user` and
+/// D-Bus-activated Flatpak apps on Plasma 6 also inherit the session-matched IM environment.
+pub fn build_systemd_environment_d_conf(is_wayland: bool) -> String {
+    if is_wayland {
+        format!(
+            "{marker}\n\
+             # Session mode: wayland\n\
+             XMODIFIERS=@im=fcitx\n\
+             QT_IM_MODULES=wayland;fcitx;ibus\n\
+             SDL_IM_MODULE=fcitx\n\
+             GLFW_IM_MODULE=ibus\n",
+            marker = LINDECK_MANAGED_MARKER
+        )
+    } else {
+        format!(
+            "{marker}\n\
+             # Session mode: x11\n\
+             GTK_IM_MODULE=fcitx\n\
+             QT_IM_MODULE=fcitx\n\
+             XMODIFIERS=@im=fcitx\n\
+             XIM=fcitx\n\
+             INPUT_METHOD=fcitx\n\
+             SDL_IM_MODULE=fcitx\n\
+             GLFW_IM_MODULE=ibus\n",
             marker = LINDECK_MANAGED_MARKER
         )
     }
@@ -582,10 +652,12 @@ pub fn detect_env_script_mode(content: &str) -> String {
     }
 }
 
-/// Generate `~/.config/autostart/org.fcitx.Fcitx5.desktop` for either Flatpak or native Fcitx5.
+/// Generate `~/.config/autostart/org.fcitx.Fcitx5.desktop` for X11 sessions (Flatpak or native Fcitx5).
+/// Note: on KDE Plasma 6 Wayland, KWin launches Fcitx5 directly via `kwinrc [Wayland] InputMethod`,
+/// so an autostart entry MUST NOT be installed on Wayland (to avoid dual-instance socket races).
 pub fn build_fcitx5_autostart_desktop(use_flatpak: bool) -> String {
     let exec_line = if use_flatpak {
-        "flatpak run org.fcitx.Fcitx5"
+        "flatpak run org.fcitx.Fcitx5 -d"
     } else {
         "fcitx5 -d"
     };
@@ -656,19 +728,24 @@ pub fn build_fcitx5_profile(
 
 /// Generate Fcitx5 global `config`.
 ///
-/// Key UX guarantee:
-/// - When `engine == "rime_ice"`, Rime itself handles `Shift_L` (`commit_code` / `commit_text`)
-///   so global `AltTriggerKeys` is kept empty to prevent double-trigger conflicts.
+/// Key UX guarantees:
+/// - When `engine == "rime_ice"`, Rime itself handles `Shift_L` (`commit_code` / `commit_text`),
+///   so global `AltTriggerKeys` is kept empty to prevent double-trigger conflicts, AND
+///   `ActiveByDefault=True` is set when Left Shift switching is enabled so single-tapping Left Shift
+///   works immediately in new windows (without needing `Ctrl+Space` first), while password fields
+///   remain protected via `AllowInputMethodForPassword=False`.
 /// - When `engine == "pinyin"` and `shift_toggle_mode != "disabled"`, `AltTriggerKeys/0=Shift_L`
 ///   enables instant single-tap Left Shift Chinese/English switching.
+/// - `EnumerateForwardKeys` uses `Control+Alt+space` instead of `Control+Shift_L` so Konsole's
+///   `Ctrl+Shift+V` / `Ctrl+Shift+C` shortcuts are never intercepted.
 pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bool) -> String {
     let cfg = cfg.normalized();
     let bind_global_shift = !active_engine_is_rime && cfg.shift_toggle_mode != "disabled";
+    let active_by_default = active_engine_is_rime && cfg.shift_toggle_mode != "disabled";
 
     let mut out = String::new();
     out.push_str("[Hotkey]\n");
     out.push_str("EnumerateWithTriggerKeys=True\n");
-    out.push_str("AltTriggerKeys=\n");
     out.push_str("EnumerateSkipFirst=False\n");
     out.push_str("ModifierOnlyKeyTimeout=250\n\n");
 
@@ -681,7 +758,7 @@ pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bo
     }
 
     out.push_str("[Hotkey/EnumerateForwardKeys]\n");
-    out.push_str("0=Control+Shift_L\n\n");
+    out.push_str("0=Control+Alt+space\n\n");
 
     out.push_str("[Hotkey/PrevPage]\n");
     out.push_str("0=Up\n1=minus\n2=Page_Up\n\n");
@@ -690,7 +767,10 @@ pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bo
     out.push_str("0=Down\n1=equal\n2=Page_Down\n\n");
 
     out.push_str("[Behavior]\n");
-    out.push_str("ActiveByDefault=False\n");
+    out.push_str(&format!(
+        "ActiveByDefault={}\n",
+        if active_by_default { "True" } else { "False" }
+    ));
     out.push_str("resetStateWhenFocusIn=No\n");
     out.push_str("ShareInputState=No\n");
     out.push_str("PreeditEnabledByDefault=True\n");
@@ -703,6 +783,14 @@ pub fn build_fcitx5_global_config(cfg: &ImeUserConfig, active_engine_is_rime: bo
     out.push_str("PreloadInputMethod=True\n");
     out.push_str("AllowInputMethodForPassword=False\n");
     out
+}
+
+/// Generate Fcitx5 `conf/rime.conf` for inline preedit & clean per-app input state.
+pub fn build_fcitx5_rime_addon_config() -> String {
+    "PreeditInApplication=True\n\
+     PreeditCursorPositionAtBeginning=False\n\
+     SharedInputState=False\n"
+        .to_string()
 }
 
 /// Generate Fcitx5 `conf/classicui.conf` tuned for Steam Deck 1280×800 readability.
@@ -808,16 +896,263 @@ pub fn build_rime_default_custom_yaml(cfg: &ImeUserConfig) -> String {
     )
 }
 
-/// Generate Rime `rime_ice.custom.yaml` to enforce Simplified vs Traditional Chinese output.
-pub fn build_rime_ice_custom_yaml(cfg: &ImeUserConfig) -> String {
+/// Locate the 0-based index of a named entry (e.g., `"traditionalization"`) inside the top-level
+/// `switches:` YAML sequence of `rime_ice.schema.yaml`, so `rime_ice.custom.yaml` never breaks if
+/// upstream reorders `switches`.
+pub fn find_rime_switch_index(schema_yaml: &str, switch_name: &str) -> Option<usize> {
+    let mut in_switches = false;
+    let mut item_indent: Option<usize> = None;
+    let mut current_idx: Option<usize> = None;
+
+    for raw_line in schema_yaml.lines() {
+        let no_comment = raw_line.split('#').next().unwrap_or("");
+        let trimmed = no_comment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = no_comment.len() - no_comment.trim_start().len();
+
+        if !in_switches {
+            if indent == 0 && trimmed == "switches:" {
+                in_switches = true;
+            }
+            continue;
+        }
+
+        // Left the top-level `switches:` block
+        if indent == 0 && !trimmed.starts_with('-') {
+            break;
+        }
+
+        if let Some(after_dash) = trimmed.strip_prefix('-') {
+            let expected = *item_indent.get_or_insert(indent);
+            if indent == expected {
+                let next_idx = current_idx.map(|i| i + 1).unwrap_or(0);
+                current_idx = Some(next_idx);
+                let rest = after_dash.trim();
+                if let Some(val) = rest.strip_prefix("name:") {
+                    let clean = val.trim().trim_matches(|c| c == '\'' || c == '"');
+                    if clean == switch_name {
+                        return Some(next_idx);
+                    }
+                }
+            }
+        } else if let Some(idx) = current_idx {
+            if let Some(val) = trimmed.strip_prefix("name:") {
+                let clean = val.trim().trim_matches(|c| c == '\'' || c == '"');
+                if clean == switch_name {
+                    return Some(idx);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Generate Rime `rime_ice.custom.yaml` targeting the resolved `traditionalization` switch index.
+pub fn build_rime_ice_custom_yaml_with_index(cfg: &ImeUserConfig, trad_index: usize) -> String {
     let trad_reset = if cfg.traditional_chinese { 1 } else { 0 };
     format!(
         "{marker}\n\
          patch:\n\
-         \x20\x20switches/@2/reset: {trad_reset}\n",
+         \x20\x20\"switches/@{trad_index}/reset\": {trad_reset}\n",
         marker = LINDECK_MANAGED_MARKER,
+        trad_index = trad_index,
         trad_reset = trad_reset
     )
+}
+
+/// Generate Rime `rime_ice.custom.yaml` (fallback index 2 matching default `iDvel/rime-ice`).
+pub fn build_rime_ice_custom_yaml(cfg: &ImeUserConfig) -> String {
+    build_rime_ice_custom_yaml_with_index(cfg, 2)
+}
+
+/// Check if a Chromium/Electron `*-flags.conf` file contains the LinDeck Wayland IME block.
+pub fn has_chromium_ime_flags_block(content: &str) -> bool {
+    content.contains(CHROMIUM_IME_BLOCK_BEGIN) && content.contains("--enable-wayland-ime")
+}
+
+/// Add or cleanly strip the LinDeck Wayland IME flags block from a Chromium/Electron `*-flags.conf`
+/// file while preserving all user-authored flags outside the managed delimiters.
+pub fn patch_chromium_ime_flags_block(existing: &str, enable: bool) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut skipping = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed == CHROMIUM_IME_BLOCK_BEGIN {
+            skipping = true;
+            continue;
+        }
+        if trimmed == CHROMIUM_IME_BLOCK_END {
+            skipping = false;
+            continue;
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+
+    while kept.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
+        kept.pop();
+    }
+
+    if enable {
+        if !kept.is_empty() {
+            kept.push("");
+        }
+        kept.push(CHROMIUM_IME_BLOCK_BEGIN);
+        kept.push("--ozone-platform-hint=auto");
+        kept.push("--enable-wayland-ime");
+        kept.push("--wayland-text-input-version=3");
+        kept.push(CHROMIUM_IME_BLOCK_END);
+    }
+
+    if kept.is_empty() {
+        String::new()
+    } else {
+        let mut out = kept.join("\n");
+        out.push('\n');
+        out
+    }
+}
+
+/// Strict HTTPS-443 allowlist validator for `rime-ice` downloads & redirects.
+/// Rejects control chars, whitespace, non-HTTPS schemes, `@` userinfo spoofs, query/fragment
+/// authority spoofs, non-443 ports, and any host outside `allowed_hosts`.
+pub fn validate_ime_download_url(url: &str, allowed_hosts: &[&str]) -> CoreResult<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::SecurityViolation(
+            "下载地址包含非法空白或控制字符".into(),
+        ));
+    }
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err(CoreError::SecurityViolation("仅允许 HTTPS 下载地址".into()));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return Err(CoreError::SecurityViolation(
+            "下载地址域名或凭证格式非法".into(),
+        ));
+    }
+    let host = if let Some((h, port)) = authority.split_once(':') {
+        if port != "443" {
+            return Err(CoreError::SecurityViolation(format!(
+                "拒绝非 443 端口的下载地址：{port}"
+            )));
+        }
+        h.to_ascii_lowercase()
+    } else {
+        authority.to_ascii_lowercase()
+    };
+
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.starts_with('-')
+        || host.ends_with('-')
+        || host.contains("..")
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "下载域名格式非法：{host}"
+        )));
+    }
+
+    let ok = allowed_hosts
+        .iter()
+        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")));
+    if !ok {
+        return Err(CoreError::SecurityViolation(format!(
+            "拒绝访问未在白名单内的下载主机：{host}"
+        )));
+    }
+    Ok(host)
+}
+
+/// Extra IME-side virtual/VPN interface & subnet filter layered over `detect_lan_ipv4_candidates()`.
+pub fn filter_remote_lan_candidates(candidates: Vec<LanIpCandidate>) -> Vec<LanIpCandidate> {
+    const EXTRA_VIRTUAL_PREFIXES: &[&str] = &[
+        "lo", "tun", "utun", "wg", "tailscale", "mihomo", "sing", "clash", "tap", "zt", "zerotier",
+        "nebula", "docker", "veth", "virbr", "br-", "cni", "podman", "flannel", "cali", "lxc",
+        "lxd", "incus", "waydroid", "anbox", "vmnet", "vboxnet", "nordlynx", "mullvad", "proton",
+        "ham", "kube", "vxlan", "dummy", "sit", "gre", "ip6tnl",
+    ];
+
+    candidates
+        .into_iter()
+        .filter(|c| {
+            let iface = c.iface.trim().to_ascii_lowercase();
+            if iface == "meta"
+                || EXTRA_VIRTUAL_PREFIXES
+                    .iter()
+                    .any(|p| iface == *p || iface.starts_with(p))
+            {
+                return false;
+            }
+            let Ok(ip) = c.ip.trim().parse::<Ipv4Addr>() else {
+                return false;
+            };
+            if ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+            {
+                return false;
+            }
+            let [a, b, _, _] = ip.octets();
+            if (a == 198 && (b == 18 || b == 19)) || (a == 100 && (64..=127).contains(&b)) {
+                return false;
+            }
+            true
+        })
+        .collect()
+}
+
+/// Allow only loopback or local private LAN clients to talk to the Phone Remote Keyboard server.
+pub fn is_allowed_remote_peer(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() {
+                return true;
+            }
+            let [a, b, _, _] = v4.octets();
+            if (a == 198 && (b == 18 || b == 19)) || (a == 100 && (64..=127).contains(&b)) {
+                return false;
+            }
+            v4.is_private() || v4.is_link_local()
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_allowed_remote_peer(IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            // Unique Local Address (fc00::/7) or Link-Local (fe80::/10)
+            (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Minimal HTML text escaper for embedded mobile web UI values.
+pub fn escape_html_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// Patch `~/.config/kwinrc` cleanly so Plasma 6 Wayland binds KWin's VirtualKeyboard to Fcitx5.
@@ -1113,6 +1448,71 @@ fn probe_x11_xtest_available() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "linux")]
+fn probe_ydotool_available() -> bool {
+    if !command_exists_on_host("ydotool") {
+        return false;
+    }
+    if let Ok(sock) = std::env::var("YDOTOOL_SOCKET") {
+        let trimmed = sock.trim();
+        if !trimmed.is_empty() && Path::new(trimmed).exists() {
+            return true;
+        }
+    }
+    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+        if Path::new(&runtime_dir).join(".ydotool_socket").exists() {
+            return true;
+        }
+    }
+    Path::new("/tmp/.ydotool_socket").exists()
+}
+
+#[cfg(target_os = "linux")]
+fn run_command_with_stdin_timeout(
+    mut cmd: std::process::Command,
+    input: &[u8],
+    timeout: Duration,
+) -> bool {
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let payload = input.to_vec();
+        let writer = thread::spawn(move || {
+            let _ = stdin.write_all(&payload);
+            let _ = stdin.flush();
+        });
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let _ = writer.join();
+                    return status.success();
+                }
+                Ok(None) => {
+                    if started.elapsed() >= timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return false;
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
 pub fn detect_clipboard_and_injection_backends(is_wayland: bool) -> (String, String, bool) {
     #[cfg(target_os = "linux")]
     {
@@ -1133,12 +1533,12 @@ pub fn detect_clipboard_and_injection_backends(is_wayland: bool) -> (String, Str
 
         let (key_backend, key_ok) = if !is_wayland && probe_x11_xtest_available() {
             ("X11 XTest (免装工具直输)".to_string(), true)
-        } else if !is_wayland && command_exists_on_host("xdotool") {
+        } else if !is_wayland && std::env::var_os("DISPLAY").is_some() && command_exists_on_host("xdotool") {
             ("xdotool (X11)".to_string(), true)
-        } else if is_wayland && command_exists_on_host("ydotool") {
-            ("ydotool (Wayland)".to_string(), true)
+        } else if is_wayland && probe_ydotool_available() {
+            ("ydotool (Wayland 全局直输)".to_string(), true)
         } else if is_wayland && probe_x11_xtest_available() {
-            ("XWayland XTest + 剪贴板同步".to_string(), true)
+            ("XWayland 直输 + 剪贴板同步（原生 Wayland 窗口点粘贴）".to_string(), true)
         } else if is_wayland {
             ("Wayland 剪贴板直传（请轻点粘贴）".to_string(), false)
         } else {
@@ -1261,60 +1661,42 @@ pub fn write_system_clipboard(text: &str) -> CoreResult<String> {
             }
         }
 
-        // 2. Fallback qdbus6 / qdbus
-        for qdbus_bin in ["qdbus6", "qdbus", "qdbus-qt5"] {
-            let mut cmd = host_command(qdbus_bin);
-            cmd.args([
-                "org.kde.klipper",
-                "/klipper",
-                "org.kde.klipper.klipper.setClipboardContents",
-                text,
-            ]);
-            if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(2)) {
-                if out.status.success() {
-                    return Ok(format!("KDE Klipper ({qdbus_bin})"));
-                }
-            }
-        }
-
-        // 3. wl-copy (Wayland)
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            let mut cmd = host_command("wl-copy");
-            cmd.stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            if let Ok(mut child) = cmd.spawn() {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(text.as_bytes());
-                }
-                if let Ok(status) = child.wait() {
-                    if status.success() {
-                        return Ok("wl-copy".into());
+        // 2. Fallback qdbus6 / qdbus (skip leading '-' payloads so qdbus never treats text as a CLI flag)
+        if !text.starts_with('-') {
+            for qdbus_bin in ["qdbus6", "qdbus", "qdbus-qt5"] {
+                let mut cmd = host_command(qdbus_bin);
+                cmd.args([
+                    "org.kde.klipper",
+                    "/klipper",
+                    "org.kde.klipper.klipper.setClipboardContents",
+                    text,
+                ]);
+                if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(2)) {
+                    if out.status.success() {
+                        return Ok(format!("KDE Klipper ({qdbus_bin})"));
                     }
                 }
             }
         }
 
-        // 4. xclip / xsel (X11)
+        // 3. wl-copy (Wayland, bounded timeout so a stalled compositor can never block workers)
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let cmd = host_command("wl-copy");
+            if run_command_with_stdin_timeout(cmd, text.as_bytes(), Duration::from_secs(2)) {
+                return Ok("wl-copy".into());
+            }
+        }
+
+        // 4. xclip / xsel (X11, bounded timeout)
         if std::env::var_os("DISPLAY").is_some() {
             for (bin, args) in [
                 ("xclip", vec!["-selection", "clipboard"]),
                 ("xsel", vec!["--clipboard", "--input"]),
             ] {
                 let mut cmd = host_command(bin);
-                cmd.args(&args)
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
-                if let Ok(mut child) = cmd.spawn() {
-                    if let Some(mut stdin) = child.stdin.take() {
-                        let _ = stdin.write_all(text.as_bytes());
-                    }
-                    if let Ok(status) = child.wait() {
-                        if status.success() {
-                            return Ok(bin.into());
-                        }
-                    }
+                cmd.args(&args);
+                if run_command_with_stdin_timeout(cmd, text.as_bytes(), Duration::from_secs(2)) {
+                    return Ok(bin.into());
                 }
             }
         }
@@ -1337,18 +1719,56 @@ pub fn is_valid_remote_key_action(key: &str) -> bool {
             | "backspace"
             | "tab"
             | "escape"
+            | "space"
+            | "delete"
+            | "home"
+            | "end"
             | "up"
             | "down"
             | "left"
             | "right"
             | "ctrl_a"
             | "ctrl_c"
+            | "ctrl_shift_c"
             | "ctrl_v"
             | "ctrl_shift_v"
             | "ctrl_x"
+            | "ctrl_y"
             | "ctrl_z"
             | "shift_toggle"
     )
+}
+
+/// Map an allowlisted key action to Linux evdev `ydotool key` press/release tokens (`<code>:1` / `<code>:0`).
+pub fn ydotool_key_args_for_action(key: &str) -> Option<Vec<&'static str>> {
+    // Linux input-event-codes.h keycodes:
+    // ESC=1, BS=14, TAB=15, Y=21, ENTER=28, LCTRL=29, A=30, LSHIFT=42, Z=44, X=45, C=46, V=47,
+    // SPACE=57, HOME=102, UP=103, LEFT=105, RIGHT=106, END=107, DOWN=108, DELETE=111
+    let seq: &[&str] = match key {
+        "enter" => &["28:1", "28:0"],
+        "backspace" => &["14:1", "14:0"],
+        "tab" => &["15:1", "15:0"],
+        "escape" => &["1:1", "1:0"],
+        "space" => &["57:1", "57:0"],
+        "delete" => &["111:1", "111:0"],
+        "home" => &["102:1", "102:0"],
+        "end" => &["107:1", "107:0"],
+        "up" => &["103:1", "103:0"],
+        "down" => &["108:1", "108:0"],
+        "left" => &["105:1", "105:0"],
+        "right" => &["106:1", "106:0"],
+        "ctrl_a" => &["29:1", "30:1", "30:0", "29:0"],
+        "ctrl_c" => &["29:1", "46:1", "46:0", "29:0"],
+        "ctrl_shift_c" => &["29:1", "42:1", "46:1", "46:0", "42:0", "29:0"],
+        "ctrl_v" => &["29:1", "47:1", "47:0", "29:0"],
+        "ctrl_shift_v" => &["29:1", "42:1", "47:1", "47:0", "42:0", "29:0"],
+        "ctrl_x" => &["29:1", "45:1", "45:0", "29:0"],
+        "ctrl_y" => &["29:1", "21:1", "21:0", "29:0"],
+        "ctrl_z" => &["29:1", "44:1", "44:0", "29:0"],
+        "shift_toggle" => &["42:1", "42:0"],
+        _ => return None,
+    };
+    Some(seq.to_vec())
 }
 
 /// Inject an allowlisted key or shortcut into the currently focused Steam Deck window.
@@ -1359,42 +1779,71 @@ pub fn inject_remote_key(key: &str) -> CoreResult<String> {
     }
     #[cfg(target_os = "linux")]
     {
-        // 1. Built-in X11 XTest via SteamOS libX11 + libXtst (zero external binary installs!)
+        let is_wayland = std::env::var("XDG_SESSION_TYPE")
+            .map(|s| s.trim().eq_ignore_ascii_case("wayland"))
+            .unwrap_or_else(|_| std::env::var_os("WAYLAND_DISPLAY").is_some());
+
+        // 1. On Wayland, prefer real ydotool (works across native Wayland & XWayland windows)
+        if is_wayland && probe_ydotool_available() {
+            if let Some(ev_args) = ydotool_key_args_for_action(key) {
+                let mut cmd = host_command("ydotool");
+                cmd.arg("key").args(&ev_args);
+                if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(2)) {
+                    if out.status.success() {
+                        return Ok("ydotool".into());
+                    }
+                }
+            }
+        }
+
+        // 2. Built-in X11 XTest via SteamOS libX11 + libXtst (zero external binary installs!)
         if std::env::var_os("DISPLAY").is_some() {
             let mut cmd = host_command("python3");
             cmd.args(["-c", X11_XTEST_KEY_PY, key]);
             if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(3)) {
                 if out.status.success() {
-                    return Ok("X11 XTest".into());
+                    return Ok(if is_wayland {
+                        "XWayland XTest".into()
+                    } else {
+                        "X11 XTest".into()
+                    });
                 }
             }
         }
 
-        // 2. Optional xdotool fallback
+        // 3. Optional xdotool fallback
         let xdo_key = match key {
             "enter" => Some("Return"),
             "backspace" => Some("BackSpace"),
             "tab" => Some("Tab"),
             "escape" => Some("Escape"),
+            "space" => Some("space"),
+            "delete" => Some("Delete"),
+            "home" => Some("Home"),
+            "end" => Some("End"),
             "up" => Some("Up"),
             "down" => Some("Down"),
             "left" => Some("Left"),
             "right" => Some("Right"),
             "ctrl_a" => Some("ctrl+a"),
             "ctrl_c" => Some("ctrl+c"),
+            "ctrl_shift_c" => Some("ctrl+shift+c"),
             "ctrl_v" => Some("ctrl+v"),
             "ctrl_shift_v" => Some("ctrl+shift+v"),
             "ctrl_x" => Some("ctrl+x"),
+            "ctrl_y" => Some("ctrl+y"),
             "ctrl_z" => Some("ctrl+z"),
             "shift_toggle" => Some("Shift_L"),
             _ => None,
         };
-        if let Some(xk) = xdo_key {
-            let mut cmd = host_command("xdotool");
-            cmd.args(["key", "--clearmodifiers", xk]);
-            if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(2)) {
-                if out.status.success() {
-                    return Ok("xdotool".into());
+        if std::env::var_os("DISPLAY").is_some() {
+            if let Some(xk) = xdo_key {
+                let mut cmd = host_command("xdotool");
+                cmd.args(["key", "--clearmodifiers", xk]);
+                if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(2)) {
+                    if out.status.success() {
+                        return Ok("xdotool".into());
+                    }
                 }
             }
         }
@@ -1433,12 +1882,95 @@ fn plasma_env_script_path(home_dir: &Path) -> PathBuf {
         .join(PLASMA_ENV_SCRIPT_NAME)
 }
 
+fn systemd_env_conf_path(home_dir: &Path) -> PathBuf {
+    home_dir
+        .join(".config/environment.d")
+        .join(SYSTEMD_ENV_CONF_NAME)
+}
+
 fn autostart_desktop_path(home_dir: &Path) -> PathBuf {
     home_dir.join(".config/autostart").join(AUTOSTART_DESKTOP_NAME)
 }
 
 fn kwinrc_path(home_dir: &Path) -> PathBuf {
     home_dir.join(".config/kwinrc")
+}
+
+/// Resolve user-home Chromium / Electron `*-flags.conf` paths.
+/// Always includes standard `~/.config/` targets; includes Flatpak browser/Electron targets ONLY
+/// when their `~/.var/app/<app_id>` directory already exists so we never create phantom folders.
+fn resolve_chromium_wayland_flag_targets(home_dir: &Path) -> Vec<(&'static str, PathBuf)> {
+    let mut out = vec![
+        ("Chrome", home_dir.join(".config/chrome-flags.conf")),
+        ("Chromium", home_dir.join(".config/chromium-flags.conf")),
+        ("Edge", home_dir.join(".config/edge-flags.conf")),
+        ("VS Code", home_dir.join(".config/code-flags.conf")),
+        ("Electron", home_dir.join(".config/electron-flags.conf")),
+    ];
+
+    let flatpak_targets: &[(&str, &str, &str)] = &[
+        ("Chrome (Flatpak)", "com.google.Chrome", "config/chrome-flags.conf"),
+        ("Chromium (Flatpak)", "org.chromium.Chromium", "config/chromium-flags.conf"),
+        ("Edge (Flatpak)", "com.microsoft.Edge", "config/edge-flags.conf"),
+        ("Brave (Flatpak)", "com.brave.Browser", "config/brave-flags.conf"),
+        ("VS Code (Flatpak)", "com.visualstudio.code", "config/code-flags.conf"),
+        ("Discord (Flatpak)", "com.discordapp.Discord", "config/electron-flags.conf"),
+        ("Obsidian (Flatpak)", "md.obsidian.Obsidian", "config/electron-flags.conf"),
+    ];
+    for (label, app_id, rel) in flatpak_targets {
+        let app_root = home_dir.join(".var/app").join(app_id);
+        if app_root.is_dir() {
+            out.push((label, app_root.join(rel)));
+        }
+    }
+    out
+}
+
+fn detect_chromium_wayland_ime_status(home_dir: &Path) -> (bool, Vec<String>) {
+    let mut configured_labels = Vec::new();
+    for (label, path) in resolve_chromium_wayland_flag_targets(home_dir) {
+        if let Ok(content) = fs::read_to_string(&path) {
+            if has_chromium_ime_flags_block(&content) {
+                configured_labels.push(label.to_string());
+            }
+        }
+    }
+    (!configured_labels.is_empty(), configured_labels)
+}
+
+/// Apply or cleanly strip LinDeck Wayland IME flags across user Chromium/Electron/Flatpak targets.
+pub fn sync_chromium_wayland_ime_flags_with_roots(
+    home_dir: &Path,
+    enable: bool,
+) -> CoreResult<Vec<String>> {
+    let mut touched = Vec::new();
+    for (label, path) in resolve_chromium_wayland_flag_targets(home_dir) {
+        if enable {
+            if let Some(parent) = path.parent() {
+                ensure_not_symlink(parent)?;
+                fs::create_dir_all(parent)?;
+            }
+            ensure_not_symlink(&path)?;
+            let existing = fs::read_to_string(&path).unwrap_or_default();
+            let patched = patch_chromium_ime_flags_block(&existing, true);
+            atomic_write_with_backup(&path, patched.as_bytes())?;
+            touched.push(label.to_string());
+        } else if path.is_file() {
+            ensure_not_symlink(&path)?;
+            if let Ok(existing) = fs::read_to_string(&path) {
+                if existing.contains(CHROMIUM_IME_BLOCK_BEGIN) {
+                    let cleaned = patch_chromium_ime_flags_block(&existing, false);
+                    if cleaned.trim().is_empty() {
+                        let _ = fs::remove_file(&path);
+                    } else {
+                        atomic_write_with_backup(&path, cleaned.as_bytes())?;
+                    }
+                    touched.push(label.to_string());
+                }
+            }
+        }
+    }
+    Ok(touched)
 }
 
 fn resolve_fcitx5_desktop_file_for_kwin(
@@ -1468,18 +2000,22 @@ fn resolve_fcitx5_desktop_file_for_kwin(
     format!("/usr/share/applications/{AUTOSTART_DESKTOP_NAME}")
 }
 
-fn detect_rime_ice_in_dir(dir: &Path) -> (bool, Option<String>) {
+fn detect_rime_ice_in_dir(dir: &Path) -> (bool, bool, Option<String>) {
     let schema = dir.join("rime_ice.schema.yaml");
     if !schema.is_file() {
-        return (false, None);
+        return (false, false, None);
     }
+    let build_dir = dir.join("build");
+    let deployed = build_dir.join("rime_ice.schema.yaml").is_file()
+        || build_dir.join("rime_ice.prism.bin").is_file()
+        || build_dir.join("default.yaml").is_file();
     let version = fs::read_to_string(dir.join(RIME_ICE_META_FILE))
         .ok()
         .and_then(|s| serde_json::from_str::<RimeIceMeta>(&s).ok())
         .map(|m| m.version)
         .filter(|v| !v.is_empty())
-        .or_else(|| Some("已部署".into()));
-    (true, version)
+        .or_else(|| Some("已安装".into()));
+    (true, deployed, version)
 }
 
 fn detect_better_keyboard_in_home(home_dir: &Path) -> (bool, bool) {
@@ -1624,9 +2160,12 @@ pub fn inspect_ime_hub_with_roots(
         native_fcitx5_config_dir(home_dir).is_dir(),
     );
 
-    let (rime_ice_fp, rime_ver_fp) = detect_rime_ice_in_dir(&flatpak_fcitx5_rime_dir(home_dir));
-    let (rime_ice_nat, rime_ver_nat) = detect_rime_ice_in_dir(&native_fcitx5_rime_dir(home_dir));
+    let (rime_ice_fp, rime_dep_fp, rime_ver_fp) =
+        detect_rime_ice_in_dir(&flatpak_fcitx5_rime_dir(home_dir));
+    let (rime_ice_nat, rime_dep_nat, rime_ver_nat) =
+        detect_rime_ice_in_dir(&native_fcitx5_rime_dir(home_dir));
     let rime_ice_installed = rime_ice_fp || rime_ice_nat;
+    let rime_ice_deployed = rime_dep_fp || rime_dep_nat;
     let rime_ice_version = rime_ver_fp.or(rime_ver_nat);
 
     let (fcitx5_running, fcitx5_state_label) = probe_fcitx5_runtime_status();
@@ -1638,11 +2177,17 @@ pub fn inspect_ime_hub_with_roots(
         .as_deref()
         .map(detect_env_script_mode)
         .unwrap_or_else(|| "none".into());
+    let systemd_env_configured = systemd_env_conf_path(home_dir).is_file();
 
     let autostart_configured = autostart_desktop_path(home_dir).is_file();
     let kwin_wayland_ime_configured = fs::read_to_string(kwinrc_path(home_dir))
         .map(|c| is_kwinrc_fcitx5_configured(&c))
         .unwrap_or(false);
+    let wayland_autostart_conflict =
+        is_wayland && kwin_wayland_ime_configured && autostart_configured;
+
+    let (chromium_wayland_ime_configured, chromium_wayland_ime_targets) =
+        detect_chromium_wayland_ime_status(home_dir);
 
     let (clipboard_backend, key_injection_backend, key_injection_available) =
         detect_clipboard_and_injection_backends(is_wayland);
@@ -1653,6 +2198,13 @@ pub fn inspect_ime_hub_with_roots(
     let session_has_xmodifiers = std::env::var("XMODIFIERS")
         .map(|v| v.contains("fcitx"))
         .unwrap_or(false);
+    let session_has_legacy_wayland_im = is_wayland
+        && (std::env::var("GTK_IM_MODULE")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+            || std::env::var("QT_IM_MODULE")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false));
     let fcitx5_installed_any = fcitx5_flatpak_installed || fcitx5_native_installed;
     let needs_relogin_hint =
         fcitx5_installed_any && env_hook_configured && !session_has_xmodifiers;
@@ -1665,7 +2217,7 @@ pub fn inspect_ime_hub_with_roots(
             severity: "ok".into(),
             title: "Fcitx5 主框架已通过 Flatpak 安装".into(),
             detail: format!(
-                "作用域：{}（位于用户/持久化目录，SteamOS 系统升级不会丢失）",
+                "作用域：{}（位于持久化目录，SteamOS 系统升级不会丢失）",
                 fcitx5_flatpak_scope.as_deref().unwrap_or("system")
             ),
         });
@@ -1681,19 +2233,30 @@ pub fn inspect_ime_hub_with_roots(
             id: "fcitx5_install".into(),
             severity: "warn".into(),
             title: "尚未安装 Fcitx5 中文输入法框架".into(),
-            detail: "点击上方「一键安装 Fcitx5 + 雾凇拼音」即可免密码自动部署，不影响系统只读分区。".into(),
+            detail: "点击上方「一键安装并自动配置」即可免密码自动部署，不影响系统只读分区。".into(),
         });
     }
 
     if rime_ice_installed {
         diagnostics.push(ImeDiagnosticItem {
             id: "rime_ice".into(),
-            severity: "ok".into(),
-            title: "雾凇拼音 (rime-ice) 现代词库已就绪".into(),
-            detail: format!(
-                "版本：{} · 支持左 Shift 一键中英切换与全拼/简拼智能联想",
-                rime_ice_version.as_deref().unwrap_or("已部署")
-            ),
+            severity: if rime_ice_deployed { "ok" } else { "warn" }.into(),
+            title: if rime_ice_deployed {
+                "雾凇拼音 (rime-ice) 词库已编译部署".into()
+            } else {
+                "雾凇拼音词库已解压，等待 Rime 首次编译部署".into()
+            },
+            detail: if rime_ice_deployed {
+                format!(
+                    "版本：{} · build/ 词库缓存已就绪，支持左 Shift 秒切中英与智能联想",
+                    rime_ice_version.as_deref().unwrap_or("已安装")
+                )
+            } else {
+                format!(
+                    "版本：{} · 请点击「部署词库」触发 Rime1.Deploy 编译（或重启输入法）以让新词库与左 Shift 生效。",
+                    rime_ice_version.as_deref().unwrap_or("已安装")
+                )
+            },
         });
     } else if fcitx5_chinese_addons_installed {
         diagnostics.push(ImeDiagnosticItem {
@@ -1704,23 +2267,80 @@ pub fn inspect_ime_hub_with_roots(
         });
     }
 
+    if is_wayland {
+        if wayland_autostart_conflict {
+            diagnostics.push(ImeDiagnosticItem {
+                id: "kwin_wayland".into(),
+                severity: "warn".into(),
+                title: "检测到 Plasma 6 Wayland 双重启动冲突".into(),
+                detail: "kwinrc 与 ~/.config/autostart/org.fcitx.Fcitx5.desktop 同时启用会抢占 Wayland 输入法接口；点击「保存并热生效」将自动移除冗余 autostart 并由 KWin 接管。".into(),
+            });
+        } else if kwin_wayland_ime_configured {
+            diagnostics.push(ImeDiagnosticItem {
+                id: "kwin_wayland".into(),
+                severity: "ok".into(),
+                title: "Plasma 6 Wayland KWin 虚拟键盘接口已绑定 Fcitx5".into(),
+                detail: "由 KWin 原生拉起并透传 text-input-v3，原生 Wayland 窗口（Konsole/Dolphin/Firefox）可精准跟随光标。".into(),
+            });
+        } else if fcitx5_installed_any {
+            diagnostics.push(ImeDiagnosticItem {
+                id: "kwin_wayland".into(),
+                severity: "warn".into(),
+                title: "尚未在 kwinrc 中绑定 Wayland 输入法".into(),
+                detail: "当前为 Plasma Wayland 会话，点击「保存并热生效」可自动写入 kwinrc [Wayland] InputMethod 并触发 KWin 重载。".into(),
+            });
+        }
+    }
+
     if env_hook_configured {
         let mode_matches = (is_wayland && env_hook_mode == "wayland")
             || (!is_wayland && env_hook_mode == "x11");
         diagnostics.push(ImeDiagnosticItem {
             id: "plasma_env".into(),
-            severity: if mode_matches { "ok" } else { "warn" }.into(),
-            title: format!("Plasma 环境变量钩子已写入（模式：{env_hook_mode}）"),
-            detail: if mode_matches {
-                if needs_relogin_hint {
-                    "已配置完成；当前桌面会话尚未加载新环境变量，重新切回桌面模式或重启一次后所有应用生效。".into()
-                } else {
-                    "当前桌面会话已正确加载输入法环境变量。".into()
-                }
+            severity: if mode_matches && !session_has_legacy_wayland_im && !needs_relogin_hint {
+                "ok"
             } else {
+                "warn"
+            }
+            .into(),
+            title: format!(
+                "会话环境变量钩子已写入（{} · environment.d {}）",
+                env_hook_mode.to_uppercase(),
+                if systemd_env_configured { "已同步" } else { "待同步" }
+            ),
+            detail: if !mode_matches {
                 format!(
                     "当前会话为 {session_type}，但环境脚本为 {env_hook_mode}，建议点「保存并热生效」自动同步。"
                 )
+            } else if session_has_legacy_wayland_im {
+                "当前 Wayland 会话存在遗留的 GTK_IM_MODULE / QT_IM_MODULE 全局变量，可能导致原生 Wayland 候选框错位；请排查 ~/.xprofile 或 /etc/environment。".into()
+            } else if needs_relogin_hint {
+                "已配置完成；当前桌面会话尚未加载新环境变量，重新切回桌面模式或重启一次后所有应用生效。".into()
+            } else {
+                "当前桌面会话与 systemd --user 均已就绪。".into()
+            },
+        });
+    }
+
+    if is_wayland && fcitx5_installed_any {
+        diagnostics.push(ImeDiagnosticItem {
+            id: "chromium_wayland".into(),
+            severity: if chromium_wayland_ime_configured { "ok" } else { "info" }.into(),
+            title: if chromium_wayland_ime_configured {
+                format!(
+                    "浏览器 / Electron Wayland 输入法参数已启用（{} 项）",
+                    chromium_wayland_ime_targets.len()
+                )
+            } else {
+                "浏览器 / Electron Wayland 输入法参数未启用".into()
+            },
+            detail: if chromium_wayland_ime_configured {
+                format!(
+                    "已写入 --enable-wayland-ime 与 --wayland-text-input-version=3：{}",
+                    chromium_wayland_ime_targets.join("、")
+                )
+            } else {
+                "若 Chrome / Edge / VS Code / Discord 在 Wayland 下无法打中文，可在上方一键开启浏览器 Wayland IME 适配。".into()
             },
         });
     }
@@ -1730,7 +2350,7 @@ pub fn inspect_ime_hub_with_roots(
         severity: if key_injection_available { "ok" } else { "info" }.into(),
         title: format!("手机扫码打字通道：{clipboard_backend} / {key_injection_backend}"),
         detail: if key_injection_available {
-            "支持手机直接输入中文并自动模拟粘贴上屏，同时支持方向键、回车、Ctrl+C 拷回手机。".into()
+            "支持手机直接输入中文并自动模拟粘贴上屏，同时支持方向键、回车、Shift 切中英与 Ctrl+C 拷回手机。".into()
         } else {
             "支持实时双向剪贴板同步（手机发字后在 Steam Deck 输入框点一下粘贴即可上屏）。".into()
         },
@@ -1750,13 +2370,18 @@ pub fn inspect_ime_hub_with_roots(
         fcitx5_rime_addon_installed,
         fcitx5_chinese_addons_installed,
         rime_ice_installed,
+        rime_ice_deployed,
         rime_ice_version,
         fcitx5_running,
         fcitx5_state_label,
         env_hook_configured,
         env_hook_mode,
+        systemd_env_configured,
         autostart_configured,
         kwin_wayland_ime_configured,
+        wayland_autostart_conflict,
+        chromium_wayland_ime_configured,
+        chromium_wayland_ime_targets,
         corekeyboard_installed,
         clipboard_backend,
         key_injection_backend,
@@ -1826,12 +2451,19 @@ pub fn write_ime_config_files_with_roots(
         chttrans_text.as_bytes(),
     )?;
 
-    // 2. Rime custom patch files (safe even if user upgrades rime-ice later)
+    // 2. Rime addon conf + custom patch files (dynamically resolves `traditionalization` index!)
     if has_rime || rime_dir.join("rime_ice.schema.yaml").is_file() {
+        let rime_addon_cfg = build_fcitx5_rime_addon_config();
+        atomic_write_with_backup(&fcitx_conf_dir.join("rime.conf"), rime_addon_cfg.as_bytes())?;
+
         let def_yaml = build_rime_default_custom_yaml(&cfg);
         atomic_write_with_backup(&rime_dir.join("default.custom.yaml"), def_yaml.as_bytes())?;
 
-        let ice_yaml = build_rime_ice_custom_yaml(&cfg);
+        let trad_idx = fs::read_to_string(rime_dir.join("rime_ice.schema.yaml"))
+            .ok()
+            .and_then(|s| find_rime_switch_index(&s, "traditionalization"))
+            .unwrap_or(2);
+        let ice_yaml = build_rime_ice_custom_yaml_with_index(&cfg, trad_idx);
         atomic_write_with_backup(&rime_dir.join("rime_ice.custom.yaml"), ice_yaml.as_bytes())?;
     }
 
@@ -1849,17 +2481,29 @@ pub fn write_ime_config_files_with_roots(
         let _ = fs::set_permissions(&env_path, fs::Permissions::from_mode(0o755));
     }
 
-    // 4. Autostart desktop entry (~/.config/autostart/org.fcitx.Fcitx5.desktop)
-    let autostart_path = autostart_desktop_path(home_dir);
-    if let Some(parent) = autostart_path.parent() {
+    // 3b. systemd user environment.d (~/.config/environment.d/90-lindeck-fcitx5.conf)
+    // Ensures Flatpak / D-Bus-activated apps on Plasma 6 inherit the exact IM env vars too.
+    let sysd_env_path = systemd_env_conf_path(home_dir);
+    if let Some(parent) = sysd_env_path.parent() {
         ensure_not_symlink(parent)?;
         fs::create_dir_all(parent)?;
     }
-    let autostart_text = build_fcitx5_autostart_desktop(use_flatpak);
-    atomic_write_with_backup(&autostart_path, autostart_text.as_bytes())?;
+    let sysd_env_conf = build_systemd_environment_d_conf(is_wayland);
+    atomic_write_with_backup(&sysd_env_path, sysd_env_conf.as_bytes())?;
 
-    // 5. Plasma 6 Wayland KWin VirtualKeyboard hook
+    // 4. Wayland vs X11 daemon startup hook:
+    // - On KDE Plasma 6 Wayland, KWin launches Fcitx5 directly via `kwinrc [Wayland] InputMethod`
+    //   so we bind `kwinrc` AND remove any LinDeck-managed autostart entry to avoid socket races.
+    // - On X11, write `~/.config/autostart/org.fcitx.Fcitx5.desktop`.
+    let autostart_path = autostart_desktop_path(home_dir);
     if is_wayland {
+        if autostart_path.is_file() {
+            if let Ok(content) = fs::read_to_string(&autostart_path) {
+                if content.contains(LINDECK_MANAGED_MARKER) {
+                    let _ = fs::remove_file(&autostart_path);
+                }
+            }
+        }
         let kwin = kwinrc_path(home_dir);
         if let Some(parent) = kwin.parent() {
             ensure_not_symlink(parent)?;
@@ -1869,6 +2513,18 @@ pub fn write_ime_config_files_with_roots(
         let desktop_file = resolve_fcitx5_desktop_file_for_kwin(home_dir, flatpak_scope);
         let patched = patch_kwinrc_wayland_ime(&existing, Some(&desktop_file));
         atomic_write_with_backup(&kwin, patched.as_bytes())?;
+    } else {
+        if let Some(parent) = autostart_path.parent() {
+            ensure_not_symlink(parent)?;
+            fs::create_dir_all(parent)?;
+        }
+        let autostart_text = build_fcitx5_autostart_desktop(use_flatpak);
+        atomic_write_with_backup(&autostart_path, autostart_text.as_bytes())?;
+    }
+
+    // 5. Optional reversible Chromium / Electron Wayland IME flags
+    if cfg.chromium_wayland_ime_flags {
+        let _ = sync_chromium_wayland_ime_flags_with_roots(home_dir, true);
     }
 
     Ok(())
@@ -1898,7 +2554,10 @@ pub fn apply_ime_config(
         overview.is_wayland,
     )?;
 
-    let reload_note = reload_or_start_fcitx5_daemon(use_flatpak, has_rime);
+    // Keep Chromium/Electron Wayland IME flags synced with toggle state (both enable & disable)
+    let _ = sync_chromium_wayland_ime_flags_with_roots(&home, saved.chromium_wayland_ime_flags);
+
+    let reload_note = reload_or_start_fcitx5_daemon(use_flatpak, has_rime, overview.is_wayland);
 
     let shift_label = match saved.shift_toggle_mode.as_str() {
         "commit_code" => "左 Shift 秒切中英（上屏字母）",
@@ -1923,10 +2582,71 @@ pub fn apply_ime_config(
     })
 }
 
-fn reload_or_start_fcitx5_daemon(use_flatpak: bool, deploy_rime: bool) -> String {
+#[cfg(target_os = "linux")]
+fn notify_kwin_reconfigure() -> bool {
+    let mut cmd = host_command("dbus-send");
+    cmd.args([
+        "--session",
+        "--type=method_call",
+        "--dest=org.kde.KWin",
+        "/KWin",
+        "org.kde.KWin.reconfigure",
+    ]);
+    run_command_with_timeout(cmd, Duration::from_secs(2))
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn trigger_rime_dbus_deploy() -> bool {
+    let mut deploy = host_command("dbus-send");
+    deploy.args([
+        "--session",
+        "--type=method_call",
+        "--print-reply",
+        "--dest=org.fcitx.Fcitx5",
+        "/rime",
+        "org.fcitx.Fcitx.Rime1.Deploy",
+    ]);
+    run_command_with_timeout(deploy, Duration::from_secs(12))
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_fcitx5_dbus_ready(max_wait: Duration) -> (bool, String) {
+    let start = Instant::now();
+    loop {
+        let (running, label) = probe_fcitx5_runtime_status();
+        if running {
+            return (true, label);
+        }
+        if start.elapsed() >= max_wait {
+            return (false, label);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn reload_or_start_fcitx5_daemon(
+    use_flatpak: bool,
+    deploy_rime: bool,
+    is_wayland: bool,
+) -> String {
     #[cfg(target_os = "linux")]
     {
-        let (running, _) = probe_fcitx5_runtime_status();
+        if is_wayland {
+            let _ = notify_kwin_reconfigure();
+            thread::sleep(Duration::from_millis(250));
+        }
+
+        let (mut running, _) = probe_fcitx5_runtime_status();
+        if !running && is_wayland {
+            // Give KWin a short moment to spawn Fcitx5 via the newly updated kwinrc
+            let (up, _) = wait_for_fcitx5_dbus_ready(Duration::from_millis(900));
+            running = up;
+        }
+
         if running {
             let mut reload = host_command("dbus-send");
             reload.args([
@@ -1948,7 +2668,14 @@ fn reload_or_start_fcitx5_daemon(use_flatpak: bool, deploy_rime: bool) -> String
                     "org.fcitx.Fcitx.Controller1.ReloadAddonConfig",
                     "string:rime",
                 ]);
-                let _ = run_command_with_timeout(rime_reload, Duration::from_secs(5));
+                let _ = run_command_with_timeout(rime_reload, Duration::from_secs(4));
+                let deployed = trigger_rime_dbus_deploy();
+                return if deployed {
+                    "已推送 Fcitx5 热重载并触发 Rime 雾凇词库重新编译部署。".into()
+                } else {
+                    "已推送 Fcitx5 热重载（若新词库未生效，请点击「部署词库」或切回桌面重载）。"
+                        .into()
+                };
             }
             "已向运行中的 Fcitx5 推送热重载信号。".into()
         } else {
@@ -1966,8 +2693,17 @@ fn reload_or_start_fcitx5_daemon(use_flatpak: bool, deploy_rime: bool) -> String
                 .stderr(std::process::Stdio::null());
             match cmd.spawn() {
                 Ok(_) => {
-                    thread::sleep(Duration::from_millis(600));
-                    "已在后台拉起 Fcitx5 守护进程。".into()
+                    let (up, _) = wait_for_fcitx5_dbus_ready(Duration::from_millis(1600));
+                    if up && deploy_rime {
+                        let _ = trigger_rime_dbus_deploy();
+                    }
+                    if is_wayland {
+                        "已在后台拉起 Fcitx5 并同步 KWin 配置（建议重新切回桌面一次以确保 Wayland 原生输入法接管）。".into()
+                    } else if up && deploy_rime {
+                        "已在后台拉起 Fcitx5 并触发 Rime 词库编译部署。".into()
+                    } else {
+                        "已在后台拉起 Fcitx5 守护进程。".into()
+                    }
                 }
                 Err(e) => format!("配置已写入，但拉起 Fcitx5 失败（{e}），请重新进入桌面模式。"),
             }
@@ -1975,7 +2711,7 @@ fn reload_or_start_fcitx5_daemon(use_flatpak: bool, deploy_rime: bool) -> String
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (use_flatpak, deploy_rime);
+        let _ = (use_flatpak, deploy_rime, is_wayland);
         "配置已写入（非 Linux 预览模式）。".into()
     }
 }
@@ -1985,6 +2721,7 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
     let home = resolve_home_dir();
     let overview = inspect_ime_hub_with_roots(db, &home, remote_mgr.status());
     let use_flatpak = overview.fcitx5_flatpak_installed || !overview.fcitx5_native_installed;
+    let has_rime = overview.fcitx5_rime_addon_installed || overview.rime_ice_installed;
 
     #[cfg(target_os = "linux")]
     {
@@ -2000,28 +2737,41 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
         let _ = run_command_with_timeout(exit_cmd, Duration::from_secs(2));
         thread::sleep(Duration::from_millis(450));
 
-        let mut start_cmd = if use_flatpak {
-            let mut c = host_command("flatpak");
-            c.args(["run", FLATPAK_FCITX5_ID, "-d", "-r"]);
-            c
+        let (mut running, mut label) = if overview.is_wayland && overview.kwin_wayland_ime_configured {
+            // Prefer KWin launching Fcitx5 so Wayland zwp_input_method_v1 stays attached
+            let _ = notify_kwin_reconfigure();
+            wait_for_fcitx5_dbus_ready(Duration::from_millis(1200))
         } else {
-            let mut c = host_command("fcitx5");
-            c.args(["-d", "-r"]);
-            c
+            (false, String::new())
         };
-        start_cmd
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        start_cmd
-            .spawn()
-            .map_err(|e| CoreError::CommandFailed(format!("启动 Fcitx5 失败：{e}")))?;
 
-        thread::sleep(Duration::from_millis(900));
-        let (running, label) = probe_fcitx5_runtime_status();
-        if running && (overview.fcitx5_rime_addon_installed || overview.rime_ice_installed) {
-            let mut deploy = host_command("dbus-send");
-            deploy.args([
+        if !running {
+            let mut start_cmd = if use_flatpak {
+                let mut c = host_command("flatpak");
+                c.args(["run", FLATPAK_FCITX5_ID, "-d", "-r"]);
+                c
+            } else {
+                let mut c = host_command("fcitx5");
+                c.args(["-d", "-r"]);
+                c
+            };
+            start_cmd
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            start_cmd
+                .spawn()
+                .map_err(|e| CoreError::CommandFailed(format!("启动 Fcitx5 失败：{e}")))?;
+
+            let waited = wait_for_fcitx5_dbus_ready(Duration::from_millis(1600));
+            running = waited.0;
+            label = waited.1;
+        }
+
+        let mut rime_deployed = false;
+        if running && has_rime {
+            let mut reload = host_command("dbus-send");
+            reload.args([
                 "--session",
                 "--type=method_call",
                 "--dest=org.fcitx.Fcitx5",
@@ -2029,11 +2779,16 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
                 "org.fcitx.Fcitx.Controller1.ReloadAddonConfig",
                 "string:rime",
             ]);
-            let _ = run_command_with_timeout(deploy, Duration::from_secs(4));
+            let _ = run_command_with_timeout(reload, Duration::from_secs(4));
+            rime_deployed = trigger_rime_dbus_deploy();
         }
 
         let msg = if running {
-            format!("Fcitx5 已重启并就绪（{label}）")
+            if rime_deployed {
+                format!("Fcitx5 已重启并完成 Rime 词库部署（{label}）")
+            } else {
+                format!("Fcitx5 已重启并就绪（{label}）")
+            }
         } else {
             "已发送 Fcitx5 启动请求；如托盘未出现图标，请注销并重新进入桌面模式。".into()
         };
@@ -2046,13 +2801,128 @@ pub fn restart_ime_daemon(db: &Database, remote_mgr: &RemoteInputManager) -> Cor
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = use_flatpak;
+        let _ = (use_flatpak, has_rime);
         Ok(ImeActionResult {
             ok: true,
-            message: "已模拟重启 Fcitx5（非 Linux 预览模式）".into(),
+            message: "已模拟重启 Fcitx5 并部署 Rime 词库（非 Linux 预览模式）".into(),
             detail: None,
         })
     }
+}
+
+/// Explicitly rewrite Rime custom patches and trigger `org.fcitx.Fcitx.Rime1.Deploy` via D-Bus.
+pub fn deploy_rime_schema(
+    db: &Database,
+    remote_mgr: &RemoteInputManager,
+) -> CoreResult<ImeActionResult> {
+    let home = resolve_home_dir();
+    let overview = inspect_ime_hub_with_roots(db, &home, remote_mgr.status());
+    let use_flatpak = overview.fcitx5_flatpak_installed || !overview.fcitx5_native_installed;
+    let rime_dir = if use_flatpak {
+        flatpak_fcitx5_rime_dir(&home)
+    } else {
+        native_fcitx5_rime_dir(&home)
+    };
+    let fcitx_conf_dir = if use_flatpak {
+        flatpak_fcitx5_config_dir(&home).join("conf")
+    } else {
+        native_fcitx5_config_dir(&home).join("conf")
+    };
+    ensure_not_symlink(&rime_dir)?;
+    fs::create_dir_all(&rime_dir)?;
+    ensure_not_symlink(&fcitx_conf_dir)?;
+    fs::create_dir_all(&fcitx_conf_dir)?;
+
+    let cfg = load_ime_config(db);
+    let rime_addon_cfg = build_fcitx5_rime_addon_config();
+    atomic_write_with_backup(&fcitx_conf_dir.join("rime.conf"), rime_addon_cfg.as_bytes())?;
+    let def_yaml = build_rime_default_custom_yaml(&cfg);
+    atomic_write_with_backup(&rime_dir.join("default.custom.yaml"), def_yaml.as_bytes())?;
+    let trad_idx = fs::read_to_string(rime_dir.join("rime_ice.schema.yaml"))
+        .ok()
+        .and_then(|s| find_rime_switch_index(&s, "traditionalization"))
+        .unwrap_or(2);
+    let ice_yaml = build_rime_ice_custom_yaml_with_index(&cfg, trad_idx);
+    atomic_write_with_backup(&rime_dir.join("rime_ice.custom.yaml"), ice_yaml.as_bytes())?;
+
+    #[cfg(target_os = "linux")]
+    {
+        let (mut running, _) = probe_fcitx5_runtime_status();
+        if !running {
+            let _ = reload_or_start_fcitx5_daemon(use_flatpak, false, overview.is_wayland);
+            let (up, _) = wait_for_fcitx5_dbus_ready(Duration::from_millis(1200));
+            running = up;
+        }
+        if !running {
+            return Err(CoreError::CommandFailed(
+                "Fcitx5 未在运行，无法调用 Rime1.Deploy；请先点击「重启输入法」或重新进入桌面模式。".into(),
+            ));
+        }
+        let ok = trigger_rime_dbus_deploy();
+        if !ok {
+            return Err(CoreError::CommandFailed(
+                "调用 D-Bus org.fcitx.Fcitx.Rime1.Deploy 失败（请确认已安装 Fcitx5 Rime 插件）".into(),
+            ));
+        }
+        let msg = "已触发 Rime 重新编译部署，雾凇拼音词库与左 Shift 配置已生效".to_string();
+        let _ = db.record_audit("ime", "deploy_rime", "rime_ice", &msg, 0, "ok");
+        Ok(ImeActionResult {
+            ok: true,
+            message: msg,
+            detail: None,
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let msg = "已更新 Rime 自定义补丁并模拟触发 Rime1.Deploy（非 Linux 预览模式）".to_string();
+        let _ = db.record_audit("ime", "deploy_rime", "rime_ice", &msg, 0, "ok");
+        Ok(ImeActionResult {
+            ok: true,
+            message: msg,
+            detail: None,
+        })
+    }
+}
+
+/// Enable or cleanly disable LinDeck-managed Chromium / Electron / Flatpak Wayland IME flags.
+pub fn configure_chromium_wayland_ime(db: &Database, enable: bool) -> CoreResult<ImeActionResult> {
+    let home = resolve_home_dir();
+    let touched = sync_chromium_wayland_ime_flags_with_roots(&home, enable)?;
+    let mut cfg = load_ime_config(db);
+    cfg.chromium_wayland_ime_flags = enable;
+    let _ = save_ime_config(db, &cfg)?;
+
+    let msg = if enable {
+        format!(
+            "已为 {} 个浏览器/Electron 配置写入 Wayland 输入法参数（重启浏览器生效）",
+            touched.len()
+        )
+    } else if touched.is_empty() {
+        "未发现需要清理的浏览器 Wayland 输入法参数".to_string()
+    } else {
+        format!(
+            "已安全移除 {} 个浏览器/Electron 配置文件中的 LinDeck Wayland 输入法参数",
+            touched.len()
+        )
+    };
+    let detail = if touched.is_empty() {
+        None
+    } else {
+        Some(touched.join("、"))
+    };
+    let _ = db.record_audit(
+        "ime",
+        "chromium_wayland_ime",
+        if enable { "enable" } else { "disable" },
+        &msg,
+        0,
+        "ok",
+    );
+    Ok(ImeActionResult {
+        ok: true,
+        message: msg,
+        detail,
+    })
 }
 
 /// Launch `fcitx5-configtool` GUI for power users.
@@ -2099,102 +2969,139 @@ pub fn open_fcitx5_configtool(db: &Database, remote_mgr: &RemoteInputManager) ->
 // ==================== One-Click Background Installer ====================
 
 #[cfg(target_os = "linux")]
+fn is_gitcode_direct_host(host: &str) -> bool {
+    host == "gitcode.com"
+        || host.ends_with(".gitcode.com")
+        || host == "gitcode.net"
+        || host.ends_with(".gitcode.net")
+        || host.ends_with(".myhuaweicloud.com")
+        || host.ends_with(".huaweicloud.com")
+        || host.ends_with(".aliyuncs.com")
+}
+
+#[cfg(target_os = "linux")]
 fn curl_download_https_allowlisted(
     url: &str,
     dest: &Path,
     allowed_hosts: &[&str],
     max_bytes: u64,
 ) -> CoreResult<u64> {
-    let mut current_url = url.to_string();
+    let mut current_url = url.trim().to_string();
+
+    // Step 1: Resolve every redirect hop via `GET -r 0-0 --max-redirs 0` (GitCode's ELB answers
+    // HEAD `-I` with synthetic 200 OK without Location, whereas GET returns the real 302).
+    // Every hop is strictly validated against HTTPS-443 + `allowed_hosts`.
+    let mut final_url: Option<String> = None;
     for _hop in 0..=8 {
-        let host = current_url
-            .strip_prefix("https://")
-            .and_then(|s| s.split('/').next())
-            .and_then(|h| h.split(':').next())
-            .map(|h| h.to_ascii_lowercase())
-            .ok_or_else(|| CoreError::SecurityViolation("仅允许 HTTPS 下载地址".into()))?;
-
-        if !allowed_hosts
-            .iter()
-            .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
-        {
-            return Err(CoreError::SecurityViolation(format!(
-                "拒绝访问未在白名单内的下载主机：{host}"
-            )));
+        let host = validate_ime_download_url(&current_url, allowed_hosts)?;
+        let mut probe = host_command("curl");
+        if is_gitcode_direct_host(&host) {
+            probe.args(["--noproxy", "*"]);
         }
-
-        // Probe headers for redirects first
-        let mut head = host_command("curl");
-        head.args([
+        probe.args([
             "-sS",
-            "-I",
+            "-r",
+            "0-0",
+            "-D",
+            "-",
+            "-o",
+            "/dev/null",
+            "--max-redirs",
+            "0",
             "--proto",
             "=https",
+            "--tlsv1.2",
+            "--http1.1",
             "--connect-timeout",
             "12",
             "--max-time",
-            "20",
+            "25",
             "-A",
             "LinDeck-IME/1.0",
             current_url.as_str(),
         ]);
-        if let Ok(out) = run_command_with_timeout(head, Duration::from_secs(25)) {
-            if out.status.success() {
-                let header_str = String::from_utf8_lossy(&out.stdout);
-                let (code, loc) = parse_http_redirect_header(&header_str);
-                if (300..400).contains(&code) {
-                    if let Some(next_loc) = loc {
-                        current_url = next_loc;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        let tmp = dest.with_extension("part");
-        let _ = fs::remove_file(&tmp);
-        let max_bytes_str = max_bytes.to_string();
-        let tmp_str = tmp.to_string_lossy().to_string();
-        let mut dl = host_command("curl");
-        dl.args([
-            "-sSL",
-            "--fail",
-            "--proto",
-            "=https",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "180",
-            "--max-filesize",
-            max_bytes_str.as_str(),
-            "-A",
-            "LinDeck-IME/1.0",
-            "-o",
-            tmp_str.as_str(),
-            current_url.as_str(),
-        ]);
-        let out = run_command_with_timeout(dl, Duration::from_secs(190)).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            CoreError::CommandFailed(format!("下载失败：{e}"))
-        })?;
+        let out = run_command_with_timeout(probe, Duration::from_secs(30))
+            .map_err(|e| CoreError::CommandFailed(format!("探测下载跳转失败：{e}")))?;
         if !out.status.success() {
-            let _ = fs::remove_file(&tmp);
             let err = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
-            return Err(CoreError::CommandFailed(format!("下载失败：{err}")));
+            return Err(CoreError::CommandFailed(format!("探测下载源失败：{err}")));
         }
 
-        let size = fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
-        if size == 0 || size > max_bytes {
-            let _ = fs::remove_file(&tmp);
-            return Err(CoreError::CommandFailed(format!(
-                "下载文件大小异常（{size} 字节）"
-            )));
+        let header_str = String::from_utf8_lossy(&out.stdout);
+        let (code, loc) = parse_http_redirect_header(&header_str);
+        if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            let Some(raw_loc) = loc else {
+                return Err(CoreError::CommandFailed(format!(
+                    "下载源返回 HTTP {code} 但缺少 Location 跳转头"
+                )));
+            };
+            let next = resolve_runtime_redirect_url(&current_url, &raw_loc)?;
+            validate_ime_download_url(&next, allowed_hosts)?;
+            current_url = next;
+            continue;
         }
-        fs::rename(&tmp, dest)?;
-        return Ok(size);
+        if matches!(code, 200 | 206) {
+            final_url = Some(current_url);
+            break;
+        }
+        return Err(CoreError::CommandFailed(format!(
+            "下载源返回异常 HTTP 状态码 {code}"
+        )));
     }
 
-    Err(CoreError::CommandFailed("重定向次数过多".into()))
+    let target_url = final_url.ok_or_else(|| CoreError::CommandFailed("重定向次数过多".into()))?;
+    let final_host = validate_ime_download_url(&target_url, allowed_hosts)?;
+
+    // Step 2: Download from the final validated URL with `--max-redirs 0` (never follow unvalidated hops)
+    let tmp = dest.with_extension("part");
+    let _ = fs::remove_file(&tmp);
+    ensure_not_symlink(&tmp)?;
+    let max_bytes_str = max_bytes.to_string();
+    let tmp_str = tmp.to_string_lossy().to_string();
+    let mut dl = host_command("curl");
+    if is_gitcode_direct_host(&final_host) {
+        dl.args(["--noproxy", "*"]);
+    }
+    dl.args([
+        "-sS",
+        "--fail",
+        "--max-redirs",
+        "0",
+        "--proto",
+        "=https",
+        "--tlsv1.2",
+        "--http1.1",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "180",
+        "--max-filesize",
+        max_bytes_str.as_str(),
+        "-A",
+        "LinDeck-IME/1.0",
+        "-o",
+        tmp_str.as_str(),
+        target_url.as_str(),
+    ]);
+    let out = run_command_with_timeout(dl, Duration::from_secs(190)).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        CoreError::CommandFailed(format!("下载失败：{e}"))
+    })?;
+    if !out.status.success() {
+        let _ = fs::remove_file(&tmp);
+        let err = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+        return Err(CoreError::CommandFailed(format!("下载失败：{err}")));
+    }
+
+    let size = fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+    if size == 0 || size > max_bytes {
+        let _ = fs::remove_file(&tmp);
+        return Err(CoreError::CommandFailed(format!(
+            "下载文件大小异常（{size} 字节）"
+        )));
+    }
+    fs::rename(&tmp, dest)?;
+    Ok(size)
 }
 
 #[cfg(target_os = "linux")]
@@ -2212,9 +3119,13 @@ fn download_and_install_rime_ice(
     let allowed_hosts: &[&str] = &[
         "gitcode.com",
         "raw.gitcode.com",
+        "cdn-static.gitcode.com",
+        "gitcode.net",
+        "myhuaweicloud.com",
+        "huaweicloud.com",
+        "aliyuncs.com",
         "github.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
+        "githubusercontent.com",
         "codeload.github.com",
     ];
 
@@ -2493,12 +3404,6 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                     scope = Some("user".into());
                 }
 
-                let scope_flag = if scope.as_deref() == Some("user") {
-                    "--user"
-                } else {
-                    "--system"
-                };
-
                 // 2. Build Flatpak package install list
                 let want_rime = engine_choice == "rime_ice" || engine_choice == "both";
                 let want_pinyin = engine_choice == "pinyin" || engine_choice == "both";
@@ -2530,7 +3435,14 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                     ));
                 }
 
-                for (pkg_id, label, pct) in pkgs {
+                // Recompute `scope_flag` on EVERY iteration so if `--system` falls back to `--user`,
+                // Fcitx5 and all its Rime/ChineseAddons extensions stay in the SAME Flatpak scope!
+                for (idx, (pkg_id, label, pct)) in pkgs.iter().copied().enumerate() {
+                    let scope_flag = if scope.as_deref() == Some("user") {
+                        "--user"
+                    } else {
+                        "--system"
+                    };
                     set_task_progress(
                         true,
                         &tid,
@@ -2546,9 +3458,11 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                         .map_err(|e| CoreError::CommandFailed(format!("安装 {pkg_id} 超时或失败：{e}")))?;
                     if !out.status.success() {
                         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                        // Retry once with --user if system scope lacked polkit auth on non-SteamOS distro
+                        // Retry with --user if system scope lacked polkit auth on non-SteamOS distro
                         if scope_flag == "--system"
-                            && (stderr.contains("permission") || stderr.contains("polkit") || stderr.contains("Not authorized"))
+                            && (stderr.contains("permission")
+                                || stderr.contains("polkit")
+                                || stderr.contains("Not authorized"))
                         {
                             let mut add_u = host_command("flatpak");
                             add_u.args([
@@ -2559,6 +3473,22 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                                 FLATHUB_REPO_URL,
                             ]);
                             let _ = run_command_with_timeout(add_u, Duration::from_secs(20));
+
+                            // If a previous package (e.g. Fcitx5 base app) was installed under --system,
+                            // ensure the base app also exists under --user so addon extensions mount cleanly.
+                            if idx > 0 && pkg_id != FLATPAK_COREKEYBOARD_ID {
+                                let mut base_u = host_command("flatpak");
+                                base_u.args([
+                                    "install",
+                                    "--user",
+                                    "-y",
+                                    "--noninteractive",
+                                    "flathub",
+                                    FLATPAK_FCITX5_ID,
+                                ]);
+                                let _ = run_command_with_timeout(base_u, Duration::from_secs(420));
+                            }
+
                             let mut inst_u = host_command("flatpak");
                             inst_u.args(["install", "--user", "-y", "--noninteractive", "flathub", pkg_id]);
                             let out_u = run_command_with_timeout(inst_u, Duration::from_secs(420))
@@ -2584,13 +3514,13 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                     rime_note = download_and_install_rime_ice(&home, &data_dir, true, &tid)?;
                 }
 
-                // 4. Write golden Fcitx5 + Rime + Plasma env + autostart config files
+                // 4. Write golden Fcitx5 + Rime + Plasma env + environment.d + Wayland/X11 startup hooks
                 set_task_progress(
                     true,
                     &tid,
                     "configure",
                     90.0,
-                    "正在写入左 Shift 中英切换配置、Plasma 环境变量与开机自启…",
+                    "正在写入左 Shift 中英切换配置、会话环境变量与开机自启…",
                     None,
                     false,
                 );
@@ -2604,17 +3534,17 @@ pub fn start_ime_setup(db: Arc<Database>, req: ImeSetupRequest) -> CoreResult<Im
                     is_wayland,
                 )?;
 
-                // 5. Start or reload Fcitx5 immediately
+                // 5. Start or reload Fcitx5 immediately and trigger Rime1.Deploy
                 set_task_progress(
                     true,
                     &tid,
                     "start_daemon",
                     96.0,
-                    "正在拉起 Fcitx5 输入法守护进程并部署词库…",
+                    "正在拉起 Fcitx5 守护进程并触发 Rime 雾凇词库编译部署…",
                     None,
                     false,
                 );
-                let daemon_note = reload_or_start_fcitx5_daemon(true, want_rime);
+                let daemon_note = reload_or_start_fcitx5_daemon(true, want_rime, is_wayland);
                 let summary = if rime_note.is_empty() {
                     format!("Fcitx5 中文输入法已安装并配置完成！{daemon_note}")
                 } else {
@@ -2705,9 +3635,42 @@ pub fn manage_corekeyboard(db: &Database, action: &str) -> CoreResult<ImeActionR
                     .map_err(|e| CoreError::CommandFailed(format!("安装 CoreKeyboard 失败：{e}")))?;
                 if !out.status.success() {
                     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Err(CoreError::CommandFailed(format!(
-                        "安装 CoreKeyboard 失败：{err}"
-                    )));
+                    if scope_flag == "--system"
+                        && (err.contains("permission")
+                            || err.contains("polkit")
+                            || err.contains("Not authorized"))
+                    {
+                        let mut add_u = host_command("flatpak");
+                        add_u.args([
+                            "remote-add",
+                            "--user",
+                            "--if-not-exists",
+                            "flathub",
+                            FLATHUB_REPO_URL,
+                        ]);
+                        let _ = run_command_with_timeout(add_u, Duration::from_secs(20));
+                        let mut retry = host_command("flatpak");
+                        retry.args([
+                            "install",
+                            "--user",
+                            "-y",
+                            "--noninteractive",
+                            "flathub",
+                            FLATPAK_COREKEYBOARD_ID,
+                        ]);
+                        let out_u = run_command_with_timeout(retry, Duration::from_secs(240))
+                            .map_err(|e| CoreError::CommandFailed(format!("安装 CoreKeyboard 失败：{e}")))?;
+                        if !out_u.status.success() {
+                            let err_u = String::from_utf8_lossy(&out_u.stderr).trim().to_string();
+                            return Err(CoreError::CommandFailed(format!(
+                                "安装 CoreKeyboard 失败：{err_u}"
+                            )));
+                        }
+                    } else {
+                        return Err(CoreError::CommandFailed(format!(
+                            "安装 CoreKeyboard 失败：{err}"
+                        )));
+                    }
                 }
                 let _ = db.record_audit(
                     "ime",
@@ -2719,7 +3682,46 @@ pub fn manage_corekeyboard(db: &Database, action: &str) -> CoreResult<ImeActionR
                 );
                 Ok(ImeActionResult {
                     ok: true,
-                    message: "CoreKeyboard 桌面悬浮软键盘安装完成，点击「唤起软键盘」即可使用".into(),
+                    message: "CoreKeyboard 桌面悬浮软键盘安装完成，点击「立即唤起软键盘」即可使用".into(),
+                    detail: None,
+                })
+            }
+            "uninstall" => {
+                let mut removed = false;
+                for scope_flag in ["--user", "--system"] {
+                    let mut cmd = host_command("flatpak");
+                    cmd.args([
+                        "uninstall",
+                        scope_flag,
+                        "-y",
+                        "--noninteractive",
+                        FLATPAK_COREKEYBOARD_ID,
+                    ]);
+                    if let Ok(out) = run_command_with_timeout(cmd, Duration::from_secs(60)) {
+                        if out.status.success() {
+                            removed = true;
+                        }
+                    }
+                }
+                let _ = db.record_audit(
+                    "ime",
+                    "corekeyboard_uninstall",
+                    FLATPAK_COREKEYBOARD_ID,
+                    if removed {
+                        "已卸载 CoreKeyboard 桌面悬浮软键盘"
+                    } else {
+                        "已尝试卸载 CoreKeyboard"
+                    },
+                    0,
+                    "ok",
+                );
+                Ok(ImeActionResult {
+                    ok: true,
+                    message: if removed {
+                        "已卸载 CoreKeyboard 桌面悬浮软键盘".into()
+                    } else {
+                        "未检测到可卸载的 CoreKeyboard Flatpak 包".into()
+                    },
                     detail: None,
                 })
             }
@@ -2728,10 +3730,16 @@ pub fn manage_corekeyboard(db: &Database, action: &str) -> CoreResult<ImeActionR
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (db, action);
+        let _ = db;
+        let msg = match action {
+            "install" => "非 Linux 预览模式：已模拟安装 CoreKeyboard",
+            "launch" => "非 Linux 预览模式：已模拟唤起 CoreKeyboard",
+            "uninstall" => "非 Linux 预览模式：已模拟卸载 CoreKeyboard",
+            _ => return Err(CoreError::InvalidInput("未知的 CoreKeyboard 操作".into())),
+        };
         Ok(ImeActionResult {
             ok: true,
-            message: "非 Linux 预览模式：已模拟 CoreKeyboard 操作".into(),
+            message: msg.into(),
             detail: None,
         })
     }
@@ -2785,29 +3793,52 @@ pub fn uninstall_or_restore_ime_with_roots(
         let _ = run_command_with_timeout(exit_cmd, Duration::from_secs(2));
     }
 
-    // 2. Remove LinDeck-managed Plasma env script & autostart entry
+    // 2. Remove LinDeck-managed Plasma env script, systemd environment.d conf, & managed autostart entry
     let env_path = plasma_env_script_path(home_dir);
     if env_path.is_file() {
         let _ = fs::remove_file(&env_path);
     }
 
-    let autostart_path = autostart_desktop_path(home_dir);
-    if autostart_path.is_file() {
-        let _ = fs::remove_file(&autostart_path);
+    let sysd_env_path = systemd_env_conf_path(home_dir);
+    if sysd_env_path.is_file() {
+        let _ = fs::remove_file(&sysd_env_path);
     }
 
-    // 3. Clean KWin Wayland InputMethod entry if present
+    // Preserve user-authored autostart entries unless managed by LinDeck or fully uninstalling Flatpak
+    let autostart_path = autostart_desktop_path(home_dir);
+    if autostart_path.is_file() {
+        let is_managed = fs::read_to_string(&autostart_path)
+            .map(|c| c.contains(LINDECK_MANAGED_MARKER))
+            .unwrap_or(false);
+        if is_managed || remove_flatpak {
+            let _ = fs::remove_file(&autostart_path);
+        }
+    }
+
+    // 2b. Clean any LinDeck-managed Chromium/Electron Wayland IME flags while keeping user flags
+    let _ = sync_chromium_wayland_ime_flags_with_roots(home_dir, false);
+
+    // 3. Clean KWin Wayland InputMethod entry if present & notify KWin
     let kwin = kwinrc_path(home_dir);
+    let mut cleaned_kwin = false;
     if kwin.is_file() {
         if let Ok(existing) = fs::read_to_string(&kwin) {
             if is_kwinrc_fcitx5_configured(&existing) {
                 let cleaned = patch_kwinrc_wayland_ime(&existing, None);
-                let _ = atomic_write_with_backup(&kwin, cleaned.as_bytes());
+                if atomic_write_with_backup(&kwin, cleaned.as_bytes()).is_ok() {
+                    cleaned_kwin = true;
+                }
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    if cleaned_kwin {
+        let _ = notify_kwin_reconfigure();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cleaned_kwin;
 
-    // 4. Optional Flatpak uninstall
+    // 4. Optional Flatpak uninstall across both --user and --system scopes
     #[cfg(target_os = "linux")]
     if remove_flatpak && command_exists_on_host("flatpak") {
         for pkg in [
@@ -2815,9 +3846,11 @@ pub fn uninstall_or_restore_ime_with_roots(
             FLATPAK_FCITX5_CHINESE_ID,
             FLATPAK_FCITX5_ID,
         ] {
-            let mut cmd = host_command("flatpak");
-            cmd.args(["uninstall", "-y", "--noninteractive", pkg]);
-            let _ = run_command_with_timeout(cmd, Duration::from_secs(60));
+            for scope_flag in ["--user", "--system"] {
+                let mut cmd = host_command("flatpak");
+                cmd.args(["uninstall", scope_flag, "-y", "--noninteractive", pkg]);
+                let _ = run_command_with_timeout(cmd, Duration::from_secs(60));
+            }
         }
     }
 
@@ -2829,7 +3862,6 @@ pub fn uninstall_or_restore_ime_with_roots(
         }
     }
 
-    let _ = remove_flatpak;
     Ok(())
 }
 
@@ -2852,6 +3884,7 @@ struct RemoteSessionShared {
     sent_count: AtomicUsize,
     req_counter: AtomicU64,
     recent_items: Mutex<VecDeque<RemoteInputHistoryItem>>,
+    last_client_seen_at: Mutex<Option<String>>,
     last_error: Mutex<Option<String>>,
 }
 
@@ -2879,9 +3912,15 @@ impl RemoteInputManager {
     }
 
     pub fn status(&self) -> RemoteInputStatus {
+        let live_ips = filter_remote_lan_candidates(detect_lan_ipv4_candidates());
         let guard = self.inner.lock();
         if let Some(ref srv) = *guard {
             let s = &srv.shared;
+            let available_ips = if live_ips.is_empty() {
+                s.available_ips.clone()
+            } else {
+                live_ips
+            };
             RemoteInputStatus {
                 running: !s.stop_flag.load(Ordering::Relaxed),
                 port: s.port,
@@ -2889,12 +3928,13 @@ impl RemoteInputManager {
                 url: Some(s.url.clone()),
                 qr_size: s.qr_size,
                 qr_svg_path: s.qr_svg_path.clone(),
-                available_ips: s.available_ips.clone(),
+                available_ips,
                 clipboard_backend: s.clipboard_backend.clone(),
                 key_injection_backend: s.key_injection_backend.clone(),
                 key_injection_available: s.key_injection_available,
                 sent_count: s.sent_count.load(Ordering::Relaxed),
                 recent_items: s.recent_items.lock().iter().cloned().collect(),
+                last_client_seen_at: s.last_client_seen_at.lock().clone(),
                 last_error: s.last_error.lock().clone(),
             }
         } else {
@@ -2904,13 +3944,25 @@ impl RemoteInputManager {
             let (clip, inj, inj_ok) = detect_clipboard_and_injection_backends(is_wayland);
             RemoteInputStatus {
                 running: false,
-                available_ips: detect_lan_ipv4_candidates(),
+                available_ips: live_ips,
                 clipboard_backend: clip,
                 key_injection_backend: inj,
                 key_injection_available: inj_ok,
                 ..Default::default()
             }
         }
+    }
+
+    pub fn clear_history(&self) -> RemoteInputStatus {
+        {
+            let guard = self.inner.lock();
+            if let Some(ref srv) = *guard {
+                srv.shared.recent_items.lock().clear();
+                srv.shared.sent_count.store(0, Ordering::Relaxed);
+                *srv.shared.last_error.lock() = None;
+            }
+        }
+        self.status()
     }
 
     pub fn start(
@@ -2920,7 +3972,7 @@ impl RemoteInputManager {
     ) -> CoreResult<RemoteInputStatus> {
         let _ = self.stop();
 
-        let available_ips = detect_lan_ipv4_candidates();
+        let available_ips = filter_remote_lan_candidates(detect_lan_ipv4_candidates());
         let selected_ip = preferred_ip
             .as_deref()
             .map(str::trim)
@@ -2972,6 +4024,7 @@ impl RemoteInputManager {
             sent_count: AtomicUsize::new(0),
             req_counter: AtomicU64::new(0),
             recent_items: Mutex::new(VecDeque::with_capacity(MAX_REMOTE_HISTORY)),
+            last_client_seen_at: Mutex::new(None),
             last_error: Mutex::new(None),
         });
 
@@ -3016,10 +4069,22 @@ impl Drop for RemoteInputManager {
 fn remote_accept_loop(listener: TcpListener, shared: Arc<RemoteSessionShared>) {
     while !shared.stop_flag.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _peer)) => {
+            Ok((stream, peer)) => {
                 if shared.stop_flag.load(Ordering::Relaxed) {
                     let _ = stream.shutdown(Shutdown::Both);
                     break;
+                }
+                if !is_allowed_remote_peer(peer.ip()) {
+                    let mut s = stream;
+                    let _ = write_http_response(
+                        &mut s,
+                        403,
+                        "Forbidden",
+                        "application/json; charset=utf-8",
+                        STRICT_API_CSP,
+                        r#"{"ok":false,"message":"仅允许同一局域网设备访问"}"#.as_bytes(),
+                    );
+                    continue;
                 }
                 let prev = shared.active_connections.fetch_add(1, Ordering::AcqRel);
                 if prev >= MAX_REMOTE_CONNECTIONS {
@@ -3074,10 +4139,30 @@ fn extract_query_param<'a>(target: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-fn read_http_request(stream: &mut TcpStream) -> io::Result<(String, String, Vec<u8>)> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(REMOTE_POLL_TIMEOUT))?;
-    stream.set_write_timeout(Some(REMOTE_WRITE_TIMEOUT))?;
+enum HttpReadError {
+    BadRequest(&'static str),
+    PayloadTooLarge,
+    Closed,
+}
+
+struct ParsedHttpRequest {
+    method: String,
+    target: String,
+    header_token: Option<String>,
+    body: Vec<u8>,
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+    stop_flag: &AtomicBool,
+) -> Result<ParsedHttpRequest, HttpReadError> {
+    stream.set_nonblocking(false).map_err(|_| HttpReadError::Closed)?;
+    stream
+        .set_read_timeout(Some(REMOTE_POLL_TIMEOUT))
+        .map_err(|_| HttpReadError::Closed)?;
+    stream
+        .set_write_timeout(Some(REMOTE_WRITE_TIMEOUT))
+        .map_err(|_| HttpReadError::Closed)?;
 
     let start = Instant::now();
     let mut buf = Vec::with_capacity(2048);
@@ -3085,52 +4170,64 @@ fn read_http_request(stream: &mut TcpStream) -> io::Result<(String, String, Vec<
     let header_end;
 
     loop {
-        if start.elapsed() > REMOTE_HEADER_TIMEOUT {
-            return Err(io::Error::new(ErrorKind::TimedOut, "header timeout"));
+        if stop_flag.load(Ordering::Relaxed) || start.elapsed() > REMOTE_HEADER_TIMEOUT {
+            return Err(HttpReadError::Closed);
         }
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             header_end = pos + 4;
             break;
         }
         if buf.len() >= MAX_REMOTE_HEADER_BYTES {
-            return Err(io::Error::new(ErrorKind::InvalidData, "header too large"));
+            return Err(HttpReadError::PayloadTooLarge);
         }
         match stream.read(&mut tmp) {
-            Ok(0) => return Err(io::Error::new(ErrorKind::UnexpectedEof, "eof")),
+            Ok(0) => return Err(HttpReadError::Closed),
             Ok(n) => buf.extend_from_slice(&tmp[..n]),
             Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(_) => return Err(HttpReadError::Closed),
         }
     }
 
     let header_str = String::from_utf8_lossy(&buf[..header_end]).to_string();
     let mut lines = header_str.split("\r\n");
-    let req_line = lines
-        .next()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "empty request"))?;
+    let req_line = lines.next().ok_or(HttpReadError::BadRequest("empty request"))?;
     let mut parts = req_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let target = parts.next().unwrap_or("").to_string();
+    if method.is_empty() || target.is_empty() {
+        return Err(HttpReadError::BadRequest("malformed request line"));
+    }
 
     let mut content_length: usize = 0;
+    let mut header_token: Option<String> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                content_length = v.trim().parse::<usize>().unwrap_or(0);
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("content-length") {
+                content_length = val
+                    .parse::<usize>()
+                    .map_err(|_| HttpReadError::BadRequest("invalid content-length"))?;
+            } else if key.eq_ignore_ascii_case("transfer-encoding")
+                && val.to_ascii_lowercase().contains("chunked")
+            {
+                return Err(HttpReadError::BadRequest("chunked transfer not supported"));
+            } else if key.eq_ignore_ascii_case("x-lindeck-token") && !val.is_empty() {
+                header_token = Some(val.to_string());
             }
         }
     }
     if content_length > MAX_REMOTE_BODY_BYTES {
-        return Err(io::Error::new(ErrorKind::InvalidData, "body too large"));
+        return Err(HttpReadError::PayloadTooLarge);
     }
 
     let mut body = buf[header_end..].to_vec();
     let body_start = Instant::now();
     while body.len() < content_length {
-        if body_start.elapsed() > REMOTE_BODY_TIMEOUT {
-            return Err(io::Error::new(ErrorKind::TimedOut, "body timeout"));
+        if stop_flag.load(Ordering::Relaxed) || body_start.elapsed() > REMOTE_BODY_TIMEOUT {
+            return Err(HttpReadError::Closed);
         }
         let need = (content_length - body.len()).min(tmp.len());
         match stream.read(&mut tmp[..need]) {
@@ -3139,12 +4236,17 @@ fn read_http_request(stream: &mut TcpStream) -> io::Result<(String, String, Vec<
             Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(_) => return Err(HttpReadError::Closed),
         }
     }
     body.truncate(content_length);
 
-    Ok((method, target, body))
+    Ok(ParsedHttpRequest {
+        method,
+        target,
+        header_token,
+        body,
+    })
 }
 
 fn write_http_response(
@@ -3178,6 +4280,7 @@ fn write_json_response(stream: &mut TcpStream, status: u16, payload: &serde_json
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Payload Too Large",
         _ => "Internal Server Error",
     };
     let bytes = serde_json::to_vec(payload).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
@@ -3240,11 +4343,50 @@ fn record_remote_history(shared: &RemoteSessionShared, preview: String, mode: &s
 }
 
 fn handle_remote_connection(mut stream: TcpStream, shared: &RemoteSessionShared) {
-    let Ok((method, target, body)) = read_http_request(&mut stream) else {
-        return;
+    let parsed = match read_http_request(&mut stream, &shared.stop_flag) {
+        Ok(p) => p,
+        Err(HttpReadError::BadRequest(msg)) => {
+            write_json_response(
+                &mut stream,
+                400,
+                &serde_json::json!({ "ok": false, "message": msg }),
+            );
+            return;
+        }
+        Err(HttpReadError::PayloadTooLarge) => {
+            write_json_response(
+                &mut stream,
+                413,
+                &serde_json::json!({ "ok": false, "message": "请求体超过 64 KiB 限制" }),
+            );
+            return;
+        }
+        Err(HttpReadError::Closed) => return,
     };
+
+    let ParsedHttpRequest {
+        method,
+        target,
+        header_token,
+        body,
+    } = parsed;
     let path = target.split('?').next().unwrap_or("/");
-    let token = extract_query_param(&target, "t");
+
+    if method == "GET" && path == "/favicon.ico" {
+        let _ = write_http_response(
+            &mut stream,
+            204,
+            "No Content",
+            "image/x-icon",
+            STRICT_API_CSP,
+            b"",
+        );
+        return;
+    }
+
+    let token = header_token
+        .as_deref()
+        .or_else(|| extract_query_param(&target, "t"));
     if !verify_token_ct(&shared.token, token) {
         write_json_response(
             &mut stream,
@@ -3253,6 +4395,8 @@ fn handle_remote_connection(mut stream: TcpStream, shared: &RemoteSessionShared)
         );
         return;
     }
+
+    *shared.last_client_seen_at.lock() = Some(Utc::now().to_rfc3339());
 
     match (method.as_str(), path) {
         ("GET", "/") => {
@@ -3463,12 +4607,13 @@ fn handle_remote_connection(mut stream: TcpStream, shared: &RemoteSessionShared)
             };
             match inject_remote_key(&req.key) {
                 Ok(backend) => {
-                    let copied = if req.key == "ctrl_c" || req.key == "ctrl_x" {
-                        thread::sleep(Duration::from_millis(90));
-                        read_system_clipboard().ok()
-                    } else {
-                        None
-                    };
+                    let copied =
+                        if req.key == "ctrl_c" || req.key == "ctrl_shift_c" || req.key == "ctrl_x" {
+                            thread::sleep(Duration::from_millis(90));
+                            read_system_clipboard().ok()
+                        } else {
+                            None
+                        };
                     record_remote_history(shared, format!("[快捷键] {}", req.key), "key", true);
                     write_json_response(
                         &mut stream,
@@ -3514,11 +4659,11 @@ pub fn render_mobile_keyboard_html(
     key_available: bool,
     terminal_mode_default: bool,
 ) -> String {
-    let mode_badge = if key_available {
-        format!("自动上屏已就绪 · {key_backend}")
+    let mode_badge = escape_html_text(&if key_available {
+        format!("自动上屏 · {key_backend}")
     } else {
-        format!("双向剪贴板模式 · {clipboard_backend}")
-    };
+        format!("双向剪贴板 · {clipboard_backend}")
+    });
     let term_checked = if terminal_mode_default { "checked" } else { "" };
 
     format!(
@@ -3526,116 +4671,245 @@ pub fn render_mobile_keyboard_html(
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>LinDeck · 手机远程中文键盘</title>
 <style nonce="{nonce}">
-:root{{--bg:#0b0f17;--card:#131a26;--card2:#1a2434;--border:rgba(255,255,255,.1);--text:#f1f5f9;--muted:#94a3b8;--pri:#3b82f6;--pri2:#2563eb;--ok:#10b981;--warn:#f59e0b;}}
+:root{{--bg:#0b0f17;--card:#131a26;--card2:#1b2638;--input:#0c1220;--border:rgba(255,255,255,.11);--text:#f1f5f9;--muted:#94a3b8;--pri:#3b82f6;--pri2:#2563eb;--ok:#10b981;--ok-ink:#6ee7b7;--err-ink:#fca5a5;--accent-ink:#93c5fd;}}
+@media (prefers-color-scheme: light){{:root{{--bg:#edf2f7;--card:#ffffff;--card2:#f1f5f9;--input:#f8fafc;--border:rgba(15,23,42,.12);--text:#0f172a;--muted:#475569;--pri:#0066dc;--pri2:#0052b3;--ok:#0f8a4b;--ok-ink:#047857;--err-ink:#dc2626;--accent-ink:#0066dc;}}}}
 *{{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}}
-body{{margin:0;padding:14px 12px 32px;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}}
-.wrap{{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;}}
-.hdr{{display:flex;align-items:center;justify-content:space-between;gap:8px;}}
-.title{{font-size:16px;font-weight:700;letter-spacing:-.2px;}}
-.badge{{font-size:11px;padding:4px 9px;border-radius:999px;background:rgba(16,185,129,.14);color:#6ee7b7;border:1px solid rgba(16,185,129,.28);}}
-.card{{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:13px;display:flex;flex-direction:column;gap:10px;}}
+body{{margin:0;padding:12px 12px max(28px,env(safe-area-inset-bottom));background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}}
+.wrap{{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:11px;}}
+.hdr{{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}}
+.title{{font-size:16px;font-weight:700;letter-spacing:-.2px;display:flex;align-items:center;gap:7px;}}
+.dot{{width:8px;height:8px;border-radius:999px;background:var(--ok);display:inline-block;}}
+.dot.off{{background:#ef4444;}}
+.badge{{font-size:12px;padding:4px 9px;border-radius:999px;background:rgba(16,185,129,.14);color:var(--ok-ink);border:1px solid rgba(16,185,129,.3);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}}
+.card{{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:9px;}}
 .hint{{font-size:12px;color:var(--muted);line-height:1.5;}}
-textarea{{width:100%;min-height:108px;border-radius:12px;border:1px solid rgba(59,130,246,.35);background:#0d1320;color:var(--text);padding:12px;font-size:16px;line-height:1.5;resize:vertical;outline:none;}}
+.ta-wrap{{position:relative;}}
+textarea{{width:100%;min-height:104px;border-radius:12px;border:1px solid rgba(59,130,246,.38);background:var(--input);color:var(--text);padding:11px 12px;font-size:16px;line-height:1.5;resize:vertical;outline:none;}}
 textarea:focus{{border-color:var(--pri);box-shadow:0 0 0 3px rgba(59,130,246,.18);}}
+.ta-meta{{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);margin-top:4px;}}
+.link-btn{{background:none;border:none;color:var(--accent-ink);font-size:12px;font-weight:600;padding:2px 6px;cursor:pointer;}}
 .row{{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}}
-.btn{{border:1px solid var(--border);background:var(--card2);color:var(--text);border-radius:12px;padding:11px 14px;font-size:14px;font-weight:600;cursor:pointer;flex:1;min-width:96px;text-align:center;transition:transform .06s,background .12s;}}
+.btn{{border:1px solid var(--border);background:var(--card2);color:var(--text);border-radius:12px;padding:11px 12px;font-size:14px;font-weight:600;cursor:pointer;flex:1;min-width:92px;min-height:44px;text-align:center;transition:transform .06s,opacity .12s;}}
 .btn:active{{transform:scale(.97);}}
+.btn:disabled{{opacity:.55;cursor:default;}}
 .btn-pri{{background:var(--pri);border-color:transparent;color:#fff;}}
 .btn-pri:active{{background:var(--pri2);}}
-.btn-ok{{background:rgba(16,185,129,.16);border-color:rgba(16,185,129,.35);color:#6ee7b7;}}
-.btn-sm{{padding:9px 8px;font-size:12px;min-width:64px;border-radius:10px;}}
-.grid4{{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;}}
-.status{{font-size:12px;min-height:18px;color:#93c5fd;}}
-.status.ok{{color:#6ee7b7;}}
-.status.err{{color:#fca5a5;}}
+.btn-ok{{background:rgba(16,185,129,.16);border-color:rgba(16,185,129,.35);color:var(--ok-ink);}}
+.btn-sm{{padding:8px 6px;font-size:12px;min-width:0;min-height:40px;border-radius:10px;}}
+.btn-chip{{flex:none;min-width:auto;min-height:34px;padding:6px 10px;font-size:12px;border-radius:999px;}}
+.grid4{{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;}}
+.status{{font-size:12px;min-height:18px;color:var(--accent-ink);}}
+.status.ok{{color:var(--ok-ink);}}
+.status.err{{color:var(--err-ink);}}
 .chk{{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);}}
-.clip-box{{background:#0d1320;border:1px solid var(--border);border-radius:10px;padding:10px;font-size:13px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto;color:#cbd5e1;}}
-.sec-title{{font-size:12px;font-weight:600;color:var(--muted);display:flex;justify-content:space-between;align-items:center;}}
+.clip-box{{background:var(--input);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:13px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto;color:var(--text);user-select:text;-webkit-user-select:text;}}
+.sec-title{{font-size:12px;font-weight:600;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}}
+.snip-row{{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}}
+.hist-list{{display:flex;flex-wrap:wrap;gap:6px;}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="hdr">
-    <div class="title">LinDeck 远程中文键盘</div>
+    <div class="title"><span class="dot" id="connDot"></span>LinDeck 远程中文键盘</div>
     <div class="badge">{mode_badge}</div>
   </div>
 
   <div class="card">
-    <div class="hint">直接用手机自带的搜狗/讯飞/微信输入法或<b>语音听写</b>输入，点一下即可实时上屏到 Steam Deck 当前光标处。</div>
-    <textarea id="txt" placeholder="点这里开始用手机打字或语音输入…" autocomplete="off"></textarea>
+    <div class="hint">用手机搜狗 / 讯飞 / 微信键盘或<b>语音听写</b>输入，点一下即可上屏到 Steam Deck 当前光标处。</div>
+    <div class="ta-wrap">
+      <textarea id="txt" placeholder="点这里开始打字或语音听写…" autocomplete="off" maxlength="8192"></textarea>
+      <div class="ta-meta">
+        <span id="charCount">0 / 8192</span>
+        <button type="button" class="link-btn" id="btnClearTxt">清空输入</button>
+      </div>
+    </div>
     <div class="row">
-      <button class="btn btn-pri" id="btnPaste">发送并上屏</button>
-      <button class="btn btn-ok" id="btnPasteEnter">上屏 + 回车</button>
-      <button class="btn" id="btnClipOnly">仅传剪贴板</button>
+      <button type="button" class="btn btn-pri" id="btnPaste">发送并上屏</button>
+      <button type="button" class="btn btn-ok" id="btnPasteEnter">上屏 + 回车</button>
+      <button type="button" class="btn" id="btnClipOnly">仅传剪贴板</button>
     </div>
     <div class="row" style="justify-content:space-between;">
-      <label class="chk"><input type="checkbox" id="chkTerm" {term_checked}> Konsole 终端粘贴 (Ctrl+Shift+V)</label>
-      <label class="chk"><input type="checkbox" id="chkClear" checked> 发送后清空</label>
+      <label class="chk"><input type="checkbox" id="chkTerm" {term_checked}> Konsole 终端模式 (^⇧C/^⇧V)</label>
+      <label class="chk"><input type="checkbox" id="chkEnterSend"> 回车即发送</label>
+      <label class="chk"><input type="checkbox" id="chkClear" checked> 发后清空</label>
     </div>
     <div class="status" id="st">已连接 Steam Deck · 局域网零云端直连</div>
   </div>
 
   <div class="card">
-    <div class="sec-title"><span>常用快捷键（免外接键盘神器）</span></div>
-    <div class="grid4">
-      <button class="btn btn-sm" data-key="enter">回车 ↵</button>
-      <button class="btn btn-sm" data-key="backspace">退格 ⌫</button>
-      <button class="btn btn-sm" data-key="tab">Tab ⇥</button>
-      <button class="btn btn-sm" data-key="escape">Esc</button>
-      <button class="btn btn-sm" data-key="ctrl_a">全选 ^A</button>
-      <button class="btn btn-sm" data-key="ctrl_c">复制 ^C</button>
-      <button class="btn btn-sm" data-key="ctrl_v">粘贴 ^V</button>
-      <button class="btn btn-sm" data-key="ctrl_z">撤销 ^Z</button>
-      <button class="btn btn-sm" data-key="left">← 左</button>
-      <button class="btn btn-sm" data-key="up">↑ 上</button>
-      <button class="btn btn-sm" data-key="down">↓ 下</button>
-      <button class="btn btn-sm" data-key="right">→ 右</button>
+    <div class="sec-title">
+      <span>常用快捷键（免外接键盘）</span>
+      <span id="termKeyHint" style="font-weight:500;">标准模式</span>
     </div>
+    <div class="grid4">
+      <button type="button" class="btn btn-sm" data-key="enter">回车 ↵</button>
+      <button type="button" class="btn btn-sm" data-key="backspace">退格 ⌫</button>
+      <button type="button" class="btn btn-sm" data-key="space">空格 ␣</button>
+      <button type="button" class="btn btn-sm" data-key="delete">删除 Del</button>
+      <button type="button" class="btn btn-sm" data-key="shift_toggle">中/英 Shift</button>
+      <button type="button" class="btn btn-sm" data-key="tab">Tab ⇥</button>
+      <button type="button" class="btn btn-sm" data-key="escape">Esc</button>
+      <button type="button" class="btn btn-sm" data-key="ctrl_a">全选 ^A</button>
+      <button type="button" class="btn btn-sm" id="btnKeyCopy" data-key="ctrl_c">复制 ^C</button>
+      <button type="button" class="btn btn-sm" id="btnKeyPaste" data-key="ctrl_v">粘贴 ^V</button>
+      <button type="button" class="btn btn-sm" data-key="ctrl_z">撤销 ^Z</button>
+      <button type="button" class="btn btn-sm" data-key="ctrl_y">重做 ^Y</button>
+      <button type="button" class="btn btn-sm" data-key="left">← 左</button>
+      <button type="button" class="btn btn-sm" data-key="up">↑ 上</button>
+      <button type="button" class="btn btn-sm" data-key="down">↓ 下</button>
+      <button type="button" class="btn btn-sm" data-key="right">→ 右</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title">
+      <span>常用短语 / 命令片段</span>
+      <button type="button" class="link-btn" id="btnSaveSnippet">+ 保存当前文字为短语</button>
+    </div>
+    <div class="snip-row" id="snippetBox"></div>
+    <div class="hist-list" id="histBox"></div>
   </div>
 
   <div class="card">
     <div class="sec-title">
       <span>Steam Deck 剪贴板（双向同步）</span>
       <div class="row" style="gap:6px;">
-        <button class="btn btn-sm" id="btnPull" style="flex:none;padding:6px 10px;">拉取 Deck 剪贴板</button>
-        <button class="btn btn-sm" id="btnCopyPhone" style="flex:none;padding:6px 10px;">复制到手机</button>
+        <button type="button" class="btn btn-chip" id="btnPull">拉取 Deck 剪贴板</button>
+        <button type="button" class="btn btn-chip btn-ok" id="btnCopyPhone">复制到手机</button>
       </div>
     </div>
-    <div class="clip-box" id="clipBox">点击「拉取 Deck 剪贴板」查看 Steam Deck 上当前复制的文字（也可直接点上方「复制 ^C」一键拷到手机）。</div>
+    <div class="clip-box" id="clipBox">点击「拉取 Deck 剪贴板」查看 Steam Deck 当前剪贴板（或点上方「复制」一键拷回手机）。</div>
   </div>
 </div>
 
 <script nonce="{nonce}">
 (function(){{
   const TOKEN = "{token}";
+  if (window.history && typeof window.history.replaceState === "function") {{
+    try {{ window.history.replaceState(null, "", "/"); }} catch (_) {{}}
+  }}
   const txt = document.getElementById("txt");
   const st = document.getElementById("st");
+  const connDot = document.getElementById("connDot");
+  const charCount = document.getElementById("charCount");
   const chkTerm = document.getElementById("chkTerm");
   const chkClear = document.getElementById("chkClear");
+  const chkEnterSend = document.getElementById("chkEnterSend");
+  const btnKeyCopy = document.getElementById("btnKeyCopy");
+  const btnKeyPaste = document.getElementById("btnKeyPaste");
+  const termKeyHint = document.getElementById("termKeyHint");
   const clipBox = document.getElementById("clipBox");
+  const snippetBox = document.getElementById("snippetBox");
+  const histBox = document.getElementById("histBox");
+  const DEFAULT_SNIPPETS = ["/home/deck/", "sudo ", "flatpak ", "steam://"];
+  const SNIP_KEY = "lindeck_ime_snippets_v1";
   let lastDeckClip = "";
+  let sending = false;
+  let localHist = [];
+
+  function buzz() {{
+    try {{ if (navigator.vibrate) navigator.vibrate(12); }} catch (_) {{}}
+  }}
 
   function setStatus(msg, cls) {{
     st.textContent = msg;
     st.className = "status " + (cls || "");
   }}
 
+  function updateCount() {{
+    charCount.textContent = txt.value.length + " / 8192";
+  }}
+
+  function syncTerminalLabels() {{
+    const t = !!chkTerm.checked;
+    btnKeyCopy.setAttribute("data-key", t ? "ctrl_shift_c" : "ctrl_c");
+    btnKeyCopy.textContent = t ? "终端复制 ^⇧C" : "复制 ^C";
+    btnKeyPaste.setAttribute("data-key", t ? "ctrl_shift_v" : "ctrl_v");
+    btnKeyPaste.textContent = t ? "终端粘贴 ^⇧V" : "粘贴 ^V";
+    termKeyHint.textContent = t ? "Konsole 终端模式" : "标准模式";
+  }}
+
+  function loadSnippets() {{
+    try {{
+      const raw = localStorage.getItem(SNIP_KEY);
+      if (raw) {{
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length > 0) return arr.slice(0, 12);
+      }}
+    }} catch (_) {{}}
+    return DEFAULT_SNIPPETS.slice();
+  }}
+
+  function saveSnippets(list) {{
+    try {{ localStorage.setItem(SNIP_KEY, JSON.stringify(list.slice(0, 12))); }} catch (_) {{}}
+  }}
+
+  function renderSnippets() {{
+    const list = loadSnippets();
+    snippetBox.innerHTML = "";
+    list.forEach((item, idx) => {{
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn btn-chip";
+      b.textContent = item.length > 18 ? item.slice(0, 18) + "…" : item;
+      b.addEventListener("click", () => {{
+        buzz();
+        txt.value = (txt.value || "") + item;
+        updateCount();
+        txt.focus();
+      }});
+      if (idx >= DEFAULT_SNIPPETS.length) {{
+        b.addEventListener("contextmenu", (ev) => {{
+          ev.preventDefault();
+          const next = loadSnippets().filter((_, i) => i !== idx);
+          saveSnippets(next);
+          renderSnippets();
+        }});
+      }}
+      snippetBox.appendChild(b);
+    }});
+  }}
+
+  function renderHistory() {{
+    histBox.innerHTML = "";
+    localHist.slice(0, 5).forEach((item) => {{
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn btn-chip";
+      b.textContent = "重发: " + (item.length > 12 ? item.slice(0, 12) + "…" : item);
+      b.addEventListener("click", () => {{
+        txt.value = item;
+        updateCount();
+        txt.focus();
+      }});
+      histBox.appendChild(b);
+    }});
+  }}
+
   async function api(path, method, payload) {{
-    const opts = {{ method: method || "GET", headers: {{}} }};
+    const opts = {{
+      method: method || "GET",
+      headers: {{ "X-LinDeck-Token": TOKEN }}
+    }};
     if (payload !== undefined) {{
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(payload);
     }}
-    const res = await fetch(path + "?t=" + encodeURIComponent(TOKEN), opts);
+    const res = await fetch(path, opts);
+    if (res.ok) connDot.classList.remove("off");
     return await res.json();
   }}
 
   async function sendText(mode) {{
+    if (sending) return;
     const val = txt.value;
     if (!val) {{ setStatus("请先输入要发送的文字", "err"); txt.focus(); return; }}
+    sending = true;
+    buzz();
     setStatus("正在发送…");
     try {{
       const data = await api("/api/type", "POST", {{
@@ -3645,15 +4919,48 @@ textarea:focus{{border-color:var(--pri);box-shadow:0 0 0 3px rgba(59,130,246,.18
       }});
       if (data.ok) {{
         setStatus(data.message || "发送成功", "ok");
-        if (chkClear.checked) txt.value = "";
+        localHist = [val, ...localHist.filter((x) => x !== val)].slice(0, 6);
+        renderHistory();
+        if (chkClear.checked) {{
+          txt.value = "";
+          updateCount();
+        }}
         txt.focus();
       }} else {{
         setStatus(data.message || "发送失败", "err");
       }}
     }} catch (e) {{
+      connDot.classList.add("off");
       setStatus("连接中断，请确认手机与 Steam Deck 在同一 Wi-Fi", "err");
+    }} finally {{
+      sending = false;
     }}
   }}
+
+  txt.addEventListener("input", updateCount);
+  txt.addEventListener("keydown", (e) => {{
+    if (chkEnterSend.checked && e.key === "Enter" && !e.shiftKey && !e.isComposing) {{
+      e.preventDefault();
+      sendText("paste");
+    }}
+  }});
+  chkTerm.addEventListener("change", syncTerminalLabels);
+  document.getElementById("btnClearTxt").addEventListener("click", () => {{
+    txt.value = "";
+    updateCount();
+    txt.focus();
+  }});
+  document.getElementById("btnSaveSnippet").addEventListener("click", () => {{
+    const val = txt.value.trim();
+    if (!val) {{ setStatus("先在上方输入文字再保存为短语", "err"); return; }}
+    const list = loadSnippets();
+    if (!list.includes(val)) {{
+      list.push(val);
+      saveSnippets(list);
+      renderSnippets();
+      setStatus("已保存常用短语（长按自定义短语可删除）", "ok");
+    }}
+  }});
 
   document.getElementById("btnPaste").addEventListener("click", () => sendText("paste"));
   document.getElementById("btnPasteEnter").addEventListener("click", () => sendText("paste_enter"));
@@ -3662,6 +4969,7 @@ textarea:focus{{border-color:var(--pri);box-shadow:0 0 0 3px rgba(59,130,246,.18
   document.querySelectorAll("[data-key]").forEach((btn) => {{
     btn.addEventListener("click", async () => {{
       const key = btn.getAttribute("data-key");
+      buzz();
       setStatus("发送按键 " + key + " …");
       try {{
         const data = await api("/api/key", "POST", {{ key }});
@@ -3671,12 +4979,14 @@ textarea:focus{{border-color:var(--pri);box-shadow:0 0 0 3px rgba(59,130,246,.18
           clipBox.textContent = data.clipboard;
         }}
       }} catch (e) {{
+        connDot.classList.add("off");
         setStatus("发送按键失败，请检查网络连接", "err");
       }}
     }});
   }});
 
   document.getElementById("btnPull").addEventListener("click", async () => {{
+    buzz();
     setStatus("正在读取 Steam Deck 剪贴板…");
     try {{
       const data = await api("/api/clipboard", "GET");
@@ -3688,28 +4998,56 @@ textarea:focus{{border-color:var(--pri);box-shadow:0 0 0 3px rgba(59,130,246,.18
         setStatus(data.message || "读取剪贴板失败", "err");
       }}
     }} catch (e) {{
+      connDot.classList.add("off");
       setStatus("读取失败，请检查网络连接", "err");
     }}
   }});
 
   document.getElementById("btnCopyPhone").addEventListener("click", async () => {{
     if (!lastDeckClip) {{ setStatus("请先拉取 Steam Deck 剪贴板内容", "err"); return; }}
+    buzz();
+    let copied = false;
     try {{
-      if (navigator.clipboard && navigator.clipboard.writeText) {{
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {{
         await navigator.clipboard.writeText(lastDeckClip);
-      }} else {{
+        copied = true;
+      }}
+    }} catch (_) {{ copied = false; }}
+    if (!copied) {{
+      try {{
         const ta = document.createElement("textarea");
         ta.value = lastDeckClip;
+        ta.setAttribute("readonly", "");
+        ta.contentEditable = "true";
+        ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px;";
         document.body.appendChild(ta);
+        ta.focus();
         ta.select();
-        document.execCommand("copy");
+        ta.setSelectionRange(0, 999999);
+        copied = !!document.execCommand("copy");
         document.body.removeChild(ta);
-      }}
+      }} catch (_) {{ copied = false; }}
+    }}
+    if (copied) {{
       setStatus("已复制到手机剪贴板！", "ok");
-    }} catch (e) {{
-      setStatus("手机浏览器拦截了自动复制，请长按下方文本框手动复制", "err");
+    }} else {{
+      setStatus("当前浏览器限制自动复制，请长按下方剪贴板框手动复制", "err");
     }}
   }});
+
+  setInterval(async () => {{
+    if (document.hidden) return;
+    try {{
+      const res = await api("/api/ping", "GET");
+      if (res && res.ok) connDot.classList.remove("off");
+    }} catch (_) {{
+      connDot.classList.add("off");
+    }}
+  }}, 15000);
+
+  syncTerminalLabels();
+  renderSnippets();
+  updateCount();
 }})();
 </script>
 </body>
@@ -3738,6 +5076,7 @@ mod tests {
             vertical_candidates: true,
             font_size: 99,
             auto_paste_terminal_mode: true,
+            chromium_wayland_ime_flags: true,
         };
         let norm = raw.normalized();
         assert_eq!(norm.engine, "rime_ice");
@@ -3745,25 +5084,38 @@ mod tests {
         assert_eq!(norm.candidate_page_size, 7);
         assert_eq!(norm.font_size, 20);
         assert!(norm.traditional_chinese);
+        assert!(norm.chromium_wayland_ime_flags);
     }
 
     #[test]
-    fn plasma_env_scripts_differentiate_x11_and_wayland() {
+    fn plasma_env_and_systemd_conf_differentiate_x11_and_wayland() {
         let x11 = build_plasma_env_script(false);
         assert!(x11.contains("export GTK_IM_MODULE='fcitx'"));
         assert!(x11.contains("export QT_IM_MODULE='fcitx'"));
         assert!(x11.contains("export XMODIFIERS='@im=fcitx'"));
+        assert!(x11.contains("export GLFW_IM_MODULE='ibus'"));
         assert_eq!(detect_env_script_mode(&x11), "x11");
 
         let wl = build_plasma_env_script(true);
         assert!(wl.contains("export XMODIFIERS='@im=fcitx'"));
+        assert!(wl.contains("export QT_IM_MODULES='wayland;fcitx;ibus'"));
         assert!(!wl.contains("GTK_IM_MODULE"));
-        assert!(!wl.contains("QT_IM_MODULE"));
+        assert!(!wl.contains("QT_IM_MODULE="));
         assert_eq!(detect_env_script_mode(&wl), "wayland");
+
+        let sysd_wl = build_systemd_environment_d_conf(true);
+        assert!(sysd_wl.contains("XMODIFIERS=@im=fcitx"));
+        assert!(sysd_wl.contains("QT_IM_MODULES=wayland;fcitx;ibus"));
+        assert!(!sysd_wl.contains("export "));
+        assert!(!sysd_wl.contains("GTK_IM_MODULE="));
+
+        let sysd_x11 = build_systemd_environment_d_conf(false);
+        assert!(sysd_x11.contains("GTK_IM_MODULE=fcitx"));
+        assert!(sysd_x11.contains("QT_IM_MODULE=fcitx"));
     }
 
     #[test]
-    fn fcitx5_profile_and_shift_config_avoid_rime_double_trigger() {
+    fn fcitx5_profile_shift_and_rime_configs_avoid_conflicts() {
         let cfg_rime = ImeUserConfig {
             engine: "rime_ice".into(),
             shift_toggle_mode: "commit_code".into(),
@@ -3775,12 +5127,19 @@ mod tests {
         assert!(prof.contains("Name=rime"));
         assert!(prof.contains("Name=pinyin"));
 
-        // When Rime is active, AltTriggerKeys must NOT bind Shift_L (Rime ascii_composer handles it)
+        // When Rime is active with Left Shift enabled: AltTriggerKeys must NOT bind Shift_L,
+        // ActiveByDefault=True so Left Shift works immediately, and no Control+Shift_L Konsole clash.
         let gcfg_rime = build_fcitx5_global_config(&cfg_rime, true);
         assert!(!gcfg_rime.contains("[Hotkey/AltTriggerKeys]"));
+        assert!(!gcfg_rime.contains("AltTriggerKeys="));
+        assert!(!gcfg_rime.contains("0=Control+Shift_L"));
+        assert!(gcfg_rime.contains("ActiveByDefault=True"));
         let rime_yaml = build_rime_default_custom_yaml(&cfg_rime);
         assert!(rime_yaml.contains("Shift_L: commit_code"));
         assert!(rime_yaml.contains("menu/page_size: 7"));
+
+        let rime_addon = build_fcitx5_rime_addon_config();
+        assert!(rime_addon.contains("PreeditInApplication=True"));
 
         // When Pinyin is active, AltTriggerKeys SHOULD bind Shift_L
         let cfg_py = ImeUserConfig {
@@ -3791,7 +5150,161 @@ mod tests {
         };
         let gcfg_py = build_fcitx5_global_config(&cfg_py, false);
         assert!(gcfg_py.contains("[Hotkey/AltTriggerKeys]\n0=Shift_L"));
+        assert!(gcfg_py.contains("ActiveByDefault=False"));
         assert!(gcfg_py.contains("DefaultPageSize=9"));
+    }
+
+    #[test]
+    fn finds_rime_traditionalization_switch_index_dynamically() {
+        let default_schema = "\
+schema:
+  schema_id: rime_ice
+switches:
+  - name: ascii_mode
+    states: [ 中, A ]
+  - name: ascii_punct
+    states: [ ¥, $ ]
+  - name: traditionalization # 简繁切换
+    states: [ 简, 繁 ]
+  - name: emoji
+    reset: 1
+";
+        assert_eq!(
+            find_rime_switch_index(default_schema, "traditionalization"),
+            Some(2)
+        );
+
+        let reordered_schema = "\
+switches:
+  - name: ascii_mode
+  - name: emoji
+  - name: full_shape
+  - name: traditionalization
+engine:
+  translators: []
+";
+        assert_eq!(
+            find_rime_switch_index(reordered_schema, "traditionalization"),
+            Some(3)
+        );
+        let custom = build_rime_ice_custom_yaml_with_index(
+            &ImeUserConfig {
+                traditional_chinese: true,
+                ..Default::default()
+            },
+            3,
+        );
+        assert!(custom.contains(r#""switches/@3/reset": 1"#));
+    }
+
+    #[test]
+    fn chromium_wayland_ime_flags_block_preserves_user_flags_and_cleans_up() {
+        let user_existing = "--force-dark-mode\n--enable-gpu-rasterization\n";
+        let enabled = patch_chromium_ime_flags_block(user_existing, true);
+        assert!(has_chromium_ime_flags_block(&enabled));
+        assert!(enabled.contains("--force-dark-mode"));
+        assert!(enabled.contains("--enable-wayland-ime"));
+        assert!(enabled.contains("--wayland-text-input-version=3"));
+
+        // Idempotent re-apply
+        let enabled_again = patch_chromium_ime_flags_block(&enabled, true);
+        assert_eq!(enabled, enabled_again);
+
+        // Clean strip restores exact user flags
+        let stripped = patch_chromium_ime_flags_block(&enabled, false);
+        assert!(!has_chromium_ime_flags_block(&stripped));
+        assert_eq!(stripped, user_existing);
+
+        // Empty when file had only LinDeck block
+        let only_block = patch_chromium_ime_flags_block("", true);
+        assert_eq!(patch_chromium_ime_flags_block(&only_block, false), "");
+    }
+
+    #[test]
+    fn download_url_validator_blocks_spoofs_and_allows_gitcode_cdn() {
+        let hosts: &[&str] = &[
+            "gitcode.com",
+            "myhuaweicloud.com",
+            "github.com",
+            "githubusercontent.com",
+            "codeload.github.com",
+        ];
+        assert!(validate_ime_download_url(
+            "https://gitcode.com/alltogether/lindeck/releases/download/ime-assets/rime-ice.zip",
+            hosts
+        )
+        .is_ok());
+        assert!(validate_ime_download_url(
+            "https://obs.cn-north-4.myhuaweicloud.com/bucket/rime-ice.zip",
+            hosts
+        )
+        .is_ok());
+        assert!(validate_ime_download_url(
+            "https://codeload.github.com/iDvel/rime-ice/zip/refs/heads/main",
+            hosts
+        )
+        .is_ok());
+
+        for evil in [
+            "http://gitcode.com/rime-ice.zip",
+            "https://gitcode.com:8443/rime-ice.zip",
+            "https://gitcode.com@evil.example/rime-ice.zip",
+            "https://evil.example?.gitcode.com/rime-ice.zip",
+            "https://evil.example#.github.com/rime-ice.zip",
+            "https://gitcode.com/foo\nX-Inject: 1",
+            "https://untrusted.example.com/rime-ice.zip",
+        ] {
+            assert!(
+                validate_ime_download_url(evil, hosts).is_err(),
+                "expected {evil} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_lan_filter_and_peer_guard_block_virtual_nics_and_wan() {
+        let filtered = filter_remote_lan_candidates(vec![
+            LanIpCandidate {
+                iface: "wlan0".into(),
+                ip: "192.168.1.42".into(),
+                kind: "wifi".into(),
+                label: "Wi-Fi".into(),
+            },
+            LanIpCandidate {
+                iface: "tailscale0".into(),
+                ip: "100.88.1.2".into(),
+                kind: "other".into(),
+                label: "TS".into(),
+            },
+            LanIpCandidate {
+                iface: "tun0".into(),
+                ip: "198.18.0.1".into(),
+                kind: "other".into(),
+                label: "FakeIP".into(),
+            },
+            LanIpCandidate {
+                iface: "mullvad0".into(),
+                ip: "10.64.0.2".into(),
+                kind: "other".into(),
+                label: "VPN".into(),
+            },
+            LanIpCandidate {
+                iface: "docker0".into(),
+                ip: "172.17.0.1".into(),
+                kind: "other".into(),
+                label: "Docker".into(),
+            },
+        ]);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].iface, "wlan0");
+
+        assert!(is_allowed_remote_peer("127.0.0.1".parse().unwrap()));
+        assert!(is_allowed_remote_peer("192.168.1.20".parse().unwrap()));
+        assert!(is_allowed_remote_peer("10.0.0.5".parse().unwrap()));
+        assert!(is_allowed_remote_peer("::ffff:192.168.1.20".parse().unwrap()));
+        assert!(!is_allowed_remote_peer("8.8.8.8".parse().unwrap()));
+        assert!(!is_allowed_remote_peer("198.18.0.1".parse().unwrap()));
+        assert!(!is_allowed_remote_peer("100.64.0.10".parse().unwrap()));
     }
 
     #[test]
@@ -3833,79 +5346,138 @@ mod tests {
     }
 
     #[test]
-    fn token_ct_verification_and_key_allowlist() {
+    fn token_ct_verification_key_allowlist_and_ydotool_mapping() {
         assert!(verify_token_ct("abcdef123456", Some("abcdef123456")));
         assert!(!verify_token_ct("abcdef123456", Some("abcdef123457")));
         assert!(!verify_token_ct("abcdef123456", Some("short")));
         assert!(!verify_token_ct("abcdef123456", None));
 
-        assert!(is_valid_remote_key_action("ctrl_v"));
-        assert!(is_valid_remote_key_action("ctrl_shift_v"));
-        assert!(is_valid_remote_key_action("enter"));
+        for valid in [
+            "ctrl_v",
+            "ctrl_shift_v",
+            "ctrl_shift_c",
+            "shift_toggle",
+            "space",
+            "delete",
+            "home",
+            "end",
+            "ctrl_y",
+            "enter",
+        ] {
+            assert!(is_valid_remote_key_action(valid));
+            assert!(
+                ydotool_key_args_for_action(valid).is_some(),
+                "missing ydotool keycode mapping for {valid}"
+            );
+        }
         assert!(!is_valid_remote_key_action("rm -rf /"));
         assert!(!is_valid_remote_key_action("alt_f4"));
+        assert!(ydotool_key_args_for_action("alt_f4").is_none());
     }
 
     #[test]
-    fn write_and_restore_ime_files_in_isolated_temp_home() {
+    fn write_and_restore_ime_files_respects_wayland_vs_x11_and_user_files() {
         let tmp = std::env::temp_dir().join(format!("lindeck-ime-test-{}", Uuid::new_v4().simple()));
         let db = Database::open(&tmp.join("test.db")).unwrap();
+
+        // Seed a reordered rime_ice.schema.yaml to verify dynamic switch index resolution
+        let rime_dir = flatpak_fcitx5_rime_dir(&tmp);
+        fs::create_dir_all(&rime_dir).unwrap();
+        fs::write(
+            rime_dir.join("rime_ice.schema.yaml"),
+            "switches:\n  - name: ascii_mode\n  - name: emoji\n  - name: full_shape\n  - name: traditionalization\n",
+        )
+        .unwrap();
 
         let cfg = ImeUserConfig {
             engine: "rime_ice".into(),
             shift_toggle_mode: "commit_text".into(),
             candidate_page_size: 5,
-            traditional_chinese: false,
+            traditional_chinese: true,
+            chromium_wayland_ime_flags: true,
             ..Default::default()
         };
         save_ime_config(&db, &cfg).unwrap();
 
+        // 1. X11 mode writes autostart + plasma env + systemd environment.d
+        write_ime_config_files_with_roots(&tmp, &cfg, true, Some("system"), true, false, false)
+            .unwrap();
+        assert!(autostart_desktop_path(&tmp).is_file());
+        assert!(systemd_env_conf_path(&tmp).is_file());
+        assert!(flatpak_fcitx5_config_dir(&tmp).join("conf/rime.conf").is_file());
+        assert!(fs::read_to_string(rime_dir.join("rime_ice.custom.yaml"))
+            .unwrap()
+            .contains(r#""switches/@3/reset": 1"#));
+
+        // 2. Switching to Wayland removes LinDeck autostart (no KWin dual-launch conflict!) and binds kwinrc
         write_ime_config_files_with_roots(&tmp, &cfg, true, Some("system"), true, false, true)
             .unwrap();
-
         assert!(plasma_env_script_path(&tmp).is_file());
-        assert!(autostart_desktop_path(&tmp).is_file());
-        assert!(flatpak_fcitx5_config_dir(&tmp).join("profile").is_file());
-        assert!(flatpak_fcitx5_rime_dir(&tmp).join("default.custom.yaml").is_file());
+        assert!(systemd_env_conf_path(&tmp).is_file());
+        assert!(
+            !autostart_desktop_path(&tmp).exists(),
+            "LinDeck autostart must be removed on Wayland to avoid KWin race"
+        );
         assert!(is_kwinrc_fcitx5_configured(
             &fs::read_to_string(kwinrc_path(&tmp)).unwrap()
         ));
 
         let ov = inspect_ime_hub_with_roots(&db, &tmp, RemoteInputStatus::default());
         assert!(ov.env_hook_configured);
+        assert!(ov.systemd_env_configured);
         assert_eq!(ov.env_hook_mode, "wayland");
-        assert!(ov.autostart_configured);
+        assert!(!ov.autostart_configured);
         assert!(ov.kwin_wayland_ime_configured);
+        assert!(ov.chromium_wayland_ime_configured);
         assert_eq!(ov.config.candidate_page_size, 5);
+
+        // 3. Preserve user-authored autostart entry on hooks-only restore
+        fs::create_dir_all(autostart_desktop_path(&tmp).parent().unwrap()).unwrap();
+        fs::write(
+            autostart_desktop_path(&tmp),
+            "[Desktop Entry]\nName=Custom User Fcitx\n",
+        )
+        .unwrap();
 
         uninstall_or_restore_ime_with_roots(&tmp, false, false).unwrap();
         assert!(!plasma_env_script_path(&tmp).exists());
-        assert!(!autostart_desktop_path(&tmp).exists());
+        assert!(!systemd_env_conf_path(&tmp).exists());
+        assert!(
+            autostart_desktop_path(&tmp).is_file(),
+            "user-authored autostart should be preserved on hooks-only restore"
+        );
         assert!(!is_kwinrc_fcitx5_configured(
             &fs::read_to_string(kwinrc_path(&tmp)).unwrap()
         ));
+        assert!(!detect_chromium_wayland_ime_status(&tmp).0);
 
         let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
-    fn mobile_html_embeds_nonce_and_no_external_cdn() {
+    fn mobile_html_embeds_nonce_escapes_labels_and_has_ios_copy_and_shift() {
         let html = render_mobile_keyboard_html(
             "tok123",
             "nonce999",
             "KDE Klipper",
-            "X11 XTest",
+            "X11 <script>alert(1)</script>",
             true,
             false,
         );
         assert!(html.contains(r#"<style nonce="nonce999">"#));
         assert!(html.contains(r#"<script nonce="nonce999">"#));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains(r#"data-key="shift_toggle""#));
+        assert!(html.contains("setSelectionRange(0, 999999)"));
+        assert!(html.contains("X-LinDeck-Token"));
+        assert!(html.contains("history.replaceState"));
         assert!(!html.contains("http://"));
         assert!(!html.contains("https://"));
     }
 
     #[test]
-    fn remote_input_manager_enforces_token_auth_serves_ui_and_stops_cleanly() {
+    fn remote_input_manager_enforces_auth_header_limits_and_stops_cleanly() {
         let mgr = RemoteInputManager::new();
         assert!(!mgr.status().running);
 
@@ -3926,7 +5498,15 @@ mod tests {
         let _ = bad.read_to_string(&mut resp_bad);
         assert!(resp_bad.starts_with("HTTP/1.1 403"));
 
-        // 2. Valid token -> 200 HTML with nonce CSP
+        // 2. /favicon.ico -> 204 No Content
+        let mut fav = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
+        fav.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut resp_fav = String::new();
+        let _ = fav.read_to_string(&mut resp_fav);
+        assert!(resp_fav.starts_with("HTTP/1.1 204"));
+
+        // 3. Valid token -> 200 HTML with nonce CSP
         let mut ok_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
         ok_req
             .write_all(format!("GET /?t={token} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
@@ -3937,23 +5517,50 @@ mod tests {
         assert!(resp_ok.contains("Content-Security-Policy:"));
         assert!(resp_ok.contains("LinDeck 远程中文键盘"));
 
-        // 3. Valid GET /api/ping -> always 200 JSON (works even on headless CI)
+        // 4. Header token auth on GET /api/ping -> 200 JSON + records last_client_seen_at
         let mut ping_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
         ping_req
-            .write_all(format!("GET /api/ping?t={token} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .write_all(
+                format!("GET /api/ping HTTP/1.1\r\nHost: localhost\r\nX-LinDeck-Token: {token}\r\n\r\n")
+                    .as_bytes(),
+            )
             .unwrap();
         let mut resp_ping = String::new();
         let _ = ping_req.read_to_string(&mut resp_ping);
         assert!(resp_ping.starts_with("HTTP/1.1 200"));
         assert!(resp_ping.contains("\"ok\":true"));
+        assert!(mgr.status().last_client_seen_at.is_some());
 
-        // 4. Empty text POST /api/type -> always 400 Bad Request
+        // 5. Malformed Content-Length -> 400; Oversize Content-Length -> 413
+        let mut bad_cl = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
+        bad_cl
+            .write_all(
+                format!("POST /api/type HTTP/1.1\r\nHost: localhost\r\nX-LinDeck-Token: {token}\r\nContent-Length: nope\r\n\r\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let mut resp_bad_cl = String::new();
+        let _ = bad_cl.read_to_string(&mut resp_bad_cl);
+        assert!(resp_bad_cl.starts_with("HTTP/1.1 400"));
+
+        let mut big_cl = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
+        big_cl
+            .write_all(
+                format!("POST /api/type HTTP/1.1\r\nHost: localhost\r\nX-LinDeck-Token: {token}\r\nContent-Length: 999999\r\n\r\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let mut resp_big_cl = String::new();
+        let _ = big_cl.read_to_string(&mut resp_big_cl);
+        assert!(resp_big_cl.starts_with("HTTP/1.1 413"));
+
+        // 6. Empty text POST /api/type -> 400 Bad Request
         let empty_payload = r#"{"text":"","mode":"paste"}"#;
         let mut empty_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
         empty_req
             .write_all(
                 format!(
-                    "POST /api/type?t={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{empty_payload}",
+                    "POST /api/type HTTP/1.1\r\nHost: localhost\r\nX-LinDeck-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{empty_payload}",
                     empty_payload.len()
                 )
                 .as_bytes(),
@@ -3964,13 +5571,13 @@ mod tests {
         assert!(resp_empty.starts_with("HTTP/1.1 400"));
         assert!(resp_empty.contains("\"ok\":false"));
 
-        // 5. Valid POST /api/type -> 200 JSON when a clipboard backend is active, or graceful 500 on headless CI
+        // 7. Valid POST /api/type -> 200 JSON when clipboard backend active, or graceful 500 on headless CI
         let payload = r#"{"text":"你好SteamDeck","mode":"paste"}"#;
         let mut post_req = TcpStream::connect(("127.0.0.1", st.port)).unwrap();
         post_req
             .write_all(
                 format!(
-                    "POST /api/type?t={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+                    "POST /api/type HTTP/1.1\r\nHost: localhost\r\nX-LinDeck-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
                     payload.len()
                 )
                 .as_bytes(),
@@ -3984,6 +5591,10 @@ mod tests {
             assert!(resp_post.contains("\"ok\":true"));
             assert_eq!(after.sent_count, 1);
             assert_eq!(after.recent_items[0].preview, "你好SteamDeck");
+
+            let cleared = mgr.clear_history();
+            assert_eq!(cleared.sent_count, 0);
+            assert!(cleared.recent_items.is_empty());
         } else {
             assert!(resp_post.starts_with("HTTP/1.1 500"), "resp_post={resp_post}");
             assert!(resp_post.contains("\"ok\":false"));

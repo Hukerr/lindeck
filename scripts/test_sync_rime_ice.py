@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,29 @@ class TestSyncRimeIce(unittest.TestCase):
             self._make_sample_zip(src_zip, valid=True, zip_slip=True)
             with self.assertRaises(ValueError):
                 mod.validate_rime_ice_zip(src_zip, min_bytes=10)
+
+    def test_rejects_symlink_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src_zip = Path(td) / "symlink.zip"
+            with zipfile.ZipFile(src_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("rime-ice-main/rime_ice.schema.yaml", "schema:\n  schema_id: rime_ice\n")
+                zf.writestr("rime-ice-main/default.yaml", "config_version: '2026'\n")
+                zf.writestr("rime-ice-main/cn_dicts/base.dict.yaml", "name: base\n")
+                info = zipfile.ZipInfo("rime-ice-main/evil_link")
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zf.writestr(info, "/etc/passwd")
+            with self.assertRaises(ValueError):
+                mod.validate_rime_ice_zip(src_zip, min_bytes=10)
+
+    def test_rejects_uncompressed_size_bomb(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src_zip = Path(td) / "bomb.zip"
+            with zipfile.ZipFile(src_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("rime-ice-main/rime_ice.schema.yaml", "schema:\n  schema_id: rime_ice\n")
+                zf.writestr("rime-ice-main/default.yaml", "config_version: '2026'\n")
+                zf.writestr("rime-ice-main/cn_dicts/base.dict.yaml", "A" * 4096)
+            with self.assertRaises(ValueError):
+                mod.validate_rime_ice_zip(src_zip, min_bytes=10, max_uncompressed_bytes=1024)
 
 
 if __name__ == "__main__":

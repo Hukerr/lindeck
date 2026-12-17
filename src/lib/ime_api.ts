@@ -17,6 +17,7 @@ export interface ImeUserConfig {
   vertical_candidates: boolean;
   font_size: number;
   auto_paste_terminal_mode: boolean;
+  chromium_wayland_ime_flags: boolean;
 }
 
 export interface ImeDiagnosticItem {
@@ -57,6 +58,7 @@ export interface RemoteInputStatus {
   key_injection_available: boolean;
   sent_count: number;
   recent_items: RemoteInputHistoryItem[];
+  last_client_seen_at: string | null;
   last_error: string | null;
 }
 
@@ -74,13 +76,18 @@ export interface ImeHubOverview {
   fcitx5_rime_addon_installed: boolean;
   fcitx5_chinese_addons_installed: boolean;
   rime_ice_installed: boolean;
+  rime_ice_deployed: boolean;
   rime_ice_version: string | null;
   fcitx5_running: boolean;
   fcitx5_state_label: string;
   env_hook_configured: boolean;
   env_hook_mode: string;
+  systemd_env_configured: boolean;
   autostart_configured: boolean;
   kwin_wayland_ime_configured: boolean;
+  wayland_autostart_conflict: boolean;
+  chromium_wayland_ime_configured: boolean;
+  chromium_wayland_ime_targets: string[];
   corekeyboard_installed: boolean;
   clipboard_backend: string;
   key_injection_backend: string;
@@ -117,50 +124,49 @@ let mockConfig: ImeUserConfig = {
   vertical_candidates: false,
   font_size: 13,
   auto_paste_terminal_mode: false,
+  chromium_wayland_ime_flags: false,
 };
 
 let mockInstalled = false;
+let mockRimeDeployed = false;
 let mockCoreKeyboard = false;
+let mockChromiumFlags = false;
 let mockRemoteRunning = false;
+let mockRemoteIp = "192.168.1.108";
+let mockRemoteHistory: RemoteInputHistoryItem[] = [];
 let mockClipboard = "欢迎使用 LinDeck 远程中文键盘";
 
 const MOCK_IPS: LanIpCandidate[] = [
   { iface: "wlan0", ip: "192.168.1.108", kind: "wifi", label: "Wi-Fi (wlan0) · 192.168.1.108" },
+  { iface: "eth0", ip: "192.168.1.215", kind: "ethernet", label: "有线网 (eth0) · 192.168.1.215" },
 ];
 
 function mockRemoteStatus(): RemoteInputStatus {
+  const activeItems = mockRemoteRunning ? mockRemoteHistory : [];
   return {
     running: mockRemoteRunning,
     port: mockRemoteRunning ? 48721 : 0,
-    selected_ip: mockRemoteRunning ? "192.168.1.108" : null,
-    url: mockRemoteRunning ? "http://192.168.1.108:48721/?t=preview_token_demo" : null,
+    selected_ip: mockRemoteRunning ? mockRemoteIp : null,
+    url: mockRemoteRunning ? `http://${mockRemoteIp}:48721/?t=preview_token_demo` : null,
     qr_size: mockRemoteRunning ? 29 : 0,
     qr_svg_path: mockRemoteRunning
       ? "M4,4h7v7h-7zM5,5h5v5h-5zM6,6h3v3h-3zM18,4h7v7h-7zM19,5h5v5h-5zM20,6h3v3h-3zM4,18h7v7h-7zM5,19h5v5h-5zM6,20h3v3h-3zM13,13h3v3h-3zM18,18h3v3h-3zM22,22h3v3h-3z"
       : "",
     available_ips: MOCK_IPS,
     clipboard_backend: "KDE Klipper (D-Bus)",
-    key_injection_backend: "X11 XTest (免装工具直输)",
+    key_injection_backend: "XWayland 直输 + 剪贴板同步（原生 Wayland 窗口点粘贴）",
     key_injection_available: true,
-    sent_count: mockRemoteRunning ? 2 : 0,
-    recent_items: mockRemoteRunning
-      ? [
-          {
-            preview: "艾尔登法环 黄金树幽影",
-            mode: "paste",
-            injected: true,
-            received_at: new Date().toISOString(),
-          },
-        ]
-      : [],
+    sent_count: activeItems.length,
+    recent_items: activeItems,
+    last_client_seen_at: mockRemoteRunning ? new Date().toISOString() : null,
     last_error: null,
   };
 }
 
 function buildMockOverview(): ImeHubOverview {
   return {
-    session_type: "x11",
-    is_wayland: false,
+    session_type: "wayland",
+    is_wayland: true,
     is_steamos: true,
     steamos_immutable: true,
     flatpak_available: true,
@@ -172,21 +178,28 @@ function buildMockOverview(): ImeHubOverview {
     fcitx5_rime_addon_installed: mockInstalled,
     fcitx5_chinese_addons_installed: mockInstalled,
     rime_ice_installed: mockInstalled,
+    rime_ice_deployed: mockInstalled && mockRimeDeployed,
     rime_ice_version: mockInstalled ? "2026.12.17" : null,
     fcitx5_running: mockInstalled,
     fcitx5_state_label: mockInstalled ? "运行中（待命/英文态）" : "未运行",
     env_hook_configured: mockInstalled,
-    env_hook_mode: mockInstalled ? "x11" : "none",
-    autostart_configured: mockInstalled,
-    kwin_wayland_ime_configured: false,
+    env_hook_mode: mockInstalled ? "wayland" : "none",
+    systemd_env_configured: mockInstalled,
+    autostart_configured: false,
+    kwin_wayland_ime_configured: mockInstalled,
+    wayland_autostart_conflict: false,
+    chromium_wayland_ime_configured: mockChromiumFlags,
+    chromium_wayland_ime_targets: mockChromiumFlags
+      ? ["Chrome", "Chromium", "Edge", "VS Code", "Electron"]
+      : [],
     corekeyboard_installed: mockCoreKeyboard,
     clipboard_backend: "KDE Klipper (D-Bus)",
-    key_injection_backend: "X11 XTest (免装工具直输)",
+    key_injection_backend: "XWayland 直输 + 剪贴板同步（原生 Wayland 窗口点粘贴）",
     key_injection_available: true,
     decky_installed: true,
     better_keyboard_installed: false,
     needs_relogin_hint: false,
-    config: { ...mockConfig },
+    config: { ...mockConfig, chromium_wayland_ime_flags: mockChromiumFlags },
     diagnostics: [
       {
         id: "fcitx5_install",
@@ -196,11 +209,31 @@ function buildMockOverview(): ImeHubOverview {
           ? "作用域：system（SteamOS 系统升级不会丢失）"
           : "点击上方一键安装即可免密码自动部署，不影响系统只读分区。",
       },
+      ...(mockInstalled
+        ? [
+            {
+              id: "rime_ice",
+              severity: mockRimeDeployed ? "ok" : "warn",
+              title: mockRimeDeployed
+                ? "雾凇拼音 (rime-ice) 词库已编译部署"
+                : "雾凇拼音词库等待 Rime 首次编译部署",
+              detail: mockRimeDeployed
+                ? "版本：2026.12.17 · build/ 词库缓存已就绪，支持左 Shift 秒切中英"
+                : "点击「部署词库」即可触发 Rime1.Deploy 编译词库。",
+            },
+            {
+              id: "kwin_wayland",
+              severity: "ok",
+              title: "Plasma 6 Wayland KWin 虚拟键盘接口已绑定 Fcitx5",
+              detail: "已避免 autostart 重复拉起冲突，原生 Wayland 窗口可精准跟随光标。",
+            },
+          ]
+        : []),
       {
         id: "remote_backend",
         severity: "ok",
-        title: "手机扫码打字通道：KDE Klipper (D-Bus) / X11 XTest (免装工具直输)",
-        detail: "支持手机直接输入中文并自动模拟粘贴上屏，同时支持方向键、回车、Ctrl+C 拷回手机。",
+        title: "手机扫码打字通道：KDE Klipper (D-Bus) / XWayland 直输 + 剪贴板同步",
+        detail: "支持手机直接输入中文并自动模拟粘贴上屏，同时支持方向键、回车、Shift 切中英与 Ctrl+C 拷回手机。",
       },
     ],
     task: {
@@ -227,11 +260,12 @@ export async function inspectImeHub(): Promise<ImeHubOverview> {
 export async function startImeSetup(req: ImeSetupRequest): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     mockInstalled = true;
+    mockRimeDeployed = true;
     if (req.install_corekeyboard) mockCoreKeyboard = true;
     mockConfig.engine = req.engine === "pinyin" ? "pinyin" : "rime_ice";
     return {
       ok: true,
-      message: "已模拟完成 Fcitx5 + 雾凇拼音安装（预览模式）",
+      message: "已模拟完成 Fcitx5 + 雾凇拼音安装并部署词库（预览模式）",
       detail: "mock-task",
     };
   }
@@ -248,16 +282,42 @@ export async function getImeTaskProgress(): Promise<ImeTaskProgress> {
 export async function applyImeConfig(config: ImeUserConfig): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     mockConfig = { ...config };
-    return { ok: true, message: "已保存输入法配置并热生效（预览模式）", detail: null };
+    mockChromiumFlags = Boolean(config.chromium_wayland_ime_flags);
+    mockRimeDeployed = true;
+    return { ok: true, message: "已保存输入法配置并触发 Rime 热部署（预览模式）", detail: null };
   }
   return invoke<ImeActionResult>("apply_ime_config", { config });
 }
 
 export async function restartImeDaemon(): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
-    return { ok: true, message: "已重启 Fcitx5 守护进程（预览模式）", detail: null };
+    mockRimeDeployed = true;
+    return { ok: true, message: "已重启 Fcitx5 守护进程并重新部署词库（预览模式）", detail: null };
   }
   return invoke<ImeActionResult>("restart_ime_daemon");
+}
+
+export async function deployRimeSchema(): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    mockRimeDeployed = true;
+    return { ok: true, message: "已触发 Rime1.Deploy，雾凇拼音词库与左 Shift 已生效（预览模式）", detail: null };
+  }
+  return invoke<ImeActionResult>("deploy_rime_schema");
+}
+
+export async function configureChromiumWaylandIme(enable: boolean): Promise<ImeActionResult> {
+  if (!isTauriRuntime()) {
+    mockChromiumFlags = enable;
+    mockConfig.chromium_wayland_ime_flags = enable;
+    return {
+      ok: true,
+      message: enable
+        ? "已为 5 个浏览器/Electron 配置写入 Wayland 输入法参数（预览模式）"
+        : "已移除浏览器 Wayland 输入法参数（预览模式）",
+      detail: enable ? "Chrome、Chromium、Edge、VS Code、Electron" : null,
+    };
+  }
+  return invoke<ImeActionResult>("configure_chromium_wayland_ime", { enable });
 }
 
 export async function openFcitx5Configtool(): Promise<ImeActionResult> {
@@ -267,15 +327,20 @@ export async function openFcitx5Configtool(): Promise<ImeActionResult> {
   return invoke<ImeActionResult>("open_fcitx5_configtool");
 }
 
-export async function manageCorekeyboard(action: "install" | "launch"): Promise<ImeActionResult> {
+export async function manageCorekeyboard(
+  action: "install" | "launch" | "uninstall",
+): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     if (action === "install") mockCoreKeyboard = true;
+    if (action === "uninstall") mockCoreKeyboard = false;
     return {
       ok: true,
       message:
         action === "install"
           ? "CoreKeyboard 安装完成（预览模式）"
-          : "已唤起 CoreKeyboard 桌面悬浮软键盘（预览模式）",
+          : action === "uninstall"
+            ? "已卸载 CoreKeyboard（预览模式）"
+            : "已唤起 CoreKeyboard 桌面悬浮软键盘（预览模式）",
       detail: null,
     };
   }
@@ -288,6 +353,7 @@ export async function uninstallOrRestoreIme(
 ): Promise<ImeActionResult> {
   if (!isTauriRuntime()) {
     if (removeFlatpak) mockInstalled = false;
+    mockChromiumFlags = false;
     return { ok: true, message: "已还原系统输入法钩子（预览模式）", detail: null };
   }
   return invoke<ImeActionResult>("uninstall_or_restore_ime", {
@@ -307,6 +373,17 @@ export async function startRemoteInputServer(
 ): Promise<RemoteInputStatus> {
   if (!isTauriRuntime()) {
     mockRemoteRunning = true;
+    if (preferredIp) mockRemoteIp = preferredIp;
+    if (mockRemoteHistory.length === 0) {
+      mockRemoteHistory = [
+        {
+          preview: "艾尔登法环 黄金树幽影",
+          mode: "paste",
+          injected: true,
+          received_at: new Date().toISOString(),
+        },
+      ];
+    }
     return mockRemoteStatus();
   }
   return invoke<RemoteInputStatus>("start_remote_input_server", {
@@ -318,9 +395,18 @@ export async function startRemoteInputServer(
 export async function stopRemoteInputServer(): Promise<RemoteInputStatus> {
   if (!isTauriRuntime()) {
     mockRemoteRunning = false;
+    mockRemoteHistory = [];
     return mockRemoteStatus();
   }
   return invoke<RemoteInputStatus>("stop_remote_input_server");
+}
+
+export async function clearRemoteInputHistory(): Promise<RemoteInputStatus> {
+  if (!isTauriRuntime()) {
+    mockRemoteHistory = [];
+    return mockRemoteStatus();
+  }
+  return invoke<RemoteInputStatus>("clear_remote_input_history");
 }
 
 export async function readDeckClipboard(): Promise<string> {

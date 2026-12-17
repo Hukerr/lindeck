@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -41,6 +42,8 @@ ATTRIBUTION_FILENAME = "ATTRIBUTION.md"
 
 MIN_ARCHIVE_BYTES = 1 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 120 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 12_000
+MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 GITHUB_API_BASE = "https://api.github.com"
 USER_AGENT = "LinDeck-IME-Mirror/1.0"
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -50,6 +53,7 @@ def validate_rime_ice_zip(
     path: Path,
     min_bytes: int = MIN_ARCHIVE_BYTES,
     max_bytes: int = MAX_ARCHIVE_BYTES,
+    max_uncompressed_bytes: int = MAX_UNCOMPRESSED_BYTES,
 ) -> int:
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Refusing non-regular file or symlink: {path}")
@@ -60,15 +64,26 @@ def validate_rime_ice_zip(
     has_schema = False
     has_default = False
     has_cn_dict = False
+    total_uncompressed = 0
 
     with zipfile.ZipFile(path, "r") as zf:
         infos = zf.infolist()
         if not infos:
             raise ValueError("Archive is empty")
+        if len(infos) > MAX_ARCHIVE_ENTRIES:
+            raise ValueError(f"Archive has too many entries: {len(infos)}")
         for info in infos:
+            unix_mode = (info.external_attr >> 16) & 0o170000
+            if unix_mode == stat.S_IFLNK:
+                raise ValueError(f"Refusing symlink entry in archive: {info.filename}")
             name = info.filename.replace("\\", "/")
             if name.startswith("/") or name.startswith("../") or "/../" in name or name == "..":
                 raise ValueError(f"Unsafe zip entry path: {name}")
+            total_uncompressed += info.file_size
+            if total_uncompressed > max_uncompressed_bytes:
+                raise ValueError(
+                    f"Archive uncompressed size {total_uncompressed} exceeds cap {max_uncompressed_bytes}"
+                )
             parts = [p for p in name.split("/") if p]
             if not parts:
                 continue
@@ -192,16 +207,28 @@ def fetch_upstream_head(upstream_repo: str, ref: str = "main") -> tuple[str, str
     return version, sha, dl_url
 
 
-def download_upstream_zip(url: str, dest: Path) -> None:
+def download_upstream_zip(url: str, dest: Path, max_bytes: int = MAX_ARCHIVE_BYTES) -> None:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"Refusing non-HTTPS download URL: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".part")
-    with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
-        shutil.copyfileobj(resp, out, length=1024 * 1024)
-    tmp.replace(dest)
+    written = 0
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ValueError(f"Downloaded archive exceeded maximum cap ({max_bytes} bytes)")
+                out.write(chunk)
+        tmp.replace(dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def sync_to_github(output_dir: Path, github_repo: str, tag: str, target_sha: str | None) -> None:

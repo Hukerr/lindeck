@@ -200,6 +200,8 @@ use crate::core::software::{
 };
 use crate::core::ime::{
     apply_ime_config as core_apply_ime_config,
+    configure_chromium_wayland_ime as core_configure_chromium_wayland_ime,
+    deploy_rime_schema as core_deploy_rime_schema,
     get_ime_task_progress as core_get_ime_task_progress,
     inspect_ime_hub as core_inspect_ime_hub,
     manage_corekeyboard as core_manage_corekeyboard,
@@ -5984,6 +5986,30 @@ pub async fn restart_ime_daemon(state: State<'_, AppState>) -> Result<ImeActionR
 }
 
 #[tauri::command]
+pub async fn deploy_rime_schema(state: State<'_, AppState>) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_deploy_rime_schema(&db, &remote).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn configure_chromium_wayland_ime(
+    state: State<'_, AppState>,
+    enable: bool,
+) -> Result<ImeActionResult, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        core_configure_chromium_wayland_ime(&db, enable).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn open_fcitx5_configtool(state: State<'_, AppState>) -> Result<ImeActionResult, String> {
     let db = Arc::clone(&state.db);
     let remote = Arc::clone(&state.remote_input);
@@ -6063,6 +6089,16 @@ pub async fn stop_remote_input_server(
 ) -> Result<RemoteInputStatus, String> {
     let remote = Arc::clone(&state.remote_input);
     tauri::async_runtime::spawn_blocking(move || remote.stop().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn clear_remote_input_history(
+    state: State<'_, AppState>,
+) -> Result<RemoteInputStatus, String> {
+    let remote = Arc::clone(&state.remote_input);
+    tauri::async_runtime::spawn_blocking(move || Ok(remote.clear_history()))
         .await
         .map_err(map_err)?
 }
