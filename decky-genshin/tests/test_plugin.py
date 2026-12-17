@@ -62,20 +62,105 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(await widget.map_tiles(0, 0, 512)), 4)
             self.assertEqual(await widget.map_tiles(0, 0, 1025, True), [])
 
+    def test_overview_maximum_zoom_and_clipped_edges(self):
+        for span, suffix in ((40, "P0"), (512, "P0"), (513, "N1"), (2048, "N2"),
+                             (4096, "N3"), (8192, "N4"), (9999, "N4"), (32768, "N4")):
+            for x, y in ((0, 0), (-12148, 3098), (-24207, -16411), (12657, 16357)):
+                tiles = list(main._region(META, x, y, span, overview=True))
+                self.assertTrue(1 <= len(tiles) <= 9)
+                for url, left, top, side in tiles:
+                    self.assertTrue(url.endswith(f"_{suffix}.webp"))
+                    self.assertTrue(left < 1 and top < 1 and left + side > 0 and top + side > 0)
+                    self.assertTrue(0 <= x + META[1] + (left - 0.5) * span < META[3])
+                    self.assertTrue(0 <= y + META[2] + (top - 0.5) * span < META[4])
+        # The one in-bounds quarter keeps its original projection on the canvas.
+        corner = list(main._region(META, -24207, -16411, 512, overview=True))
+        self.assertEqual(corner, [(f"{main.TILES}/{META[0]}/0_0_P0.webp", 0.5, 0.5, 0.5)])
+        self.assertEqual(list(main._region(META, 30000, 30000, 512, overview=True)), [])
+
+    async def test_overview_skips_missing_tiles_without_changing_local_registration(self):
+        widget = main.Plugin()
+        widget._maps = asyncio.Semaphore(1)
+        failed = next(main._region(META, 0, 0, 512, overview=True))[0]
+
+        def read(url):
+            if url == failed:
+                raise TimeoutError()
+            return "available"
+
+        with (patch.object(main, "_geometry", return_value=META),
+              patch.object(main, "_tile", side_effect=read) as tile):
+            result = await widget.overview_tiles(0, 0, 512)
+            self.assertEqual(len(result), 8)
+            self.assertTrue(all(t["webp"] == "available" for t in result))
+            self.assertEqual(tile.call_count, 9)
+            self.assertEqual(await widget.map_tiles(0, 0, 512, True), [])
+            await widget.overview_tiles(0, 0, 32768)
+            self.assertLessEqual(tile.call_count, 27)
+        with (patch.object(main, "_geometry", return_value=META),
+              patch.object(main, "_tile") as tile):
+            for span in (39, 32769, False, math.nan, 10**500):
+                self.assertEqual(await widget.overview_tiles(0, 0, span), [])
+            self.assertEqual(await widget.overview_tiles(math.inf, 0, 1024), [])
+            tile.assert_not_called()
+        with patch.object(main, "_geometry", side_effect=TimeoutError()):
+            self.assertEqual(await widget.overview_tiles(0, 0, 4096), [])
+
     async def test_progress_survives_restart_and_failed_write(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(main, "decky", Mock(DECKY_PLUGIN_SETTINGS_DIR=folder)):
             plugin = main.Plugin()
             await plugin._main()
             self.assertEqual(await plugin.get_progress(), {})
-            state = {"progress": {"knights": {"index": 2, "collected": [2118]}}}
+            state = {"progress": {"knights": {"index": 2, "collected": [2118]},
+                                  "全区": {"index": 9487, "collected": list(range(100000, 109488))}}}
             await plugin.save_progress(state)
             with self.assertRaises(ValueError):
-                await plugin.save_progress({"large": "x" * 41000})
+                await plugin.save_progress({"large": "x" * (512 * 1024)})
             await plugin._unload()
             plugin = main.Plugin()
             await plugin._main()
             self.assertEqual(await plugin.get_progress(), state)
             await plugin._unload()
+
+    def test_progress_size_is_measured_in_utf8_bytes_and_oversized_state_survives(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "child" / "progress.json"
+            main._save(path, {"value": "x" * (512 * 1024 - 12)})
+            self.assertEqual(path.stat().st_size, 512 * 1024)
+            self.assertEqual(len(main._load(path)["value"]), 512 * 1024 - 12)
+            with self.assertRaises(ValueError):
+                main._save(path, {"value": "中" * 180000})
+            path.write_bytes(b"x" * (512 * 1024 + 1))
+            with self.assertRaises(ValueError):
+                main._load(path)
+            with self.assertRaises(ValueError):
+                main._save(path, {})
+            self.assertEqual(path.stat().st_size, 512 * 1024 + 1)
+
+    def test_progress_rejects_links_without_modifying_any_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "target.json"
+            original = b'{"private":true}'
+            target.write_bytes(original)
+            path = root / "progress.json"
+            path.hardlink_to(target)
+            for operation in (main._load, lambda p: main._save(p, {})):
+                with self.assertRaises(ValueError):
+                    operation(path)
+            path.unlink()
+            try:
+                path.symlink_to(target)
+                (root / "linked").symlink_to(root, target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+            else:
+                for unsafe in (path, root / "linked" / "target.json"):
+                    for operation in (main._load, lambda p: main._save(p, {})):
+                        with self.assertRaises((ValueError, OSError)):
+                            operation(unsafe)
+            self.assertEqual(target.read_bytes(), original)
 
     async def test_only_explicit_frames_start_a_worker_and_hiding_closes_its_input(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(main, "decky", Mock(DECKY_PLUGIN_SETTINGS_DIR=folder)), \

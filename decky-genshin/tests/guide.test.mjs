@@ -5,6 +5,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
+import * as journey from "../src/journey.ts";
+import { buildPlans } from "../src/planner.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
@@ -14,7 +16,7 @@ const js = ts.transpileModule(source, {compilerOptions: {
 }}).outputText;
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(initial = {}) {
+function harness(initial = {}, plans = []) {
   const steam = { MainRunningApp: { appid: 801, display_name: "原神 (国服官服)" } };
   const frames = [], loads = [], saved = [], trackers = [];
   let tick, input;
@@ -29,6 +31,7 @@ function harness(initial = {}) {
     "@decky/api": { callable: name => (...args) => rpc[name](...args) },
     "@decky/ui": { Router: steam },
     "./routes": routes,
+    "./journey": journey,
     "./vision": vision,
     "./tracking": {
       Tracking: class {
@@ -37,6 +40,7 @@ function harness(initial = {}) {
           trackers.push(this);
         }
         start(route) { this.route = route; }
+        focus(point) { this.focused = point; }
         close() { this.closed = true; }
         recalibrate(crop) { this.crop = crop; }
       }
@@ -51,10 +55,12 @@ function harness(initial = {}) {
     input = cb;
     return { unregister() { input = undefined; } };
   }};
-  vm.runInNewContext(js, {require: id => mods[id], exports, window: {SteamClient: {Input}},
+  let now = 100000;
+  vm.runInNewContext(js, {require: id => mods[id], exports, Date:{now:()=>now}, window: {SteamClient: {Input}},
     setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = undefined; },
   });
-  return { guide:new exports.Guide(), steam, frames, loads, saved, rpc, trackers,
+  return { guide:new exports.Guide(plans), steam, frames, loads, saved, rpc, trackers,
+    clock: t => { now = t; },
     tick: () => tick?.(), button: (key,down) => input?.(0,key,down) };
 }
 
@@ -78,7 +84,7 @@ test("offline frame is immediate, late tiles are ignored, QAM close keeps HUD un
   await flush();
   assert.equal(h.frames.at(-1),"hidden");
   assert.equal(h.guide.showing,false);
-  assert.equal(h.saved.at(-1).progress.knights.collected[0],2118);
+  assert.equal(h.saved.at(-1).ledger.confirmed[0],2118);
   h.guide.close();
 });
 
@@ -144,6 +150,45 @@ test("a failed progress read cannot replace previous progress with defaults", as
   h.guide.close();
 });
 
+test("an existing short walk opens on its nationwide route after the upgrade", async () => {
+  const plans = buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  const old = {route:"knights",progress:{knights:{index:1,collected:[2118]}}};
+  const h=harness(old,plans);
+  await h.guide.start();
+  assert.equal(h.guide.plan.label,"蒙德宝箱一览");
+  assert.equal(h.guide.route,h.guide.plan.all);
+  assert.equal(h.guide.route.points[h.guide.progress.index].id,2082);
+  assert.deepEqual(h.guide.progress.collected,[2118]);
+  assert.equal(h.trackers.length,0);
+  h.guide.close();
+});
+
+test("lost signal cancels a countdown and confirmed targets are skipped between sections",async()=>{
+  const plans=buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  const plan=plans.find(p=>p.label==="蒙德宝箱一览");
+  const i=plan.sections[0].points.length-1;
+  const origin=plan.all.points[i];
+  const h=harness({route:plan.id,ledger:{confirmed:[plan.all.points[i+1].id],visited:[],cursor:{[plan.id]:origin.id}},dwell:3},plans);
+  await h.guide.start();
+  h.guide.begin();
+  await flush();
+  const t=h.trackers[0];
+  const frame={fix:{x:origin.x,y:origin.y,span:119,score:.94,margin:.18},heading:0,status:"ok"};
+  for(let j=1;j<=7;j++){h.clock(j*400);await t.output(frame);}
+  assert.equal(h.guide.progress.countdown,1);
+  await t.output({...frame,fix:null,heading:null});
+  assert.equal(h.guide.progress.countdown,undefined);
+  h.clock(4000);
+  await t.output(frame);
+  assert.equal(h.guide.progress.index,i);
+  for(let j=11;j<=19;j++){h.clock(j*400);await t.output(frame);}
+  assert.equal(h.guide.progress.index,i+2);
+  assert.equal(h.guide.progress.visited[0],origin.id);
+  assert.equal(t.focused.id,plan.all.points[i+2].id);
+  assert.equal(h.trackers.length,1);
+  h.guide.close();
+});
+
 test("a reclaimed overlay is restored once, without an endless restart loop", async () => {
   const h = harness({enabled:true, online:false});
   h.rpc.heartbeat = async () => false;
@@ -160,5 +205,46 @@ test("a reclaimed overlay is restored once, without an endless restart loop", as
   assert.equal(h.frames.length,2);
   assert.equal(h.guide.showing,false);
   assert.ok(h.guide.error);
+  h.guide.close();
+});
+
+test("one consent starts HUD and following, moves without QAM, shares IDs and never auto-confirms", async () => {
+  const plans = buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  const plan = plans.find(p => p.label === "蒙德宝箱一览");
+  const h = harness({route:plan.id,dwell:3}, plans);
+  await h.guide.start();
+  assert.equal(h.guide.route.id,plan.id);
+  assert.equal(h.trackers.length,0);
+  h.guide.begin();
+  await flush();
+  assert.equal(h.guide.showing,true);
+  assert.equal(h.trackers.length,1);
+  const [first,second]=plan.all.points;
+  const frame = { fix:{ x:first.x,y:first.y,span:119,score:.91,margin:.17 }, heading:0, status:"ok" };
+  const t=h.trackers[0];
+  for (let i=1;i<=9;i++) {
+    h.clock(i*400);
+    await t.output(frame);
+  }
+  await flush();
+  assert.equal(h.guide.progress.index,1);
+  assert.equal(t.focused.id,second.id);
+  assert.deepEqual(h.guide.progress.visited,[first.id]);
+  assert.equal(h.guide.progress.collected.length,0);
+  for(let i=10;i<=30;i++) {h.clock(i*400);await t.output(frame);}
+  assert.equal(h.guide.progress.index,1);
+  assert.equal(h.trackers.length,1);
+  h.guide.move("collect");
+  h.guide.configure({route:first.sectionId});
+  await flush();
+  assert.ok(h.guide.progress.collected.includes(second.id));
+  assert.ok(h.guide.progress.visited.includes(first.id));
+  assert.equal(h.guide.tracking,true);
+  h.guide.move("review");
+  assert.equal(h.guide.progress.index,0);
+  for(let i=31;i<=50;i++) {h.clock(i*400);await h.trackers.at(-1).output(frame);}
+  assert.equal(h.guide.progress.index,0);
+  const encoded=JSON.stringify(h.saved.at(-1));
+  assert.ok(!/heading|fix|margin|tracking|screen_width/.test(encoded));
   h.guide.close();
 });

@@ -3,6 +3,32 @@
 export type XY = { x: number; y: number };
 export type Area = XY & { span: number };
 export type Fix = XY & { span: number; score: number; margin: number };
+
+// Public reference windows overlap by 384 world units, enough margin for
+// the sampled annulus even at the largest outdoor zoom. Do not feed a live
+// player fix into this function. The output drives remote tile requests.
+export function referenceAreas(target: XY, previous: XY | undefined, anchors: readonly XY[]): Area[] {
+  const cells = new Map<string, Area>();
+  const add = (p?: XY) => {
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+        Math.abs(p.x) > 30000 || Math.abs(p.y) > 30000) return;
+    const x = Math.round(p.x / 640) * 640 || 0;
+    const y = Math.round(p.y / 640) * 640 || 0;
+    cells.set(x + "/" + y, { x, y, span: 1024 });
+  };
+  add(target);
+  add(previous);
+  // Prefer anchors along this leg, including both ends. Never assume that
+  // the player actually teleported to the chosen waypoint.
+  const start = previous ?? target;
+  const dx = target.x - start.x, dy = target.y - start.y;
+  const distance = (p: XY) => {
+    const t = Math.min(1, Math.max(0, ((p.x-start.x)*dx + (p.y-start.y)*dy) / (dx*dx+dy*dy || 1)));
+    return Math.hypot(p.x-start.x-dx*t, p.y-start.y-dy*t);
+  };
+  for (const p of [...anchors].sort((a, b) => distance(a) - distance(b))) add(p);
+  return [...cells.values()];
+}
 export type Calibration = { layout: "deck" | "letterbox" | "pc"; dx: number; dy: number; scale: number };
 export function calibration(raw?: Partial<Calibration>): Calibration {
   const bound = (v: number | undefined, a: number, b: number, fallback: number) =>
@@ -38,7 +64,8 @@ export class Lock {
   private lastAt = 0;
   update(next: Fix | null, now: number): Fix | null {
     const last = this.hint;
-    if (!next) {
+    if (!next || ![next.x, next.y, next.span, next.score, next.margin, now].every(Number.isFinite) ||
+        next.span <= 0 || next.score < .58 || next.margin < .035) {
       if (++this.misses >= 2) this.hint = undefined;
       this.confirmed = false;
       return null;
@@ -47,13 +74,16 @@ export class Lock {
     this.misses = 0;
     const elapsed = now - this.lastAt;
     this.lastAt = now;
-    if (!last || interrupted || elapsed > 1500 || Math.abs(next.span/last.span - 1) > .13 ||
+    if (!last || interrupted || elapsed < 0 || elapsed > 1500 || Math.abs(next.span/last.span - 1) > .13 ||
         Math.hypot(next.x-last.x, next.y-last.y) > Math.min(32, 10 + elapsed*.025)) {
       this.hint = next;
       this.confirmed = false;
       return null;
     }
-    const weight = this.confirmed ? .72 : .5;
+    // Damp stationary quantization noise, but don't drag a moving marker
+    // behind a sprinting player.
+    const movement = Math.hypot(next.x-last.x, next.y-last.y);
+    const weight = this.confirmed ? Math.min(.92, .42 + movement * .1) : .5;
     this.hint = { ...next, x: last.x+(next.x-last.x)*weight, y: last.y+(next.y-last.y)*weight };
     this.confirmed = true;
     return this.hint;
@@ -68,6 +98,10 @@ function planes(rgba: Uint8ClampedArray, side: number): Plane {
   // Blue vs warm terrain is more stable than RGB distance through the
   // translucent camera cone. Luminance preserves streets and cliff outlines.
   for (let p = 0; p < n; ++p) {
+    if (rgba[p*4+3] < 192) {
+      color[p] = light[p] = NaN;
+      continue;
+    }
     const r = rgba[p*4], g = rgba[p*4+1], b = rgba[p*4+2];
     color[p] = b - 0.58*r - 0.42*g;
     light[p] = 0.3*r + 0.52*g + 0.18*b;
@@ -76,12 +110,12 @@ function planes(rgba: Uint8ClampedArray, side: number): Plane {
   for (const channel of [color, light]) {
     const copy = channel.slice();
     for (let y = 1; y < side - 1; y++) {
-      let last = 0;
       for (let x = 0; x < side; ++x) {
         const p = y * side + x;
-        last += copy[p-side] + copy[p] + copy[p+side];
-        if (x >= 3) last -= copy[p-side-3] + copy[p-3] + copy[p+side-3];
-        if (x >= 2) channel[p-1] = last / 9;
+        if (x < 2) continue;
+        // Explicit sums keep a transparent map gap local to its own pixels.
+        channel[p-1] = (copy[p-side-2]+copy[p-side-1]+copy[p-side] +
+          copy[p-2]+copy[p-1]+copy[p] + copy[p+side-2]+copy[p+side-1]+copy[p+side]) / 9;
       }
     }
   }
@@ -102,7 +136,7 @@ function samples(frame: Plane, spacing: number): Samples {
       const r2 = i*i + j*j;
       if (r2 < 18*18 || r2 > 56*56) continue;
       const p = Math.floor(n/2+j*n/160)*n + Math.floor(n/2+i*n/160);
-      if (frame.light[p] > 221 || frame.light[p] < 17) continue;
+      if (!(frame.light[p] <= 221 && frame.light[p] >= 17) || frame.color[p] > 131) continue;
       u.push(i / 160); v.push(j / 160);
       color.push(frame.color[p]); light.push(frame.light[p]);
     }
@@ -148,18 +182,57 @@ type Candidate = XY & { span: number; score: number };
 
 // Keep distinct peaks, not the same peak with several nearly identical scales.
 function keep(list: Candidate[], x: number, y: number, span: number, value: number) {
-  if (value < 0.32 || (list.length >= 10 && list[list.length-1].score >= value)) return;
-  const sep = Math.max(5, span * .055);
+  if (!(value >= 0.32) || (list.length >= 8 && list[list.length-1].score >= value)) return;
+  const sep = Math.max(3, span * .07);
   for (let i=0; i<list.length; i++) {
     const other = list[i];
-    if ((other.x-x)**2 + (other.y-y)**2 >= sep*sep) continue;
+    if (Math.abs(span/other.span-1) > .22 || (other.x-x)**2 + (other.y-y)**2 >= sep*sep) continue;
     if (other.score >= value) return;
     list.splice(i, 1);
     break;
   }
   list.push({ x, y, span, score: value });
   list.sort((a,b) => b.score-a.score);
-  if (list.length > 10) list.pop();
+  if (list.length > 8) list.pop();
+}
+
+type Query = { coarse: Samples; fine: Samples };
+
+function query(pixels: Uint8ClampedArray): Query | null {
+  if (pixels.length !== 160 * 160 * 4) return null;
+  const frame = planes(pixels, 160);
+  const coarse = samples(frame, 12), fine = samples(frame, 5);
+  if (coarse.u.length < 40 || fine.u.length < 240 || fine.contrast < 9) return null;
+  return { coarse, fine };
+}
+
+// The same terrain is visible in two overlapping windows. Collapse those
+// peaks in world units, but keep a distant lookalike or a different zoom.
+function selectFix(peaks: Candidate[], local: boolean): Fix | null {
+  const ordered = peaks.sort((a,b) => b.score - a.score);
+  const best = ordered[0];
+  if (!best || best.score < (local ? .58 : .66)) return null;
+  const other = ordered.find(r => Math.abs(r.span/best.span-1) > .18 ||
+    Math.hypot(r.x-best.x, r.y-best.y) > best.span*.08);
+  const margin = best.score - (other?.score ?? .32);
+  if (margin < (local ? .035 : .065)) return null;
+  return { ...best, margin };
+}
+
+export async function locateAmong(
+  refs: readonly Locator[], pixels: Uint8ClampedArray, previous?: Fix,
+  cancelled = () => false, cropScale = 1,
+): Promise<Fix | null> {
+  if (cancelled() || !refs.length) return null;
+  const q = query(pixels);
+  if (!q) return null;
+  const peaks: Candidate[] = [];
+  for (const ref of refs) {
+    const matches = await ref.candidates(q, previous, cancelled, cropScale);
+    if (cancelled()) return null;
+    peaks.push(...matches);
+  }
+  return selectFix(peaks, !!previous);
 }
 
 export class Locator {
@@ -175,25 +248,28 @@ export class Locator {
     this.city = city;
   }
 
-  // Cold searches yield between scales. Once locked, only compare a small
-  // neighborhood. No global best guess when the player leaves the route area.
-  async locate(pixels: Uint8ClampedArray, previous?: Fix, cancelled = () => false): Promise<Fix | null> {
-    const frame = planes(pixels, 160);
-    const coarse = samples(frame, 10), fine = samples(frame, 5);
-    if (coarse.u.length < 55 || fine.u.length < 250 || fine.contrast < 9) return null;
+  // Backwards-compatible single-chart entry point.
+  async locate(pixels: Uint8ClampedArray, previous?: Fix, cancelled = () => false, cropScale = 1): Promise<Fix | null> {
+    return locateAmong([this], pixels, previous, cancelled, cropScale);
+  }
+
+  async candidates(q: Query, previous: Fix | undefined, cancelled: () => boolean, cropScale: number) {
+    const {coarse, fine} = q;
     const ref = this.ref, side = ref.side;
     const peaks: Candidate[] = [];
-    const base = this.city ? 119 : 357;
+    // A whole-region chest list can cross the city boundary. Kind merely
+    // orders the two scales and can never force a zoom or a world position.
     const scales = previous ? [previous.span,previous.span*.975,previous.span*1.025]
-      : [.90,.95,.975,1,1.025,1.05,1.1].map(s => base*s);
+      : (this.city ? [119,357] : [357,119]).flatMap(base =>
+          [1,.945,1.055,.89,1.11].map(s => base*s*cropScale));
     const cx = side/2 + (previous ? (previous.x-this.area.x)/this.unit : 0);
     const cy = side/2 + (previous ? (previous.y-this.area.y)/this.unit : 0);
-    const radius = previous ? Math.ceil(26/this.unit) : side/2;
+    const radius = previous ? Math.ceil(34/this.unit) : side/2;
     let lastYield = performance.now();
     for (const worldSpan of scales) {
-      if (cancelled()) return null;
+      if (cancelled()) return [];
       const span = worldSpan / this.unit;
-      const step = Math.max(2, Math.round(span / (previous ? 64 : 36)));
+      const step = Math.max(previous ? 1 : 2, Math.round(span / (previous ? 50 : 21)));
       const border = Math.ceil(span*.38)+2;
       const left = Math.max(border, Math.floor(cx-radius));
       const right = Math.min(side-1-border, Math.ceil(cx+radius));
@@ -205,18 +281,20 @@ export class Locator {
         }
         if (performance.now()-lastYield > 7) {
           await new Promise(resolve => setTimeout(resolve, 0));
-          if (cancelled()) return null;
+          if (cancelled()) return [];
           lastYield = performance.now();
         }
       }
     }
     const results: Candidate[] = [];
     for (const peak of peaks) {
-      const range = Math.max(2, Math.ceil(peak.span / 55));
+      if (cancelled()) return [];
+      const range = Math.max(2, Math.ceil(peak.span / (previous ? 55 : 36)));
       const step = Math.max(1, Math.floor(range / 3));
       for (const scale of [.975,1,1.025]) {
         const span = peak.span * scale;
-        if (span * this.unit < base * .87 || span * this.unit > base*1.14) continue;
+        const base = (span * this.unit < 210 * cropScale ? 119 : 357) * cropScale;
+        if (span * this.unit < base * .85 || span * this.unit > base*1.15) continue;
         const edge = Math.ceil(span*.38)+1;
         const indices = offsets(fine, side, span);
         for (let y = peak.y-range; y <= peak.y+range; y+=step) {
@@ -227,18 +305,15 @@ export class Locator {
           }
         }
       }
+      if (performance.now()-lastYield > 7) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
     }
-    const best = results[0];
-    if (!best) return null;
-    const other = results.find(r => Math.hypot(r.x-best.x, r.y-best.y) > best.span*.075);
-    const margin = best.score - (other?.score ?? .32);
-    if (best.score < (previous ? .58 : .66) || margin < (previous ? .035 : .065)) return null;
-    const span = best.span * this.unit;
-    return {
-      x: this.area.x + (best.x-side/2)*this.unit,
-      y: this.area.y + (best.y-side/2)*this.unit,
-      span, score: best.score, margin,
-    };
+    return results.map(best => ({
+      x: this.area.x + (best.x-side/2)*this.unit, y: this.area.y + (best.y-side/2)*this.unit,
+      span: best.span * this.unit, score: best.score,
+    }));
   }
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calibration, cropWindow, Locator, Lock, bearing, turnCue } from "../src/vision.ts";
+import { calibration, cropWindow, Locator, Lock, bearing, turnCue,
+  locateAmong, referenceAreas } from "../src/vision.ts";
 
 // Synthetic terrain only. No user photos, cropped game images or tile data in fixtures.
 function terrain(x,y) {
@@ -88,4 +89,60 @@ test("turn instructions wrap across north and avoid a direction when already nea
   assert.equal(turnCue(from,north,181),"向后转");
   assert.equal(turnCue(from,north,null),"往北");
   assert.equal(turnCue(from,{x:3,y:2},124),"已在目标附近");
+});
+
+function region(x, y, n=512, terrainX=x) {
+  const unit = 1024/n;
+  const data=image(n,(i,j)=>terrain(terrainX+(i-n/2)*unit,y+(j-n/2)*unit));
+  return new Locator(data,n,{x,y,span:1024},false);
+}
+
+test("public targets and anchors produce overlapping, bounded and deduplicated windows",()=>{
+  const pins=[{x:80,y:42}, {x:1292,y:648}, {x:-650,y:-645}, {x:NaN,y:1}];
+  const areas=referenceAreas({x:318,y:241},{x:388,y:288},pins);
+  assert.deepEqual(areas.slice(0,2), [{x:0,y:0,span:1024},{x:640,y:0,span:1024}]);
+  assert.equal(areas.length,4);
+  assert.ok(areas.every(a=>Math.max(Math.abs(a.x),Math.abs(a.y)) < 1500));
+  assert.ok(areas.some(a=>a.x===-640 && a.y===-640));
+  assert.deepEqual(pins[0],{x:80,y:42});
+});
+
+test("seam duplicates agree while a second distant copy must block the fix", async()=>{
+  const first=region(0,0), second=region(640,0);
+  const frame=mini(314,230,357);
+  const found=await locateAmong([first,second],frame);
+  assert.ok(found && Math.hypot(found.x-314,found.y-230)<6);
+  const next=await locateAmong([first,second],mini(336,230,357),found);
+  assert.ok(next && Math.hypot(next.x-336,next.y-230)<6);
+  const distant=region(6400,0,512,0);
+  assert.equal(await locateAmong([first,distant],frame),null);
+  assert.equal(await locateAmong([first,second],frame,undefined,()=>true),null);
+});
+
+test("regional scans accept both city and outdoor zoom independent of item type",async()=>{
+  const ref=region(0,0);
+  for(const [span,scale] of [[119,1],[119,.82],[357,1.18]]) {
+    const result=await locateAmong([ref],mini(212,233,span*scale),undefined,()=>false,scale);
+    assert.ok(result && Math.hypot(result.x-212,result.y-233)<6);
+  }
+  const compact=region(0,0,256);
+  const loc=await locateAmong([compact],mini(104,190,357));
+  assert.ok(loc && Math.hypot(loc.x-104,loc.y-190)<7);
+});
+
+test("transparent map holes and nonsensical or low-quality measurements are never promoted",async()=>{
+  const hidden=new Uint8ClampedArray(atlas);
+  for(let i=3;i<hidden.length;i+=4)hidden[i]=0;
+  const empty=new Locator(hidden,512,{x:0,y:0,span:512},true);
+  assert.equal(await empty.locate(mini(130,198,119)),null);
+  assert.equal(await empty.locate(new Uint8ClampedArray(7)),null);
+  const lock=new Lock();
+  for(const f of [
+    {x:NaN,y:2,span:119,score:.9,margin:.3},
+    {x:1,y:2,span:357,score:.31,margin:.1},
+    {x:1,y:2,span:119,score:.95,margin:.01},
+  ]) {
+    assert.equal(lock.update(f,0),null);
+    assert.equal(lock.update(f,390),null);
+  }
 });

@@ -138,8 +138,8 @@
             </span>
           {/if}
         </div>
-        <p class="text-xs text-ink-muted">蒙德与璃月 · 9 条路线 · 46 个宝箱和神瞳 · 本地记录进度</p>
-        <p class="text-xs text-ink-muted">可选实验功能「视觉导航」需手动开启，仅本次游戏有效。</p>
+        <p class="text-xs text-ink-muted">8 个大区 · 24 张收集地图 · 9,488 个宝箱、神瞳与解谜目标</p>
+        <p class="text-xs text-ink-muted">本次游戏开启实时导航后，到点可自动切换。已到和已收集分开记录。</p>
       </div>
     </div>
     <div class="flex items-center flex-wrap gap-2 text-xs">
@@ -163,7 +163,7 @@
             <RefreshCw class="h-3.5 w-3.5 animate-spin" />正在安装…
           {:else}
             <Download class="h-3.5 w-3.5" />
-            {status?.installed_version != null ? "重新安装" : "安装跑图助手"}
+            {status?.installed_version === "0.2.0" ? "更新到 0.3.0" : status?.installed_version != null ? "重新安装" : "安装跑图助手"}
           {/if}
         </button>
       {:else}
@@ -215,7 +215,7 @@
       {/if}
       {#if !status.bundled && status.installed_version == null}
         此版本未内置插件包。可在「游戏模式与插件 → 导入本地 .zip」选择
-        <code class="font-mono break-all">LinDeckGenshinRoutes-0.2.0.zip</code>。
+        <code class="font-mono break-all">LinDeckGenshinRoutes-0.3.0.zip</code>。
       {/if}
     </div>
   {/if}
@@ -223,7 +223,7 @@
   {#if confirming}
     <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
       <p class="flex-1 min-w-[200px] leading-relaxed text-ink">
-        将安装跑图助手 0.2.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
+        将安装跑图助手 0.3.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
       </p>
       <div class="flex items-center gap-2">
         <button type="button" class="ld-btn-ghost rounded-lg px-3 py-2 cursor-pointer" onclick={() => (confirming = false)}>取消</button>
@@ -237,11 +237,10 @@
   {#if showGuide}
     <ol class="border-t border-border pt-2.5 pl-4 list-decimal space-y-1 text-xs text-ink-body leading-relaxed">
       <li>回到游戏模式，在《原神》中按「…」，打开小插头，选择「原神跑图助手」。</li>
-      <li>选择路线，传送到起点，打开「游戏内悬浮路线」。如果快捷方式改过名，可以手动绑定当前游戏。</li>
-      <li>地图上方为北，绿点标记上一站，数字标记当前目标。联网使用米游社底图，离线显示方向简图。</li>
-      <li>如需试用视觉导航，请靠近所选路线，将游戏小地图固定为北向上，再手动开启。退出游戏后需重新开启。</li>
-      <li>助手在本机从 Gamescope 画面裁取小地图，估算位置和角色朝向。识别不可靠时，会回到上次手动确认的路线进度。</li>
-      <li>在侧栏点「已收集，前往下一点」保存进度，也可试用背键。助手不读取游戏内存，也不操控角色。</li>
+      <li>选国家与宝箱、神瞳或解谜地图。保留「全境连跑」即可自动串联各段，也可单选一片。切到「起点」看传送锚点。</li>
+      <li>把游戏小地图固定为北向上，传送到起点，点「开启本次实时导航」后关闭侧栏。快捷方式改名后可手动绑定。</li>
+      <li>绿箭头为估算的角色朝向，金色菱形为目标。插件只在本机识别小地图，定位丢失时暂停自动切点。退出游戏后需重新开启。</li>
+      <li>到点停留后自动引向下一站，已到的点保留待核。可按背键或在侧栏确认已收集。小地图无法判断历史开箱状态。</li>
     </ol>
   {/if}
 </section>

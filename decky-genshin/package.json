@@ -1,7 +1,7 @@
 {
   "name": "lindeck-genshin-routes",
-  "version": "0.2.0",
-  "description": "原神跑图助手，Steam Deck 游戏模式宝箱、神瞳路线与可选的本地视觉导航",
+  "version": "0.3.0",
+  "description": "提瓦特探索地图，按地区连跑宝箱、神瞳和解谜点，支持本地小地图定位和到点自动切换",
   "type": "module",
   "license": "MIT",
   "author": "LinDeck",

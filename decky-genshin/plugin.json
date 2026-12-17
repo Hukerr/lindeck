@@ -1,11 +1,11 @@
 {
   "name": "原神跑图助手",
   "author": "LinDeck",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api_version": 1,
   "flags": [],
   "publish": {
     "tags": ["map", "utility", "genshin"],
-    "description": "对照地图手动记录宝箱和神瞳进度。可在本次游戏中开启实验性视觉导航，在本机根据北向上的小地图估算路线附近的位置和角色朝向。"
+    "description": "选择地区与收集地图，查看起点和全境路线。可在本次游戏开启小地图定位，到点后自动切换目标。已到和已收集分开记录。"
   }
 }

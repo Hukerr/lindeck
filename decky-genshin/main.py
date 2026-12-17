@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import contextmanager
 from functools import lru_cache
 import json
 import math
 import os
 from pathlib import Path
 import re
+import stat
+import sys
 import tempfile
 from urllib.request import Request, urlopen
 
@@ -22,10 +25,12 @@ INFO = "https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v3/map/info?map
 TILES = "https://act-webstatic.mihoyo.com/ys-map-op/map/2"
 POSITIONS = ("right", "center", "left")
 SIZES = ("small", "large")
+PROGRESS_LIMIT = 512 * 1024
+MAX_OVERVIEW_LEVEL = 4  # Teyvat detail_v2.min_zoom=-4. N5/N6 are not served.
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.1"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.3"})
     with urlopen(req, timeout=4) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -46,21 +51,33 @@ def _geometry():
     return version, ox, oy, width, height
 
 
-def _region(meta, x, y, span, detail=False):
-    if not all(type(n) in (int, float) and math.isfinite(n) for n in (x, y, span)):
+def _axis(start, span, extent, side):
+    lo = max(0, math.floor(start / side))
+    hi = min(math.ceil(extent / side), math.ceil((start + span) / side))
+    # At the coarsest available level a very wide view may need more than
+    # three tiles. Keep the central strip in its original projection.
+    if hi - lo > 3:
+        lo = min(max(lo, math.floor((start + span / 2) / side) - 1), hi - 3)
+        hi = lo + 3
+    return range(lo, hi)
+
+
+def _region(meta, x, y, span, detail=False, *, overview=False):
+    if not all(type(n) is int or (type(n) is float and math.isfinite(n)) for n in (x, y, span)):
         raise ValueError("地图坐标无效")
-    if not 40 <= span <= 1024 or abs(x) > 30000 or abs(y) > 30000:
+    if not 40 <= span <= (32768 if overview else 1024) or abs(x) > 30000 or abs(y) > 30000:
         raise ValueError("地图范围无效")
     version, ox, oy, width, height = meta
-    # At most 2×2 tiles for the HUD or 3×3 for local registration.
-    level = max(0, math.ceil(math.log2(span / (512 if detail is True else 256))))
+    # At most 2×2 tiles for the HUD or 3×3 for local registration and overviews.
+    resolution = 512 if overview or detail is True else 256
+    level = min(MAX_OVERVIEW_LEVEL, max(0, math.ceil(math.log2(span / resolution))))
     side = 256 * (2 ** level)
     left, top = x + ox - span / 2, y + oy - span / 2
-    if left < 0 or top < 0 or left + span > width or top + span > height:
+    if not overview and (left < 0 or top < 0 or left + span > width or top + span > height):
         raise ValueError("目标超出提瓦特地图")
-    for tx in range(math.floor(left / side), math.ceil((left + span) / side)):
-        for ty in range(math.floor(top / side), math.ceil((top + span) / side)):
-            suffix = f"N{level}" if level else "P0"
+    suffix = f"N{level}" if level else "P0"
+    for tx in _axis(left, span, width, side):
+        for ty in _axis(top, span, height, side):
             yield (f"{TILES}/{version}/{tx}_{ty}_{suffix}.webp",
                    (tx * side - left) / span, (ty * side - top) / span, side / span)
 
@@ -128,21 +145,78 @@ async def _close_worker(child, timeout):
             raise
 
 
-def _save(path: Path, data):
-    encoded = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
-    if not isinstance(data, dict) or len(encoded) > 32768:
-        raise ValueError("进度数据无效")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    f = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-    tmp = Path(f.name)
+@contextmanager
+def _progress_path(path: Path, create=False):
+    """Pin the Decky settings directory while reading or replacing progress.json."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("本地进度目录无效")
+    fd = None
     try:
-        with f:
-            f.write(encoded)
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.replace(path)
+        if sys.platform.startswith("linux"):
+            flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+            fd = os.open(path.anchor, flags)
+            for part in path.parent.parts[1:]:
+                try:
+                    child = os.open(part, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    if not create:
+                        raise
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                    child = os.open(part, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            path = Path(f"/proc/self/fd/{fd}") / path.name
+        else:
+            for directory in reversed(path.parents):
+                if directory.is_symlink() or (hasattr(directory, "is_junction") and directory.is_junction()):
+                    raise ValueError("进度目录不能使用链接")
+            if create:
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if not create:
+                raise
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > PROGRESS_LIMIT:
+                raise ValueError("请检查本地进度文件的类型、链接数或大小")
+        yield path
     finally:
-        tmp.unlink(missing_ok=True)
+        if fd is not None:
+            os.close(fd)
+
+
+def _load(path: Path):
+    with _progress_path(path) as target:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("进度文件不能使用链接")
+            raw = stream.read(PROGRESS_LIMIT + 1)
+    if len(raw) > PROGRESS_LIMIT:
+        raise ValueError("本地进度文件过大")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("请检查本地进度格式")
+    return data
+
+
+def _save(path: Path, data):
+    encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    if not isinstance(data, dict) or len(encoded) > PROGRESS_LIMIT:
+        raise ValueError("进度数据无效或超过 512 KiB")
+    with _progress_path(path, create=True) as target:
+        f = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+        tmp = Path(f.name)
+        try:
+            with f:
+                f.write(encoded)
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 class Plugin:
@@ -162,12 +236,7 @@ class Plugin:
 
     async def get_progress(self):
         try:
-            if self._path.is_symlink() or self._path.stat().st_size > 32768:
-                raise ValueError("请检查本地进度文件")
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("请检查本地进度格式")
-            return data
+            return await asyncio.to_thread(_load, self._path)
         except FileNotFoundError:
             return {}
 
@@ -183,6 +252,20 @@ class Plugin:
                 return [dict(x=p[1], y=p[2], side=p[3], webp=b) for p, b in zip(parts, blobs)]
             except (OSError, ValueError, KeyError, TypeError):
                 return []  # the offline route remains usable
+
+    async def overview_tiles(self, x, y, span):
+        """Best-effort basemap: retain good tiles even at a map edge or CDN gap."""
+        async with self._maps:
+            try:
+                meta = await asyncio.to_thread(_geometry)
+                parts = list(_region(meta, x, y, span, overview=True))
+                blobs = await asyncio.gather(
+                    *(asyncio.to_thread(_tile, p[0]) for p in parts), return_exceptions=True
+                )
+                return [dict(x=p[1], y=p[2], side=p[3], webp=b)
+                        for p, b in zip(parts, blobs) if isinstance(b, str)]
+            except (OSError, ValueError, KeyError, TypeError):
+                return []
 
     def _overlay_active(self):
         return (self._visible and not self._hiding and not self._unloading

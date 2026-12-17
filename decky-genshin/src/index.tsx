@@ -1,10 +1,14 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { definePlugin } from "@decky/api";
 import { DialogButton, DropdownItem, Focusable, Navigation, PanelSection, PanelSectionRow, SliderField, staticClasses, ToggleField } from "@decky/ui";
 import { FaMapMarkedAlt } from "react-icons/fa";
 import { Guide } from "./guide";
 import { calibration } from "./vision";
-import { routes, segment } from "./routes";
+import { routes } from "./routes";
+import { buildPlans, type MapData } from "./planner";
+import { legFor } from "./hud";
+import { AtlasMap } from "./AtlasMap";
+import atlas from "./atlas.json";
 
 const MAP = "https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2";
 const small = { fontSize: 12, lineHeight: "18px", color: "#b9c7d6" };
@@ -19,41 +23,100 @@ function Panel({ guide }: { guide: Guide }) {
   useEffect(() => guide.subscribe(refresh), [guide]);
   const s = guide.settings;
   const route = guide.route;
-  const { collected, index } = guide.progress;
-  const { target, start, direction } = segment(route, index);
+  const { collected, visited, index, from, reviewing, countdown } = guide.progress;
+  const { target, start, direction, teleport } = legFor(route, index, from);
+  const plan = guide.plan;
+  const region = guide.regional;
   const done = collected.includes(target.id);
   const visual = guide.tracking;
+  const select = (id: string) => {
+    setConfirm(false);
+    setAdjust(false);
+    guide.configure({route:id});
+  };
+  const options = useMemo(() => !plan ? [] : [
+    { data:plan.id, label:"全境连跑 · " + plan.all.points.length + " 点" },
+    ...guide.walks.map(r => ({data:r.id,label:"精选 · "+r.area})),
+    ...plan.sections.map((r,i) => ({data:r.id,label:(i+1) + "  " + r.area + "  (" + r.points.length + ")"})),
+  ],[guide,plan]);
+  const jump = useMemo(() => {
+    const candidates = region && region.id === plan?.id
+      ? region.points[index].sectionId : null;
+    const confirmed = new Set(collected), checked = new Set(visited);
+    return route.points.flatMap((p,i) => !candidates || region?.points[i].sectionId === candidates
+      ? [{ data:i, label:(confirmed.has(p.id) ? "✓ " : checked.has(p.id) ? "◇ " : "")+(i+1)+". "+p.name }] : []);
+  },[region,index,plan,route,collected,visited]);
   if (!guide.ready) return <PanelSection title={guide.saveError || "正在读取探索进度…"}>
     {guide.saveError && <PanelSectionRow>
       <DialogButton onClick={() => void guide.start()}>重试读取</DialogButton>
     </PanelSectionRow>}
   </PanelSection>;
   return <>
-    <PanelSection title="宝箱与神瞳">
+    <PanelSection title="探索地图">
+      {plan && <>
       <PanelSectionRow>
-        <DropdownItem label="选择路线" layout="below" selectedOption={route.id}
-          rgOptions={routes.map(r => ({
-            label: r.area + " · " + r.kind + "  " + s.progress[r.id].collected.length + "/" + r.points.length,
-            data: r.id,
+        <DropdownItem label="国家与地区" selectedOption={plan.nation}
+          rgOptions={[...new Set(guide.plans.map(p => p.nation))].map(n => ({data:n,label:n}))}
+          onChange={({data}) => {
+            const plans = guide.plans.filter(p => p.nation === data);
+            select((plans.find(p => p.kind === plan.kind) ?? plans[0]).id);
+          }} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="收集地图" layout="below" selectedOption={plan.id}
+          rgOptions={guide.plans.filter(p => p.nation === plan.nation).map(p => ({
+            label:p.label+" · "+p.all.points.length, data:p.id
           }))}
-          onChange={({ data }) => { setConfirm(false); guide.configure({ route: data }); }}
+          onChange={({data}) => select(data)}
         />
       </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="范围" layout="below" selectedOption={route.id}
+          rgOptions={options} onChange={({data}) => select(data)} />
+      </PanelSectionRow>
+      </>}
+      {guide.recognized && !visual && <PanelSectionRow>
+        <div style={{width:"100%"}}>
+          <DialogButton style={{background:"#087964", color:"#fff", width:"100%"}}
+            onClick={() => guide.begin()}>开启本次实时导航</DialogButton>
+          <div style={{...small,marginTop:5}}>开启浮窗和米游社底图。小地图请固定北向上，仅在本机识别。{s.auto ? "到点停留后自动切换。" : "当前为手动切点。"}</div>
+        </div>
+      </PanelSectionRow>}
+      {visual && <PanelSectionRow>
+        <DialogButton disabled={!guide.located || guide.finished} onClick={() => guide.fromHere()}>
+          {guide.finished ? "已走完本线" : guide.located ? "从我附近的目标开始" : guide.trackingStatus || "正在定位…"}
+        </DialogButton>
+      </PanelSectionRow>}
+      {region && <PanelSectionRow>
+        <AtlasMap route={region} index={index} collected={collected} visited={visited}
+          online={s.online} onSelect={i => guide.move(i)} />
+      </PanelSectionRow>}
       <PanelSectionRow>
         <div style={{ width: "100%", paddingBottom: 6 }}>
           {guide.preview && <img style={{ width: "100%", display: "block" }} src={guide.preview} alt="当前探索路段，地图上方为北" />}
           <div style={{ ...small, display: "flex", justifyContent: "space-between", marginTop: 6 }}>
             <span>{visual ? "视觉导航" : guide.mapStatus}</span>
-            <span style={{ color: "#83efcd" }}>已收集 {collected.length}/{route.points.length}</span>
+            <span style={{ color: "#83efcd" }}>已收 {collected.length} · 待核 {visited.length}</span>
           </div>
-          <div style={{ ...small, marginTop: 4 }}>起点 · {route.start.name}</div>
+          <div style={{ ...small, marginTop: 4, color:"#8bdfea" }}>
+            {teleport ? "建议传送 · " + start.name : "从" + start.name + "往" + direction}
+          </div>
+          {teleport && start.tip && <div style={small}>{start.tip}</div>}
           <div style={{ fontSize: 14, marginTop: 6, lineHeight: "21px" }}>
-            {index+1}. {visual ? "目标" : start.name + " → " + direction} · {target.name}
+            {index+1}/{route.points.length} · {target.name}
           </div>
           <div style={{ ...small, color: "#e5edf6" }}>{target.tip}</div>
+          <div style={{ ...small, color:"#ffdf9c" }}>{countdown ? "到达附近 · "+countdown+" 秒后切点" :
+            guide.finished && !visited.length ? "本线已全部确认。" :
+            guide.finished && visited.length ? "路线已走完，可复核尚未确认的点。" :
+            reviewing ? "正在手动复核，到点后会保留当前目标。" :
+            "到过的点只记为待核，已收集的点会自动跳过。"}</div>
           {guide.saveError && <div style={{ ...small, color: "#ffbf79" }}>{guide.saveError}</div>}
         </div>
       </PanelSectionRow>
+      {(visited.length > 0 || reviewing) && <PanelSectionRow>
+        <DialogButton onClick={() => guide.move("review")}>{reviewing ? "返回连续导航" : "复核未确认的目标"}</DialogButton>
+      </PanelSectionRow>}
       <PanelSectionRow>
         <DialogButton style={done ? {} : { background: "#087964", color: "white" }}
           onClick={() => guide.move(done ? "undo" : "collect")}>
@@ -69,7 +132,7 @@ function Panel({ guide }: { guide: Guide }) {
       <PanelSectionRow>
         <ToggleField label="游戏内悬浮路线" checked={s.enabled}
           description={guide.showing ? "悬浮窗已显示，关掉侧栏即可继续跑图。" :
-            !s.enabled ? "进入原神后显示，绿点为本段起点，数字为目标。" :
+            !s.enabled ? "进入原神后显示，绿点为起点，金色菱形为目标。" :
             guide.recognized ? "正在准备浮窗" : "等待原神启动。快捷方式改过名可在下方绑定。"}
           onChange={enabled => guide.configure({ enabled })} />
       </PanelSectionRow>
@@ -92,8 +155,18 @@ function Panel({ guide }: { guide: Guide }) {
       {guide.trackingStatus && <PanelSectionRow>
         <div style={{...small, color: visual ? "#85efda" : "#ffd790"}}>
           {guide.trackingStatus}
-          {visual && <div style={small}>绿箭头为角色朝向，金色目标为当前路点。提示为直线方位，需自行绕障。未定位时保留手动路线。</div>}
+          {visual && <div style={small}>绿箭头为角色朝向，金色标记为目标。距离按地图格估算，需自行绕障。定位丢失会暂停自动切点。</div>}
         </div>
+      </PanelSectionRow>}
+      <PanelSectionRow>
+        <ToggleField label="到点自动切换" checked={s.auto}
+          description="实时导航中稳定靠近后倒计时。已开过的箱子也能走到后跳过。仅凭小地图无法确认开箱，按已收集可手动确认。"
+          onChange={auto => guide.configure({auto})} />
+      </PanelSectionRow>
+      {s.auto && <PanelSectionRow>
+        <DropdownItem label="停留时间" selectedOption={s.dwell}
+          rgOptions={[3,5,9].map(n => ({data:n,label:n+" 秒"}))}
+          onChange={({data}) => guide.configure({dwell:data})} />
       </PanelSectionRow>}
       {visual && <PanelSectionRow>
         <DialogButton onClick={() => setAdjust(!adjust)}>{adjust ? "完成校准" : "校准小地图取景"}</DialogButton>
@@ -133,9 +206,8 @@ function Panel({ guide }: { guide: Guide }) {
     </PanelSection>
     {more && <PanelSection title="指引设置">
       <PanelSectionRow>
-        <DropdownItem label="跳到指定路点" layout="below" selectedOption={index}
-          rgOptions={route.points.map((p, i) => ({ data: i, label: (collected.includes(p.id) ? "✓ " : "") + (i+1) + ". " + p.name }))}
-          onChange={({data}) => guide.configure({ progress: {...s.progress, [route.id]: {index: data, collected}} })} />
+        <DropdownItem label="跳到本段路点" layout="below" selectedOption={index}
+          rgOptions={jump} onChange={({data}) => guide.move(data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="位置" selectedOption={visual && s.position === "left" ? "right" : s.position}
@@ -160,7 +232,7 @@ function Panel({ guide }: { guide: Guide }) {
             "左背键回上点，右背键标记并前进。依赖 Steam 按键事件，建议使用未映射其他操作的背键。"} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <div style={small}>地图始终朝北。视觉导航只估算水平位置和方向，不读取游戏内存或操作角色。收集进度手动标记，仅保存在本机。</div>
+        <div style={small}>路线按地标和距离规划。独立地图不在范围内，解谜点未必直接出箱。仅保存本地进度，分片与全境共享。重置会同时清除此范围在其他路线的标记。</div>
       </PanelSectionRow>
       <PanelSectionRow>
         {confirm ? <Focusable flow-children="row" style={row}>
@@ -173,7 +245,13 @@ function Panel({ guide }: { guide: Guide }) {
 }
 
 export default definePlugin(() => {
-  const guide = new Guide();
+  const plans = buildPlans(atlas as unknown as MapData);
+  const notes = new Map(routes.flatMap(r => r.points).map(p => [p.id,p]));
+  for (const plan of plans) for (const target of plan.all.points) {
+    const note = notes.get(target.id);
+    if (note) target.tip = note.name + " · " + note.tip;
+  }
+  const guide = new Guide(plans);
   void guide.start();
   return {
     name: "原神跑图助手",

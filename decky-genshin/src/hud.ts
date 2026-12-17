@@ -1,21 +1,31 @@
 import { callable } from "@decky/api";
-import { segment, type Route, type Progress } from "./routes";
+import { segment, type Route } from "./routes";
+import { plannedLeg, type PlannedRoute } from "./planner";
+import type { Step } from "./journey";
 import { turnCue, type Area, type Fix } from "./vision";
 
 type Tile = { x: number; y: number; side: number; webp: string };
 type Picture = Tile & { image: HTMLImageElement };
 const fetchMap = callable<[number, number, number, boolean], Tile[]>("map_tiles");
+const fetchOverview = callable<[number, number, number], Tile[]>("overview_tiles");
 export type Chart = Area & { canvas: HTMLCanvasElement; city: boolean };
 export type NavigationFrame = { chart: Chart; fix: Fix | null; heading: number | null; status: string };
 
 // The displayed guide never waits for tiles. The same canvas is used for the
 // QAM preview and the external plane, so the two cannot show different steps.
-export async function mapImages(route: Route, index: number): Promise<Picture[]> {
-  return images(segment(route, index), false);
+export function legFor(route: Route, index: number, from = index - 1) {
+  if ("anchor" in route.points[index]) return plannedLeg(route as PlannedRoute,index,from);
+  const leg = segment(route,index);
+  return { ...leg, teleport:index===0, clipped:false, distance:Math.round(Math.hypot(
+    leg.target.x-leg.start.x,leg.target.y-leg.start.y)) };
 }
 
-async function images({ x,y,span }: Area, detail: boolean): Promise<Picture[]> {
-  const tiles = await fetchMap(x, y, span, detail);
+export async function mapImages(route: Route, index: number, from?: number): Promise<Picture[]> {
+  return images(legFor(route, index, from), false);
+}
+
+async function images({ x,y,span }: Area, detail: boolean, overview = false): Promise<Picture[]> {
+  const tiles = overview ? await fetchOverview(x,y,span) : await fetchMap(x,y,span,detail);
   return Promise.all(tiles.map(async tile => {
     const image = new Image();
     image.src = "data:image/webp;base64," + tile.webp;
@@ -31,17 +41,28 @@ export async function chartFor(route: Route): Promise<Chart> {
   const middle = (a: number[]) => Math.round((Math.max(...a)+Math.min(...a))/2);
   const city = route.kind === "宝箱";
   const span = city ? 512 : 1024;
-  const area = { x: middle(points.map(p => p.x)), y: middle(points.map(p => p.y)), span };
-  const tiles = await images(area, true);
+  return chartForArea({ x: middle(points.map(p => p.x)), y: middle(points.map(p => p.y)), span }, city);
+}
+
+export async function chartForArea(area: Area, city = false): Promise<Chart> {
+  return { ...area, city, canvas: await buildCanvas(area,false) };
+}
+
+export function overviewImage(area: Area): Promise<HTMLCanvasElement> {
+  return buildCanvas(area, true);
+}
+
+async function buildCanvas(area: Area, overview: boolean) {
+  const tiles = await images(area, true, overview);
   if (!tiles.length) throw Error("未能加载本路线的参考地图，请联网后重试");
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  const ctx = canvas.getContext("2d", { willReadFrequently: !overview })!;
   for (const t of tiles) ctx.drawImage(t.image, Math.round(t.x*512), Math.round(t.y*512), t.side*512, t.side*512);
-  return { ...area, city, canvas };
+  return canvas;
 }
 
-export function paint(route: Route, progress: Progress, tiles: Picture[], live?: NavigationFrame): string {
+export function paint(route: Route, progress: Step, tiles: Picture[], live?: NavigationFrame): string {
   const canvas = document.createElement("canvas");
   canvas.width = 600;
   canvas.height = 248;
@@ -64,14 +85,16 @@ export function paint(route: Route, progress: Progress, tiles: Picture[], live?:
     ctx.fillStyle = color;
     ctx.fill();
   }
-  const { index, collected } = progress;
-  const leg = segment(route, index);
+  const { index, collected, visited, countdown } = progress;
+  const leg = legFor(route, index, progress.from);
   const { start, target, direction } = leg;
   const fix = live?.fix;
   const from = fix ?? start;
-  const x = (from.x+target.x)/2, y = (from.y+target.y)/2;
-  const span = fix ? Math.max(55, Math.max(Math.abs(target.x-from.x), Math.abs(target.y-from.y))*1.55) : leg.span;
-  const finished = collected.length === route.points.length;
+  const x = fix?.x ?? leg.x, y = fix?.y ?? leg.y;
+  const distance = Math.hypot(target.x-from.x,target.y-from.y);
+  const span = fix ? Math.max(62, Math.min(fix.span*.85,distance*2.65)) : leg.span;
+  const checked = new Set([...visited, ...collected]);
+  const finished = (progress.reviewing ? collected.length : checked.size) === route.points.length;
   const done = collected.includes(target.id);
   const gold = "#ffdb84", mint = "#74f2cb", white = "#f8fbff";
   box(0, 0, 300, 124, 13, "#182736f5");
@@ -95,12 +118,30 @@ export function paint(route: Route, progress: Progress, tiles: Picture[], live?:
     }
   }
   const [ax, ay] = project(from.x, from.y);
-  const [bx, by] = project(target.x, target.y);
+  const [tx, ty] = project(target.x, target.y);
+  const scale = Math.min(1,44/Math.max(Math.abs(tx-56),Math.abs(ty-56),1));
+  const bx = 56+(tx-56)*scale, by = 56+(ty-56)*scale;
+  // Keep the direction readable even when the next stop is outside the viewport.
+  ctx.lineCap = "round";
+  let previous = target;
+  for (let i=index+1, count=0; i<route.points.length && count<4; ++i) {
+    const point = route.points[i];
+    if (checked.has(point.id)) continue;
+    if (Math.hypot(point.x-previous.x, point.y-previous.y)>210) break;
+    ctx.beginPath();
+    ctx.moveTo(...project(previous.x, previous.y));
+    ctx.lineTo(...project(point.x, point.y));
+    ctx.strokeStyle="#0e2636aa"; ctx.lineWidth=3; ctx.stroke();
+    ctx.strokeStyle="#f5f6e3cc"; ctx.lineWidth=1.4; ctx.stroke();
+    previous=point;
+    count++;
+  }
   for (const p of route.points) {
     if (p === start || p === target) continue;
     const [px, py] = project(p.x, p.y);
+    if (px < -3 || px > 115 || py < -3 || py > 115) continue;
     dot(px, py, 3.5, "#172638");
-    dot(px, py, 2.2, collected.includes(p.id) ? mint : white);
+    dot(px, py, 2.2, checked.has(p.id) ? "#82adad" : white);
   }
   ctx.lineCap = "round";
   ctx.beginPath();
@@ -114,10 +155,22 @@ export function paint(route: Route, progress: Progress, tiles: Picture[], live?:
   ctx.strokeStyle = gold;
   ctx.stroke();
   ctx.setLineDash([]);
-  dot(bx, by, 10, "#0e2736");
-  dot(bx, by, 8, done ? mint : gold);
+  if (scale < 1) {
+    ctx.save();
+    ctx.translate(bx,by);
+    ctx.rotate(Math.atan2(ty-56,tx-56));
+    ctx.beginPath();
+    ctx.moveTo(11,0); ctx.lineTo(1,-8); ctx.lineTo(1,8); ctx.closePath();
+    ctx.strokeStyle="#0e2736"; ctx.lineWidth=3; ctx.stroke(); ctx.fillStyle=gold; ctx.fill();
+    ctx.restore();
+  }
+  const atTarget = Math.hypot(ax-bx,ay-by) < 15;
+  // At arrival keep the direction arrow inside the target ring.
+  dot(bx, by, atTarget ? 12 : 9, "#0e2736");
+  dot(bx, by, atTarget ? 10 : 7, done ? mint : gold);
+  if (atTarget) dot(bx, by, 7, "#0e2736");
   ctx.textAlign = "center";
-  text(done ? "✓" : String(index+1), bx, by+4, 11, 14, "#0e2736", 800);
+  if (!atTarget) text(done ? "✓" : "◆", bx, by+3.5, 10, 12, "#0e2736", 700);
   ctx.textAlign = "left";
   if (fix && live && live.heading !== null) {
     ctx.save();
@@ -136,29 +189,39 @@ export function paint(route: Route, progress: Progress, tiles: Picture[], live?:
   text("N", 6, 14, 11, 10, white, 800);
   if (!live && !tiles.length) text("简图", 84, 106, 11, 25, white);
   ctx.restore();
-  const accent = done ? mint : gold;
-  text(route.kind + "  ·  " + route.area, 127, 20, 12, 126, "#bee1ee");
-  text((index + 1) + "/" + route.points.length, 265, 20, 12, 29, white);
-  const cue = fix && live ? turnCue(fix, target, live.heading) : "往" + direction;
-  text((finished ? "本线已收齐" : (done ? "已收集" : cue)) + "  " + target.name,
-    127, 43, 16, 165, accent, 750);
-  const source = live ? (fix ? live.status : "手动 · " + live.status) : "从" + start.name + "出发";
-  text(source, 127, 62, 12, 165, live && !fix ? gold : mint);
+  const pin = (route as PlannedRoute).points[index];
+  text((pin.anchor?.place || pin.area || route.area) + " · " + route.kind, 127, 19, 12, 104, "#bee1ee");
+  ctx.textAlign = "right";
+  text((index + 1) + "/" + route.points.length, 292, 19, 12, 58, white);
+  ctx.textAlign = "left";
+  const cue = fix && live ? turnCue(fix,target,live.heading)
+    : live ? live.status : leg.teleport ? "从锚点出发" : "往" + direction;
+  const message = finished ? (collected.length===route.points.length ? "本线已收齐" : "已走完 · 待核 " + visited.length)
+    : done ? "已收集" : countdown ? "已到附近 · " + countdown + " 秒后切换" : cue;
+  text(message, 127, 43, 17, 164, done || finished ? mint : gold, 700);
+  const tag = pin.layer ? ["","地下","水下","水下洞穴"][pin.layer]+" · " : "";
+  text(tag + target.name,127,62,13,113,white);
+  ctx.textAlign="right";
+  text(fix ? "约 " + Math.round(distance) + " 格" : "北向上",292,62,11,52,mint);
+  ctx.textAlign="left";
   const lines: string[] = [];
   let line = "";
   ctx.font = '500 13px "Noto Sans CJK SC", sans-serif';
-  for (const char of target.tip) {
-    if (ctx.measureText(line + char).width > 162 && lines.length === 0) {
+  const showAnchor = leg.teleport && (!fix || distance > 140) && !finished;
+  const hint = finished ? (visited.length ? "打开侧栏复核到过但未确认的点。" : "本条路线的目标均已确认。")
+    : showAnchor ? start.name + "\n传送后往" + direction + (leg.distance ? "约" + leg.distance + "格" : "") : target.tip;
+  for (const char of hint) {
+    if (char === "\n" || (!showAnchor && ctx.measureText(line + char).width > 162 && lines.length === 0)) {
       lines.push(line);
       line = "";
+      if (char === "\n") continue;
     }
     line += char;
   }
   lines.push(line);
   lines.forEach((l,i) => text(l, 127, 82+i*17, 13, 165, white, 500));
-  route.points.forEach((point, i) => {
-    const width = 164 / route.points.length;
-    box(127 + i*width, 110, width-2, 4, 2, collected.includes(point.id) ? mint : i === index ? gold : "#536774");
-  });
+  box(127,110,164,4,2,"#536774");
+  if (checked.size) box(127,110,164*checked.size/route.points.length,4,2,gold);
+  if (collected.length) box(127,110,164*collected.length/route.points.length,4,2,mint);
   return canvas.toDataURL("image/png");
 }
