@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.15",
+    app_version: "0.9.16",
   };
 }
 
@@ -1239,20 +1239,20 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.15";
+  const latest = "0.9.16";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} Epic 游戏库与全能输入助手深度打磨`,
-    "- **Epic 游戏库全面加固**：优化 Steam Grid 2:3 封面与多级回退、单次原子写入 `shortcuts.vdf`、启动脚本隔离 Steam 环境变量并支持 12 秒超时离线回退；升级掌机自动登录与纯离线矢量二维码，去重校对 845 条中文译名并新增单游戏 Proton 切换。",
-    "- **输入法与键盘实机兼容升级**：加固 Plasma 6 Wayland/X11 `kwinrc` 与 `environment.d` 绑定、改为真实 D-Bus `Controller1.SetConfig` 触发 Rime 部署与 `rime.conf` 防候选框跳动、显式隔离左 Shift 与 Konsole 快捷键；增强手机扫码远程键盘内网安全、iOS 复制与双向剪贴板。",
+    `### LinDeck v${latest} Epic 游戏库封面加载提速，新增 Steam Deck 兼容性说明`,
+    "- **封面逐张显示**。优先读取缓存，新封面、中文名和兼容性分别在后台加载。",
+    "- **Steam Deck 兼容性说明**。点开卡片评级可查看对应 Steam 版本的兼容性提示，Epic 版实际体验可能不同。已有评级可离线查看。",
   ].join("\n");
 
   return {
-    current_version: "0.9.15",
+    current_version: "0.9.16",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
