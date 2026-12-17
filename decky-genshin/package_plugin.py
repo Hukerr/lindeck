@@ -16,7 +16,9 @@ import zipfile
 
 PLUGIN_ROOT = Path(__file__).absolute().parent
 TOP_DIR_NAME = "LinDeckGenshinRoutes"
-RUNTIME_FILES = ("plugin.json", "package.json", "LICENSE", "main.py", "overlay.py", "dist/index.js")
+RUNTIME_FILES = (
+    "plugin.json", "package.json", "LICENSE", "main.py", "overlay.py", "capture.py", "dist/index.js",
+)
 
 
 def _reject_link(path: Path) -> None:
@@ -50,7 +52,7 @@ def verify_plugin_zip(path: Path) -> dict[str, object]:
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         if len(members) != len(expected) or {m.orig_filename for m in members} != expected:
-            raise ValueError("Expected exactly six unique runtime files under LinDeckGenshinRoutes/")
+            raise ValueError(f"Expected exactly {len(expected)} unique runtime files under {TOP_DIR_NAME}/")
         files = {}
         for member in members:
             if not stat.S_ISREG(member.external_attr >> 16):

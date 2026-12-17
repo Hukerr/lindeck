@@ -73,6 +73,7 @@
           {/if}
         </div>
         <p class="text-xs text-ink-muted">蒙德与璃月 · 9 条路线 · 46 个宝箱和神瞳 · 本地记录进度</p>
+        <p class="text-xs text-ink-muted">可选实验功能「视觉导航」需手动开启，仅本次游戏有效。</p>
       </div>
     </div>
     <div class="flex items-center flex-wrap gap-2 text-xs">
@@ -124,7 +125,7 @@
       {/if}
       {#if !status.bundled && status.installed_version == null}
         此版本未内置插件包。可在「游戏模式与插件 → 导入本地 .zip」选择
-        <code class="font-mono break-all">LinDeckGenshinRoutes-0.1.0.zip</code>。
+        <code class="font-mono break-all">LinDeckGenshinRoutes-0.2.0.zip</code>。
       {/if}
     </div>
   {/if}
@@ -132,7 +133,7 @@
   {#if confirming}
     <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
       <p class="flex-1 min-w-[200px] leading-relaxed text-ink">
-        将安装跑图助手 0.1.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
+        将安装跑图助手 0.2.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
       </p>
       <div class="flex items-center gap-2">
         <button type="button" class="ld-btn-ghost rounded-lg px-3 py-2 cursor-pointer" onclick={() => (confirming = false)}>取消</button>
@@ -148,7 +149,9 @@
       <li>回到游戏模式，在《原神》中按「…」，打开小插头，选择「原神跑图助手」。</li>
       <li>选择路线，传送到起点，打开「游戏内悬浮路线」。如果快捷方式改过名，可以手动绑定当前游戏。</li>
       <li>地图上方为北，绿点标记上一站，数字标记当前目标。联网使用米游社底图，离线显示方向简图。</li>
-      <li>在侧栏点「已收集，前往下一点」保存进度，也可试用背键。助手不读取角色位置，不会自动移动或拾取。</li>
+      <li>如需试用视觉导航，请靠近所选路线，将游戏小地图固定为北向上，再手动开启。退出游戏后需重新开启。</li>
+      <li>助手在本机从 Gamescope 画面裁取小地图，估算位置和角色朝向。识别不可靠时，会回到上次手动确认的路线进度。</li>
+      <li>在侧栏点「已收集，前往下一点」保存进度，也可试用背键。助手不读取游戏内存，也不操控角色。</li>
     </ol>
   {/if}
 </section>

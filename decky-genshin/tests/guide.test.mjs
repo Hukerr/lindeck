@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import * as routes from "../src/routes.ts";
+import * as vision from "../src/vision.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
@@ -15,7 +16,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function harness(initial = {}) {
   const steam = { MainRunningApp: { appid: 801, display_name: "原神 (国服官服)" } };
-  const frames = [], loads = [], saved = [];
+  const frames = [], loads = [], saved = [], trackers = [];
   let tick, input;
   const rpc = {
     get_progress: async () => initial,
@@ -28,6 +29,18 @@ function harness(initial = {}) {
     "@decky/api": { callable: name => (...args) => rpc[name](...args) },
     "@decky/ui": { Router: steam },
     "./routes": routes,
+    "./vision": vision,
+    "./tracking": {
+      Tracking: class {
+        constructor(crop, permitted, output, fail) {
+          Object.assign(this,{crop,permitted,output,fail});
+          trackers.push(this);
+        }
+        start(route) { this.route = route; }
+        close() { this.closed = true; }
+        recalibrate(crop) { this.crop = crop; }
+      }
+    },
     "./hud": {
       paint: (route,p,tiles) => "data:image/png;base64," + [route.id,p.index,tiles.length].join("/"),
       mapImages: () => new Promise(resolve => loads.push(resolve)),
@@ -41,7 +54,7 @@ function harness(initial = {}) {
   vm.runInNewContext(js, {require: id => mods[id], exports, window: {SteamClient: {Input}},
     setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = undefined; },
   });
-  return { guide:new exports.Guide(), steam, frames, loads, saved, rpc,
+  return { guide:new exports.Guide(), steam, frames, loads, saved, rpc, trackers,
     tick: () => tick?.(), button: (key,down) => input?.(0,key,down) };
 }
 
@@ -66,6 +79,32 @@ test("offline frame is immediate, late tiles are ignored, QAM close keeps HUD un
   assert.equal(h.frames.at(-1),"hidden");
   assert.equal(h.guide.showing,false);
   assert.equal(h.saved.at(-1).progress.knights.collected[0],2118);
+  h.guide.close();
+});
+
+test("capture needs a new user action per game, never persists and stops before switching apps", async () => {
+  const h = harness({enabled:true,tracking:true});
+  await h.guide.start();
+  await flush();
+  assert.equal(h.trackers.length,0);
+  h.guide.setTracking(true);
+  const first = h.trackers[0];
+  assert.ok(first.permitted());
+  h.guide.move("next");
+  await flush();
+  assert.equal(h.trackers.length,1);
+  assert.equal("tracking" in h.saved[0],false);
+  h.steam.MainRunningApp = {appid: 909, display_name: "Genshin Impact"};
+  assert.equal(first.permitted(),false);
+  h.tick();
+  assert.ok(first.closed);
+  assert.equal(h.guide.tracking,false);
+  assert.equal(h.trackers.length,1);
+  h.guide.setTracking(true);
+  h.guide.configure({online:false});
+  assert.ok(h.trackers[1].closed);
+  h.guide.setTracking(true);
+  assert.equal(h.trackers.length,2);
   h.guide.close();
 });
 

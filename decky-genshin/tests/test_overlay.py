@@ -48,7 +48,9 @@ class TestOverlay(unittest.TestCase):
 
     def test_placement_scales_and_stays_on_screen(self):
         x, y, scale = overlay.placement(1280, 800, "right", "small")
-        self.assertEqual((x, y, round(scale * 600), round(scale * 248)), (975, 68, 282, 116))
+        self.assertEqual((x, y, round(scale * 600), round(scale * 248)), (975, 92, 282, 116))
+        _, large_y, large_scale = overlay.placement(1280, 800, "right", "large")
+        self.assertLess(large_y + large_scale * 248, 255)
         self.assertGreater(overlay.placement(3840, 2160, "right", "small")[2], scale * 2)
         for width, height in ((800, 480), (1280, 800), (1920, 1080), (5120, 1440), (800, 1280)):
             for size in ("small", "large"):

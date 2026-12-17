@@ -3043,7 +3043,7 @@ fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
     let _lock = INSTALL.try_lock().ok_or("原神跑图助手正在安装，请稍候")?;
     let status = genshin_routes_status();
     if !status.bundled {
-        return Err("当前版本未内置跑图助手，请在「游戏模式与插件」导入本地 LinDeckGenshinRoutes-0.1.0.zip。".into());
+        return Err("当前版本未内置跑图助手，请在「游戏模式与插件」导入本地 LinDeckGenshinRoutes-0.2.0.zip。".into());
     }
     if !status.decky_ready {
         return Err("请先在「游戏模式与插件 → 找回小插头」安装或修复 Decky Loader。".into());
@@ -3064,7 +3064,7 @@ fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
     #[cfg(not(unix))]
     std::fs::create_dir(&path).map_err(map_err)?;
     let staging = StagingDirGuard { path };
-    let zip = staging.path.join("LinDeckGenshinRoutes-0.1.0.zip");
+    let zip = staging.path.join("LinDeckGenshinRoutes-0.2.0.zip");
     std::fs::File::create_new(&zip)
         .and_then(|mut f| f.write_all(GENSHIN_ROUTES_ZIP))
         .map_err(map_err)?;
@@ -6510,12 +6510,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("plugin.json"),
-            r#"{"name":"原神跑图助手","version":"0.1.0","flags":[]}"#,
+            r#"{"name":"原神跑图助手","version":"0.2.0","flags":[]}"#,
         ).unwrap();
         std::fs::write(&unit, "[Service]").unwrap();
         let status = genshin_routes_status_in(&hb, &unit);
         assert!(!status.decky_ready);
-        assert_eq!(status.installed_version.as_deref(), Some("0.1.0"));
+        assert_eq!(status.installed_version.as_deref(), Some("0.2.0"));
         assert!(!status.enabled);
         std::fs::create_dir(hb.join("services")).unwrap();
         std::fs::write(hb.join("services/PluginLoader"), "fixture").unwrap();

@@ -1,13 +1,16 @@
 import { callable } from "@decky/api";
 import { Router } from "@decky/ui";
 import { advance, clean, isGenshin, routes, type Action, type Progress } from "./routes";
-import { mapImages, paint } from "./hud";
+import { mapImages, paint, type NavigationFrame } from "./hud";
+import { Tracking } from "./tracking";
+import { calibration, type Calibration } from "./vision";
 
 type Position = "left" | "center" | "right";
 type Size = "small" | "large";
 type Settings = {
   route: string; progress: Record<string, Progress>; position: Position; size: Size;
   opacity: number; online: boolean; enabled: boolean; buttons: boolean; binding: number;
+  crop: Calibration;
 };
 type Reply = { ok: boolean; error?: string };
 const read = callable<[], Partial<Settings>>("get_progress");
@@ -20,6 +23,7 @@ function restore(saved: Partial<Settings>): Settings {
   const progress: Record<string, Progress> = {};
   for (const r of routes) progress[r.id] = clean(r, saved.progress?.[r.id]);
   return {
+    crop: calibration(saved.crop),
     route: routes.find(r => r.id === saved.route)?.id ?? routes[0].id, progress,
     position: saved.position === "left" || saved.position === "center" ? saved.position : "right",
     size: saved.size === "large" ? "large" : "small",
@@ -50,6 +54,15 @@ export class Guide {
   game = currentGame();
   showing = false;
   inputAvailable = false;
+  // Never persist screen capture consent, coordinates or preview images.
+  private tracker?: Tracking;
+  private nav?: NavigationFrame;
+  private trackingGame = 0;
+  private cameraStatus = "";
+  calibrationCanvas: HTMLCanvasElement | null = null;
+  get tracking() { return !!this.tracker; }
+  get trackingStatus() { return this.nav?.status ?? this.cameraStatus; }
+  get canTrack() { return this.active && this.showing && this.settings.online && this.recognized; }
   private active = false;
   private disposed = false;
   private revision = 0;
@@ -94,12 +107,72 @@ export class Guide {
   private notify() { for (const listener of this.listeners) listener(); }
 
   configure(change: Partial<Settings>) {
+    const switchRoute = !!change.route && change.route !== this.settings.route && this.tracking;
+    if (switchRoute || change.enabled === false || change.online === false ||
+        change.binding !== undefined) this.stopTracking();
     this.settings = { ...this.settings, ...change };
+    if (change.crop) {
+      this.nav = undefined;
+      this.cameraStatus = this.tracking ? "正在校准" : "";
+      this.tracker?.recalibrate(change.crop);
+    }
     const snapshot = this.settings;
     this.saving = this.saving.then(() => write(snapshot)).then(() => {
       if (this.saveError) { this.saveError = ""; this.notify(); }
     }).catch(() => { this.saveError = "本次进度未写入，请检查插件设置目录。"; this.notify(); });
     this.updateGame(true);
+    if (switchRoute && this.canTrack) this.setTracking(true);
+  }
+
+  private stopTracking(reason = "") {
+    this.tracker?.close();
+    this.tracker = undefined;
+    this.nav = undefined;
+    this.trackingGame = 0;
+    this.cameraStatus = reason;
+    this.calibrationCanvas?.getContext("2d")?.clearRect(0,0,160,160);
+  }
+
+  setTracking(enable: boolean) {
+    this.stopTracking();
+    if (!enable || !this.canTrack || currentGame().id !== this.game.id) {
+      this.redraw();
+      return;
+    }
+    this.trackingGame = this.game.id;
+    this.cameraStatus = "正在准备本路线地图…";
+    const tracker: Tracking = new Tracking(this.settings.crop,
+      () => this.canTrack && this.tracker === tracker && !this.disposed &&
+        currentGame().id === this.trackingGame,
+      async (nav, pixels) => {
+        if (this.tracker !== tracker) return;
+        this.nav = nav;
+        if (this.calibrationCanvas && pixels) {
+          const ctx = this.calibrationCanvas.getContext("2d");
+          const image = ctx?.createImageData(160,160);
+          if (image && ctx) {
+            image.data.set(pixels);
+            ctx.putImageData(image, 0, 0);
+          }
+        }
+        this.previewFrame();
+        await this.queued;
+      },
+      message => {
+        if (this.tracker !== tracker) return;
+        this.stopTracking(message);
+        this.redraw();
+      });
+    this.tracker = tracker;
+    this.redraw();
+    void tracker.start(this.route);
+  }
+
+  private previewFrame() {
+    if (!this.nav) return;
+    const image = paint(this.route, this.progress, [], this.nav);
+    if (image !== this.preview || !this.showing) this.publish(image, this.revision);
+    else this.notify();
   }
 
   move(action: Action) {
@@ -113,6 +186,7 @@ export class Guide {
     const old = this.game;
     this.game = currentGame();
     const active = this.settings.enabled && this.recognized;
+    if (this.tracker && (!active || this.trackingGame !== this.game.id)) this.stopTracking();
     if (force || active !== this.active || old.id !== this.game.id || old.name !== this.game.name) {
       const wasActive = this.active;
       this.active = active;
@@ -139,6 +213,7 @@ export class Guide {
         // If CEF slept through the watchdog, repaint once on resume. Avoid a
         // tight restart loop if Gamescope or the RPC server is unavailable.
         this.showing = false;
+        if (this.tracker) this.stopTracking("浮窗连接中断，请重新开启视觉导航。");
         if (!this.reconnecting) {
           this.reconnecting = true;
           this.redraw();
@@ -181,15 +256,18 @@ export class Guide {
     this.queued = this.queued.then(async () => {
       if (this.disposed || this.revision !== revision || !this.active) return;
       const s = this.settings;
-      const result = await show(image.slice(image.indexOf(",") + 1), s.position, s.size, s.opacity);
+      const position = this.tracking && s.position === "left" ? "right" : s.position;
+      const result = await show(image.slice(image.indexOf(",") + 1), position, s.size, s.opacity);
       if (this.disposed || this.revision !== revision) return;
       this.showing = result.ok;
+      if (!result.ok) this.stopTracking();
       this.lastBeat = Date.now();
       this.error = result.ok ? "" : (result.error || "无法开启游戏浮窗");
       this.notify();
     }).catch(() => {
       if (this.revision !== revision) return;
       this.error = "无法连接叠加层，请确认 Decky 服务正在运行。";
+      this.stopTracking();
       this.showing = false;
       this.notify();
     });
@@ -198,9 +276,14 @@ export class Guide {
   redraw() {
     const rev = ++this.revision;
     const route = this.route, progress = this.progress;
+    if (this.nav) {
+      this.mapStatus = "视觉导航";
+      this.publish(paint(route, progress, [], this.nav), rev);
+      return;
+    }
     this.mapStatus = this.settings.online ? "加载底图…" : "离线简图";
     const draw = (pictures: Awaited<ReturnType<typeof mapImages>>) => {
-      if (this.disposed || rev !== this.revision) return;
+      if (this.disposed || rev !== this.revision || this.nav) return;
       try { this.publish(paint(route, progress, pictures), rev); }
       catch {
         this.preview = "";
@@ -211,7 +294,7 @@ export class Guide {
       }
     };
     draw([]);
-    if (!this.settings.online) return;
+    if (!this.settings.online || this.tracking) return;
     void mapImages(route, progress.index).catch(() => []).then(pictures => {
       if (this.disposed || rev !== this.revision) return;
       this.mapStatus = pictures.length ? "米游社底图" : "底图暂不可用 · 简图";
@@ -221,6 +304,7 @@ export class Guide {
   }
 
   close() {
+    this.stopTracking();
     this.disposed = true;
     this.active = false;
     ++this.revision;

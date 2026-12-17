@@ -59,7 +59,9 @@ def placement(width: int, height: int, position: str, size: str) -> tuple[int, i
     padding = round(width * 0.018)
     space = width - round(IMAGE_SIZE[0] * scale)
     x = {"left": padding, "center": space // 2, "right": space - padding}[position]
-    return x, round(height * 0.085), scale
+    # On the 800p controller HUD the top-right icons/latency take ~80 px.
+    # Keep the entire card in the gap before the first character portrait.
+    return x, round(height * (0.115 if position == "right" else 0.085)), scale
 
 
 def display_candidates(display: str | None) -> tuple[str, ...]:

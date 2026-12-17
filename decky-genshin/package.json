@@ -1,7 +1,7 @@
 {
   "name": "lindeck-genshin-routes",
-  "version": "0.1.0",
-  "description": "原神跑图助手，Steam Deck 游戏模式宝箱、神瞳路线与悬浮地图",
+  "version": "0.2.0",
+  "description": "原神跑图助手，Steam Deck 游戏模式宝箱、神瞳路线与可选的本地视觉导航",
   "type": "module",
   "license": "MIT",
   "author": "LinDeck",

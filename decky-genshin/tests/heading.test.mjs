@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { estimateHeading } from "../src/heading.ts";
+
+// Synthetic polygons only. All dimensions are fractions of the crop.
+function frame(angle, shape = "cyan", size = 160, noise = 0, shift = 0) {
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  const sin = Math.sin(angle * Math.PI / 180), cos = Math.cos(angle * Math.PI / 180);
+  let seed = 913;
+  const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  for (let j = 0; j < size * size; ++j) {
+    const x = (j % size + 0.5 - size / 2 - shift) / (size / 16);
+    const y = (size / 2 - Math.floor(j / size) - 0.5) / (size / 16);
+    const f = x * sin + y * cos, w = Math.abs(x * cos - y * sin);
+    let rgb = [82, 133, 94];
+    if (noise) {
+      if (Math.hypot(x - 1.72, y - 0.55) < 0.58) rgb = [94, 215, 255];
+      if (Math.hypot(x, y + 1.54) < 0.85) rgb = [87, 158, 249];
+      if (random() < 0.03) rgb = [7, 235, 249];
+    }
+    if (shape === "blue") {
+      if (w < (1.1 - f) * 0.34 && f > -0.29 - w * 0.65) rgb = [31, 121, 247];
+    } else if (shape === "disk" && Math.hypot(f, w) < 0.72) rgb = [96, 218, 247];
+    else if (shape === "diamond" && w + Math.abs(f) < 1) rgb = [96, 218, 247];
+    else if (shape === "cyan" || shape === "symmetric") {
+      if (w < (1.18 - f) / Math.sqrt(3) && f > -0.6) rgb = [250, 252, 255];
+      if (w < (1 - f) / Math.sqrt(3) && f > -0.5) {
+        rgb = shape === "cyan" && w < -f * 0.7 ? [102, 250, 253] : [104, 223, 253];
+      }
+    }
+    for (let k = 0; k < 3; ++k) pixels[4 * j + k] = rgb[k] + noise * (random() - 0.5);
+    pixels[4 * j + 3] = 255;
+  }
+  return pixels;
+}
+
+function check(angle, shape, size, noise, shift) {
+  const result = estimateHeading(frame(angle, shape, size, noise, shift), size);
+  assert.ok(result, `missing ${shape} at ${angle}°`);
+  assert.ok(result.degrees >= 0 && result.degrees < 360);
+  assert.ok(result.confidence >= 0.58 && result.confidence <= 1);
+  const error = Math.abs((result.degrees - angle + 540) % 360 - 180);
+  assert.ok(error < 8, `${angle}° expected, got ${result.degrees}°`);
+}
+
+test("clockwise compass angles, white border, other icons, noise and crop offsets", () => {
+  for (const angle of [0, 23, 45, 90, 135, 180, 203, 225, 270, 315, 359]) {
+    check(angle, "cyan", 160, 14, 2);
+    check(angle, "cyan", 224, 8, -2);
+  }
+});
+
+test("a longer blue pointer with a rear notch needs no color accent", () => {
+  for (const angle of [0, 65, 90, 180, 270, 330]) check(angle, "blue", 160, 10, 0);
+});
+
+test("missing, transparent, off-center, symmetric and malformed frames are not headings", () => {
+  for (const shape of ["missing", "disk", "diamond", "symmetric"]) {
+    assert.equal(estimateHeading(frame(33, shape), 160), null, shape);
+  }
+  assert.equal(estimateHeading(frame(90, "cyan", 160, 0, 12), 160), null);
+  assert.equal(estimateHeading(frame(180, "symmetric", 112), 112), null);
+  const transparent = frame(0);
+  for (let i = 3; i < transparent.length; i += 4) transparent[i] = 0;
+  assert.equal(estimateHeading(transparent, 160), null);
+  assert.equal(estimateHeading(transparent, 161), null);
+  assert.equal(estimateHeading(new Uint8ClampedArray(0), 0), null);
+});

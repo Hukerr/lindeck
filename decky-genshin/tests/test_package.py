@@ -20,12 +20,13 @@ class TestPackage(unittest.TestCase):
         self.root = Path(tmp.name)
         self.files = {
             "plugin.json": json.dumps({
-                "name": "原神跑图助手", "version": "0.1.0", "api_version": 1, "flags": [],
+                "name": "原神跑图助手", "version": "0.2.0", "api_version": 1, "flags": [],
             }).encode(),
-            "package.json": b'{"name":"lindeck-genshin-routes","version":"0.1.0","type":"module"}',
+            "package.json": b'{"name":"lindeck-genshin-routes","version":"0.2.0","type":"module"}',
             "LICENSE": b"MIT",
             "main.py": b"class Plugin:\r\n    pass\r\n",
             "overlay.py": b"def draw():\r    pass\r",
+            "capture.py": b"def crop():\r\n    return None\r\n",
             "dist/index.js": b"export default function plugin() {}",
         }
         (self.root / "dist").mkdir()
@@ -38,9 +39,9 @@ class TestPackage(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(b"ignore")
         path = build_plugin_zip(self.root)
-        self.assertEqual(path, self.root / "out/LinDeckGenshinRoutes-0.1.0.zip")
+        self.assertEqual(path, self.root / "out/LinDeckGenshinRoutes-0.2.0.zip")
         original = path.read_bytes()
-        self.assertEqual(verify_plugin_zip(path)["file_count"], 6)
+        self.assertEqual(verify_plugin_zip(path)["file_count"], 7)
         with zipfile.ZipFile(path) as archive:
             self.assertEqual(archive.namelist(), [f"LinDeckGenshinRoutes/{n}" for n in self.files])
             for name, data in self.files.items():
@@ -59,11 +60,16 @@ class TestPackage(unittest.TestCase):
             build_plugin_zip(self.root)
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(list(path.parent.iterdir()), [path])
-        (self.root / "package.json").write_bytes(b'{"version":"0.2.0"}')
+        (self.root / "package.json").write_bytes(b'{"version":"0.3.0"}')
         with self.assertRaisesRegex(ValueError, "versions differ"):
             build_plugin_zip(self.root)
         (self.root / "dist/index.js").unlink()
         with self.assertRaisesRegex(ValueError, "dist/index.js"):
+            build_plugin_zip(self.root)
+
+    def test_capture_module_is_required(self):
+        (self.root / "capture.py").unlink()
+        with self.assertRaisesRegex(ValueError, r"capture\.py"):
             build_plugin_zip(self.root)
 
     def test_rejects_linked_runtime_or_dist_directory(self):
