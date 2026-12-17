@@ -6,6 +6,7 @@ pub mod archive;
 pub mod bloodborne;
 pub mod daemon;
 pub mod db;
+pub mod decky_diagnostics;
 pub mod decky_i18n;
 pub mod desktop_shortcut;
 pub mod emulators;

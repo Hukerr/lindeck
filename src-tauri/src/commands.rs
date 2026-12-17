@@ -2136,6 +2136,39 @@ pub async fn restore_installed_plugin_i18n(
 }
 
 #[tauri::command]
+pub async fn inspect_decky_diagnostics() -> Result<crate::core::decky_diagnostics::DeckyDiagnostics, String> {
+    tauri::async_runtime::spawn_blocking(|| crate::core::decky_diagnostics::inspect().map_err(map_err))
+        .await
+        .map_err(map_err)?
+}
+
+#[tauri::command]
+pub async fn set_decky_isolated(
+    state: State<'_, AppState>,
+    isolate: bool,
+    expected: Vec<String>,
+) -> Result<crate::core::decky_diagnostics::DeckyDiagnostics, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = crate::core::gamemode::change_decky_isolation(isolate, &expected);
+        let _ = db.record_audit(
+            "gamemode",
+            if isolate { "decky_isolate_errors" } else { "decky_restore_isolated" },
+            "homebrew/settings/loader.json",
+            &match &result {
+                Ok(report) => format!("count={} {}", expected.len(), report.note),
+                Err(e) => e.to_string(),
+            },
+            0,
+            if result.is_ok() { "ok" } else { "error" },
+        );
+        result.map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn diagnose_decky_recovery(
     state: State<'_, AppState>,
     local_only: Option<bool>,
@@ -2201,6 +2234,7 @@ pub async fn repair_decky_service_and_cef(
 pub async fn install_or_switch_decky_loader(
     state: State<'_, AppState>,
     channel: String,
+    expected_version: Option<String>,
 ) -> Result<DeckyRecoveryActionResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
@@ -2208,6 +2242,7 @@ pub async fn install_or_switch_decky_loader(
         let action = format!("decky_loader_install_{}", channel.trim().to_ascii_lowercase());
         let res = core_install_or_switch_decky_loader(
             &channel,
+            expected_version.as_deref(),
             &settings.gitcode_repo,
             &settings.gitcode_token,
         );

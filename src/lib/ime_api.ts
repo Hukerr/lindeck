@@ -113,10 +113,10 @@ export interface ImeActionResult {
   detail: string | null;
 }
 
-export type SteamKeyboardAction = "isolate" | "start" | "restore";
+export type SteamKeyboardAction = "isolate" | "start" | "repair_stale" | "restore";
 
 export interface SteamKeyboardReport {
-  state: "ready" | "conflict" | "relogin" | "inactive" | "missing" | "unknown" | "unsupported";
+  state: "ready" | "conflict" | "relogin" | "inactive" | "stale" | "missing" | "unknown" | "unsupported";
   message: string;
   ibus_present: boolean;
   pinyin_installed: boolean;

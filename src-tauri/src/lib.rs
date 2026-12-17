@@ -307,6 +307,8 @@ pub fn run() {
             commands::localize_installed_plugins,
             commands::restore_installed_plugin_i18n,
             commands::diagnose_decky_recovery,
+            commands::inspect_decky_diagnostics,
+            commands::set_decky_isolated,
             commands::repair_decky_service_and_cef,
             commands::install_or_switch_decky_loader,
             commands::batch_update_installed_plugins,

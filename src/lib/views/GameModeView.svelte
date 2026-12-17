@@ -42,10 +42,13 @@
   import {
     backupDeckySettings,
     batchUpdateInstalledPlugins,
+    deckyInstallWarning,
+    deckySupportsModules,
     deployLsfgVkV2,
     diagnoseDeckyRecovery,
     diagnoseSteamLogin,
     fetchPluginCatalog,
+    inspectDeckyDiagnostics,
     inspectDeckyEnvironment,
     installCatalogPlugin,
     installLocalPluginZip,
@@ -55,6 +58,7 @@
     repairDeckyServiceAndCef,
     repairSteamLoginCache,
     restoreInstalledPluginI18n,
+    setDeckyIsolated,
     setDeckyPasswordlessMode,
     setDeckySafeMode,
     setDeckyServiceState,
@@ -62,6 +66,7 @@
     toggleDeckyPlugin,
     uninstallDeckyPlugin,
     type CatalogPluginItem,
+    type DeckyDiagnostics,
     type DeckyEnvironmentStatus,
     type DeckyRecoveryReport,
     type DeckyServiceAction,
@@ -76,6 +81,11 @@
   type StoreCategoryFilter = "all" | "gameplay" | "appearance" | "performance" | "utility";
   type StoreSortMode = "recommended" | "downloads";
   type InstalledFilter = "all" | "enabled" | "disabled";
+  type RepairChannel = "local" | "stable" | "prerelease";
+  type RecoveryPlan =
+    | { kind: "loader"; channel: RepairChannel; version: string }
+    | { kind: "isolation"; isolate: boolean; expected: string[] }
+    | { kind: "safe_mode"; enable: boolean };
 
   let subTab = $state<GameModeSubTab>("store");
 
@@ -83,6 +93,10 @@
   let catalog = $state<PluginCatalogReport | null>(null);
   let deckyEnv = $state<DeckyEnvironmentStatus | null>(null);
   let recoveryReport = $state<DeckyRecoveryReport | null>(null);
+  let deckyLogs = $state<DeckyDiagnostics | null>(null);
+  let logsError = $state("");
+  let onlineVersions = $state<{ stable: string | null; prerelease: string | null } | null>(null);
+  let recoveryPlan = $state<RecoveryPlan | null>(null);
   let diagnostics = $state<SteamLoginDiagnostics | null>(null);
 
   // Loading flags
@@ -111,7 +125,7 @@
   let busyBatchI18n = $state(false);
   let busyI18nPluginDir = $state<string | null>(null);
   let busyRecoveryAction = $state<
-    "repair_cef" | "loader_stable" | "loader_prerelease" | "safe_mode" | "disable_culprits" | null
+    "repair_cef" | "loader_stable" | "loader_prerelease" | "safe_mode" | "isolation" | null
   >(null);
   let deployingLsfg = $state(false);
   let busyWifiMode = $state<WifiOptimizeMode | null>(null);
@@ -138,18 +152,36 @@
   const iconActionLabel: Record<DeckyRecoveryReport["icon_action"], string> = {
     blocked: "重新检查路径",
     ports: "重新检测端口",
-    stable: "安装正式版并恢复入口",
+    stable: "安装 Decky 正式版",
     repair: "离线修复小插头",
     cef: "恢复 Steam 注入开关",
     safe_mode: "进入安全模式排查",
     restore: "恢复此前启用的插件",
-    verify: "仍未出现？重装正式版",
+    verify: "复检小插头",
   };
   let recoveryBusy = $derived(Boolean(
     busyRecoveryAction || busyDeckyAction || busyCef || busyBatchUpdate || busyBackup ||
     installingPluginId || togglingPluginDir || uninstalling || importingZip || busyBatchI18n || busyI18nPluginDir
   ));
   let repairBlocked = $derived(recoveryReport?.icon_action === "blocked" || recoveryReport?.icon_action === "ports");
+  let requiresModules = $derived(Boolean(deckyLogs?.module_ui));
+  let currentLoader = $derived(recoveryReport?.installed_loader_version);
+  let needsStable = $derived(requiresModules && !deckySupportsModules(currentLoader));
+  let mirrorVersions = $derived(onlineVersions ?? {
+    stable: catalog?.decky_loader?.stable?.version ?? null,
+    prerelease: catalog?.decky_loader?.prerelease?.version ?? null,
+  });
+  let stableWarning = $derived(deckyInstallWarning("stable", mirrorVersions.stable, currentLoader, requiresModules));
+  let prereleaseWarning = $derived(deckyInstallWarning("prerelease", mirrorVersions.prerelease, currentLoader, requiresModules));
+  let failingPlugins = $derived(deckyLogs?.failing_plugins ?? []);
+  let isolatedPlugins = $derived(deckyLogs?.isolated_plugins ?? []);
+  let mainRepair = $derived<DeckyRecoveryReport["icon_action"] | undefined>(
+    needsStable && !repairBlocked ? "stable" : recoveryReport?.icon_action,
+  );
+  let canIsolate = $derived(Boolean(
+    recoveryReport?.loader_binary_valid && !recoveryReport.safe_mode_active &&
+    !repairBlocked && !needsStable && failingPlugins.length && !isolatedPlugins.length
+  ));
 
   const STORE_CATEGORIES: { id: StoreCategoryFilter; label: string }[] = [
     { id: "all", label: "全部" },
@@ -272,7 +304,7 @@
       case "plugin_log":
         return "插件运行日志";
       case "loader_disabled":
-        return "Decky 崩溃熔断记录";
+        return "Decky 停用记录";
       default:
         return src;
     }
@@ -326,6 +358,7 @@
     loadingCatalog = true;
     try {
       catalog = await fetchPluginCatalog();
+      if (showSuccessToast) onlineVersions = null;
       if (showSuccessToast) {
         toast.ok(`插件商店已刷新（${catalog.selected_label} · 共 ${catalog.plugins.length} 款插件）`);
       }
@@ -339,21 +372,32 @@
   async function runRecoveryDiagnostics(showSuccessToast = false, localOnly = true) {
     const request = ++recoveryRequest;
     loadingRecovery = true;
+    recoveryPlan = null;
     try {
-      const report = await diagnoseDeckyRecovery(localOnly);
+      const [report, logs] = await Promise.all([
+        diagnoseDeckyRecovery(localOnly),
+        inspectDeckyDiagnostics().catch((e) => String(e)),
+      ]);
       if (request !== recoveryRequest) return;
       recoveryReport = report;
+      deckyLogs = typeof logs === "string" ? null : logs;
+      logsError = typeof logs === "string" ? logs : "";
+      if (!localOnly) {
+        onlineVersions = {
+          stable: report.mirrored_stable_version,
+          prerelease: report.mirrored_prerelease_version,
+        };
+      }
       if (showSuccessToast) {
-        const issues = recoveryReport.checks.filter((c) => c.status !== "ok").length;
-        if (issues === 0) {
-          toast.ok("Decky 7 项更新恢复体检全部健康");
-        } else {
-          toast.info(`已完成 Decky 7 项体检：发现 ${issues} 项待处理/可优化项`);
-        }
+        toast.info(deckyLogs
+          ? "已更新 Decky 服务、界面与插件诊断，请在游戏模式中确认小插头。"
+          : "已更新服务检查，未能读取 Decky 界面日志。");
       }
     } catch (e) {
       if (request !== recoveryRequest) return;
       recoveryReport = null;
+      deckyLogs = null;
+      logsError = String(e);
       toast.error(`执行 Decky 更新恢复体检失败：${String(e)}`);
     } finally {
       if (request === recoveryRequest) loadingRecovery = false;
@@ -388,6 +432,7 @@
   });
 
   function switchSubTab(next: GameModeSubTab) {
+    recoveryPlan = null;
     subTab = next;
     if (next === "recovery_fix") {
       if (!busyRecoveryAction) runRecoveryDiagnostics(false);
@@ -403,7 +448,9 @@
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
-    if (showZipModal && !importingZip) {
+    if (recoveryPlan) {
+      recoveryPlan = null;
+    } else if (showZipModal && !importingZip) {
       showZipModal = false;
     } else if (uninstallTarget && !uninstalling) {
       uninstallTarget = null;
@@ -580,31 +627,59 @@
 
   async function handleRestoreIcon() {
     if (recoveryBusy || loadingRecovery || !recoveryReport) return;
-    switch (recoveryReport.icon_action) {
+    switch (mainRepair) {
       case "blocked":
       case "ports":
+      case "verify":
         return runRecoveryDiagnostics(true);
       case "cef":
         return setCefMarker(true);
       case "safe_mode":
       case "restore":
-        return handleToggleSafeMode();
+        return planSafeMode();
       case "repair":
-        return repairDecky("local");
+        return planLoaderRepair("local");
       case "stable":
-      case "verify":
-        return repairDecky("stable");
+        return planLoaderRepair("stable");
     }
   }
 
-  async function repairDecky(channel: "local" | "stable" | "prerelease") {
-    if (recoveryBusy) return;
+  function planLoaderRepair(channel: RepairChannel) {
+    if (recoveryBusy || loadingRecovery || !recoveryReport || repairBlocked) return;
+    if (channel === "local" && (!recoveryReport.loader_binary_valid || needsStable)) return;
+    if ((channel === "stable" && stableWarning) || (channel === "prerelease" && prereleaseWarning)) return;
+    const version = channel === "local" ? currentLoader : mirrorVersions[channel];
+    recoveryPlan = { kind: "loader", channel, version: version ?? "" };
+  }
+
+  function planSafeMode() {
+    if (recoveryBusy || loadingRecovery || !recoveryReport || isolatedPlugins.length) return;
+    recoveryPlan = { kind: "safe_mode", enable: !recoveryReport.safe_mode_active };
+  }
+
+  function planIsolation(isolate: boolean) {
+    if (recoveryBusy || loadingRecovery || !deckyLogs || (isolate && !canIsolate)) return;
+    const expected = isolate ? failingPlugins : isolatedPlugins;
+    if (expected.length) recoveryPlan = { kind: "isolation", isolate, expected: [...expected] };
+  }
+
+  async function confirmRecovery() {
+    const plan = recoveryPlan;
+    if (!plan || recoveryBusy || loadingRecovery || !recoveryReport) return;
+    recoveryPlan = null;
+    if (plan.kind === "isolation") return changeIsolation(plan.isolate, plan.expected);
+    if (plan.kind === "safe_mode") return handleToggleSafeMode(plan.enable);
+    const { channel, version } = plan;
+    if (repairBlocked || (channel === "local" ? needsStable : mirrorVersions[channel] !== version)) {
+      toast.warn("本机或镜像状态已变化，请重新检查。");
+      return;
+    }
     busyRecoveryAction = channel === "local" ? "repair_cef" : channel === "stable" ? "loader_stable" : "loader_prerelease";
     recoveryFeedback = null;
     try {
-      const res = channel === "local" ? await repairDeckyServiceAndCef() : await installOrSwitchDeckyLoader(channel);
+      const res = channel === "local" ? await repairDeckyServiceAndCef() : await installOrSwitchDeckyLoader(channel, version);
       recoveryFeedback = { ok: res.ok, message: res.message, backup: res.backup_path };
-      if (res.ok) toast.ok("Decky 复检通过，请重启 Steam 后在游戏模式确认小插头");
+      if (res.ok) toast.ok("Decky 后台复检通过，请在游戏模式按「…」确认小插头");
       else toast.error("Decky 复检未完全通过，请查看修复结果");
     } catch (e) {
       recoveryFeedback = { ok: false, message: String(e), backup: null };
@@ -616,10 +691,9 @@
     }
   }
 
-  async function handleToggleSafeMode() {
-    if (recoveryBusy) return;
+  async function handleToggleSafeMode(enable: boolean) {
+    if (recoveryBusy || isolatedPlugins.length || enable === recoveryReport?.safe_mode_active) return;
     recoveryFeedback = null;
-    const enable = !Boolean(recoveryReport?.safe_mode_active);
     busyRecoveryAction = "safe_mode";
     try {
       const res = await setDeckySafeMode(enable, null);
@@ -632,17 +706,28 @@
     }
   }
 
-  async function handleDisableCulprits() {
-    if (busyRecoveryAction || !recoveryReport?.culprit_plugins.length) return;
-    const dirs = recoveryReport.culprit_plugins.map((c) => c.dir_name);
-    busyRecoveryAction = "disable_culprits";
+  async function changeIsolation(isolate: boolean, expected: string[]) {
+    if (recoveryBusy || !expected.length || (isolate && !canIsolate)) return;
+    busyRecoveryAction = "isolation";
+    recoveryFeedback = null;
     try {
-      const res = await setDeckySafeMode(true, dirs);
-      toast.ok(res.message || `已临时停用 ${dirs.length} 款疑似故障插件（配置已保留）`);
-      await Promise.all([refreshDeckyEnv(true), runRecoveryDiagnostics(false)]);
+      const result = await setDeckyIsolated(isolate, expected);
+      deckyLogs = result;
+      const ok = isolate
+        ? expected.every((name) => result.isolated_plugins.includes(name))
+        : result.isolated_plugins.length === 0;
+      recoveryFeedback = {
+        ok,
+        message: result.note || (ok
+          ? `已${isolate ? "临时停用" : "还原"} ${expected.length} 个插件。请在游戏模式中确认菜单。`
+          : "插件状态未完全更新，请复检。"),
+        backup: result.backup,
+      };
     } catch (e) {
-      toast.error(`停用疑似故障插件失败：${String(e)}`);
+      recoveryFeedback = { ok: false, message: String(e), backup: null };
+      toast.error("插件状态调整未完成，请查看复检结果。");
     } finally {
+      await Promise.all([refreshDeckyEnv(true), runRecoveryDiagnostics(false)]);
       busyRecoveryAction = null;
     }
   }
@@ -2220,10 +2305,14 @@
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-sm font-semibold text-ink">
-                  SteamOS / Steam 更新后恢复 Decky
+                  找回小插头 · Steam 更新后的 Decky 检查
                 </h2>
                 {#if recoveryReport}
-                  {@const statusMeta = recoveryStatusMeta(recoveryReport.overall_status)}
+                  {@const statusMeta = recoveryStatusMeta(needsStable || deckyLogs?.webpack_failure
+                    ? "broken"
+                    : failingPlugins.length && recoveryReport.overall_status === "healthy"
+                      ? "degraded"
+                      : recoveryReport.overall_status)}
                   <span
                     class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold {statusMeta.pillClass}"
                   >
@@ -2236,8 +2325,11 @@
                 {/if}
               </div>
               <p class="text-xs text-ink-muted mt-1 leading-relaxed">
-                {recoveryReport?.headline ??
-                  "正在零权限检查 plugin_loader.service、CEF 注入标记、核心版本、SteamOS 防丢失规则与崩溃日志..."}
+                {loadingRecovery
+                  ? "正在检查服务、Steam 界面与最近启动日志…"
+                  : needsStable
+                    ? "先更新 Decky Loader，再确认小插头和插件。无需反复重装原神跑图助手等插件。"
+                    : recoveryReport?.headline ?? "未完成本地检查，请重试。"}
               </p>
             </div>
           </div>
@@ -2246,7 +2338,7 @@
             {#if (recoveryReport?.outdated_plugins_count ?? 0) > 0}
               <button
                 type="button"
-                disabled={busyBatchUpdate}
+                disabled={recoveryBusy || loadingRecovery || needsStable || isolatedPlugins.length > 0}
                 onclick={handleBatchUpdateAll}
                 class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-accent cursor-pointer disabled:opacity-55"
               >
@@ -2269,13 +2361,32 @@
         <section class="rounded-xl border border-accent/30 bg-accent-soft/45 p-3.5 space-y-2.5" aria-label="修复游戏模式小插头">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex-1 min-w-[230px] space-y-1">
-              <h3 class="flex items-center gap-1.5 text-sm font-semibold text-ink">
+              <h3 class="flex items-center gap-1.5 flex-wrap text-sm font-semibold text-ink">
                 <Plug class="h-4 w-4 text-accent shrink-0" />
-                游戏模式下插件和小插头都不见了？
+                Decky {formatVer(currentLoader) || "版本未记录"}
+                {#if deckyLogs?.module_ui}
+                  <span class="ld-pill border border-accent/35 bg-accent-soft text-accent">Steam 新模块界面</span>
+                {/if}
+                {#if deckyLogs?.webpack_failure}
+                  <span class="ld-pill border border-warn/40 bg-warn/10 text-warn">Webpack push 异常</span>
+                {:else if deckyLogs?.menu_ready}
+                  <span class="ld-pill border border-ok/35 bg-ok/10 text-ok">日志显示菜单已注册</span>
+                {/if}
               </h3>
-              <p class="text-xs leading-relaxed text-ink-body">
-                {recoveryReport?.icon_hint ?? (loadingRecovery ? "正在检查本地服务和插件目录…" : "本地检测未完成，请重试。")}
-              </p>
+              {#if requiresModules}
+                <p class="text-xs leading-relaxed {needsStable ? 'text-warn font-semibold' : 'text-ink-body'}">
+                  Steam 新模块界面需要 Decky 4.0.0 正式版或更高版本。
+                  {#if needsStable && currentLoader}本机 {formatVer(currentLoader)} 不符合要求。{/if}
+                </p>
+              {/if}
+              {#if deckyLogs?.note}
+                <p class="text-xs text-ink-body leading-relaxed break-words">{deckyLogs.note}</p>
+              {:else if logsError}
+                <p class="text-xs text-warn break-words">未能完成界面诊断。{logsError}</p>
+              {/if}
+              {#if recoveryReport && (repairBlocked || (!needsStable && mainRepair !== "verify" && !(mainRepair === "safe_mode" && canIsolate)))}
+                <p class="text-xs leading-relaxed text-ink-body">{recoveryReport.icon_hint}</p>
+              {/if}
               {#if recoveryReport}
                 <p class="text-xs leading-relaxed text-ink-muted">
                   本机找到 {recoveryReport.retained_plugin_count} 款插件 ·
@@ -2291,11 +2402,11 @@
                 disabled={loadingRecovery || recoveryBusy}
                 class="ld-btn-ghost rounded-xl px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-55"
               >本地复检</button>
-              {#if recoveryReport && !repairBlocked}
+              {#if mainRepair && mainRepair !== "verify" && !repairBlocked && !(mainRepair === "safe_mode" && (canIsolate || isolatedPlugins.length))}
                 <button
                   type="button"
                   onclick={handleRestoreIcon}
-                  disabled={loadingRecovery || recoveryBusy}
+                  disabled={loadingRecovery || recoveryBusy || (mainRepair === "stable" && Boolean(stableWarning))}
                   class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-55"
                 >
                   {#if busyRecoveryAction || busyCef}
@@ -2303,14 +2414,19 @@
                     正在处理并复检…
                   {:else}
                     <Wrench class="h-3.5 w-3.5" />
-                    {iconActionLabel[recoveryReport.icon_action]}
+                    {iconActionLabel[mainRepair]}{mainRepair === "stable" && !stableWarning ? ` ${formatVer(mirrorVersions.stable)}` : ""}
                   {/if}
                 </button>
               {/if}
             </div>
           </div>
+          {#if stableWarning && (mainRepair === "stable" || requiresModules)}
+            <p class="text-xs leading-relaxed text-warn">
+              {loadingCatalog && !onlineVersions ? "正在核对正式版镜像…" : stableWarning}
+            </p>
+          {/if}
           <p class="text-xs leading-relaxed text-ink-muted">
-            重建服务或重装前会备份已有配置，并重启 Decky。不会卸载插件或自动重启 Steam。
+            服务和日志只能用于排查。请回到游戏模式按「…」，确认右侧是否出现小插头。
           </p>
           {#if recoveryFeedback}
             <div
@@ -2327,6 +2443,64 @@
           {/if}
         </section>
 
+        {#if deckyLogs && (failingPlugins.length || isolatedPlugins.length)}
+          <section class="ld-sub-tile p-3.5 space-y-3 text-xs leading-relaxed" aria-label="排查 Decky 插件加载异常">
+            {#if isolatedPlugins.length}
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="flex-1 min-w-[230px] space-y-1">
+                  <h3 class="font-semibold text-ink flex items-center gap-1.5">
+                    <Shield class="h-4 w-4 text-accent" />本次临时停用的插件
+                  </h3>
+                  <p class="font-medium text-ink-body break-words">{isolatedPlugins.join("、")}</p>
+                  <p class="text-ink-muted">还原只会撤销本次停用，保留原有停用项。若插件仍不兼容，问题可能复现。</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingRecovery || recoveryBusy || repairBlocked}
+                  onclick={() => planIsolation(false)}
+                  class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 cursor-pointer disabled:opacity-55"
+                >
+                  <RotateCcw class="h-3.5 w-3.5" />还原并重启 Decky
+                </button>
+              </div>
+              {#if deckyLogs.backup && deckyLogs.backup !== recoveryFeedback?.backup}
+                <p class="text-ink-muted break-all select-text">配置备份 <code>{deckyLogs.backup}</code></p>
+              {/if}
+            {/if}
+            {#if failingPlugins.length}
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="flex-1 min-w-[230px] space-y-1">
+                  <h3 class="font-semibold text-ink flex items-center gap-1.5">
+                    <ShieldAlert class="h-4 w-4 text-warn" />最近启动时加载失败或反复报错
+                  </h3>
+                  <p class="font-medium text-warn break-words">{failingPlugins.join("、")}</p>
+                  <p class="text-ink-muted">
+                    {#if needsStable}
+                      先安装兼容的正式版，返回游戏模式后再复检。
+                    {:else if isolatedPlugins.length || recoveryReport?.safe_mode_active}
+                      当前已有停用记录，请先确认游戏模式是否恢复。
+                    {:else if !canIsolate}
+                      请先按上方提示修复 Decky，再复检。
+                    {:else}
+                      先备份 loader.json，仅临时停用上列插件。保留插件与配置，可在此还原。
+                    {/if}
+                  </p>
+                </div>
+                {#if canIsolate}
+                  <button
+                    type="button"
+                    disabled={loadingRecovery || recoveryBusy}
+                    onclick={() => planIsolation(true)}
+                    class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-2 font-semibold cursor-pointer disabled:opacity-55"
+                  >
+                    临时停用并重启 Decky
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </section>
+        {/if}
+
         <!-- Compact Core Telemetry Bar -->
         {#if recoveryReport}
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
@@ -2334,7 +2508,7 @@
               <div class="text-xs text-ink-subtle">plugin_loader.service</div>
               <div class="mt-0.5 font-semibold truncate {recoveryReport.unit_active ? 'text-ok' : 'text-danger'}">
                 {recoveryReport.unit_active
-                  ? "运行中 · 已自启"
+                  ? recoveryReport.unit_enabled ? "运行中 · 已自启" : "运行中 · 未自启"
                   : recoveryReport.unit_exists
                     ? "已停止 / 未启动"
                     : "服务文件缺失"}
@@ -2349,12 +2523,9 @@
             </div>
 
             <div class="ld-sub-tile px-3 py-2 min-w-0">
-              <div class="text-xs text-ink-subtle">PluginLoader vs 国内镜像</div>
-              <div class="mt-0.5 font-mono text-xs font-semibold text-ink truncate">
-                {recoveryReport.installed_loader_version ?? "未记录"}
-                <span class="font-normal text-ink-subtle">
-                  / 正式 {recoveryReport.mirrored_stable_version ?? catalog?.decky_loader?.stable?.version ?? "—"} · 抢先 {recoveryReport.mirrored_prerelease_version ?? catalog?.decky_loader?.prerelease?.version ?? "—"}
-                </span>
+              <div class="text-xs text-ink-subtle">Decky 正式版镜像</div>
+              <div class="mt-0.5 font-mono text-xs font-semibold break-words {stableWarning ? 'text-warn' : 'text-ink'}">
+                {formatVer(mirrorVersions.stable) || "未获取版本"}
               </div>
             </div>
 
@@ -2375,37 +2546,12 @@
           </div>
         {/if}
 
-        <!-- Suspected Culprit Plugins Amber Forensics Callout -->
+        <!-- Historical warnings and disabled entries never authorize targeted changes. -->
         {#if recoveryReport && recoveryReport.culprit_plugins.length > 0}
-          <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-              <div class="flex items-center gap-2 min-w-0">
-                <AlertTriangle class="h-4 w-4 text-warn shrink-0" />
-                <div class="min-w-0">
-                  <div class="text-xs font-semibold text-ink">
-                    日志取证定位到 {recoveryReport.culprit_plugins.length} 款疑似故障插件
-                  </div>
-                  <div class="text-xs text-ink-muted">
-                    仅临时移入 plugins_disabled 排查崩溃，绝不删除 ~/homebrew/settings 内配置
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={Boolean(busyRecoveryAction)}
-                onclick={handleDisableCulprits}
-                class="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-amber-500/30 transition-colors cursor-pointer disabled:opacity-55 shrink-0"
-              >
-                {#if busyRecoveryAction === "disable_culprits"}
-                  <RefreshCw class="h-3.5 w-3.5 animate-spin" />
-                  正在停用...
-                {:else}
-                  <ShieldAlert class="h-3.5 w-3.5 text-warn" />
-                  仅停用疑似故障插件
-                {/if}
-              </button>
-            </div>
+          <details class="ld-sub-tile p-3 space-y-2.5">
+            <summary class="text-xs font-medium text-ink-muted cursor-pointer">
+              历史日志与停用记录（{recoveryReport.culprit_plugins.length} 项，仅供参考）
+            </summary>
 
             <div class="space-y-1.5">
               {#each recoveryReport.culprit_plugins as culprit (culprit.dir_name)}
@@ -2425,7 +2571,7 @@
                 </div>
               {/each}
             </div>
-          </div>
+          </details>
         {/if}
 
         <!-- Safe Mode Active Banner -->
@@ -2439,12 +2585,12 @@
             </div>
             <button
               type="button"
-              disabled={Boolean(busyRecoveryAction)}
-              onclick={handleToggleSafeMode}
+              disabled={recoveryBusy || loadingRecovery || isolatedPlugins.length > 0}
+              onclick={planSafeMode}
               class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-55 shrink-0"
             >
               <RotateCcw class="h-3.5 w-3.5 {busyRecoveryAction === 'safe_mode' ? 'animate-spin' : ''}" />
-              一键恢复安全模式前插件
+              恢复安全模式前插件
             </button>
           </div>
         {/if}
@@ -2454,8 +2600,8 @@
           <!-- Action 1 -->
           <button
             type="button"
-            disabled={recoveryBusy || loadingRecovery || !recoveryReport?.loader_binary_valid || repairBlocked}
-            onclick={() => repairDecky("local")}
+            disabled={recoveryBusy || loadingRecovery || !recoveryReport?.loader_binary_valid || repairBlocked || needsStable}
+            onclick={() => planLoaderRepair("local")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-accent/45 transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2468,7 +2614,7 @@
                 <span>离线修复服务与 CEF</span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                复用本机主程序，重建服务、CEF 开关与 SteamOS 更新保留规则，可能需要管理员授权
+                {needsStable ? "本机主程序与新界面不匹配，请先安装正式版。" : "复用本机主程序，重建服务、CEF 开关与 SteamOS 更新保留规则。"}
               </p>
             </div>
             <span class="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-xs font-medium text-ok shrink-0">
@@ -2479,8 +2625,8 @@
           <!-- Action 2 -->
           <button
             type="button"
-            disabled={recoveryBusy || repairBlocked}
-            onclick={() => repairDecky("stable")}
+            disabled={recoveryBusy || loadingRecovery || !recoveryReport || repairBlocked || Boolean(stableWarning)}
+            onclick={() => planLoaderRepair("stable")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 border-accent/30 hover:border-accent/60 transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2490,22 +2636,22 @@
                 {:else}
                   <Download class="h-3.5 w-3.5 text-accent shrink-0" />
                 {/if}
-                <span>国内镜像无损修复 Decky（正式版 · 推荐）</span>
+                <span>安装 Decky 正式版 {formatVer(mirrorVersions.stable)}</span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                保留插件与配置，需管理员授权 · ELF64 + SHA-256 校验（镜像 {recoveryReport?.mirrored_stable_version ?? catalog?.decky_loader?.stable?.version ?? "Stable"}）
+                {stableWarning || "使用镜像安装包，校验 ELF64 和 SHA-256。保留插件与配置，需管理员授权。"}
               </p>
             </div>
             <span class="rounded-md bg-accent-soft border border-accent/25 px-1.5 py-0.5 text-xs font-semibold text-accent shrink-0">
-              推荐
+              {stableWarning ? "暂不可用" : "正式版"}
             </span>
           </button>
 
           <!-- Action 3 -->
           <button
             type="button"
-            disabled={recoveryBusy || repairBlocked}
-            onclick={() => repairDecky("prerelease")}
+            disabled={recoveryBusy || loadingRecovery || !recoveryReport || repairBlocked || Boolean(prereleaseWarning)}
+            onclick={() => planLoaderRepair("prerelease")}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-amber-500/45 transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2515,22 +2661,22 @@
                 {:else}
                   <Sparkles class="h-3.5 w-3.5 text-warn shrink-0" />
                 {/if}
-                <span>切换 Decky 抢先测试版（Steam 刚更新急救）</span>
+                <span>切换 Decky 抢先测试版 {formatVer(mirrorVersions.prerelease)}</span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                正式版修复后仍然无法显示时再尝试 · 需管理员授权（镜像 {recoveryReport?.mirrored_prerelease_version ?? catalog?.decky_loader?.prerelease?.version ?? "Pre-Release"}）
+                {prereleaseWarning || "仅在需要测试未正式发布的修复时使用，可能影响插件兼容性。"}
               </p>
             </div>
             <span class="rounded-md bg-amber-500/12 border border-amber-500/30 px-1.5 py-0.5 text-xs font-medium text-warn shrink-0">
-              抢先急救
+              {prereleaseWarning ? "暂不可用" : "测试版"}
             </span>
           </button>
 
           <!-- Action 4 -->
           <button
             type="button"
-            disabled={Boolean(busyRecoveryAction)}
-            onclick={handleToggleSafeMode}
+            disabled={recoveryBusy || loadingRecovery || !recoveryReport || isolatedPlugins.length > 0}
+            onclick={planSafeMode}
             class="ld-sub-tile p-3 text-left flex items-start justify-between gap-3 hover:border-border-strong transition-colors cursor-pointer disabled:opacity-55"
           >
             <div class="min-w-0 space-y-1">
@@ -2544,14 +2690,16 @@
                 {/if}
                 <span>
                   {recoveryReport?.safe_mode_active
-                    ? "一键恢复安全模式前插件"
-                    : "一键进入安全模式（停用全部插件保配置）"}
+                    ? "恢复安全模式前插件"
+                    : "安全模式（停用全部插件）"}
                 </span>
               </div>
               <p class="text-sm text-ink-muted leading-snug">
-                {recoveryReport?.safe_mode_active
+                {isolatedPlugins.length > 0
+                  ? "已有单独停用的插件，请先在上方还原。"
+                  : recoveryReport?.safe_mode_active
                   ? `精确还原进入安全模式前已启用的 ${recoveryReport.safe_mode_saved_count} 款插件并重启 Decky`
-                  : "遇到游戏模式崩溃循环时先一键隔离全部插件，~/homebrew/settings 完整保留，随时还原"}
+                  : "仍然反复崩溃时，可暂时停用所有已启用插件并保留配置。"}
               </p>
             </div>
             <span
@@ -3058,6 +3206,72 @@
     </div>
   {/if}
 </div>
+
+{#if recoveryPlan}
+  {@const plan = recoveryPlan}
+  <div
+    use:portal
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-label="确认 Decky 恢复操作"
+  >
+    <button
+      type="button"
+      class="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
+      aria-label="取消恢复操作"
+      onclick={() => (recoveryPlan = null)}
+    ></button>
+    <div class="ld-glass-card relative z-10 w-full max-w-lg p-5 space-y-3 text-sm leading-relaxed">
+      <h3 class="flex items-center gap-2 font-semibold text-ink">
+        <Plug class="h-4 w-4 text-accent" />
+        {#if plan.kind === "loader"}
+          {plan.channel === "local" ? "离线修复 Decky 服务" : plan.channel === "stable" ? "安装 Decky 正式版" : "切换 Decky 抢先测试版"}
+          {formatVer(plan.version)}
+        {:else if plan.kind === "isolation"}
+          {plan.isolate ? "仅临时停用以下插件" : "还原本次临时停用的插件"}
+        {:else}
+          {plan.enable ? "进入安全模式" : "退出安全模式"}
+        {/if}
+      </h3>
+      {#if plan.kind === "loader"}
+        <p class="text-ink-body">
+          {plan.channel === "local"
+            ? "保留本机主程序，重建服务和 CEF 标记。"
+            : `当前版本为 ${formatVer(currentLoader) || "未知"}。将从镜像下载并校验 ${formatVer(plan.version)}，替换主程序并重建服务。`}
+          会先备份已有配置，保留已装插件。
+        </p>
+      {:else if plan.kind === "isolation"}
+        <p class="rounded-lg border border-border bg-panel-alt p-3 text-ink font-medium max-h-36 overflow-y-auto break-words">
+          {plan.expected.join("、")}
+        </p>
+        <p class="text-ink-body">
+          {plan.isolate
+            ? "将备份 loader.json 并更新停用名单，保留插件文件和配置。可通过「找回小插头」还原。"
+            : "仅撤销 LinDeck 本次添加的停用项。若插件尚未修复，小插头可能再次消失。"}
+        </p>
+      {:else}
+        <p class="text-ink-body">
+          {plan.enable
+            ? "记录当前启用名单并暂时停用全部插件。退出安全模式时可按原名单恢复。"
+            : `恢复安全模式前启用的 ${recoveryReport?.safe_mode_saved_count ?? 0} 个插件。`}
+        </p>
+      {/if}
+      <p class="text-xs text-warn">将重启 Decky，其他插件会短暂中断，可能需要管理员授权。Steam 不会自动重启。</p>
+      <div class="flex flex-wrap justify-end gap-2 pt-1">
+        <button type="button" class="ld-btn-ghost rounded-xl px-3.5 py-2 cursor-pointer" onclick={() => (recoveryPlan = null)}>取消</button>
+        <button
+          type="button"
+          disabled={recoveryBusy || loadingRecovery}
+          class="ld-btn-pri rounded-xl px-3.5 py-2 font-semibold cursor-pointer disabled:opacity-55"
+          onclick={confirmRecovery}
+        >
+          确认并重启 Decky
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 <!-- ==================== Local .zip Import Modal ==================== -->
 {#if showZipModal}

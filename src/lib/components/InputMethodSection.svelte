@@ -143,6 +143,7 @@
     conflict: "IBus 接口冲突",
     relogin: "需重新进入桌面",
     inactive: "系统 IBus 未运行",
+    stale: "IBus 连接记录已失效",
     missing: "缺少系统组件",
     unknown: "无法确认",
     unsupported: "当前环境不支持",
@@ -157,6 +158,11 @@
       title: "本次启动系统 IBus",
       confirm: "确认启动",
       detail: "仅为当前用户会话启动系统 ibus-daemon，不接管 XIM，也不改自启动设置。启动后将自动复检。",
+    },
+    repair_stale: {
+      title: "修复 IBus 连接",
+      confirm: "确认备份并修复",
+      detail: "将当前桌面的失效记录移至 ~/.local/state/lindeck/ibus-recovery，再启动用户 IBus 服务并复检拼音。保留 Rime 和 KWin 设置。失败时尝试放回原记录，不覆盖新文件。",
     },
     restore: {
       title: "还原兼容接口",
@@ -199,7 +205,7 @@
         return;
       }
       keyboardNotice = message;
-      if (action === "start") {
+      if (action === "start" || action === "repair_stale") {
         keyboardBusy = "check";
         keyboardReport = await inspectSteamKeyboard();
       } else {
@@ -682,7 +688,7 @@
       >
         {#if keyboardBusy}
           <RefreshCw class="h-3.5 w-3.5 animate-spin" />
-          {keyboardBusy === "check" ? "检查中…" : "处理中…"}
+          {keyboardBusy === "check" ? "检查中…" : keyboardBusy === "repair_stale" ? "正在修复并复检…" : "处理中…"}
         {:else}
           <Stethoscope class="h-3.5 w-3.5" />
           {keyboardReport || keyboardNotice || keyboardError ? "重新检查" : "检查 Steam 软键盘"}

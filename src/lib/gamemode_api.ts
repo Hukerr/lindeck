@@ -349,6 +349,59 @@ export interface DeckyRecoveryActionResult {
   message: string;
 }
 
+export interface DeckyDiagnostics {
+  webpack_failure: boolean;
+  module_ui: boolean;
+  menu_ready: boolean;
+  failing_plugins: string[];
+  isolated_plugins: string[];
+  backup: string | null;
+  note: string;
+}
+
+// Decky tags use both plain releases and tags such as v4.0.0-pre2.
+// Do not compare these with the loose catalog comparator that ignores suffixes.
+function parseDeckyVersion(version: string | null | undefined) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([\da-z][\da-z.-]*))?(?:\+[\da-z.-]+)?$/i.exec(version?.trim() ?? "");
+  if (!match) return null;
+  const numbers = match.slice(1, 4).map(Number);
+  if (!numbers.every(Number.isSafeInteger)) return null;
+  return { numbers, suffix: match[4]?.toLowerCase() ?? "" };
+}
+
+export function deckySupportsModules(version: string | null | undefined): boolean {
+  const parsed = parseDeckyVersion(version);
+  if (!parsed) return false;
+  const [major, minor, patch] = parsed.numbers;
+  return major > 4 || (major === 4 && (minor > 0 || patch > 0 || !parsed.suffix));
+}
+
+export function deckyInstallWarning(
+  channel: "stable" | "prerelease",
+  target: string | null | undefined,
+  installed: string | null | undefined,
+  requireModules: boolean,
+): string {
+  const remote = parseDeckyVersion(target);
+  if (!remote) return "暂无法核实镜像版本，请联网检查更新。";
+  if (channel === "stable" && remote.suffix) return "正式版镜像返回了测试版，已停止安装。";
+  if (channel === "prerelease" && !remote.suffix) return "测试版镜像与所选频道不匹配，已停止安装。";
+  if (requireModules && !deckySupportsModules(target)) {
+    return channel === "stable"
+      ? "镜像尚未同步 Decky 4.0.0 或更高正式版，请稍后联网检查更新。"
+      : "此测试版早于 4.0.0 正式版，与 Steam 新模块界面不兼容。";
+  }
+  const local = parseDeckyVersion(installed);
+  if (local) {
+    const diff = remote.numbers.map((n, i) => n - local.numbers[i]).find((n) => n !== 0);
+    const older = diff != null
+      ? diff < 0
+      : remote.suffix !== "" && (!local.suffix || remote.suffix.localeCompare(local.suffix, "en", { numeric: true }) < 0);
+    if (older) return `镜像 ${target} 早于本机 ${installed}，已阻止降级。`;
+  }
+  return "";
+}
+
 export interface BatchPluginUpdateItem {
   plugin_id: string;
   plugin_name: string;
@@ -415,13 +468,13 @@ const MOCK_DECKY_LOADER_MIRRORS: DeckyLoaderMirrors = {
   license: "GPL-2.0",
   upstream_url: "https://github.com/SteamDeckHomebrew/decky-loader",
   stable: {
-    version: "v3.3.2",
+    version: "v4.0.0",
     published_at: "2026-11-28T08:30:00Z",
     asset_name: "PluginLoader-stable",
     sha256: "9b2f5a8c4e1d0f7b3a6c9e2d5f8a1b4c7d0e3f6a9b2c5d8e1f4a7b0c3d6e9f2a",
     size_bytes: 18_420_000,
-    source_url: "https://github.com/SteamDeckHomebrew/decky-loader/releases/tag/v3.3.2",
-    steam_beta_note: "适配 SteamOS 3.6/3.7 正式版客户端，推荐绝大多数玩家使用",
+    source_url: "https://github.com/SteamDeckHomebrew/decky-loader/releases/tag/v4.0.0",
+    steam_beta_note: "支持 Steam 新模块界面的正式版",
     download_url_gitcode:
       "https://gitcode.com/alltogether/lindeck/releases/download/plugins-catalog/PluginLoader-stable",
     download_url_github:
@@ -2001,7 +2054,7 @@ function buildMockRecoveryReport(): DeckyRecoveryReport {
       title: "崩溃日志与故障插件定位",
       status: mockDeckyState.crash_loop_detected ? "error" : "warn",
       summary: `近期 webhelper 日志发现 ${activeCulprits.length} 款疑似冲突插件：${names}`,
-      detail: "可一键仅停用疑似故障插件或进入安全模式验证，全程绝不删除插件配置与存档。",
+      detail: "历史记录仅供参考。请以最近一次启动的报错名单为准。",
     });
     recommended_actions.push(`临时停用疑似冲突插件（${names}）或一键进入安全模式排查`);
   } else {
@@ -2652,6 +2705,25 @@ export async function diagnoseDeckyRecovery(localOnly = false): Promise<DeckyRec
   return buildMockRecoveryReport();
 }
 
+export async function inspectDeckyDiagnostics(): Promise<DeckyDiagnostics> {
+  if (isTauriRuntime()) return invoke<DeckyDiagnostics>("inspect_decky_diagnostics");
+  const supported = deckySupportsModules(mockDeckyState.installed_loader_version);
+  return {
+    webpack_failure: !supported,
+    module_ui: true,
+    menu_ready: supported && mockDeckyState.service_active,
+    failing_plugins: [],
+    isolated_plugins: [],
+    backup: null,
+    note: "预览模式使用示例数据，未读取设备日志。",
+  };
+}
+
+export async function setDeckyIsolated(isolate: boolean, expected: string[]): Promise<DeckyDiagnostics> {
+  if (!isTauriRuntime()) throw new Error("浏览器预览无法修改设备上的插件。");
+  return invoke<DeckyDiagnostics>("set_decky_isolated", { isolate, expected });
+}
+
 export async function repairDeckyServiceAndCef(): Promise<DeckyRecoveryActionResult> {
   if (isTauriRuntime()) {
     return invoke<DeckyRecoveryActionResult>("repair_decky_service_and_cef");
@@ -2684,9 +2756,10 @@ export async function repairDeckyServiceAndCef(): Promise<DeckyRecoveryActionRes
 
 export async function installOrSwitchDeckyLoader(
   channel: "stable" | "prerelease",
+  expectedVersion?: string,
 ): Promise<DeckyRecoveryActionResult> {
   if (isTauriRuntime()) {
-    return invoke<DeckyRecoveryActionResult>("install_or_switch_decky_loader", { channel });
+    return invoke<DeckyRecoveryActionResult>("install_or_switch_decky_loader", { channel, expectedVersion });
   }
   await delay(420);
   const rel =

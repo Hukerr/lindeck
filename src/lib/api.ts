@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.18",
+    app_version: "0.9.19",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.18";
+  const latest = "0.9.19";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 跑图助手安装检查与 Steam 中文软键盘排障`,
-    "- **原神跑图助手**。安装前检查 Decky 服务目录和权限。助手文件已写入时，可在原神详情页直接检查 Decky 修复方案。",
-    "- **Steam + X 中文键盘**。看到「加入预览通道」时，在桌面输入法页点击「检查 Steam 软键盘」，按结果处理 IBus 拼音或兼容接口冲突。",
-    "- **桌面输入法**。保留 Fcitx5 附加组件设置，KWin 接管时仅热重载。",
+    `### LinDeck v${latest} Steam 中文键盘与小插头修复`,
+    "- **Steam + X** 可备份失效的 IBus 连接记录，启动桌面拼音服务并复检。",
+    "- **找回小插头** 可识别新版 Steam 界面，校验 Decky 4.0.0 正式版，防止旧镜像降级。",
+    "- **插件排障** 按本次启动日志列出报错插件，确认后临时停用并重启 Decky，支持还原。",
   ].join("\n");
 
   return {
-    current_version: "0.9.18",
+    current_version: "0.9.19",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

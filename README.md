@@ -61,7 +61,9 @@
 - **SteamOS / Steam 更新后 7 项深度体检与无损恢复**：0-root 排查服务状态、`.cef-enable-remote-debugging`、端口占用、Steam Beta 频道与 Decky 分支匹配度、权限漂移与日志故障取证；提供**一键修复服务与 CEF**、**国内镜像无损修复/切换正式版与测试版**（完整保留已装插件与数据）以及**一键安全模式**。
 - **小黄鸭补帧专区 & 卡登录急救**：深度适配正版 `Lossless Scaling`（`Decky LSFG-VK v2.0`），支持离线部署 Vulkan 底层与清理旧版 v1 残留；内置 Steam 卡登录转圈 3 步脱困指南与 SSH 隔空逃生指引。
 
-更新后整个插件入口消失时，打开 **游戏模式与插件 → 找回小插头**。本地检查会区分服务、自启、Steam 调试标记、端口占用和安全模式。重建服务或重装前会备份可读取的插件配置。按提示完全重启 Steam 后，在游戏模式按「…」确认入口恢复。
+更新后整个插件入口消失时，打开 **游戏模式与插件 → 找回小插头**。先检查本机的 Steam 界面、菜单注册日志、后台服务、自启、调试标记和端口占用。新版模块界面配合 Decky Loader 4.0.0 或更新版本使用。联网检查后核对目标版本，安装时会备份设置并校验镜像。回到游戏模式按「…」查看入口。
+
+若插件加载失败或反复报错，先核对本次启动的报错名单，再选择「临时停用并重启 Decky」。LinDeck 会备份 `~/homebrew/settings/loader.json`，把确认的插件加入 Decky 停用列表，保留文件和配置。同一页面可还原本次操作，原先停用的项目不受影响。
 
 如果跑图助手已显示版本号，但重启时报 `Unsafe ~/homebrew/services directory ownership or permissions`，插件文件可能已经写入。在「游戏专区 → 原神」检查 Decky 修复方案。主程序通过校验时可离线修复服务目录，再到游戏模式确认助手是否出现。不要递归放宽整个 `homebrew` 的权限。
 
@@ -70,6 +72,8 @@
 在「桌面输入法 Fcitx5」或「软键盘与游戏模式」点击 **检查 Steam 软键盘**。桌面雾凇拼音与 Steam 自带简体中文布局使用不同的输入接口。[Steam 的同类问题记录](https://github.com/ValveSoftware/steam-for-linux/issues/13350)显示，IBus 或其 `pinyin` 引擎不可用时也会出现这条提示。先保留当前稳定通道。
 
 确认接口冲突后，才需要考虑分开使用。此选项只停用 Fcitx5 的 IBus 兼容接口，可能影响其他依赖该接口的应用。保存工作，切到游戏模式再返回桌面，重新检测并试打。若其他应用输入异常，可回到同一处还原。系统拼音已安装但服务未运行时，可选择只在当前桌面会话启动 IBus。
+
+如果复检提示「IBus 连接记录已失效」，可按提示备份失效记录并启动桌面自带的 IBus 服务。LinDeck 只处理当前 Wayland 会话中经日志和服务状态确认失效的记录，备份位于 `~/.local/state/lindeck/ibus-recovery`。打开 Steam + X，选择简体中文，试打 `nihao`。
 
 ### 《原神》探索路线与经典原生移植
 
@@ -100,7 +104,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.18/LinDeck-0.9.18-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.19/LinDeck-0.9.19-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -109,7 +113,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.18/LinDeck-0.9.18-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.19/LinDeck-0.9.19-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

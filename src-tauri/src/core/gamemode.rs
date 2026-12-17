@@ -1,4 +1,5 @@
 use crate::core::archive::compress_entries_windows_style;
+use crate::core::decky_diagnostics::{self, DeckyDiagnostics};
 #[cfg(target_os = "linux")]
 use crate::core::archive::{extract_archive_windows_style, inspect_archive};
 use crate::core::decky_i18n::{
@@ -7568,6 +7569,11 @@ pub fn fetch_plugin_catalog(gitcode_repo_raw: &str, gitcode_token: &str) -> Plug
 
         let report = match (gc_parsed, gh_parsed) {
             (Some(gc_resp), Some(gh_resp)) => {
+                // The two releases are published sequentially. Choose the newest
+                // Loader independently of the fastest catalog during that window.
+                let freshest_loader = freshest_stable(
+                    gc_resp.decky_loader.as_ref(), gh_resp.decky_loader.as_ref(),
+                );
                 let pick_gc = gc_ms <= gh_ms;
                 let (selected_source, selected_label, chosen) = if pick_gc {
                     (Some("gitcode".into()), "GitCode 国内源".into(), gc_resp)
@@ -7586,7 +7592,7 @@ pub fn fetch_plugin_catalog(gitcode_repo_raw: &str, gitcode_token: &str) -> Plug
                     notice: None,
                     plugins: chosen.plugins,
                     i18n_packs: chosen.i18n_packs,
-                    decky_loader: chosen.decky_loader,
+                    decky_loader: freshest_loader.or(chosen.decky_loader),
                 }
             }
             (Some(gc_resp), None) => PluginCatalogReport {
@@ -9660,6 +9666,71 @@ fn decky_loader_safe_to_reuse(loader: &Path) -> bool {
         ).is_ok()
 }
 
+fn loader_version(raw: &str) -> Option<semver::Version> {
+    let mut version = semver::Version::parse(raw.trim().trim_start_matches(['v', 'V'])).ok()?;
+    // Decky publishes "pre2", "pre10", etc. Compare their counters numerically.
+    if let Some(n) = version.pre.as_str().strip_prefix("pre").and_then(|s| s.parse::<u32>().ok()) {
+        version.pre = semver::Prerelease::new(&format!("pre.{n}")).ok()?;
+    }
+    version.build = semver::BuildMetadata::EMPTY;
+    Some(version)
+}
+
+fn freshest_stable(
+    gc: Option<&DeckyLoaderMirrors>,
+    gh: Option<&DeckyLoaderMirrors>,
+) -> Option<DeckyLoaderMirrors> {
+    let stable = |m: Option<&DeckyLoaderMirrors>| {
+        let ver = loader_version(&m?.stable.as_ref()?.version)?;
+        ver.pre.is_empty().then_some(ver)
+    };
+    match stable(gc).cmp(&stable(gh)) {
+        std::cmp::Ordering::Greater => gc.cloned(),
+        std::cmp::Ordering::Less => gh.cloned(),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+fn needs_module_upgrade(module_ui: bool, installed: Option<&str>) -> bool {
+    module_ui && !installed.and_then(loader_version).is_some_and(|v| v >= semver::Version::new(4, 0, 0))
+}
+
+fn check_loader_target(
+    channel: &str,
+    release: &DeckyLoaderReleaseInfo,
+    expected: Option<&str>,
+    installed: Option<&str>,
+    module_ui: bool,
+) -> CoreResult<()> {
+    let target = release.version.trim();
+    if expected.is_some_and(|expected| expected.trim() != target) {
+        return Err(CoreError::InvalidInput("镜像版本已变化，请联网复检并确认目标版本。".into()));
+    }
+    let version = loader_version(target).ok_or_else(|| CoreError::InvalidInput(
+        "无法识别 Decky 镜像版本，请刷新插件目录。".into()
+    ))?;
+    if (channel == "stable") != version.pre.is_empty() {
+        return Err(CoreError::InvalidInput("镜像版本与所选 Decky 频道不一致，未安装。".into()));
+    }
+    if needs_module_upgrade(module_ui, Some(target)) {
+        return Err(CoreError::InvalidInput(
+            "新版 Steam 界面需要 Decky 4.0.0 或更新版本，请联网刷新正式版镜像。".into()
+        ));
+    }
+    if installed.and_then(loader_version).is_some_and(|current| version < current) {
+        return Err(CoreError::InvalidInput(format!(
+            "镜像 {target} 早于本机已安装的 Decky，已阻止降级。请刷新插件目录。"
+        )));
+    }
+    // Identical to the upstream x86_64 release used in the hardware check.
+    if version == semver::Version::new(4, 0, 0)
+        && !release.sha256.eq_ignore_ascii_case("e8f10df8b2f7e213c70edf64567575bcffffe361518b03b5b023f1e9688560b5")
+    {
+        return Err(CoreError::SecurityViolation("Decky 4.0.0 镜像与官方 x86_64 校验值不符。".into()));
+    }
+    Ok(())
+}
+
 /// The icon repair path and its post-check never wait for the remote catalog.
 pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryReport {
     let checked_at = Utc::now().to_rfc3339();
@@ -9917,34 +9988,21 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
             culprit_plugins.push(item);
         }
     }
-    for disabled_name in &loader_disabled_plugins {
-        if let Some(inst) = match_installed_plugin_by_hint(disabled_name, &installed_plugins) {
-            if seen_culprits.insert(inst.dir_name.to_ascii_lowercase()) {
-                culprit_plugins.push(DeckyCulpritPlugin {
-                    dir_name: inst.dir_name.clone(),
-                    name: inst.name.clone(),
-                    source: "loader_disabled".into(),
-                    reason: "该插件此前曾在游戏模式崩溃保护页被 Decky 自动停用".into(),
-                    sample_line: format!("loader.json disabled_plugins: {}", disabled_name),
-                });
-            }
-        }
-    }
+    // Manual exclusions are not crash evidence.
+    culprit_plugins.retain(|item| !loader_disabled_plugins.contains(&item.name));
 
-    let target_mirror_ver = if loader_branch.as_deref() == Some("prerelease") {
+    let module_ui = decky_diagnostics::module_ui_in(&home).unwrap_or(false);
+    let needs_upgrade = needs_module_upgrade(module_ui, installed_loader_version.as_deref());
+    let target_mirror_ver = if !needs_upgrade && loader_branch.as_deref() == Some("prerelease") {
         mirrored_prerelease_version
             .as_deref()
             .or(mirrored_stable_version.as_deref())
     } else {
         mirrored_stable_version.as_deref()
     };
-    let loader_update_available = match (installed_loader_version.as_deref(), target_mirror_ver) {
-        (Some(cur), Some(latest)) => is_newer_version(
-            cur.trim_start_matches(['v', 'V']),
-            latest.trim_start_matches(['v', 'V']),
-        ),
-        _ => false,
-    };
+    let loader_update_available = installed_loader_version.as_deref().and_then(loader_version)
+        .zip(target_mirror_ver.and_then(loader_version))
+        .is_some_and(|(cur, latest)| latest > cur && (!module_ui || latest.major >= 4));
 
     let permissions_ok = permission_issues.is_empty();
     let mut checks = Vec::with_capacity(7);
@@ -10061,9 +10119,20 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
     // Check 3: Decky Core Version & Steam Channel
     let is_steam_beta = steam_beta_channel
         .as_deref()
-        .map(|s| !s.is_empty() && !s.eq_ignore_ascii_case("public"))
+        .map(|s| !matches!(s.to_ascii_lowercase().as_str(), "" | "public" | "stable" | "steamdeck_stable"))
         .unwrap_or(false);
-    if loader_update_available {
+    if needs_upgrade {
+        checks.push(SteamCheckItem {
+            id: "decky_version".into(),
+            title: "Steam 界面与 Decky 兼容性".into(),
+            status: "warn".into(),
+            summary: "检测到新版 Steam 界面，请使用 Decky 4.0.0 或更新版本。".into(),
+            detail: format!("当前版本 {}，正式版镜像 {}。无需切换 SteamOS 更新通道。",
+                installed_loader_version.as_deref().unwrap_or("未知"),
+                mirrored_stable_version.as_deref().unwrap_or("待联网检查")),
+        });
+        recommended_actions.push("联网检查 Decky 正式版，确认版本后安装。".into());
+    } else if loader_update_available {
         checks.push(SteamCheckItem {
             id: "decky_version".into(),
             title: "Decky 核心版本与频道".into(),
@@ -10076,7 +10145,7 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
             detail: "Steam 大更新后旧版 PluginLoader 易触发界面白屏/报错，建议一键升级并保留全部插件配置。".into(),
         });
         recommended_actions.push("点击「一键无损升级 Decky」同步到最新镜像版本".into());
-    } else if is_steam_beta && loader_branch.as_deref() != Some("prerelease") && crash_loop_detected {
+    } else if !module_ui && is_steam_beta && loader_branch.as_deref() != Some("prerelease") && crash_loop_detected {
         checks.push(SteamCheckItem {
             id: "decky_version".into(),
             title: "Decky 核心版本与频道".into(),
@@ -10124,13 +10193,10 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
             } else {
                 format!("近期日志发现 {} 款插件异常：{}", names.len(), names.join("、"))
             },
-            detail: "可点击「仅停用疑似故障插件」或「一键进入安全模式」（绝不删除插件配置与存档）。".into(),
+            detail: "历史日志只作参考。请以本次启动的报错名单为准，确认后可临时停用并还原。".into(),
         });
         if !culprit_plugins.is_empty() {
-            recommended_actions.push(format!(
-                "临时停用疑似冲突插件（{}）或进入「安全模式」验证",
-                names.join("、")
-            ));
+            recommended_actions.push("在「找回小插头」查看本次启动的插件报错。".into());
         } else {
             recommended_actions.push("点击「一键进入安全模式」排查崩溃循环，或切换最新 Decky 核心".into());
         }
@@ -10295,15 +10361,20 @@ pub fn diagnose_decky_recovery(mirrors: Option<(&str, &str)>) -> DeckyRecoveryRe
         decky_loader_mirrors: catalog.decky_loader,
     };
     let (action, hint) = decky_icon_plan(&report, restart_issue.as_ref());
-    report.icon_action = action.into();
-    report.icon_hint = hint;
+    if needs_upgrade && !matches!(action, "blocked" | "ports") {
+        report.icon_action = "stable".into();
+        report.icon_hint = "新版 Steam 界面需要 Decky 4.0.0 或更新版本。请联网检查并安装匹配的正式版，保留插件和设置。".into();
+    } else {
+        report.icon_action = action.into();
+        report.icon_hint = hint;
+    }
     report
 }
 
 /// Snapshot regular settings files before a service rebuild or Loader replacement.
 /// The archive never contains plugins or saves and lives outside ~/homebrew.
 #[cfg(any(target_os = "linux", test))]
-fn snapshot_decky_settings(home: &Path, data_dir: &Path) -> CoreResult<Option<String>> {
+fn snapshot_decky_settings(home: &Path, data_dir: &Path, replacing: bool) -> CoreResult<Option<String>> {
     use crate::core::save_archive::{
         collect_regular_files_non_symlink, ensure_not_symlink, write_stored_zip_archive,
     };
@@ -10312,6 +10383,16 @@ fn snapshot_decky_settings(home: &Path, data_dir: &Path) -> CoreResult<Option<St
     ensure_not_symlink(&hb.join("services"))?;
     let mut entries = Vec::new();
     collect_regular_files_non_symlink(&hb.join("settings"), "settings", 32, 10000, &mut entries)?;
+    // Keep a copy of the previous executable for recovery. Never execute files
+    // from this archive, and never include unrelated services or partial downloads.
+    if replacing {
+        for (name, limit) in [("services/PluginLoader", 268435456), ("services/.loader.version", 128)] {
+            let path = hb.join(name);
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= limit) {
+                entries.push((name.into(), path));
+            }
+        }
+    }
     if entries.is_empty() {
         return Ok(None);
     }
@@ -10333,7 +10414,7 @@ fn snapshot_decky_settings(home: &Path, data_dir: &Path) -> CoreResult<Option<St
 }
 
 #[cfg(target_os = "linux")]
-fn prepare_decky_recovery(home: &Path) -> CoreResult<Option<String>> {
+fn prepare_decky_recovery(home: &Path, replacing: bool) -> CoreResult<Option<String>> {
     if let Some(issue @ DeckyRestartIssue::Blocked(_)) =
         decky_restart_issue(home, Path::new(DECKY_SYSTEMD_UNIT_PATH))
     {
@@ -10346,7 +10427,7 @@ fn prepare_decky_recovery(home: &Path) -> CoreResult<Option<String>> {
             return Err(CoreError::InvalidInput(format!("{}。请处理端口冲突后重试。", conflict)));
         }
     }
-    snapshot_decky_settings(home, &resolve_data_dir()).map_err(|e| {
+    snapshot_decky_settings(home, &resolve_data_dir(), replacing).map_err(|e| {
         CoreError::CommandFailed(format!("无法安全备份 Decky 配置，未执行修复。{}", e))
     })
 }
@@ -10420,10 +10501,41 @@ fn decky_recovery_error(err: CoreError, backup: Option<&str>) -> CoreError {
     }
 }
 
+// Serialise settings changes and service restarts. On authorization failure
+// the UI re-reads the saved list so the user can retry or undo it.
+static DECKY_RECOVERY: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+pub fn change_decky_isolation(isolate: bool, expected: &[String]) -> CoreResult<DeckyDiagnostics> {
+    #[cfg(target_os = "linux")]
+    {
+        let _guard = DECKY_RECOVERY.try_lock().ok_or_else(|| {
+            CoreError::InvalidInput("Decky 正在修复，请稍后复检。".into())
+        })?;
+        let home = resolve_home_dir();
+        require_decky_restart_ready(&home)?;
+        let mut report = decky_diagnostics::set_isolated_checked(isolate, expected)?;
+        let result = set_decky_service_state("restart").map_err(|err| {
+            CoreError::CommandFailed(format!("{} 重启未完成，请重新启动 Decky。{}", report.note, err))
+        })?;
+        if !result.service_active {
+            return Err(CoreError::CommandFailed(format!("{} 服务仍未运行，请检查 Decky 服务。", report.note)));
+        }
+        let action = if isolate { "临时停用" } else { "还原" };
+        report.note = format!("已{action} {} 个插件并重启 Decky，请稍后复检菜单。", expected.len());
+        Ok(report)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (isolate, expected);
+        Err(CoreError::UnsupportedPlatform("Decky 插件修复仅在 SteamOS / Linux 可用。".into()))
+    }
+}
+
 /// Fast 1-click service, CEF marker, SteamOS atomic-keep, and permissions repair (zero download!).
 /// Security invariant: invokes Tier-1 `repair-unit-and-perms`, which ONLY starts `plugin_loader.service`
 /// when `~/homebrew/services/PluginLoader` is ALREADY a regular file owned by `root:root`.
 pub fn repair_decky_service_and_cef() -> CoreResult<DeckyRecoveryActionResult> {
+    let _guard = DECKY_RECOVERY.lock();
     #[cfg(target_os = "linux")]
     {
         let home = resolve_home_dir();
@@ -10432,7 +10544,7 @@ pub fn repair_decky_service_and_cef() -> CoreResult<DeckyRecoveryActionResult> {
                 return Err(CoreError::SecurityViolation(issue.plan().1));
             }
         }
-        let backup_path = prepare_decky_recovery(&home)?;
+        let backup_path = prepare_decky_recovery(&home, false)?;
 
         let loader_json_raw =
             std::fs::read_to_string(home.join("homebrew/settings/loader.json")).unwrap_or_default();
@@ -10475,9 +10587,11 @@ pub fn repair_decky_service_and_cef() -> CoreResult<DeckyRecoveryActionResult> {
 /// Strictly preserves all `~/homebrew/plugins/`, `settings/`, `data/`, and `logs/`.
 pub fn install_or_switch_decky_loader(
     channel: &str,
+    expected_version: Option<&str>,
     gitcode_repo_raw: &str,
     gitcode_token: &str,
 ) -> CoreResult<DeckyRecoveryActionResult> {
+    let _guard = DECKY_RECOVERY.lock();
     let clean_channel = channel.trim().to_ascii_lowercase();
     if clean_channel != "stable" && clean_channel != "prerelease" {
         return Err(CoreError::InvalidInput(format!(
@@ -10505,6 +10619,20 @@ pub fn install_or_switch_decky_loader(
             })?
         };
 
+        let home = resolve_home_dir();
+        let verify_target = || -> CoreResult<()> {
+            let version = home.join("homebrew/services/.loader.version");
+            let installed = match std::fs::symlink_metadata(&version) {
+                Ok(m) if m.is_file() && m.len() <= 128 => Some(std::fs::read_to_string(version)?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                _ => return Err(CoreError::SecurityViolation("无法安全检查现有 Decky 版本。".into())),
+            };
+            check_loader_target(
+                &clean_channel, &release, expected_version, installed.as_deref(),
+                decky_diagnostics::module_ui_in(&home)?,
+            )
+        };
+        verify_target()?;
         let expected_digest = decode_hex_32(&release.sha256).ok_or_else(|| {
             CoreError::SecurityViolation(
                 "镜像元数据中的 Decky Loader SHA-256 校验值格式无效，已拒绝安装".into(),
@@ -10522,7 +10650,6 @@ pub fn install_or_switch_decky_loader(
             ));
         }
 
-        let home = resolve_home_dir();
         let staging_dir = resolve_plugin_staging_base(&home)
             .join(format!("loader-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&staging_dir)?;
@@ -10568,7 +10695,8 @@ pub fn install_or_switch_decky_loader(
         };
 
         let verified_sha = verify_elf64_x86_64_and_sha256(&staged_bin, &expected_digest)?;
-        let backup_path = prepare_decky_recovery(&home)?;
+        verify_target()?;
+        let backup_path = prepare_decky_recovery(&home, true)?;
 
         // Tier-2 explicit `pkexec` prompt via stdin-piped static script (NEVER in Polkit passwordless rules!)
         let installer_script = normalized_decky_loader_install_script();
@@ -10616,7 +10744,7 @@ pub fn install_or_switch_decky_loader(
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (clean_channel, gitcode_repo_raw, gitcode_token);
+        let _ = (clean_channel, expected_version, gitcode_repo_raw, gitcode_token);
         Err(CoreError::UnsupportedPlatform(
             "Decky Loader 安装与频道切换仅在 SteamOS / Linux 环境下可用".into(),
         ))
@@ -12083,20 +12211,55 @@ multiplier = 2
     }
 
     #[test]
+    fn decky_upgrade_rejects_stale_mirrors_and_changed_targets() {
+        let make = |v: &str| DeckyLoaderReleaseInfo {
+            version: v.into(),
+            sha256: "e8f10df8b2f7e213c70edf64567575bcffffe361518b03b5b023f1e9688560b5".into(),
+            ..Default::default()
+        };
+        let stable = make("v4.0.0");
+        let pre = make("v4.0.0-pre2");
+        let old = make("v3.3.1");
+        assert!(check_loader_target("stable", &stable, Some("v4.0.0"), Some("v4.0.0-pre2"), true).is_ok());
+        assert!(check_loader_target("stable", &stable, Some("v4.0.1"), None, true).is_err());
+        assert!(check_loader_target("stable", &old, None, None, true).is_err());
+        assert!(check_loader_target("stable", &old, None, Some("4.0.0"), false).is_err());
+        assert!(check_loader_target("prerelease", &pre, None, Some("4.0.0"), false).is_err());
+        assert!(check_loader_target("stable", &pre, None, None, false).is_err());
+        assert!(check_loader_target("prerelease", &make("4.0.1-pre1"), None, Some("4.0.0"), true).is_ok());
+        assert!(loader_version("v4.0.0-pre10") > loader_version("v4.0.0-pre2"));
+        let a = DeckyLoaderMirrors { stable: Some(stable.clone()), ..Default::default() };
+        let b = DeckyLoaderMirrors { stable: Some(old), ..Default::default() };
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            assert_eq!(freshest_stable(Some(first), Some(second)).unwrap().stable.unwrap().version, "v4.0.0");
+        }
+        let mut mismatched = stable;
+        mismatched.sha256 = "00".repeat(32);
+        assert!(check_loader_target("stable", &mismatched, None, None, true).is_err());
+    }
+
+    #[test]
     fn decky_repair_snapshots_settings_without_overwriting_bad_json_or_cef_marker() {
         let root = std::env::temp_dir().join(format!("lindeck_decky_backup_{}", Uuid::new_v4()));
         let home = root.join("home");
         let data_dir = root.join("data");
-        assert!(snapshot_decky_settings(&home, &data_dir).unwrap().is_none());
+        assert!(snapshot_decky_settings(&home, &data_dir, false).unwrap().is_none());
         let settings = home.join("homebrew/settings");
         std::fs::create_dir_all(settings.join("TestPlugin")).unwrap();
         let loader = settings.join("loader.json");
         std::fs::write(&loader, "{bad json").unwrap();
         std::fs::write(settings.join("TestPlugin/config.json"), "{}").unwrap();
-        let archive = snapshot_decky_settings(&home, &data_dir).unwrap().unwrap();
+        let services = home.join("homebrew/services");
+        std::fs::create_dir_all(&services).unwrap();
+        std::fs::write(services.join("PluginLoader"), "loader").unwrap();
+        std::fs::write(services.join("PluginLoader.new"), "unfinished").unwrap();
+        std::fs::write(services.join(".loader.version"), "v3.3.1").unwrap();
+        let archive = snapshot_decky_settings(&home, &data_dir, true).unwrap().unwrap();
         let mut f = File::open(&archive).unwrap();
         let (_, entries) = crate::core::save_archive::parse_zip_central_directory_with_limit(&mut f, 5).unwrap();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 4);
+        assert!(entries.iter().any(|e| e.name == "services/PluginLoader"));
+        assert!(entries.iter().any(|e| e.name == "services/.loader.version"));
         assert!(entries.iter().any(|e| e.name == "settings/TestPlugin/config.json"));
         assert!(entries.iter().any(|e| e.name == "settings/loader.json"));
         drop(f);
@@ -12111,7 +12274,7 @@ multiplier = 2
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&loader, settings.join("link")).unwrap();
-            assert!(snapshot_decky_settings(&home, &data_dir).is_err());
+            assert!(snapshot_decky_settings(&home, &data_dir, false).is_err());
         }
         std::fs::remove_dir_all(root).unwrap();
     }
