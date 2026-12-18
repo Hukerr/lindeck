@@ -17,7 +17,7 @@ type Pin = XY & { id: number; area: string; layer: number; name: string; tip: st
 export type Anchor = Pin & { kind: AnchorKind; place: string };
 type Target = Pin & { category: Category };
 export type Script = {
-  no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean;
+  no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
 };
 export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {

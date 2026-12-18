@@ -3,11 +3,12 @@ import { Router } from "@decky/ui";
 import { isGenshin, routes, type Progress, type Route } from "./routes";
 import { Arrival, NearbyStart, correctVisit, migrate, nearestOpen, reliable, resume, upcoming, update, type Change, type Ledger, type Step } from "./journey";
 import type { Plan, PlannedRoute } from "./planner";
+import { approachAfterSkip, nextReward } from "./courses";
 import { mapImages, paint, setMapOnline, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { calibration, type Calibration } from "./vision";
 import { BackKeys, type BackPair } from "./backkeys";
-import { Checkpoints, type Checkpoint, type CheckpointData } from "./checkpoints";
+import { Checkpoints, type Checkpoint, type CheckpointData, type Via } from "./checkpoints";
 
 type Position = "left" | "center" | "right";
 type Size = "small" | "large";
@@ -25,6 +26,23 @@ const write = callable<[Settings], void>("save_progress");
 const hide = callable<[], void>("hide_overlay");
 const heartbeat = callable<[], boolean>("heartbeat");
 const show = callable<[string, Position, Size, number], Reply>("show_overlay");
+
+// Permit absent fields from older versions, but never treat a damaged
+// collection as an empty one and overwrite it on the next settings change.
+function validProgress(saved: Saved) {
+  const record=(v:unknown)=>!!v && typeof v==="object" && !Array.isArray(v);
+  const ids=(v:unknown)=>v===undefined || (Array.isArray(v) && v.every(Number.isSafeInteger));
+  if (!record(saved)) return false;
+  const {ledger,progress,checkpoints}=saved;
+  if (ledger!==undefined) {
+    if (!record(ledger) || !ids(ledger.confirmed) || !ids(ledger.visited) ||
+        (ledger.cursor!==undefined && !record(ledger.cursor))) return false;
+  } else if (progress!==undefined && (!record(progress) ||
+      Object.values(progress).some(p=>!record(p) || !ids(p.collected)))) return false;
+  return checkpoints===undefined || (record(checkpoints) &&
+    (checkpoints.latest===undefined || Array.isArray(checkpoints.latest)) &&
+    (checkpoints.history===undefined || Array.isArray(checkpoints.history)));
+}
 
 function restore(saved: Saved, choices: Route[]): Settings {
   return {
@@ -115,6 +133,7 @@ export class Guide {
   get canTrack() { return this.active && this.showing && this.recognized; }
   private active = false;
   private disposed = false;
+  private reading = false;
   private revision = 0;
   private reconnecting = false;
   private queued = Promise.resolve();
@@ -125,31 +144,49 @@ export class Guide {
   private lastBeat = 0;
   private listeners = new Set<() => void>();
 
-  get route() { return this.lookup.get(this.settings.route)!; }
+  private approach?: PlannedRoute;
+  get route() {
+    return this.approach?.id===this.settings.route ? this.approach : this.lookup.get(this.settings.route)!;
+  }
   get plan() { return this.byRoute.get(this.settings.route); }
   get regional() { return "anchor" in this.route.points[0] ? this.route as PlannedRoute : null; }
   get walks() { return routes.filter(r => this.byRoute.get(r.id) === this.plan); }
   get guided() { return this.plan?.kind==="guided"; }
   get checkpoint() { return this.book.current(this.route,this.progress); }
+  private bookmarkRoute(mark:Checkpoint) {
+    const route=this.lookup.get(mark.route);
+    if (!route || !mark.viaFrom || this.byRoute.get(mark.route)?.kind!=="guided") return route;
+    const index=route.points.findIndex(p=>p.id===mark.id);
+    const first=route.points.findIndex(p=>p.id===mark.viaFrom);
+    if (index<0 || first<0) return route;
+    const {confirmed,visited}=this.settings.ledger;
+    const checked=new Set([...confirmed,...visited]);
+    // Returning to an earlier bookmark can revisit a now-confirmed reward.
+    checked.delete(mark.id);
+    return approachAfterSkip(route as PlannedRoute,index,first,checked,mark.viaStart);
+  }
+
   get bookmarks() {
-    return this.book.history.flatMap(mark=>{
-      const route=this.lookup.get(mark.route);
-      const point=(route as PlannedRoute | undefined)?.points.find(p=>p.id===mark.id);
-      if (!route || !point) return [];
+    return this.book.alignedHistory(mark=>{
+      const route=this.bookmarkRoute(mark) as PlannedRoute | undefined;
+      return route?.points.find(p=>p.id===mark.id);
+    }).map(({mark,point})=>{
       const via=point.script?.via?.[mark.via];
       const title=point.chapter?.name ?? point.area;
-      return [{mark,label:title+" · "+(point.script?.no ?? point.name)+" · "+(via?.name ?? "目标")}];
+      const number=point.script ? nextReward(point.script,mark.via).no : point.name;
+      const action=via?.t!=null ? "开箱" : via?.name ?? "目标";
+      return {mark,label:title+" · "+number+" · "+action};
     });
   }
   restoreBookmark(mark:Checkpoint) {
     if (!this.ready || this.disposed) return;
-    const route=this.lookup.get(mark.route);
+    const route=this.bookmarkRoute(mark);
     if (!route) return;
     const index=this.book.restore(route,mark,Date.now());
     if (index===null) return;
     // Set route + cursor together. A transient focus on the default target
     // would replace the restored via before the second render.
-    if (this.route!==route) {
+    if (this.route.id!==route.id) {
       this.stopTracking();
       this.settings={...this.settings,route:route.id};
     }
@@ -197,8 +234,33 @@ export class Guide {
     if (this.ready && this.active) this.redraw();
   }
 
-  private planAhead() {
-    const route=this.route, step=this.progress;
+  private planAhead(unfinished?: Via) {
+    const step=this.progress;
+    this.approach=undefined;
+    const base=this.regional;
+    if (base && this.guided && !step.reviewing) {
+      const point=base.points[step.index];
+      const last=this.book.data.latest.find(c=>c.route===base.id && c.id===point.id);
+      // Distinguish a new jump past checked markers from a normal arrival.
+      // On reload the previous index is gone, so use the saved map ID.
+      if (last?.viaFrom) this.approach=this.bookmarkRoute(last) as PlannedRoute;
+      else if (!last && step.index>0 && (unfinished || step.from!==step.index-1)) {
+        const checked=new Set([...step.collected,...step.visited]);
+        let first=step.index, viaStart=0;
+        while (first>0 && first-1!==step.from && base.points[first-1].sectionId===point.sectionId &&
+               checked.has(base.points[first-1].id)) first--;
+        // A skipped action may already be inherited from a previous skip.
+        // It still references the original Via, even after several skips.
+        if (unfinished && step.from>=0 && step.from<step.index) {
+          for (let i=step.from;i>=0 && base.points[i].sectionId===point.sectionId;i--) {
+            const offset=base.points[i].script?.via?.indexOf(unfinished) ?? -1;
+            if (offset>=0) { first=i; viaStart=offset; break; }
+          }
+        }
+        if (first<step.index && !checked.has(point.id)) this.approach=approachAfterSkip(base,step.index,first,checked,viaStart);
+      }
+    }
+    const route=this.route;
     step.ahead=upcoming(route,step,this.nearMode);
     const target=route.points[step.index];
     const anchor=this.regional?.points[step.index].anchor ?? route.start;
@@ -212,9 +274,12 @@ export class Guide {
   }
 
   async start() {
-    if (this.ready || this.disposed) return;
+    if (this.ready || this.disposed || this.reading) return;
+    this.reading=true;
     try {
       const saved = await read();
+      if (this.disposed) return;
+      if (!validProgress(saved)) throw Error("进度记录格式异常");
       this.book = new Checkpoints(saved.checkpoints);
       this.settings = restore(saved,this.choices);
       // On upgrade keep the old cursor, but continue through the entire country.
@@ -233,6 +298,8 @@ export class Guide {
       this.saveError = "读取进度失败，原有记录未改动。";
       this.notify();
       return;
+    } finally {
+      this.reading=false;
     }
     if (this.disposed || this.ready) return;
     this.ready = true;
@@ -254,6 +321,7 @@ export class Guide {
     const changed = !!change.route && change.route !== this.settings.route;
     const switchRoute = changed && this.tracking && currentGame().id===this.trackingGame;
     const wasNearby = this.nearMode;
+    const wasPaused = this.autoPaused;
     const mapChange = change.online!==undefined && change.online!==this.settings.online;
     if (change.pair!==undefined && change.pair!==this.settings.pair) this.keys.reset();
     if (changed || change.enabled === false || mapChange ||
@@ -277,14 +345,27 @@ export class Guide {
     }
     this.save();
     this.updateGame(true);
-    if (switchRoute && this.canTrack) this.setTracking(true,wasNearby);
+    if (switchRoute && this.canTrack) this.setTracking(true,wasNearby,wasPaused);
   }
 
   private save() {
     const snapshot = {...this.settings,checkpoints:this.book.data};
-    this.saving = this.saving.then(() => write(snapshot)).then(() => {
-      if (this.saveError) { this.saveError = ""; this.notify(); }
-    }).catch(() => { this.saveError = "本次进度未写入，请检查插件设置目录。"; this.notify(); });
+    this.saving = this.saving.then(() => write(snapshot)).then(
+      () => this.writeStatus(""),
+      () => this.writeStatus("本次进度未写入，请检查插件设置目录。"),
+    );
+  }
+
+  private writeStatus(error: string) {
+    if (this.disposed || this.saveError===error) return;
+    this.saveError=error;
+    // Updating the panel alone leaves the in-game HUD showing the old state.
+    if (this.active || this.listeners.size) this.redraw();
+    else this.notify();
+  }
+
+  retrySave() {
+    if (this.ready && !this.disposed && this.saveError) this.save();
   }
 
   private stopTracking(reason = "") {
@@ -313,7 +394,7 @@ export class Guide {
     if (this.canTrack) this.setTracking(true,nearby);
   }
 
-  setTracking(enable: boolean, nearby = false) {
+  setTracking(enable: boolean, nearby = false, paused = false) {
     this.stopTracking();
     this.nearMode = enable && nearby && !this.guided && this.canTrack;
     this.planAhead();
@@ -321,6 +402,7 @@ export class Guide {
       this.redraw();
       return;
     }
+    this.autoPaused = paused && (this.guided || this.settings.auto);
     this.trackingGame = this.game.id;
     this.cameraStatus = "正在准备本路线地图…";
     const tracker: Tracking = new Tracking(this.settings.crop,
@@ -348,7 +430,7 @@ export class Guide {
         const canAdvance = canGuide && this.settings.auto &&
           !step.collected.includes(target.id) && !step.visited.includes(target.id);
         const nearby=this.nearMode ? this.nearbyStart.sample(this.route,step,canGuide ? nav.fix : null,now) : null;
-        const stage=this.guided ? this.book.sample(this.route,step,canGuide ? this.position : null,now,this.settings.auto) : undefined;
+        const stage=this.guided ? this.book.sample(this.route,step,canGuide ? this.position : null,now,this.settings.auto,this.settings.careful) : undefined;
         if (stage?.advanced) {
           this.arrival.reset();
           this.planAhead();
@@ -410,6 +492,7 @@ export class Guide {
     this.keys.clear();
     const route = this.route;
     const previous=this.progress.index;
+    const unfinished=this.guided && (action==="visit" || action==="next") ? this.checkpoint.via : null;
     if (action==="reset") this.book.clear(route);
     const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode);
     this.lastAuto=action==="visit" && automatic ? {index:previous,until:Date.now()+8000} : undefined;
@@ -418,7 +501,7 @@ export class Guide {
     if (!automatic && action!=="visit" && action!=="collect") this.nearbyStart.pin();
     else this.nearbyStart.nextLeg();
     this.progress = progress;
-    this.planAhead();
+    this.planAhead(unfinished ?? undefined);
     this.configure({ ledger });
   }
 

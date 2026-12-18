@@ -1,5 +1,6 @@
 import { callable } from "@decky/api";
 import { segment, type Route } from "./routes";
+import { nextReward } from "./courses";
 import { plannedLeg, type PlannedRoute } from "./planner";
 import type { Step } from "./journey";
 import type { CheckpointState } from "./checkpoints";
@@ -225,8 +226,10 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   ctx.restore();
   const mode = progress.reviewing ? "复核" : cues?.paused ? "暂停" : cues?.nearby ? "就近" : route.kind;
   const place=pin.chapter?.name.replace(/^岩神瞳 · /,"").split(" · ")[0] ?? pin.area;
-  const title=pin.script && !progress.reviewing
-    ? (cues?.paused ? "暂停" : pin.script.t==null ? "按图" : place)+" · "+pin.script.no
+  const manual=stage?.via ? stage.via.manual : pin.script?.manual;
+  const reward=pin.script && !progress.reviewing ? nextReward(pin.script,stage?.index ?? 0) : null;
+  const title=reward
+    ? (cues?.paused ? "暂停" : place)+" · "+reward.no
     : (pin.chapter?.name || pin.anchor?.place || pin.area || route.area) + " · " + mode;
   text(title, 127, 19, 12, 104, "#bee1ee");
   ctx.textAlign = "right";
@@ -249,7 +252,7 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   const goalName=transport && crossing && !back ? "前往马斯克礁" : target.name;
   text((stage?.via && !back ? (stage.index+1)+"/"+stage.total+" " : tag) + goalName,127,62,13,transport ? 164 : 113,white);
   ctx.textAlign="right";
-  text(transport ? "" : pin.script && !back && (cues?.auto===false || (pin.script.manual && cues?.careful!==false && !stage?.via)) ? "手动确认" :
+  text(transport ? "" : pin.script && !back && (cues?.auto===false || (manual && cues?.careful!==false)) ? "手动确认" :
     fix ? "约 " + Math.round(distance) + " 格" : "北向上",292,62,11,52,mint);
   ctx.textAlign="left";
   const lines: string[] = [];

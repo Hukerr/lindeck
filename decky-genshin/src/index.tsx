@@ -6,8 +6,9 @@ import { Guide } from "./guide";
 import { calibration } from "./vision";
 import { routes } from "./routes";
 import { buildPlans, categoryNames, type Category, type MapData } from "./planner";
-import { guidedPlan, joinLiyue, oculusChapters, type ChapterData } from "./courses";
+import { guidedPlan, joinLiyue, nextReward, oculusChapters, reference, type ChapterData } from "./courses";
 import cape from "./cape.json";
+import mondExtra from "./mondExtra.json";
 import valley from "./valley.json";
 import starfell from "./starfell.json";
 import highlands from "./highlands.json";
@@ -16,6 +17,7 @@ import islands from "./islands.json";
 import mondstadt from "./mondstadt.json";
 import liyue from "./liyue.json";
 import harbor from "./harbor.json";
+import treasure from "./treasure.json";
 import oculiOrder from "./oculiOrder.json";
 import oculiTips from "./oculiTips.json";
 import { legFor } from "./hud";
@@ -48,6 +50,8 @@ function Panel({ guide }: { guide: Guide }) {
   const region = guide.regional;
   const pin = region?.points[index];
   const script = pin?.script;
+  const manual = s.careful && (stage.via ? stage.via.manual : script?.manual);
+  const reward = script && nextReward(script,stage.index);
   const bookmarks = guide.bookmarks;
   const needsPortal = crossing && (!guide.position || Math.hypot(guide.position.x-target.x,guide.position.y-target.y)>240);
   const done = collected.includes(target.id);
@@ -82,11 +86,13 @@ function Panel({ guide }: { guide: Guide }) {
     if (!plan) return [];
     const skipped = new Set([...s.ledger.confirmed,...s.ledger.visited]);
     return [
-      { data:plan.id, label:(plan.kind==="guided" ? "精选连跑 · " : "全境连跑 · ") + plan.all.points.length + " 点" },
+      { data:plan.id, label:(plan.kind==="guided" ? "攻略连跑 · " : "全境连跑 · ") + plan.all.points.length + " 点" },
       ...guide.walks.map(r => ({data:r.id,label:"精选 · "+r.area})),
       ...plan.sections.map((r,i) => {
         const left=r.points.filter(p=>!skipped.has(p.id)).length;
-        const prefix=plan.kind!=="guided" ? "" : r.points.some(p=>p.script?.t!=null) ? "详解 " : "按图 ";
+        const chapter=r.points[0].chapter;
+        const prefix=plan.kind==="guided" && chapter?.bvid && chapter.part
+          ? reference(chapter.bvid,chapter.part)+" · " : "";
         return {data:r.id,label:(left ? i+1 : "✓") + "  " + prefix + r.area + " · " + (left ? "余 "+left : "已到齐")};
       }),
     ];
@@ -95,8 +101,13 @@ function Panel({ guide }: { guide: Guide }) {
     const candidates = region && region.id === plan?.id
       ? region.points[index].sectionId : null;
     const confirmed = new Set(collected), checked = new Set(visited);
-    return route.points.flatMap((p,i) => !candidates || region?.points[i].sectionId === candidates
-      ? [{ data:i, label:(confirmed.has(p.id) ? "✓ " : checked.has(p.id) ? "◇ " : "")+(region?.points[i].script?.no ?? i+1)+". "+p.name }] : []);
+    return route.points.flatMap((p,i) => {
+      if (candidates && region?.points[i].sectionId !== candidates) return [];
+      const script=region?.points[i].script;
+      const first=script && nextReward(script,0).no;
+      const number=script && first!==script.no ? first+"–"+script.no.replace(/^箱 /,"") : first;
+      return [{data:i,label:(confirmed.has(p.id) ? "✓ " : checked.has(p.id) ? "◇ " : "")+(number ?? i+1)+". "+p.name}];
+    });
   },[region,index,plan,route,collected,visited]);
   if (!guide.ready) return <PanelSection title={guide.saveError || "正在读取探索进度…"}>
     {guide.saveError && <PanelSectionRow>
@@ -127,7 +138,7 @@ function Panel({ guide }: { guide: Guide }) {
       {tour && pin && <PanelSectionRow>
         <div style={{width:"100%",...small}}>
           <div style={{color:"#91ecdb"}}>{tour.totals}</div>
-          <div>{script ? "精选攻略只覆盖部分点位。全境补漏可切换到一条龙。" : "同一段里顺路收集，已记录的点会跳过。数字为地图标记数。"}</div>
+          <div>{script ? "编号和时间对应原片，进度按地图点记录。全境补漏可切换到一条龙。" : "同一段里顺路收集，已记录的点会跳过。数字为地图标记数。"}</div>
           {!script && pin.chapter?.note && <div style={{color:"#ffe09e"}}>{pin.chapter.note}</div>}
         </div>
       </PanelSectionRow>}
@@ -137,9 +148,9 @@ function Panel({ guide }: { guide: Guide }) {
       </PanelSectionRow>
       {script && pin && !reviewing && !guide.finished && <PanelSectionRow>
         <div style={{width:"100%",...small}}>
-          <div style={{color:"#80efdc",fontSize:14}}>{pin.chapter?.name} · {script.no}</div>
-          <div>影月月 P{pin.chapter?.part} · {script.joined ? "顺路收集，衔接路线由插件编排" :
-            script.t==null ? "按片头图排序，动作未核" : "根据画面与解说整理"}</div>
+          <div style={{color:"#80efdc",fontSize:14}}>{pin.chapter?.name} · {reward?.no}</div>
+          {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t)}
+            {script.joined && " · 顺路收集"}</div>}
           {pin.chapter?.note && <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
           <div style={{marginTop:5,color:"#fff",fontSize:14,lineHeight:"21px"}}>
             {stage.via && <b>{stage.index+1}/{stage.total} {stage.via.name} · </b>}{target.tip}
@@ -151,12 +162,14 @@ function Panel({ guide }: { guide: Guide }) {
               {stage.via ? "完成这一步" : "已到目标步骤"}
             </DialogButton>
           </Focusable>}
-          {script.manual && s.careful && !stage.via && !done && !pending && <div style={{color:"#ffdb95"}}>此处请手动确认，避免高低差或机关导致误切。</div>}
-          {!done && !pending && <DialogButton style={{...half,width:"100%",marginTop:6}} disabled={!!stage.via}
+          {manual && !done && !pending && <div style={{color:"#ffdb95"}}>
+            {stage.via ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。` : "此处请手动确认，避免高低差或机关导致误切。"}
+          </div>}
+          {!done && !pending && !stage.via && <DialogButton style={{...half,width:"100%",marginTop:6}}
             onClick={()=>guide.move("collect")}>确认完成 · {script.no}</DialogButton>}
         </div>
       </PanelSectionRow>}
-      {tour && pin && region===plan.all && tour.stages.size>1 && <PanelSectionRow>
+      {tour && pin && region?.id===plan.id && tour.stages.size>1 && <PanelSectionRow>
         <DropdownItem label="从这段接着跑" layout="below" selectedOption={pin.chapter?.name ?? pin.area}
           rgOptions={[...tour.stages].map(([name,stage])=>({
             data:name,label:name+" · "+stage.visited+"/"+stage.total,
@@ -189,7 +202,7 @@ function Panel({ guide }: { guide: Guide }) {
       {visual && <PanelSectionRow>
         <div style={{width:"100%"}}>
           <div style={{...small,marginBottom:6,color:"#8ce9d0"}}>{guide.nearby ? "就近连跑" : "按路线出发"} · {guide.trackingStatus || "正在定位…"}</div>
-          {s.auto && !guide.paused && !reviewing && <div style={{...small,marginBottom:6}}>{script?.manual && s.careful && !stage.via ? "已停在这里，等你确认" : "关闭侧栏后自动切点"}</div>}
+          {s.auto && !guide.paused && !reviewing && <div style={{...small,marginBottom:6}}>{manual ? "已停在这里，等你确认" : "关闭侧栏后自动切点"}</div>}
           <Focusable flow-children="row" style={row}>
             {!script && <DialogButton style={half} disabled={!guide.located || guide.finished} onClick={() => guide.fromHere()}>指向最近点</DialogButton>}
             <DialogButton style={half} disabled={(!s.auto && !script) || reviewing || guide.finished} onClick={() => guide.togglePause()}>
@@ -239,7 +252,10 @@ function Panel({ guide }: { guide: Guide }) {
             reviewing ? "只复核到过的点，确认后回到原进度。" :
             guide.paused ? "自动切换已暂停，仍会显示位置和方向。" :
             "到过的点只记为待核，已收集的点会自动跳过。"}</div>
-          {guide.saveError && <div style={{ ...small, color: "#ffbf79" }}>{guide.saveError}</div>}
+          {guide.saveError && <div style={{ ...small, color: "#ffbf79" }}>
+            {guide.saveError}
+            <DialogButton onClick={()=>guide.retrySave()}>重试保存当前进度</DialogButton>
+          </div>}
         </div>
       </PanelSectionRow>
       {(visited.length > 0 || reviewing) && <PanelSectionRow>
@@ -298,7 +314,7 @@ function Panel({ guide }: { guide: Guide }) {
       </PanelSectionRow>}
       {script && s.auto && <PanelSectionRow>
         <ToggleField label="复杂目标等我确认" checked={s.careful}
-          description="攻略中的高差、机关和仅按图排序的目标默认手动切换。关闭后，稳定靠近也会切到下一站，只记为待核。"
+          description="攻略中的高差、机关和任务步骤默认手动切换。关闭后，稳定靠近也会切到下一站，只记为待核。"
           onChange={careful=>guide.configure({careful})} />
       </PanelSectionRow>}
       {visual && <PanelSectionRow>
@@ -371,7 +387,7 @@ function Panel({ guide }: { guide: Guide }) {
           onChange={({data})=>guide.configure({pair:data})} />
       </PanelSectionRow>}
       <PanelSectionRow>
-        <div style={small}>路线按地标和距离规划。独立地图不在范围内，解谜点未必直接出箱。单项、一条龙和分段共用进度，重置会清除此范围在其他路线的标记。</div>
+        <div style={small}>攻略跟跑按分集走，其他路线按地标和距离规划。独立地图不在范围内，解谜点未必直接出箱。各路线共用进度，重置会清除此范围在其他路线的标记。</div>
       </PanelSectionRow>
       <PanelSectionRow>
         {confirm ? <Focusable flow-children="row" style={row}>
@@ -390,8 +406,8 @@ export default definePlugin(() => {
     const note = notes.get(target.id);
     if (note) target.tip = note.name + " · " + note.tip;
   }
-  const md = [...cape,...valley,...mondstadt,...islands,...starfell,...highlands,...crown].sort((a,b)=>a.page-b.page);
-  const ly = [...harbor,...liyue,...oculusChapters(oculiOrder,oculiTips as Parameters<typeof oculusChapters>[1])];
+  const md = [...cape,...valley,...mondstadt,...islands,...starfell,...highlands,...crown,...mondExtra].sort((a,b)=>a.page-b.page);
+  const ly = [...[...treasure,...harbor].sort((a,b)=>a.page-b.page),...liyue,...oculusChapters(oculiOrder,oculiTips as Parameters<typeof oculusChapters>[1])];
   const guide = new Guide([...plans, guidedPlan(plans,"蒙德",md as ChapterData[]),
     joinLiyue(guidedPlan(plans,"璃月",ly as ChapterData[]))]);
   void guide.start();

@@ -4,15 +4,15 @@ import type { Fix, XY } from "./vision";
 
 // Intermediate instructions never enter the atlas ledger. A return to the
 // same coordinates after another action is identified by its ordinal.
-export type Via = XY & { name: string; tip: string; mode?: "walk" | "glide" | "teleport" | "portal" };
+export type Via = XY & { name: string; tip: string; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
 type ScriptPoint = Point & {
   anchor?: XY;
   sectionId?: string;
-  script?: { no: string; t?: number; tip: string; via?: readonly Via[] };
+  script?: { no: string; t?: number; tip: string; via?: readonly Via[]; viaFrom?: number; viaStart?: number };
 };
 
 export type Checkpoint = {
-  route: string; id: number; via: number; at: number; x?: number; y?: number; signature?: string;
+  route: string; id: number; via: number; at: number; x?: number; y?: number; signature?: string; viaFrom?: number; viaStart?: number;
 };
 export type CheckpointData = { latest: Checkpoint[]; history: Checkpoint[] };
 export type CheckpointState = {
@@ -20,7 +20,8 @@ export type CheckpointState = {
   frozen: boolean; advanced: boolean; changed: boolean; status: string; last?: Checkpoint;
 };
 
-const MAX_ROUTES = 128, MAX_HISTORY = 10, MAX_VIA = 256;
+// Keep the last action for each guided section and both continuous routes.
+const MAX_ROUTES = 256, MAX_HISTORY = 10, MAX_VIA = 256;
 const validTime = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const coord = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 30000;
 const distance = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -34,12 +35,16 @@ function validRecord(source: unknown): Checkpoint | undefined {
       || !validTime(c.at)) return;
   const result: Checkpoint = { route:c.route, id:c.id, via:c.via, at:c.at };
   if (located(c)) { result.x=c.x; result.y=c.y; }
+  if (c.viaFrom!==undefined && Number.isSafeInteger(c.viaFrom) && c.viaFrom>0) result.viaFrom=c.viaFrom;
+  if (result.viaFrom && c.viaStart!==undefined && Number.isInteger(c.viaStart) && c.viaStart>0 && c.viaStart<=MAX_VIA) {
+    result.viaStart=c.viaStart;
+  }
   if (typeof c.signature === "string" && /^[a-f0-9]{8}$/.test(c.signature)) result.signature=c.signature;
   return result;
 }
 
 const sameStage = (a: Checkpoint, b: Checkpoint) =>
-  a.route === b.route && a.id === b.id && a.via === b.via && a.signature === b.signature;
+  a.route === b.route && a.id === b.id && a.via === b.via && a.viaFrom === b.viaFrom && a.viaStart === b.viaStart && a.signature === b.signature;
 const sameRecord = (a: Checkpoint, b: Checkpoint) => sameStage(a,b) && a.at === b.at && a.x === b.x && a.y === b.y;
 
 function clean(source: unknown, perRoute: boolean) {
@@ -66,8 +71,10 @@ function revision(point: ScriptPoint) {
 
 function align(point: ScriptPoint, c: Checkpoint) {
   const signature = revision(point);
-  if (signature === c.signature && c.via <= (point.script?.via?.length ?? 0)) return c;
-  return { route:c.route, id:point.id, via:0, at:c.at, signature };
+  const {viaFrom,viaStart}=point.script ?? {};
+  if (signature === c.signature && viaFrom===c.viaFrom && viaStart===c.viaStart &&
+      c.via <= (point.script?.via?.length ?? 0)) return c;
+  return { route:c.route, id:point.id, via:0, at:c.at, signature, viaFrom, viaStart };
 }
 
 function corridor(p: XY, a: XY, b: XY, transport: boolean) {
@@ -95,6 +102,19 @@ export class Checkpoints {
 
   get data() { return this.saved; }
   get history() { return this.saved.history; }
+
+  // Resolve old action numbers before displaying names or position flags.
+  // Several obsolete stages may now all lead to the same first action.
+  alignedHistory<T extends ScriptPoint>(lookup: (mark: Checkpoint) => T | undefined) {
+    const items: { mark: Checkpoint; point: T }[] = [];
+    for (const saved of this.history) {
+      const point=lookup(saved);
+      if (!point) continue;
+      const mark=align(point,saved);
+      if (!items.some(item=>sameStage(item.mark,mark))) items.push({mark,point});
+    }
+    return items;
+  }
 
   latest(route: Route): Checkpoint | undefined {
     const last = this.saved.latest.find(p => p.route === route.id);
@@ -150,11 +170,11 @@ export class Checkpoints {
   focus(route: Route, step: Step, now: number) {
     const state=this.current(route,step);
     if (step.reviewing || !route.points[step.index]) { this.pause(); return state; }
-    const point=route.points[step.index];
+    const point:ScriptPoint=route.points[step.index];
     const live=this.session(route,point,state.index);
     const old=this.saved.latest.find(p => p.route===route.id);
     if (state.last && old && sameStage(old,state.last)) return state;
-    const changed=this.put({route:route.id,id:point.id,via:state.index,at:now,signature:live.signature});
+    const changed=this.put({route:route.id,id:point.id,via:state.index,at:now,signature:live.signature,viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart});
     return {...this.current(route,step),changed};
   }
 
@@ -172,8 +192,8 @@ export class Checkpoints {
   }
 
   private transition(route: Route, step: Step, index: number, now: number, fix?: XY) {
-    const point=route.points[step.index];
-    const record: Checkpoint={route:route.id,id:point.id,via:index,at:now,signature:revision(point)};
+    const point:ScriptPoint=route.points[step.index];
+    const record: Checkpoint={route:route.id,id:point.id,via:index,at:now,signature:revision(point),viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart};
     if (fix) { record.x=fix.x; record.y=fix.y; }
     if (!this.put(record)) return this.current(route,step);
     const live=this.session(route,point,index);
@@ -188,7 +208,7 @@ export class Checkpoints {
     return this.transition(route,step,index,now,located(state.last) ? state.last : undefined);
   }
 
-  sample(route: Route, step: Step, fix: Fix | null, now: number, auto = true): CheckpointState {
+  sample(route: Route, step: Step, fix: Fix | null, now: number, auto = true, careful = true): CheckpointState {
     const state=this.current(route,step);
     const point: ScriptPoint | undefined=route.points[step.index];
     if (!point || step.reviewing || !fix || !validTime(now) || !coord(fix.x) || !coord(fix.y)
@@ -229,14 +249,14 @@ export class Checkpoints {
     // A single high score after a map loading screen is not a checkpoint.
     if (reading.count<3 || now-reading.since<550) return state;
     live.frozen=false;
-    if (auto && !live.hold && reading.inside!==undefined && now-reading.inside>=550) {
+    if (auto && !(careful && state.via?.manual) && !live.hold && reading.inside!==undefined && now-reading.inside>=550) {
       return this.transition(route,step,state.index+1,now,fix);
     }
     const previous=state.last;
     if (deviation<=width*.65 && (!located(previous) ||
         (now-previous.at>=5000 && distance(fix,previous)>=8))) {
       const changed=this.put({route:route.id,id:point.id,via:state.index,at:now,
-        signature:live.signature,x:fix.x,y:fix.y});
+        signature:live.signature,viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart,x:fix.x,y:fix.y});
       return {...this.current(route,step),changed};
     }
     return this.current(route,step);

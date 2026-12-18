@@ -9,7 +9,7 @@ import * as journey from "../src/journey.ts";
 import * as backkeys from "../src/backkeys.ts";
 import * as checkpoints from "../src/checkpoints.ts";
 import { buildPlans } from "../src/planner.ts";
-import { guidedPlan } from "../src/courses.ts";
+import { approachAfterSkip, guidedPlan, nextReward } from "../src/courses.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
@@ -34,6 +34,7 @@ function harness(initial = {}, plans = []) {
     "@decky/api": { callable: name => (...args) => rpc[name](...args) },
     "@decky/ui": { Router: steam },
     "./routes": routes,
+    "./courses": {approachAfterSkip, nextReward},
     "./journey": journey,
     "./backkeys": backkeys,
     "./checkpoints": checkpoints,
@@ -51,7 +52,8 @@ function harness(initial = {}, plans = []) {
       }
     },
     "./hud": {
-      paint: (route,p,tiles) => "data:image/png;base64," + [route.id,p.index,tiles.length].join("/"),
+      paint: (route,p,tiles,_frame,cues) => "data:image/png;base64," + [route.id,p.index,tiles.length].join("/") +
+        (cues.unsaved ? "/unsaved" : ""),
       setMapOnline: async allowed => {permissions.push(allowed);return true;},
       mapImages: (_r,_i,_p,online) => new Promise(resolve => (online ? loads : localReads).push(resolve)),
     },
@@ -75,6 +77,243 @@ function capeGuide() {
   const plans=buildPlans(data("atlas"));
   return [...plans,guidedPlan(plans,"蒙德",data("cape"))];
 }
+
+test("a skipped section opener keeps its teleport but a normal arrival does not repeat it",async()=>{
+  const plans=buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  const rows=JSON.parse(readFileSync(new URL("../src/treasure.json",import.meta.url),"utf8"));
+  const ly=guidedPlan(plans,"璃月",rows.filter(r=>[3,4].includes(r.page)));
+  const route=ly.all, i=route.points.findIndex(p=>p.id===2614);
+  assert.equal(route.points[i+1].script.no,"箱 53");
+  const boot=async initial=>{
+    const h=harness(initial,[ly]);
+    await h.guide.start();
+    return h;
+  };
+  const before=route.points[i-1].id;
+  const h=await boot({ledger:{confirmed:[2614],visited:[],cursor:{[route.id]:before}}});
+  h.guide.move("collect");
+  assert.equal(h.guide.progress.index,i+1);
+  assert.equal(h.guide.checkpoint.via.mode,"teleport");
+  assert.equal(h.guide.checkpoint.via.x,ly.sections[1].start.x);
+  assert.equal(h.guide.checkpoint.last.viaFrom,2614);
+  assert.equal(ly.sections[1].points[1].script.via.length,0);
+  const entry=h.guide.bookmarks[0].mark;
+  h.guide.shiftAction(1);
+  await flush();
+  const r=await boot(structuredClone(h.saved.at(-1)));
+  assert.equal(r.guide.checkpoint.via,null);
+  assert.equal(r.guide.checkpoint.index,1);
+  r.guide.configure({route:ly.sections[0].id});
+  r.guide.restoreBookmark(entry);
+  assert.equal(r.guide.route.id,route.id);
+  assert.equal(r.guide.progress.index,i+1);
+  assert.equal(r.guide.checkpoint.via.mode,"teleport");
+  r.guide.shiftAction(1);
+  r.guide.move("collect");
+  assert.equal(r.guide.progress.index,i+2);
+  assert.equal(r.guide.checkpoint.total,0);
+  assert.deepEqual(r.guide.settings.ledger.confirmed,[2614,before,3703]);
+  const direct=await boot({route:ly.sections[1].id});
+  direct.guide.shiftAction(1);
+  direct.guide.move("collect");
+  assert.equal(direct.guide.checkpoint.total,0);
+  await flush();
+  const after=await boot(structuredClone(direct.saved.at(-1)));
+  assert.equal(after.guide.progress.index,1);
+  assert.equal(after.guide.checkpoint.total,0);
+  for(const run of [h,r,direct,after])run.guide.close();
+});
+
+test("skipping a visited island chest keeps the portal for the oculus across a reload",async()=>{
+  const plans=capeGuide(),route=plans.at(-1).all;
+  const h=harness({ledger:{confirmed:[],visited:[3665],cursor:{[route.id]:379}}},plans);
+  await h.guide.start();
+  h.guide.move("collect");
+  assert.equal(h.guide.progress.index,9);
+  assert.equal(h.guide.checkpoint.via.name,"第二次升空");
+  h.guide.shiftAction(1);
+  await flush();
+  const saved=structuredClone(h.saved.at(-1));
+  h.guide.close();
+  const r=harness(saved,plans);
+  await r.guide.start();
+  assert.equal(r.guide.checkpoint.via.mode,"portal");
+  r.guide.shiftAction(1);
+  assert.equal(r.guide.checkpoint.via.name,"登坡找风种子");
+  const portal=r.guide.bookmarks.find(b=>b.mark.via===1).mark;
+  assert.deepEqual(r.guide.progress.visited,[3665]);
+  assert.deepEqual(r.guide.progress.collected,[379]);
+  r.guide.shiftAction(1);
+  r.guide.move("collect");
+  r.guide.restoreBookmark(portal);
+  assert.equal(r.guide.checkpoint.via.mode,"portal");
+  assert.deepEqual(r.guide.progress.collected,[379,56]);
+  r.guide.move("reset");
+  assert.equal(r.guide.route,route);
+  assert.equal(r.guide.checkpoint.via.mode,"teleport");
+  r.guide.close();
+});
+
+test("skipping an unfinished approach carries only the outstanding directions across review and restart", async()=>{
+  const plans=capeGuide(), course=plans.at(-1);
+  for (const walked of [0,1,2]) {
+    const h=harness({route:course.id},plans);
+    await h.guide.start();
+    h.guide.move(8);
+    for(let i=0;i<walked;i++) h.guide.shiftAction(1);
+    h.guide.move("visit");
+    const expected=["第二次升空","穿过空中传送门","登坡找风种子"].slice(walked);
+    const names=g=>g.route.points[g.progress.index].script.via.map(v=>v.name);
+    assert.deepEqual(names(h.guide),expected);
+    h.guide.move("review");
+    assert.equal(h.guide.progress.index,8);
+    h.guide.move("collect");
+    assert.equal(h.guide.progress.index,9);
+    assert.deepEqual(names(h.guide),expected);
+    assert.equal(h.guide.checkpoint.via.name,expected[0]);
+    if(!walked) h.guide.shiftAction(1);
+    await flush();
+    const r=harness(structuredClone(h.saved.at(-1)),plans);
+    h.guide.close();
+    await r.guide.start();
+    assert.deepEqual(names(r.guide),expected);
+    assert.equal(r.guide.checkpoint.via.name,expected[walked ? 0 : 1]);
+    assert.deepEqual(r.guide.settings.ledger.confirmed,[3665]);
+    assert.equal(r.guide.progress.visited.length,0);
+    r.guide.close();
+  }
+});
+
+test("skipping multiple targets preserves an unvisited teleport once and never replays a finished one",async()=>{
+  const data=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
+  const ly=guidedPlan(buildPlans(data("atlas")),"璃月",data("treasure").filter(r=>r.page===4));
+  const h=harness({route:ly.id},[ly]);
+  await h.guide.start();
+  assert.equal(h.guide.route.points[0].script.no,"箱 52");
+  const warp=h.guide.checkpoint.via;
+  assert.equal(warp.mode,"teleport");
+  h.guide.move("visit");
+  assert.equal(h.guide.checkpoint.via,warp);
+  h.guide.move("next");
+  assert.equal(h.guide.checkpoint.via,warp);
+  assert.equal(h.guide.progress.index,2);
+  h.guide.shiftAction(1);
+  h.guide.move("visit");
+  assert.equal(h.guide.checkpoint.total,ly.all.points[3].script.via.length);
+  assert.equal(h.guide.progress.collected.length,0);
+  assert.deepEqual(h.guide.progress.visited,[2614,ly.all.points[2].id]);
+  h.guide.close();
+});
+
+test("a deliberate pause survives changing scope as well as closing quick access", async()=>{
+  const plans=capeGuide();
+  const h=harness({online:false},plans);
+  await h.guide.start();
+  h.guide.begin();
+  await flush();
+  h.guide.togglePause();
+  h.guide.setPanelOpen(true);
+  h.guide.configure({route:plans.at(-1).sections[0].id});
+  h.guide.setPanelOpen(false);
+  assert.equal(h.trackers.length,2);
+  assert.equal(h.trackers[0].closed,true);
+  assert.equal(h.guide.paused,true);
+  const t=h.trackers[1], {x,y}=t.focused;
+  const sample=async start=>{
+    for (let i=0;i<8;i++) {
+      h.clock(start+i*400);
+      await t.output({fix:{x,y,score:.91,span:119,margin:.12},heading:30,status:"ok"});
+    }
+  };
+  await sample(101000);
+  assert.equal(h.guide.checkpoint.index,0);
+  assert.equal(h.guide.checkpoint.last.x,undefined);
+  h.guide.togglePause();
+  await sample(106000);
+  assert.equal(h.guide.checkpoint.index,1);
+  h.guide.close();
+});
+
+test("a malformed progress container never turns into a writable blank ledger", async()=>{
+  for(const bad of [{ledger:[2118]}, {ledger:{confirmed:{"2118":true}}}, {ledger:{visited:"[2118]"}},
+    {ledger:{confirmed:["2118"]}}, {ledger:{cursor:[2118]}}, {ledger:null},
+    {progress:{knights:{collected:"2118"}}}, {checkpoints:{latest:{knights:1}}}]) {
+    const h=harness(bad);
+    await h.guide.start();
+    h.guide.move("collect");
+    h.guide.configure({size:"large"});
+    await flush();
+    assert.equal(h.guide.ready,false,JSON.stringify(bad));
+    assert.match(h.guide.saveError,/读取进度失败/);
+    assert.equal(h.saved.length,0);
+    h.rpc.get_progress=async()=>({ledger:{confirmed:[2118],visited:[2082]}});
+    await h.guide.start();
+    assert.equal(h.guide.ready,true);
+    assert.deepEqual(h.guide.progress.collected,[2118]);
+    assert.deepEqual(h.guide.progress.visited,[2082]);
+    h.guide.close();
+  }
+});
+
+test("overlapping read retries cannot roll back a successful session", async()=>{
+  const h=harness();
+  let calls=0, unlock;
+  h.rpc.get_progress=()=>{calls++;return new Promise(resolve=>{unlock=resolve;});};
+  const request=h.guide.start(), repeat=h.guide.start();
+  assert.equal(calls,1);
+  unlock({online:false,ledger:{confirmed:[2118]}});
+  await Promise.all([request,repeat]);
+  h.guide.move("collect");
+  await flush();
+  assert.deepEqual(h.saved.at(-1).ledger.confirmed,[2118,2082]);
+  h.guide.close();
+});
+
+test("a failed disk write is visible in the HUD and a retry writes the latest state without moving",async()=>{
+  const h=harness({enabled:true,online:false});
+  await h.guide.start();
+  await flush();
+  const save=h.rpc.save_progress;
+  h.rpc.save_progress=async()=>{throw Error("disk full");};
+  h.guide.move("collect");
+  h.guide.move("visit");
+  await flush();
+  assert.match(h.guide.saveError,/未写入/);
+  assert.match(h.frames.at(-1),/unsaved/);
+  const index=h.guide.progress.index;
+  h.rpc.save_progress=save;
+  h.guide.retrySave();
+  await flush();
+  assert.equal(h.guide.progress.index,index);
+  assert.equal(h.guide.saveError,"");
+  assert.doesNotMatch(h.frames.at(-1),/unsaved/);
+  assert.equal(h.saved.length,1);
+  assert.deepEqual(h.saved[0].ledger.confirmed,[2118]);
+  assert.deepEqual(h.saved[0].ledger.visited,[2082]);
+  h.guide.close();
+});
+
+test("outdated bookmark labels, coordinates and duplicate stages agree with the action actually restored",async()=>{
+  const plans=capeGuide(), route=plans.at(-1).all, point=route.points[8];
+  const first={route:route.id,id:point.id,via:1,signature:"ffffffff",at:101,x:1339,y:783};
+  const old={...first,via:2,at:102};
+  const h=harness({route:route.id,checkpoints:{history:[old,first]}},plans);
+  await h.guide.start();
+  const choices=h.guide.bookmarks.filter(b=>b.mark.id===point.id);
+  assert.equal(choices.length,1);
+  assert.match(choices[0].label,/第二次升空$/);
+  assert.equal(choices[0].mark.x,undefined);
+  assert.equal(choices[0].mark.via,0);
+  h.guide.restoreBookmark(choices[0].mark);
+  assert.equal(h.guide.progress.index,8);
+  assert.equal(h.guide.checkpoint.via.name,"第二次升空");
+  assert.equal(h.guide.bookmarks[0].label,choices[0].label);
+  assert.equal(h.guide.bookmarks.filter(b=>b.mark.id===point.id).length,1);
+  h.guide.shiftAction(1);
+  assert.equal(h.guide.bookmarks.filter(b=>b.mark.id===point.id).length,2);
+  assert.equal(h.guide.checkpoint.via.mode,"portal");
+  h.guide.close();
+});
 
 test("a guided detour survives menu, game exit, reload and switching between modes",async()=>{
   const plans=capeGuide(), course=plans.at(-1);

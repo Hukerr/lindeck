@@ -1,15 +1,32 @@
 import type { Plan, PlannedPoint, PlannedRoute, Script } from "./planner";
 import type { Via } from "./checkpoints";
 
-export type Stop = Script & { id:number; finish?:{x:number;y:number} };
+export type Stop = Script & { id:number; finish?:{x:number;y:number}; region?:string; repeat?:boolean };
 export type ChapterData = {
-  id:string; title:string; bvid:string; page:number; anchor:number;
+  id:string; title:string; bvid:string; page:number; anchor:number; region?:string;
   origin?:{x:number;y:number;name:string}; note?:string; stops:Stop[];
 };
 type Oculi = Pick<ChapterData,"page"|"anchor"|"origin"|"note"|"title"> & { order:number[][] };
 
 // The old video numbers and the atlas IDs are independent. Only the latter
-// belong in the shared ledger. A chart-only point has no playback timestamp.
+// belong in the shared ledger. Each series has its own page and number sequence.
+const series:Record<string,string> = {
+  BV1cE4m197fY:"蒙德", BV1Ah41117hc:"璃月宝箱", BV13A4m1j7d8:"沉玉谷", BV1Df4y1i7jB:"岩神瞳",
+};
+
+export function reference(bvid:string, page:number, seconds?:number) {
+  const part = (series[bvid] ?? bvid)+" P"+page;
+  if (seconds==null) return part;
+  return part+" · "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+}
+
+// For a puzzle with several chests and one atlas ID, show the next numbered
+// reward even on the approach. Only its final step writes the shared marker.
+export function nextReward(script: Script, stage: number) {
+  const reward=script.via?.find((v,i)=>i>=stage && v.t!=null);
+  return reward ? {no:reward.name,t:reward.t} : script;
+}
+
 export function oculusChapters(rows:Oculi[], tips:Record<string,Omit<Script,"no">>): ChapterData[] {
   return rows.map(row=>({
     ...row, id:"geo-"+row.page, title:"岩神瞳 · "+row.title, bvid:"BV1Df4y1i7jB",
@@ -26,16 +43,31 @@ function requirePoint<T>(point:T|undefined, id:number) {
 }
 
 export function guidedPlan(plans:Plan[], nation:string, chapters:ChapterData[]):Plan {
-  const source=plans.find(p=>p.nation===nation && p.kind==="mixed")!;
-  const pins=new Map(source.all.points.map(p=>[p.id,p]));
+  // P41–42 of the Mondstadt series visit Liyue. Validate each chapter
+  // against the map where it takes place, still sharing a single ID ledger.
+  const names=new Set(chapters.flatMap(row=>[row.region ?? nation,...row.stops.flatMap(s=>s.region ? [s.region] : [])]));
+  const regions=new Map([...names].map(name=>{
+    const plan=plans.find(p=>p.nation===name && p.kind==="mixed");
+    if (!plan) throw Error("找不到跟跑地区 "+name);
+    return [name,{anchors:plan.anchors,pins:new Map(plan.all.points.map(p=>[p.id,p]))}];
+  }));
   const id="guide:"+nation;
+  const seen=new Set<number>();
+  const continuous:PlannedPoint[]=[];
   const sections:PlannedRoute[]=chapters.map((row,order)=>{
     const sectionId=id+":"+row.id;
-    const anchor=requirePoint(source.anchors.find(p=>p.id===row.anchor),row.anchor);
+    const region=regions.get(row.region ?? nation)!;
+    const {anchors}=region;
+    const anchor=requirePoint(anchors.find(p=>p.id===row.anchor),row.anchor);
     const start=row.origin ? {...anchor,...row.origin,place:row.origin.name,tip:row.note ?? ""} : anchor;
+    const local=new Set<number>();
     const points=row.stops.map((stop,i):PlannedPoint=>{
-      const pin=requirePoint(pins.get(stop.id),stop.id);
-      pins.delete(stop.id);
+      // The co-op heart island is indexed in Mondstadt, accessed from Liyue.
+      const source=stop.region ? regions.get(stop.region)! : region;
+      const pin=requirePoint(source.pins.get(stop.id),stop.id);
+      if (local.has(stop.id) || seen.has(stop.id)!==!!stop.repeat) throw Error("跟跑点位重复或缺少首次引用 "+stop.id);
+      local.add(stop.id);
+      seen.add(stop.id);
       const via:Via[]=[...stop.via ?? []];
       // A new chapter starts independently. Do not draw a path between
       // two unrelated sections or ask the player to swim across a portal.
@@ -45,13 +77,51 @@ export function guidedPlan(plans:Plan[], nation:string, chapters:ChapterData[]):
       }
       const manual=stop.manual ?? (stop.t==null || pin.category==="oculus" || pin.category==="puzzle" || !!pin.layer);
       const script:Script={no:stop.no,tip:stop.tip,t:stop.t,via,manual};
-      return {...pin,...stop.finish,tip:stop.tip,anchor:start,sectionId,script,
+      const point={...pin,...stop.finish,tip:stop.tip,anchor:start,sectionId,script,
         chapter:{name:row.title,order,bvid:row.bvid,part:row.page,note:row.note}};
+      // A second video can show the same puzzle. Keep both standalone
+      // approaches, but count its atlas ID once on the continuous walk.
+      if (!stop.repeat) continuous.push(point);
+      return point;
     });
     return {id:sectionId,area:row.title,kind:"攻略跟跑",start,points};
   });
-  const all={id,kind:"攻略跟跑",area:nation+"精选",start:sections[0].start,points:sections.flatMap(s=>s.points)};
-  return {id,nation,kind:"guided",label:nation+"攻略跟跑",anchors:source.anchors,all,sections};
+  const all={id,kind:"攻略跟跑",area:nation+"攻略连跑",start:sections[0].start,points:continuous};
+  return {id,nation,kind:"guided",label:nation+"攻略跟跑",anchors:[...regions.values()].flatMap(r=>r.anchors),all,sections};
+}
+
+// A skipped chest can own the warp or first part of an escort for a later
+// reward. Reuse only those directions, never the chest or its timestamp.
+// Keep both source routes immutable so a standalone walk still starts normally.
+export function approachAfterSkip(route:PlannedRoute, index:number, first:number, checked:Set<number>, viaStart=0) {
+  const point=route.points[index];
+  const script=point.script;
+  if (!script || first<0 || first>=index || route.points[first].sectionId!==point.sectionId) return route;
+  const prefix:Via[]=[];
+  const remaining=new Set<number>();
+  for (let i=index;i<route.points.length && route.points[i].sectionId===point.sectionId;i++) {
+    const id=route.points[i].id;
+    if (!checked.has(id)) remaining.add(id);
+  }
+  let warp:Via|undefined;
+  for (let i=first;i<index;i++) {
+    const steps=route.points[i].script?.via ?? [];
+    // A manual skip may happen halfway through the first approach.
+    for (const v of i===first ? steps.slice(viaStart) : steps) {
+      if (v.t!=null) continue;
+      if (v.mode==="teleport") warp=v;
+      else if (v.neededFor?.some(id=>remaining.has(id))) {
+        if (warp) prefix.push(warp);
+        prefix.push(v);
+        warp=undefined;
+      }
+    }
+  }
+  if (warp && script.via?.[0]?.mode!=="teleport") prefix.push(warp);
+  if (!prefix.length) return route;
+  const points=route.points.slice();
+  points[index]={...point,script:{...script,viaFrom:points[first].id,viaStart:viaStart || undefined,via:[...prefix,...script.via ?? []]}};
+  return {...route,points};
 }
 
 // In the continuous walk pick up nearby oculi during the chest runs.

@@ -39,7 +39,7 @@ MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, Recursion
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.5"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.6.0"})
     with urlopen(req, timeout=4) as response:
         data = response.read(limit + 1)
     if len(data) > limit:

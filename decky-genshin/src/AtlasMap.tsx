@@ -167,6 +167,8 @@ function paintAtlas(
   const category = target.point.category;
   const pointName = target.point.script?.no ?? ((mixed ? category === "extra" ? target.point.name : marks[category].label
     : target.i === index ? "当前" : "首站") + " " + (target.i + 1));
+  const action=target.i===index ? target.point.script?.via?.[stage] : undefined;
+  if (action?.t!=null) label(view.project(action),action.name,gold,true);
   if (stacked) label(origin, `${anchorName} · ${pointName}`, cyan, true);
   else {
     label(origin, anchorName, cyan, true);

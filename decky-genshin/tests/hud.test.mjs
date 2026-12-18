@@ -6,7 +6,7 @@ import ts from "typescript";
 import * as planner from "../src/planner.ts";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
-import { guidedPlan } from "../src/courses.ts";
+import { guidedPlan, nextReward } from "../src/courses.ts";
 
 const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
 const source=readFileSync(new URL("../src/hud.ts",import.meta.url),"utf8");
@@ -22,7 +22,7 @@ function renderer() {
   }, {get(obj,key){ return obj[key] ?? (()=>{}); }});
   const document={createElement(){return {getContext:()=>context,toDataURL:()=>"png"};}};
   const exports={};
-  const mods={"./planner":planner,"./routes":routes,"./vision":vision,
+  const mods={"./courses":{nextReward},"./planner":planner,"./routes":routes,"./vision":vision,
     "@decky/api":{callable:name=>async (...args)=>{
       requests.push([name,...args]); return name==="set_map_online" ? args[0] : [];
     }}};
@@ -50,6 +50,24 @@ test("guided HUD follows the active step and only projects saved fixes locally",
   await hud.mapImages(route,8,7,true,0);
   const leg=planner.plannedLeg(route,8,7,0);
   assert.deepEqual(requests,[["map_tiles",leg.x,leg.y,leg.span,false,true]]);
+});
+
+test("a multi-reward quest shows the right chest and manual cue before recording its map point",()=>{
+  const {hud,labels}=renderer();
+  const data=JSON.parse(readFileSync(new URL("../src/treasure.json",import.meta.url),"utf8"));
+  const route=guidedPlan(plans,"璃月",[data.find(r=>r.page===50)]).all;
+  const script=route.points[0].script;
+  const frames=[[0,"箱 604",117],[1,"箱 604",117],[2,"箱 604",117],
+    [3,"箱 605",203],[4,"箱 605",203],[5,"箱 606",401],[7,"箱 606",401]];
+  for (const [index,number,t] of frames) {
+    labels.length=0;
+    const via=script.via[index];
+    assert.equal(nextReward(script,index).t,t);
+    hud.paint(route,step,[],undefined,{recent:-1,stage:{index,total:script.via.length,via}});
+    assert.ok(labels.some(([s,,y])=>y===19 && s.endsWith(number)));
+    assert.equal(labels.some(([s])=>s==="手动确认"),index===2 || index===4 || index===7);
+    assert.equal(labels.filter(([,x,y])=>x===127 && y>=77).map(([s])=>s).join(""),via?.tip ?? script.tip);
+  }
 });
 
 test("all overview walks render a bounded north-up first leg, even offline",async()=>{
