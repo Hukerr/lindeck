@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.19",
+    app_version: "0.9.20",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.19";
+  const latest = "0.9.20";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} Steam 中文键盘与小插头修复`,
-    "- **Steam + X** 可备份失效的 IBus 连接记录，启动桌面拼音服务并复检。",
-    "- **找回小插头** 可识别新版 Steam 界面，校验 Decky 4.0.0 正式版，防止旧镜像降级。",
-    "- **插件排障** 按本次启动日志列出报错插件，确认后临时停用并重启 Decky，支持还原。",
+    `### LinDeck v${latest} 原神跑图助手 v0.6.0`,
+    "- **安装或升级**。在「游戏专区 → 原神」安装或更新跑图助手，保留已有收集记录。",
+    "- **攻略跟跑**。蒙德 43 段、璃月 158 段，包含沉玉谷。可逐段选择或连续跟跑，侧栏列出原片分集和参考时间。",
+    "- **断点续跑**。暂停后可继续上一步。自动切点只记待核，手动确认后在各条路线同步。",
   ].join("\n");
 
   return {
-    current_version: "0.9.19",
+    current_version: "0.9.20",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
