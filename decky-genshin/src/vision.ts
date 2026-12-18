@@ -60,6 +60,7 @@ export function cropWindow(screenWidth: number, screenHeight: number, c: Calibra
 export class Lock {
   hint?: Fix;
   private confirmed = false;
+  get stable() { return this.confirmed; }
   private misses = 0;
   private lastAt = 0;
   update(next: Fix | null, now: number): Fix | null {
@@ -74,7 +75,7 @@ export class Lock {
     this.misses = 0;
     const elapsed = now - this.lastAt;
     this.lastAt = now;
-    if (!last || interrupted || elapsed < 0 || elapsed > 1500 || Math.abs(next.span/last.span - 1) > .13 ||
+    if (!last || interrupted || elapsed <= 0 || elapsed > 1500 || Math.abs(next.span/last.span - 1) > .13 ||
         Math.hypot(next.x-last.x, next.y-last.y) > Math.min(32, 10 + elapsed*.025)) {
       this.hint = next;
       this.confirmed = false;
@@ -221,18 +222,21 @@ function selectFix(peaks: Candidate[], local: boolean): Fix | null {
 
 export async function locateAmong(
   refs: readonly Locator[], pixels: Uint8ClampedArray, previous?: Fix,
-  cancelled = () => false, cropScale = 1,
+  cancelled = () => false, cropScale = 1, confirmAcrossRegions = false,
 ): Promise<Fix | null> {
   if (cancelled() || !refs.length) return null;
   const q = query(pixels);
   if (!q) return null;
   const peaks: Candidate[] = [];
   for (const ref of refs) {
-    const matches = await ref.candidates(q, previous, cancelled, cropScale);
+    // An initial match is only a hypothesis. Test distant challengers at
+    // both zooms before the second frame can promote it to a live fix.
+    const hint = confirmAcrossRegions && previous && !ref.overlaps(previous) ? undefined : previous;
+    const matches = await ref.candidates(q, hint, cancelled, cropScale);
     if (cancelled()) return null;
     peaks.push(...matches);
   }
-  return selectFix(peaks, !!previous);
+  return selectFix(peaks, !!previous && !confirmAcrossRegions);
 }
 
 export class Locator {
@@ -246,6 +250,11 @@ export class Locator {
     this.area = area;
     this.unit = area.span / size;
     this.city = city;
+  }
+
+  overlaps(fix: Fix) {
+    const d = Math.max(Math.abs(fix.x-this.area.x), Math.abs(fix.y-this.area.y));
+    return d + fix.span * .38 + 2 * this.unit < this.area.span / 2;
   }
 
   // Backwards-compatible single-chart entry point.

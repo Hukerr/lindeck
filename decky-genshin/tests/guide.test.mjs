@@ -18,13 +18,13 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function harness(initial = {}, plans = []) {
   const steam = { MainRunningApp: { appid: 801, display_name: "原神 (国服官服)" } };
-  const frames = [], loads = [], saved = [], trackers = [];
+  const frames = [], loads = [], saved = [], trackers = [], permissions = [], localReads = [], positions=[];
   let tick, input;
   const rpc = {
     get_progress: async () => initial,
     save_progress: async state => { saved.push(state); },
     hide_overlay: async () => { frames.push("hidden"); },
-    show_overlay: async png => { frames.push(png); return {ok: true}; },
+    show_overlay: async (png,position) => { frames.push(png); positions.push(position); return {ok: true}; },
     heartbeat: async () => true,
   };
   const mods = {
@@ -35,19 +35,20 @@ function harness(initial = {}, plans = []) {
     "./vision": vision,
     "./tracking": {
       Tracking: class {
-        constructor(crop, permitted, output, fail) {
-          Object.assign(this,{crop,permitted,output,fail});
+        constructor(crop, permitted, output, fail, pending,online) {
+          Object.assign(this,{crop,permitted,output,fail,pending,online});
           trackers.push(this);
         }
         start(route) { this.route = route; }
-        focus(point) { this.focused = point; }
+        focus(point,_from,next) { this.focused = point; this.next=next; }
         close() { this.closed = true; }
         recalibrate(crop) { this.crop = crop; }
       }
     },
     "./hud": {
       paint: (route,p,tiles) => "data:image/png;base64," + [route.id,p.index,tiles.length].join("/"),
-      mapImages: () => new Promise(resolve => loads.push(resolve)),
+      setMapOnline: async allowed => {permissions.push(allowed);return true;},
+      mapImages: (_r,_i,_p,online) => new Promise(resolve => (online ? loads : localReads).push(resolve)),
     },
   };
   const exports = {};
@@ -59,7 +60,7 @@ function harness(initial = {}, plans = []) {
   vm.runInNewContext(js, {require: id => mods[id], exports, Date:{now:()=>now}, window: {SteamClient: {Input}},
     setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = undefined; },
   });
-  return { guide:new exports.Guide(plans), steam, frames, loads, saved, rpc, trackers,
+  return { guide:new exports.Guide(plans), steam, frames, loads, saved, rpc, trackers, permissions, localReads, positions,
     clock: t => { now = t; },
     tick: () => tick?.(), button: (key,down) => input?.(0,key,down) };
 }
@@ -110,7 +111,9 @@ test("capture needs a new user action per game, never persists and stops before 
   h.guide.configure({online:false});
   assert.ok(h.trackers[1].closed);
   h.guide.setTracking(true);
-  assert.equal(h.trackers.length,2);
+  assert.equal(h.trackers.length,3);
+  assert.equal(h.trackers[2].online,false);
+  assert.deepEqual(h.permissions,[true,false]);
   h.guide.close();
 });
 
@@ -129,6 +132,7 @@ test("default off, explicit binding, offline mode, a held button advances only o
   h.button(32,true); h.button(32,false);
   assert.equal(h.guide.progress.index,0);
   assert.equal(h.loads.length,0);
+  assert.ok(h.localReads.length>0);
   h.guide.configure({ enabled:false });
   h.button(33,true);
   await flush();
@@ -246,5 +250,88 @@ test("one consent starts HUD and following, moves without QAM, shares IDs and ne
   assert.equal(h.guide.progress.index,0);
   const encoded=JSON.stringify(h.saved.at(-1));
   assert.ok(!/heading|fix|margin|tracking|screen_width/.test(encoded));
+  h.guide.close();
+});
+
+async function readyWalk(nearby=false) {
+  const h=harness({online:false,buttons:true,dwell:3});
+  await h.guide.start();
+  h.guide.begin(nearby);
+  await flush();
+  let time=0;
+  h.elapse=(dt)=>{time+=dt;h.clock(time);};
+  h.see=async(index,n=1)=>{
+    for(let i=0;i<n;i++) {
+      const {x,y}=h.guide.route.points[index];
+      h.elapse(400);
+      await h.trackers[0].output({fix:{x,y,score:.9,span:119,margin:.2},heading:10,status:"已定位"});
+    }
+    await flush();
+  };
+  h.press=(key,dt=80)=>{h.button(key,true);h.elapse(dt);h.button(key,false);};
+  return h;
+}
+
+test("cache-only consent keeps map networking off, nearby mode starts without opening the menu twice",async()=>{
+  const h=await readyWalk(true);
+  assert.deepEqual(h.permissions,[false]);
+  assert.equal(h.trackers[0].online,false);
+  assert.equal(h.loads.length,0);
+  await h.see(4,3);
+  assert.equal(h.guide.progress.index,4);
+  assert.equal(h.guide.progress.visited.length,0);
+  assert.equal(h.trackers[0].next.id,h.guide.route.points[h.guide.progress.ahead[0]].id);
+  h.guide.close();
+});
+
+test("quick access pauses the countdown and moves the overlay away from the panel",async()=>{
+  const h=await readyWalk();
+  await h.see(0,6);
+  h.guide.setPanelOpen(true);
+  h.press(33);
+  await h.see(0,18);
+  assert.equal(h.positions.at(-1),"center");
+  assert.equal(h.guide.progress.countdown,undefined);
+  assert.equal(h.guide.progress.index,0);
+  h.guide.setPanelOpen(false);
+  await h.see(0,9);
+  assert.equal(h.guide.progress.index,1);
+  assert.equal(h.positions.at(-1),"right");
+  assert.equal(h.trackers.length,1);
+  h.guide.close();
+});
+
+test("short back keys correct the actual previous stop, without changing the new target",async()=>{
+  const h=await readyWalk();
+  await h.see(0,9);
+  assert.equal(h.guide.recentIndex,0);
+  h.press(33);
+  assert.deepEqual(h.guide.progress.collected,[2118]);
+  assert.equal(h.guide.progress.index,1);
+  await h.see(1,9);
+  h.press(32);
+  assert.equal(h.guide.progress.index,1);
+  assert.deepEqual(h.guide.progress.visited,[]);
+  await h.see(1,12);
+  assert.equal(h.guide.progress.index,1);
+  h.guide.close();
+});
+
+test("long back keys pause and resume, defer without confirmation and ignore stale releases",async()=>{
+  const h=await readyWalk();
+  await h.see(0,3);
+  h.press(32,780);
+  await h.see(0,12);
+  assert.equal(h.guide.paused,true);
+  assert.equal(h.guide.progress.index,0);
+  h.press(32,850);
+  assert.equal(h.guide.paused,false);
+  h.press(33,900);
+  assert.deepEqual(h.guide.progress.visited,[2118]);
+  assert.equal(h.guide.progress.index,1);
+  h.button(33,true);
+  h.guide.move("next");
+  h.button(33,false);
+  assert.equal(h.guide.progress.collected.length,0);
   h.guide.close();
 });

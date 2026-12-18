@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { migrate, nearestOpen, resume, update, Arrival } from "../src/journey.ts";
+import { migrate, nearestOpen, resume, update, Arrival, correctVisit, upcoming, NearbyStart } from "../src/journey.ts";
 import { routes } from "../src/routes.ts";
 
 test("route changes share confirmed ids, retain unrelated progress and resume by id", () => {
@@ -67,4 +67,82 @@ test("start near me only uses fresh reliable positions and respects local histor
   assert.equal(nearestOpen(route,r,{...fix,margin:.03}),-1);
   assert.ok(nearestOpen(route,r,fix) >= 2);
   assert.equal(nearestOpen(route,{...r,reviewing:true},fix),1);
+});
+
+const track = {
+  id:"walk", points:[[0,0],[50,0],[500,0],[4,0],[7,1],[501,1],[9,0]].map(([x,layer],i)=>({x,y:0,id:20+i,layer})),
+};
+const position = x=>({x,y:0,span:119,score:.9,margin:.2});
+
+test("nearby order skips finished IDs, prefers the current floor and matches progression",()=>{
+  const log=migrate([track],{confirmed:[23],visited:[21]});
+  const step=resume(track,log);
+  assert.equal(upcoming(track,step,false)[0],2);
+  assert.deepEqual(upcoming(track,step,true).slice(0,2),[6,4]);
+  const next=update(track,step,log,"visit",true);
+  assert.equal(next.progress.index,6);
+  assert.equal(next.progress.from,0);
+  assert.deepEqual(next.progress.collected,[23]);
+  assert.deepEqual(next.progress.visited,[20,21]);
+  assert.equal(nearestOpen(track,step,{...position(0),score:NaN}),-1);
+});
+
+test("close-by start waits for consistency, stays on one leg and reacquires after teleport",()=>{
+  const step=resume(track,migrate([track])), gate=new NearbyStart();
+  const near=(x,t)=>gate.sample(track,step,position(x),t);
+  assert.equal(near(50,0),null);
+  assert.equal(near(50,300),null);
+  gate.sample(track,step,null,700);
+  assert.equal(near(50,1100),null);
+  assert.equal(near(50,1500),null);
+  assert.equal(near(50,1900),1);
+  for(let t=2300;t<5000;t+=400) assert.equal(near(8,t),null);
+  assert.equal(near(500,5200),null);
+  assert.equal(near(500,5600),null);
+  assert.equal(near(500,6000),2);
+  gate.pin();
+  for(let t=6400;t<=8800;t+=400) assert.equal(near(50,t),null);
+});
+
+test("review cycles only tentative items and returns to the exact in-progress index",()=>{
+  let log=migrate([track],{visited:[21,24],confirmed:[22],cursor:{walk:26}});
+  let step=resume(track,log);
+  const jump=(action)=>{
+    ({ledger:log,progress:step}=update(track,step,log,action,true));
+    assert.equal(log.cursor.walk,26);
+    return step.index;
+  };
+  assert.equal(jump("review"),1);
+  assert.deepEqual(upcoming(track,step,true),[4]);
+  assert.equal(jump("previous"),4);
+  assert.equal(jump("next"),1);
+  assert.equal(jump("review"),6);
+  assert.equal(jump("review"),1);
+  assert.equal(jump("collect"),4);
+  assert.equal(jump("collect"),6);
+  assert.equal(step.reviewing,false);
+  assert.equal(step.visited.length,0);
+  assert.deepEqual(step.collected,[21,22,24]);
+});
+
+test("correcting the automatic visit never confirms the next point or erases other progress",()=>{
+  const log=migrate([track],{visited:[21],confirmed:[22]});
+  const advanced=update(track,resume(track,log),log,"visit");
+  const {progress,ledger}=advanced;
+  assert.equal(progress.index,3);
+  const back=correctVisit(track,progress,ledger,0,true);
+  assert.equal(back.progress.index,0);
+  assert.deepEqual(back.progress.visited,[21]);
+  const done=correctVisit(track,progress,ledger,0,false);
+  assert.equal(done.progress.index,3);
+  assert.deepEqual(done.progress.collected,[20,22]);
+  assert.equal(correctVisit(track,done.progress,done.ledger,0,true),undefined);
+});
+
+test("hovering just beyond the radius or a weak edge pass never completes a visit",()=>{
+  const gate=new Arrival(), sample=(d,t)=>gate.sample(track.points[0],position(d),t,3);
+  sample(5.9,0);
+  for(let t=400;t<=4800;t+=400) assert.notEqual(sample(8,t),0);
+  for(let t=5000;t<=7000;t+=400) assert.notEqual(sample(5.9,t),0);
+  assert.equal(sample(10,7400),undefined);
 });

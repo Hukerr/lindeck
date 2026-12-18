@@ -1,11 +1,11 @@
 {
   "name": "原神跑图助手",
   "author": "LinDeck",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "api_version": 1,
   "flags": [],
   "publish": {
     "tags": ["map", "utility", "genshin"],
-    "description": "选择地区与收集地图，查看起点和全境路线。可在本次游戏开启小地图定位，到点后自动切换目标。已到和已收集分开记录。"
+    "description": "选地区和收集地图，按路线出发或就近连跑。支持本地小地图定位、已缓存区域离线导航、到点自动切换和补记上一站。"
   }
 }

@@ -66,8 +66,12 @@ test("two consistent fixes to acquire, no stale directions, reacquire after tele
   const lock=new Lock();
   const a={x:0,y:0,span:357,score:.8,margin:.12};
   assert.equal(lock.update(a,0),null);
+  assert.equal(lock.update(a,0),null);
+  assert.equal(lock.stable,false);
   assert.ok(lock.update({...a,x:3},400));
+  assert.equal(lock.stable,true);
   assert.equal(lock.update(null,800),null);
+  assert.equal(lock.stable,false);
   assert.equal(lock.update(a,1200),null);
   assert.ok(lock.update(a,1600));
   const jump={...a,x:190};
@@ -116,6 +120,9 @@ test("seam duplicates agree while a second distant copy must block the fix", asy
   assert.ok(next && Math.hypot(next.x-336,next.y-230)<6);
   const distant=region(6400,0,512,0);
   assert.equal(await locateAmong([first,distant],frame),null);
+  // A chart arriving just after the first scan is still allowed to veto it.
+  assert.equal(await locateAmong([first,distant],frame,found,()=>false,1,true),null);
+  assert.ok(await locateAmong([first,second],frame,found,()=>false,1,true));
   assert.equal(await locateAmong([first,second],frame,undefined,()=>true),null);
 });
 

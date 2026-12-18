@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { definePlugin } from "@decky/api";
+import { definePlugin, useQuickAccessVisible } from "@decky/api";
 import { DialogButton, DropdownItem, Focusable, Navigation, PanelSection, PanelSectionRow, SliderField, staticClasses, ToggleField } from "@decky/ui";
 import { FaMapMarkedAlt } from "react-icons/fa";
 import { Guide } from "./guide";
@@ -20,7 +20,13 @@ function Panel({ guide }: { guide: Guide }) {
   const [more, setMore] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [adjust, setAdjust] = useState(false);
+  const visible = useQuickAccessVisible();
   useEffect(() => guide.subscribe(refresh), [guide]);
+  useEffect(() => {
+    guide.setPanelOpen(visible);
+    if (!visible) { setAdjust(false); setConfirm(false); }
+    return () => guide.setPanelOpen(false);
+  },[guide,visible]);
   const s = guide.settings;
   const route = guide.route;
   const { collected, visited, index, from, reviewing, countdown } = guide.progress;
@@ -28,17 +34,26 @@ function Panel({ guide }: { guide: Guide }) {
   const plan = guide.plan;
   const region = guide.regional;
   const done = collected.includes(target.id);
+  const pending = visited.includes(target.id);
   const visual = guide.tracking;
+  const recentIndex = guide.recentIndex;
   const select = (id: string) => {
     setConfirm(false);
     setAdjust(false);
     guide.configure({route:id});
   };
-  const options = useMemo(() => !plan ? [] : [
-    { data:plan.id, label:"全境连跑 · " + plan.all.points.length + " 点" },
-    ...guide.walks.map(r => ({data:r.id,label:"精选 · "+r.area})),
-    ...plan.sections.map((r,i) => ({data:r.id,label:(i+1) + "  " + r.area + "  (" + r.points.length + ")"})),
-  ],[guide,plan]);
+  const options = useMemo(() => {
+    if (!plan) return [];
+    const skipped = new Set([...s.ledger.confirmed,...s.ledger.visited]);
+    return [
+      { data:plan.id, label:"全境连跑 · " + plan.all.points.length + " 点" },
+      ...guide.walks.map(r => ({data:r.id,label:"精选 · "+r.area})),
+      ...plan.sections.map((r,i) => {
+        const left=r.points.filter(p=>!skipped.has(p.id)).length;
+        return {data:r.id,label:(left ? i+1 : "✓") + "  " + r.area + " · " + (left ? "余 "+left : "已到齐")};
+      }),
+    ];
+  },[guide,plan,s.ledger]);
   const jump = useMemo(() => {
     const candidates = region && region.id === plan?.id
       ? region.points[index].sectionId : null;
@@ -77,58 +92,90 @@ function Panel({ guide }: { guide: Guide }) {
       </>}
       {guide.recognized && !visual && <PanelSectionRow>
         <div style={{width:"100%"}}>
-          <DialogButton style={{background:"#087964", color:"#fff", width:"100%"}}
-            onClick={() => guide.begin()}>开启本次实时导航</DialogButton>
-          <div style={{...small,marginTop:5}}>开启浮窗和米游社底图。小地图请固定北向上，仅在本机识别。{s.auto ? "到点停留后自动切换。" : "当前为手动切点。"}</div>
+          <div style={{...small,marginBottom:6}}>本次实时导航 · {s.online ? "米游社底图" : "仅用本地底图"}</div>
+          <Focusable flow-children="row" style={row}>
+            <DialogButton style={{...half,background:"#087964",color:"#fff"}}
+              onClick={() => guide.begin()}>按路线出发</DialogButton>
+            <DialogButton style={{...half,background:"#11627a",color:"#fff"}} disabled={reviewing || guide.finished}
+              onClick={() => guide.begin(true)}>就近连跑</DialogButton>
+          </Focusable>
+          <div style={{...small,marginTop:5}}>只在本机识别左上角小地图，请固定北向上。就近连跑会在定位后选附近的目标。{s.auto ? "停留后自动切点。" : "当前为手动切点。"}</div>
         </div>
       </PanelSectionRow>}
       {visual && <PanelSectionRow>
-        <DialogButton disabled={!guide.located || guide.finished} onClick={() => guide.fromHere()}>
-          {guide.finished ? "已走完本线" : guide.located ? "从我附近的目标开始" : guide.trackingStatus || "正在定位…"}
-        </DialogButton>
+        <div style={{width:"100%"}}>
+          <div style={{...small,marginBottom:6,color:"#8ce9d0"}}>{guide.nearby ? "就近连跑" : "按路线出发"} · {guide.trackingStatus || "正在定位…"}</div>
+          {s.auto && !guide.paused && !reviewing && <div style={{...small,marginBottom:6}}>关闭侧栏后自动切点</div>}
+          <Focusable flow-children="row" style={row}>
+            <DialogButton style={half} disabled={!guide.located || guide.finished} onClick={() => guide.fromHere()}>指向最近点</DialogButton>
+            <DialogButton style={half} disabled={!s.auto || reviewing || guide.finished} onClick={() => guide.togglePause()}>
+              {guide.paused ? "继续切点" : "暂停切点"}
+            </DialogButton>
+          </Focusable>
+        </div>
+      </PanelSectionRow>}
+      {guide.trackingStatus && !visual && <PanelSectionRow>
+        <div style={{...small,color:"#ffcf86"}}>{guide.trackingStatus}</div>
+      </PanelSectionRow>}
+      {recentIndex>=0 && <PanelSectionRow>
+        <div style={{width:"100%"}}>
+          <div style={{...small,color:"#ffde91",marginBottom:5}}>刚到过 {recentIndex+1} · {route.points[recentIndex].name}</div>
+          <Focusable flow-children="row" style={row}>
+            <DialogButton style={half} onClick={()=>guide.correctLast(true)}>撤回切点</DialogButton>
+            <DialogButton style={half} onClick={()=>guide.correctLast(false)}>补记已收</DialogButton>
+          </Focusable>
+        </div>
       </PanelSectionRow>}
       {region && <PanelSectionRow>
         <AtlasMap route={region} index={index} collected={collected} visited={visited}
-          online={s.online} onSelect={i => guide.move(i)} />
+          online={s.online} fix={guide.position} heading={guide.heading} onSelect={i => guide.move(i)} />
       </PanelSectionRow>}
       <PanelSectionRow>
         <div style={{ width: "100%", paddingBottom: 6 }}>
           {guide.preview && <img style={{ width: "100%", display: "block" }} src={guide.preview} alt="当前探索路段，地图上方为北" />}
           <div style={{ ...small, display: "flex", justifyContent: "space-between", marginTop: 6 }}>
-            <span>{visual ? "视觉导航" : guide.mapStatus}</span>
+            <span>{visual ? (guide.paused ? "切点暂停" : "实时导航") : guide.mapStatus}</span>
             <span style={{ color: "#83efcd" }}>已收 {collected.length} · 待核 {visited.length}</span>
           </div>
           <div style={{ ...small, marginTop: 4, color:"#8bdfea" }}>
-            {teleport ? "建议传送 · " + start.name : "从" + start.name + "往" + direction}
+            {guide.located ? "附近地标 · " + (region?.points[index].anchor.name ?? route.start.name)
+              : teleport ? "建议传送 · " + start.name : "从" + start.name + "往" + direction}
           </div>
-          {teleport && start.tip && <div style={small}>{start.tip}</div>}
+          {teleport && start.tip && !guide.located && <div style={small}>{start.tip}</div>}
           <div style={{ fontSize: 14, marginTop: 6, lineHeight: "21px" }}>
-            {index+1}/{route.points.length} · {target.name}
+            标记 {index+1} · {target.name}
           </div>
           <div style={{ ...small, color: "#e5edf6" }}>{target.tip}</div>
           <div style={{ ...small, color:"#ffdf9c" }}>{countdown ? "到达附近 · "+countdown+" 秒后切点" :
             guide.finished && !visited.length ? "本线已全部确认。" :
             guide.finished && visited.length ? "路线已走完，可复核尚未确认的点。" :
-            reviewing ? "正在手动复核，到点后会保留当前目标。" :
+            reviewing ? "只复核到过的点，确认后回到原进度。" :
+            guide.paused ? "自动切换已暂停，仍会显示位置和方向。" :
             "到过的点只记为待核，已收集的点会自动跳过。"}</div>
           {guide.saveError && <div style={{ ...small, color: "#ffbf79" }}>{guide.saveError}</div>}
         </div>
       </PanelSectionRow>
       {(visited.length > 0 || reviewing) && <PanelSectionRow>
-        <DialogButton onClick={() => guide.move("review")}>{reviewing ? "返回连续导航" : "复核未确认的目标"}</DialogButton>
+        <DialogButton onClick={() => guide.move("review")}>{reviewing ? "返回原进度" : "只看待核的 " + visited.length + " 个点"}</DialogButton>
+      </PanelSectionRow>}
+      {pending && <PanelSectionRow>
+        <DialogButton onClick={() => guide.move("retry")}>移回未到，重新指引该点</DialogButton>
       </PanelSectionRow>}
       <PanelSectionRow>
         <DialogButton style={done ? {} : { background: "#087964", color: "white" }}
           onClick={() => guide.move(done ? "undo" : "collect")}>
-          {done ? "撤销该点的收集标记" : collected.length + 1 === route.points.length ? "收集并完成本线" : "已收集，前往下一点"}
+          {done ? "撤销该点的收集标记" : "确认第 " + (index+1) + " 点已收集"}
         </DialogButton>
       </PanelSectionRow>
       <PanelSectionRow>
         <Focusable flow-children="row" style={row}>
-          <DialogButton style={half} disabled={index === 0} onClick={() => guide.move("previous")}>上一点</DialogButton>
-          <DialogButton style={half} disabled={index === route.points.length - 1} onClick={() => guide.move("next")}>下一点</DialogButton>
+          <DialogButton style={half} disabled={reviewing ? visited.length<2 : index === 0 && from < 0} onClick={() => guide.move("previous")}>上一点</DialogButton>
+          <DialogButton style={half} disabled={!guide.progress.ahead?.length} onClick={() => guide.move("next")}>下一点</DialogButton>
         </Focusable>
       </PanelSectionRow>
+      {!pending && !done && !reviewing && <PanelSectionRow>
+        <DialogButton onClick={() => guide.move("visit")}>先跳过，留待复核</DialogButton>
+      </PanelSectionRow>}
       <PanelSectionRow>
         <ToggleField label="游戏内悬浮路线" checked={s.enabled}
           description={guide.showing ? "悬浮窗已显示，关掉侧栏即可继续跑图。" :
@@ -147,17 +194,11 @@ function Panel({ guide }: { guide: Guide }) {
       <PanelSectionRow>
         <ToggleField label="视觉导航 · 本次游戏" checked={visual}
           disabled={!visual && !guide.canTrack}
-          description={!s.online ? "先开启「使用米游社底图」。" :
+          description={!s.online ? "仅在已有本地参考图的区域定位。" :
             !guide.showing ? "进入游戏并打开悬浮路线后可用。" :
             "请固定小地图北向上。开启后从 Gamescope 画面裁取左上角，仅本机识别，不保存或上传。"}
           onChange={value => { setAdjust(false); guide.setTracking(value); }} />
       </PanelSectionRow>
-      {guide.trackingStatus && <PanelSectionRow>
-        <div style={{...small, color: visual ? "#85efda" : "#ffd790"}}>
-          {guide.trackingStatus}
-          {visual && <div style={small}>绿箭头为角色朝向，金色标记为目标。距离按地图格估算，需自行绕障。定位丢失会暂停自动切点。</div>}
-        </div>
-      </PanelSectionRow>}
       <PanelSectionRow>
         <ToggleField label="到点自动切换" checked={s.auto}
           description="实时导航中稳定靠近后倒计时。已开过的箱子也能走到后跳过。仅凭小地图无法确认开箱，按已收集可手动确认。"
@@ -223,13 +264,13 @@ function Panel({ guide }: { guide: Guide }) {
           onChange={({data}) => guide.configure({opacity: data})} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label="使用米游社底图" description="按需加载当前路段的地图。关闭后仍可跟随离线路线简图。"
+        <ToggleField label="联网加载米游社底图" description="本地最多缓存 32 MiB 公开地图。切换后需重新开启定位。关闭联网后可用已缓存的区域，缺图时显示简图。"
           checked={s.online} onChange={online => guide.configure({ online })} />
       </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField label="背键切点（实验）" checked={s.buttons} onChange={buttons => guide.configure({buttons})}
           description={s.buttons && guide.showing && !guide.inputAvailable ? "当前 Steam 未提供背键事件，请用侧栏切点。" :
-            "左背键回上点，右背键标记并前进。依赖 Steam 按键事件，建议使用未映射其他操作的背键。"} />
+            "短按左键返回、右键确认。自动切点后按浮窗提示撤回或补记。长按左键暂停或继续，长按右键跳过待核。使用未映射的背键。"} />
       </PanelSectionRow>
       <PanelSectionRow>
         <div style={small}>路线按地标和距离规划。独立地图不在范围内，解谜点未必直接出箱。仅保存本地进度，分片与全境共享。重置会同时清除此范围在其他路线的标记。</div>

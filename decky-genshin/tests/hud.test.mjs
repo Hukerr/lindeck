@@ -22,7 +22,9 @@ function renderer() {
   const document={createElement(){return {getContext:()=>context,toDataURL:()=>"png"};}};
   const exports={};
   const mods={"./planner":planner,"./routes":routes,"./vision":vision,
-    "@decky/api":{callable:name=>async (...args)=>{requests.push([name,...args]); return [];}}};
+    "@decky/api":{callable:name=>async (...args)=>{
+      requests.push([name,...args]); return name==="set_map_online" ? args[0] : [];
+    }}};
   vm.runInNewContext(js,{document,exports,require:key=>mods[key]});
   return {hud:exports,labels,requests};
 }
@@ -53,4 +55,31 @@ test("direction disappears with a lost fix and a long route stays local on scree
   assert.ok(!labels.some(([s])=>s.includes("右转")));
   assert.ok(labels.some(([s])=>s==="定位中"));
   assert.equal(requests.length,0);
+});
+
+test("offline HUD, overview and search all explicitly request local maps after a mode change",async()=>{
+  const {hud,requests}=renderer();
+  const area={x:0,y:0,span:512};
+  const stale=hud.mapImages(plans[0].all,0,-1,true);
+  await hud.setMapOnline(false);
+  assert.equal((await stale).length,0);
+  await hud.mapImages(plans[0].all,0,-1,false);
+  await assert.rejects(hud.overviewImage(area,false));
+  await assert.rejects(hud.chartForArea(area,false,false));
+  assert.deepEqual(requests.map(r=>r[0]),["set_map_online","map_tiles","overview_tiles","map_tiles"]);
+  assert.ok(requests.every(r=>r.at(-1)===false));
+  await hud.setMapOnline(true);
+  await hud.mapImages(plans[0].all,0,-1,true);
+  assert.equal(requests.at(-1).at(-1),true);
+});
+
+test("countdown previews the actual upcoming stop, then explains both back keys",()=>{
+  const {hud,labels}=renderer();
+  const route=plans[0].all;
+  const frame={chart:{x:0,y:0,span:512,canvas:{}},fix:{...route.points[0],span:119},heading:25,status:"已定位"};
+  hud.paint(route,{...step,countdown:3,ahead:[3]},[],frame);
+  assert.ok(labels.some(([t])=>t==="下一站 · "+route.points[3].name));
+  labels.length=0;
+  hud.paint(route,{...step,index:3,visited:[route.points[0].id]},[],frame,{recent:0,buttons:true,nearby:true});
+  assert.ok(labels.some(([t])=>t.includes("左背键撤回") && t.includes("右背键补记")));
 });

@@ -3,9 +3,11 @@ import asyncio
 import base64
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -14,6 +16,8 @@ import main
 from test_overlay import ENCODED
 
 META = ("a"*32, 24207, 16411, 36864, 32768)
+WEBP = b"RIFF" + (16).to_bytes(4, "little") + b"WEBPVP8L" + (4).to_bytes(4, "little") + bytes(4)
+TILE = base64.b64encode(WEBP).decode("ascii")
 CROP = dict(x=0.0125, y=0.016, width=0.16, height=0.25, size=160)
 MINIMAP = dict(ok=True, rgb=base64.b64encode(bytes(160 * 160 * 3)).decode("ascii"),
                width=160, height=160, screen_width=1280, screen_height=800)
@@ -42,11 +46,12 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
     async def test_online_map_without_login_or_custom_url_and_offline_fallback(self):
         widget = main.Plugin()
         widget._maps = asyncio.Semaphore(1)
-        with patch.object(main, "_geometry", return_value=META), patch.object(main, "_tile",return_value="webp") as tile:
+        with patch.object(main, "_geometry", return_value=META), patch.object(main, "_tile", return_value=WEBP) as tile:
             result = await widget.map_tiles(4, 73.75, 40)
             self.assertEqual(len(result), 1)
             self.assertTrue(tile.call_args.args[0].endswith("/94_64_P0.webp"))
-            self.assertEqual(result[0]["webp"], "webp")
+            self.assertEqual(result[0]["webp"], TILE)
+        widget._map_cache = main._MapCache()
         with patch.object(main, "_geometry", side_effect=TimeoutError):
             self.assertEqual(await widget.map_tiles(0, 0, 100), [])
 
@@ -57,7 +62,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(t[0].endswith("_P0.webp" if span <= 512 else "_N1.webp") for t in tiles))
         widget = main.Plugin()
         widget._maps = asyncio.Semaphore(1)
-        with patch.object(main, "_geometry", return_value=META), patch.object(main, "_tile", return_value="mock"):
+        with patch.object(main, "_geometry", return_value=META), patch.object(main, "_tile", return_value=WEBP):
             self.assertEqual(len(await widget.map_tiles(0, 0, 512, True)), 9)
             self.assertEqual(len(await widget.map_tiles(0, 0, 512)), 4)
             self.assertEqual(await widget.map_tiles(0, 0, 1025, True), [])
@@ -86,13 +91,13 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         def read(url):
             if url == failed:
                 raise TimeoutError()
-            return "available"
+            return WEBP
 
         with (patch.object(main, "_geometry", return_value=META),
               patch.object(main, "_tile", side_effect=read) as tile):
             result = await widget.overview_tiles(0, 0, 512)
             self.assertEqual(len(result), 8)
-            self.assertTrue(all(t["webp"] == "available" for t in result))
+            self.assertTrue(all(t["webp"] == TILE for t in result))
             self.assertEqual(tile.call_count, 9)
             self.assertEqual(await widget.map_tiles(0, 0, 512, True), [])
             await widget.overview_tiles(0, 0, 32768)
@@ -103,6 +108,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await widget.overview_tiles(0, 0, span), [])
             self.assertEqual(await widget.overview_tiles(math.inf, 0, 1024), [])
             tile.assert_not_called()
+        widget._map_cache = main._MapCache()
         with patch.object(main, "_geometry", side_effect=TimeoutError()):
             self.assertEqual(await widget.overview_tiles(0, 0, 4096), [])
 
@@ -188,6 +194,191 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             child.stdin.close.assert_called_once()
             self.assertFalse(await plugin.heartbeat())
             await plugin._unload()
+
+
+class MapCacheTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name)
+        self.directory = self.base / "cache" / "lindeck-genshin" / "map-2"
+        for mocked in (
+            patch.object(main, "decky", Mock(DECKY_PLUGIN_SETTINGS_DIR=str(self.base / "settings"))),
+            patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.base / "cache")}),
+        ):
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
+    async def plugin(self):
+        plugin = main.Plugin()
+        await plugin._main()
+        self.addAsyncCleanup(plugin._unload)
+        return plugin
+
+    @staticmethod
+    def read(url, limit):
+        if url == main.INFO:
+            fields = dict(map_version=META[0], origin=META[1:3], total_size=META[3:])
+            return json.dumps({"data": {"info": {"detail_v2": fields}}}).encode()
+        return WEBP
+
+    async def test_private_cache_survives_restart_and_never_requests_when_offline(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read) as read:
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40, False, False), [])
+            self.assertFalse(await widget.set_map_online(False))
+            self.assertEqual(await widget.overview_tiles(4, 73.75, 40, True), [])
+            read.assert_not_called()
+            self.assertFalse(self.directory.exists())
+            self.assertTrue(await widget.set_map_online(True))
+            shown = await widget.map_tiles(4, 73.75, 40)
+            self.assertEqual(shown[0]["webp"], TILE)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(await widget.overview_tiles(4, 73.75, 40), shown)
+            self.assertEqual(read.call_count, 2)
+        self.assertEqual(len(list(self.directory.iterdir())), 2)
+        self.assertFalse((self.base / "settings").exists())
+        if sys.platform.startswith("linux"):
+            self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+        raw = (self.directory / "geometry").read_bytes()[32:]
+        self.assertEqual(json.loads(raw)[1], list(META))
+        self.assertNotIn(b"73.75", raw)
+        cached = await self.plugin()
+        with patch.object(main, "_read") as read:
+            self.assertEqual(await cached.map_tiles(4, 73.75, 40), shown)
+            await cached.set_map_online(False)
+            self.assertEqual(await cached.map_tiles(4, 73.75, 40, True), shown)
+            self.assertEqual(await cached.overview_tiles(4, 73.75, 4096), [])
+            self.assertEqual(await cached.map_tiles(300, 73.75, 40), [])
+            read.assert_not_called()
+
+    async def test_stale_metadata_is_reusable_during_outage_and_new_version_uses_new_tiles(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read), patch.object(main.time, "time", return_value=123456):
+            shown = await widget.map_tiles(4, 73.75, 40)
+        self.assertEqual(shown[0]["webp"], TILE)
+        with patch.object(main, "_read", side_effect=TimeoutError()) as read:
+            cached = await self.plugin()
+            self.assertEqual(await cached.overview_tiles(4, 73.75, 40, False), shown)
+            read.assert_not_called()
+            self.assertEqual(await cached.map_tiles(4, 73.75, 40), shown)
+            self.assertEqual(await cached.map_tiles(4, 73.75, 40), shown)
+            # One failed version refresh, no repeat per frame.
+            read.assert_called_once_with(main.INFO, 512 * 1024)
+        replacement = WEBP[:-1] + b"B"
+        with (patch.object(main, "_geometry", return_value=("b" * 32, *META[1:])),
+              patch.object(main, "_read", return_value=replacement) as read):
+            updated = await self.plugin()
+            data = await updated.map_tiles(4, 73.75, 40)
+            self.assertEqual(base64.b64decode(data[0]["webp"]), replacement)
+            self.assertIn("/" + "b"*32 + "/", read.call_args.args[0])
+            self.assertEqual(len(list(self.directory.glob("*.tile"))), 2)
+
+    async def test_tampered_cache_and_readonly_directory_cannot_replace_valid_online_result(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read):
+            shown = await widget.map_tiles(4, 73.75, 40)
+        tile, = self.directory.glob("*.tile")
+        tile.write_bytes(tile.read_bytes()[:-1] + b"!")
+        reopened = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read) as read:
+            self.assertEqual(await reopened.map_tiles(4, 73.75, 40, False, False), [])
+            read.assert_not_called()
+            with patch.object(main, "_replace", side_effect=PermissionError()):
+                self.assertEqual(await reopened.map_tiles(4, 73.75, 40), shown)
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(await reopened.map_tiles(4, 73.75, 40, False, False), shown)
+            self.assertEqual(read.call_count, 1)
+        (self.directory / "geometry").write_bytes(b"not valid")
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read) as read:
+            self.assertEqual(await widget.overview_tiles(4, 73.75, 40, False), [])
+            read.assert_not_called()
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40), shown)
+            self.assertEqual(read.call_count, 2)
+        self.assertEqual(len(list(self.directory.iterdir())), 2)
+
+    async def test_cache_quota_only_evicts_owned_tile_names_and_preserves_link_targets(self):
+        widget = await self.plugin()
+        self.directory.mkdir(mode=0o700, parents=True)
+        keep = self.directory / "unrelated.tile"
+        keep.write_bytes(b"keep")
+        link = self.directory / ("f"*64 + ".tile")
+        link.hardlink_to(keep)
+        with (patch.object(main, "_read", side_effect=self.read),
+              patch.object(main, "CACHE_LIMIT", (len(WEBP) + 32) * 3),
+              patch.object(main, "CACHE_ITEMS", 2)):
+            for x in range(0, 1536, 256):
+                self.assertTrue(await widget.map_tiles(x, 73.75, 40))
+            self.assertEqual(len(list(self.directory.glob("*.tile"))), 4)
+            with patch.object(main, "CACHE_LIMIT", len(WEBP) + 32):
+                self.assertTrue(await widget.map_tiles(2048, 73.75, 40))
+            self.assertEqual(len(list(self.directory.glob("*.tile"))), 3)
+        self.assertEqual(keep.read_bytes(), b"keep")
+        self.assertTrue(link.samefile(keep))
+
+    async def test_swapped_tiles_and_bad_network_responses_are_never_used_for_navigation(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read):
+            first = await widget.map_tiles(4, 73.75, 40)
+            self.assertTrue(first)
+            path, = self.directory.glob("*.tile")
+            self.assertTrue(await widget.map_tiles(260, 73.75, 40))
+        other, = [p for p in self.directory.glob("*.tile") if p != path]
+        path.write_bytes(other.read_bytes())
+        widget = await self.plugin()
+        with patch.object(main, "_read", return_value=WEBP[:-1]) as read:
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40, False, False), [])
+            read.assert_not_called()
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40), [])
+            self.assertEqual(read.call_count, 1)
+        with patch.object(main, "_read", side_effect=self.read):
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40), first)
+
+    async def test_disabling_during_metadata_fetch_prevents_late_tile_requests(self):
+        widget = await self.plugin()
+        started, release = threading.Event(), threading.Event()
+
+        def blocked(url, limit):
+            started.set()
+            release.wait(2)
+            return self.read(url, limit)
+
+        with patch.object(main, "_read", side_effect=blocked) as read:
+            batch = asyncio.create_task(widget.overview_tiles(4, 73.75, 40))
+            self.assertTrue(await asyncio.to_thread(started.wait, 1))
+            await widget.set_map_online(False)
+            release.set()
+            self.assertEqual(await batch, [])
+            read.assert_called_once_with(main.INFO, 512 * 1024)
+            self.assertFalse(self.directory.exists())
+
+    async def test_shared_requests_fetch_once_and_disabling_drops_queued_downloads(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read) as read:
+            frames = await asyncio.gather(widget.map_tiles(4, 73.75, 40), widget.overview_tiles(4, 73.75, 40))
+            self.assertEqual(frames[0], frames[1])
+            self.assertEqual(read.call_count, 2)
+        widget._maps = asyncio.Semaphore(1)
+        widget._map_cache._downloads = asyncio.Semaphore(1)
+        started = threading.Event()
+        release = threading.Event()
+
+        def pending(url, limit):
+            started.set()
+            release.wait(2)
+            return WEBP
+
+        with patch.object(main, "_read", side_effect=pending) as read:
+            batch = asyncio.create_task(widget.map_tiles(2000, 2000, 512, True))
+            self.assertTrue(await asyncio.to_thread(started.wait, 1))
+            queued = asyncio.create_task(widget.map_tiles(-2000, -2000, 512, True))
+            await asyncio.sleep(0)
+            await widget.set_map_online(False)
+            await widget.set_map_online(True)
+            release.set()
+            self.assertEqual(await asyncio.gather(batch, queued), [[], []])
+            self.assertEqual(read.call_count, 1)
 
 
 class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):

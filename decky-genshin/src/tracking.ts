@@ -40,6 +40,27 @@ function pointerVisible(pixels: Uint8ClampedArray) {
 type Reference = { chart: Chart; locator: Locator };
 const key = (p: XY) => p.x + "/" + p.y;
 const distance = (a: XY, b: XY) => Math.max(Math.abs(a.x-b.x), Math.abs(a.y-b.y));
+const CACHE_LIMIT = 40; // At most two full charts and 38 compact ones (~35 MiB of pixel buffers).
+const FIRST_RETRY_MS = 1200;
+const recoveryDelay = (attempt: number) => Math.min(30000, FIRST_RETRY_MS * 2 ** Math.min(attempt - 1, 5));
+const transientCapture = /^(?:小地图取帧超时|小地图取帧失败|小地图取帧服务已退出|正在读取上一帧小地图|Gamescope 画面超时|读取 PipeWire 视频源超时)/;
+
+// Menus can leave a blue patch at the crop centre. Refuse to start a remote
+// map sweep for a black, uniform or washed-out surrounding ring.
+function textured(pixels: Uint8ClampedArray) {
+  let lo = 255, hi = 0, valid = 0;
+  for (let y=-48; y<=48; y+=12) for (let x=-48; x<=48; x+=12) {
+    const r = x*x + y*y;
+    if (r<24*24 || r>52*52) continue;
+    const i = ((y+80)*160 + x+80)*4;
+    const level = (pixels[i] + 2*pixels[i+1] + pixels[i+2])/4;
+    if (level < 16 || level > 227) continue;
+    valid++;
+    lo = Math.min(lo,level);
+    hi = Math.max(hi,level);
+  }
+  return valid >= 18 && hi-lo >= 12;
+}
 
 // Keep only a few charts at full resolution. The compact regional cache
 // retains enough context to find a previous waypoint without fetching it again.
@@ -63,8 +84,14 @@ export class Tracking {
   private active?: Reference;
   private anchors: readonly XY[] = [];
   private plan: Area[] = [];
+  private priority = 0;
   private cache = new Map<string, Reference>();
-  private tried = new Set<string>();
+  private retry = new Map<string, { failures: number; after: number }>();
+  private failures = 0;
+  private nextRequest = 0;
+  private nextSweep = 0;
+  private frameErrors = 0;
+  private hidden = 0;
   private loading = "";
   private cursor = 0;
   private misses = 0;
@@ -76,75 +103,120 @@ export class Tracking {
   private permitted: () => boolean;
   private output: (nav: NavigationFrame, pixels?: Uint8ClampedArray) => Promise<void>;
   private fail: (message: string) => void;
+  private pending?: (message: string) => void;
+  private online: boolean;
 
   constructor(options: Calibration, permitted: () => boolean,
     output: (nav: NavigationFrame, pixels?: Uint8ClampedArray) => Promise<void>,
-    fail: (message: string) => void) {
+    fail: (message: string) => void, pending?: (message: string) => void, online = true) {
     this.options = options;
     this.permitted = permitted;
     this.output = output;
     this.fail = fail;
+    this.pending = pending;
+    this.online = online;
   }
 
   async start(route: Route, index = 0, anchors: readonly XY[] = []) {
-    try {
-      if (anchors.length && route.points?.[index]) {
-        this.anchors = [route.start, ...anchors];
-        this.focus(route.points[index], route.points[index-1] ?? route.start);
-        // A failed tile near a border need not disable the rest of the area.
-        for (let i=0; i<3 && !this.active && this.valid(); ++i) {
-          await this.loadNext();
-        }
-      } else {
-        const chart = await chartFor(route);
+    if (!this.valid()) return;
+    if (anchors.length && route.points?.[index]) {
+      this.anchors = [route.start, ...anchors];
+      this.focus(route.points[index],route.points[index-1] ?? route.start,route.points[index+1]);
+    }
+    await this.prepare(route,0);
+  }
+
+  // Don't start the screen reader until a usable chart has loaded. With no
+  // map we cannot infer a user's location or even whether the HUD is visible.
+  private async prepare(route: Route, attempt: number) {
+    if (!this.valid()) return;
+    if (this.plan.length) {
+      await this.loadNext(false);
+    } else {
+      try {
+        const chart = await chartFor(route,this.online);
         if (!this.valid()) return;
         this.active = reference(chart,false);
-      }
-      if (!this.valid()) return;
-      if (!this.active) throw Error("no reference");
-      await this.poll();
-    } catch {
-      if (!this.closed) this.fail("参考地图不可用，已切回手动路线。请联网后重试。");
+      } catch { /* retry below */ }
     }
+    if (!this.valid()) return;
+    if (this.active) return this.poll();
+    const limit = this.online ? 6 : Math.min(4,this.plan.length || 1);
+    if (attempt+1 >= limit) {
+      this.fail(this.online ? "地图连续加载失败，已暂停定位。网络恢复后请重试。"
+        : "附近没有可用的离线参考图，请联网加载本段地图后再试。");
+      return;
+    }
+    const delay = this.online ? recoveryDelay(attempt+1) : 350;
+    this.pending?.(this.online ? "参考图加载失败，"+Math.ceil(delay/1000)+" 秒后重试" : "正在查找本地参考图");
+    this.timeout = setTimeout(() => void this.prepare(route,attempt+1),delay);
   }
 
   // A change of target only affects the order of public references. Never
   // move the marker, clear a valid lock, or use the target as a player fix.
-  focus(target: XY, previous?: XY) {
+  focus(target: XY, previous?: XY, next?: XY) {
     if (this.closed || !this.anchors.length) return;
-    this.plan = referenceAreas(target, previous, this.anchors);
+    const priority = referenceAreas(target,previous,next ? [next] : []);
+    const seen = new Set(priority.map(key));
+    this.plan = [...priority, ...referenceAreas(target,previous,this.anchors).filter(p => !seen.has(key(p)))];
+    this.priority = priority.length;
     this.cursor = 0;
-    // A newly selected leg may retry a previously failed or evicted chart.
-    for (const area of this.plan.slice(0,2)) {
-      const id = key(area);
-      if (!this.cache.has(id) && this.loading !== id) this.tried.delete(id);
+    const eligible = new Set(this.plan.map(key));
+    for (const [id, state] of this.retry) {
+      if (!eligible.has(id) || (seen.has(id) && state.after === Infinity)) this.retry.delete(id);
     }
-    if (this.active) void this.loadNext(true);
+    // Loading is triggered only by a frame with a visible minimap.
   }
 
-  private async loadNext(nearbyOnly = false) {
+  private async loadNext(nearbyOnly: boolean) {
     if (this.loading || !this.valid()) return;
-    const windows = nearbyOnly ? this.plan.slice(0,2) : this.plan;
-    const area = windows.find(a => !this.tried.has(key(a)));
+    // Timers can fire a fraction of a millisecond before the scheduled tick.
+    const now = performance.now()+1;
+    if (now < this.nextRequest) return;
+    const eligible = this.plan.filter((a,i) => {
+      if (i >= this.priority && (nearbyOnly || now < this.nextSweep)) return false;
+      const id = key(a);
+      return !this.cache.has(id) && now >= (this.retry.get(id)?.after ?? 0);
+    });
+    // If the initial chart is unavailable, try an untested candidate before
+    // repeating it. Once active, favour the user's chosen leg on retries.
+    const area = this.active ? eligible[0] : eligible.find(a => !this.retry.has(key(a))) ?? eligible[0];
     if (!area) return;
     const id = key(area);
     this.loading = id;
-    this.tried.add(id);
     try {
       // Only centers generated from public route points and waypoints enter
       // this RPC. At most one request can be outstanding across all polls.
-      const chart = await chartForArea(area);
+      const chart = await chartForArea(area,false,this.online);
       if (!this.valid()) return;
-      const ref = reference(chart,this.cache.size >= 3);
+      const ref = reference(chart,this.cache.size >= 2);
+      this.failures = 0;
+      this.retry.delete(id);
+      this.nextRequest = performance.now() + (this.online ? 750 : 300);
+      this.nextSweep = performance.now() + (this.online ? (this.cache.size < 3 ? 1200 : 2400) : 450);
       this.cache.set(id,ref);
       this.newest = ref;
       this.active ??= ref;
-      if (this.cache.size > 48) {
-        const old = [...this.cache.keys()].find(k => k !== key(this.active!.chart) && k !== key(this.plan[0]));
-        if (old) this.cache.delete(old);
+      if (this.cache.size > CACHE_LIMIT) {
+        const keep = new Set([key(this.active.chart), id, ...this.plan.slice(0,this.priority).map(key)]);
+        const old = [...this.cache.keys()].find(k => !keep.has(k));
+        if (old) {
+          this.cache.delete(old);
+          // An exhaustive sweep must terminate, even if more charts exist
+          // than fit in RAM. A later explicit focus can promote this chart.
+          this.retry.set(old,{failures:0,after:Infinity});
+        }
       }
     } catch {
-      // Don't retry a failed public tile on every frame.
+      if (this.closed) return;
+      const attempt = (this.retry.get(id)?.failures ?? 0)+1;
+      const ended = performance.now();
+      this.nextRequest = ended + (this.online ? recoveryDelay(++this.failures) : 250);
+      // Do not keep retrying a missing tile outside the current walk.
+      const priority = this.plan.slice(0,this.priority).some(a=>key(a)===id);
+      const exhausted = !this.online || (this.active && !priority && attempt >= 3);
+      const delay = recoveryDelay(attempt) * (this.active ? 2 : 1);
+      this.retry.set(id,{failures:attempt, after:exhausted ? Infinity : ended+delay});
     } finally {
       this.loading = "";
     }
@@ -153,9 +225,10 @@ export class Tracking {
   private regions() {
     const hint = this.lock.hint;
     const refs = [...this.cache.values()];
-    if (hint && !this.misses) {
+    if (hint && this.lock.stable && !this.misses) {
       // Search overlapping neighbors at the seam without waiting for a miss.
-      return refs.filter(r => distance(r.chart,hint) < r.chart.span/2 - hint.span*.35 + 34);
+      return refs.filter(r => distance(r.chart,hint) < r.chart.span/2 - hint.span*.35 + 34)
+        .sort((a,b)=>distance(a.chart,hint)-distance(b.chart,hint)).slice(0,3);
     }
     // Sweep cached regions in bounded batches, always testing the latest
     // arrival. The previous chart helps reacquire after a short obstruction.
@@ -175,6 +248,8 @@ export class Tracking {
     this.options = options;
     this.lock = new Lock();
     this.misses = 0;
+    this.hidden = 0;
+    this.frameErrors = 0;
     clearTimeout(this.stale);
   }
 
@@ -189,14 +264,23 @@ export class Tracking {
     if (!this.valid() || !this.active) return;
     const begin = performance.now(), generation = this.generation;
     const chart = this.active.chart;
+    let interval = 390;
     try {
       const area = cropWindow(this.width,this.height,this.options);
       const frame = await capture(area);
       if (!this.valid() || generation !== this.generation) return;
       if (!frame.ok) {
-        this.fail(frame.error);
+        clearTimeout(this.stale);
+        this.lock = new Lock();
+        // Never retry a rejected source, unsupported layout or permission
+        // failure. Only recover known transient faults within this session.
+        if (transientCapture.test(frame.error) && ++this.frameErrors <= 2) {
+          interval = performance.now()-begin + recoveryDelay(this.frameErrors);
+          await this.output({chart,fix:null,heading:null,status:"取帧中断，正在重试"});
+        } else this.fail(frame.error);
         return;
       }
+      this.frameErrors = 0;
       if (frame.screen_width !== this.width || frame.screen_height !== this.height) {
         this.width = frame.screen_width;
         this.height = frame.screen_height;
@@ -207,23 +291,34 @@ export class Tracking {
       }
       const pixels = unpack(frame.rgb);
       const visible = pointerVisible(pixels);
-      const heading = visible ? estimateHeading(pixels,160)?.degrees ?? null : null;
+      const readable = visible && textured(pixels);
+      const heading = readable ? estimateHeading(pixels,160)?.degrees ?? null : null;
       const cancelled = () => this.closed || generation !== this.generation || performance.now()-begin > 1500;
-      const refs = this.plan.length ? this.regions() : [this.active];
+      const refs = this.plan.length && readable ? this.regions() : [this.active];
       const local = this.misses ? undefined : this.lock.hint;
-      const candidate = !visible ? null : this.plan.length
-        ? await locateAmong(refs.map(r=>r.locator),pixels,local,cancelled,this.options.scale/100)
+      const candidate = !readable ? null : this.plan.length
+        ? await locateAmong(refs.map(r=>r.locator),pixels,local,cancelled,this.options.scale/100,
+            !!local && !this.lock.stable)
         : await this.active.locator.locate(pixels,local,cancelled,this.options.scale/100);
       if (!this.valid() || generation !== this.generation) return;
       const measured = cancelled() ? null : candidate;
       const fix = this.lock.update(measured,performance.now());
-      this.misses = measured ? 0 : this.misses+1;
+      this.hidden = readable ? 0 : this.hidden+1;
+      this.misses = measured ? 0 : !readable ? 1 : this.misses+1;
+      if (this.hidden >= 3) interval = 950;
+      else if (this.misses > 12) {
+        // Bound CPU duty on slow devices during a sustained cold search.
+        interval = Math.max(800, 2*(performance.now()-begin));
+      }
       if (measured) {
         this.active = refs.sort((a,b) => distance(a.chart,measured)-distance(b.chart,measured))[0] ?? this.active;
       }
-      if (visible && this.plan.length) void this.loadNext(!!measured);
-      const search = this.loading ? "正在比对区域地标" : "未匹配到地形";
-      const status = !visible ? "未见角色箭头" : !measured ? search
+      if (readable && !cancelled() && this.plan.length) void this.loadNext(!!measured || this.misses < 2);
+      const willRetry = this.failures && [...this.retry.values()].some(r => Number.isFinite(r.after));
+      const search = this.loading ? (this.online ? "正在加载区域地标" : "正在读取离线地图")
+        : willRetry ? "参考图加载失败，稍后重试"
+        : !this.online ? "离线地图未匹配" : "未匹配到地形";
+      const status = !visible ? "未见角色箭头" : !readable ? "小地图纹理不足" : !measured ? search
         : !fix ? "正在确认位置" : heading == null ? "已定位 · 按北向指引"
         : "已定位 · 朝向 " + Math.round(heading)%360 + "°";
       clearTimeout(this.stale);
@@ -241,7 +336,7 @@ export class Tracking {
     } finally {
       // Never enqueue a second frame while capture, matching or display is busy.
       if (!this.closed) this.timeout = setTimeout(() => void this.poll(),
-        Math.max(35, 390 - (performance.now()-begin)));
+        Math.max(35, interval - (performance.now()-begin)));
     }
   }
 
@@ -253,7 +348,7 @@ export class Tracking {
     this.active = undefined;
     this.newest = undefined;
     this.cache.clear();
-    this.tried.clear();
+    this.retry.clear();
     this.anchors = [];
     this.plan = [];
     void stop().catch(() => {});

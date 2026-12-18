@@ -11,17 +11,18 @@ const program = ts.transpileModule(source, { compilerOptions:{
   target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS,
 }}).outputText;
 
-function frame(pointer = true) {
+function frame(pointer = true, texture = true) {
   const raw = Buffer.alloc(160*160*3);
   if (pointer) {
+    if (texture) for (let i=0;i<160*160;i++) raw.set([60,115+i%71,69],i*3);
     for (let y=75; y<85; y++) for (let x=75; x<85; x++) raw.set([20,200,255],(y*160+x)*3);
   }
   return { ok:true, screen_width:1280, screen_height:800, rgb:raw.toString("base64") };
 }
 
-function harness() {
+function harness(online=true) {
   const timers = new Map(), events = [], errors = [], calls = [];
-  const areas = [], scans = [];
+  const areas = [], scans = [], pending = [], requests = [];
   const canvas = {getContext:()=>({getImageData:()=>({data:[]})})};
   let seq=0, now=0;
   const io = {
@@ -37,13 +38,16 @@ function harness() {
     "./vision": {...vision, Locator:class {
       constructor(_pixels,_side,area) {this.area=area;}
       async locate() {return io.fix;}
-    }, locateAmong:async (refs,_pixels,hint)=>{
-      scans.push({centers:refs.map(ref=>ref.area.x),hint});
+    }, locateAmong:async (refs,_pixels,hint,_cancelled,_scale,confirm)=>{
+      scans.push({centers:refs.map(ref=>ref.area.x),hint,confirm});
       if (!io.fix || (hint && Math.abs(io.fix.x-hint.x)>34)) return null;
       return refs.some(ref=>Math.abs(io.fix.x-ref.area.x)<355) ? io.fix : null;
     }},
     "./heading": {estimateHeading:()=>io.heading},
-    "./hud": {chartFor:async()=>({canvas}), chartForArea:async area=>{
+    "./hud": {chartFor:async(_route,network)=>{
+      requests.push({network,now});return io.load({x:0,y:0,span:512});
+    }, chartForArea:async (area,_city,network)=>{
+      requests.push({network,now});
       areas.push({...area}); return io.load(area);
     }},
   };
@@ -54,8 +58,9 @@ function harness() {
     clearTimeout(id) {timers.delete(id);},
   });
   const t=new exports.Tracking(vision.calibration(),()=>io.allowed,
-    async event=>events.push(event),reason=>{ errors.push(reason); t.close(); });
-  return { t,io,calls,events,errors,timers,areas,scans, async next(stale=false) {
+    async event=>events.push(event),reason=>{ errors.push(reason); t.close(); },
+    message=>pending.push(message),online);
+  return { t,io,calls,events,errors,timers,areas,scans,pending,requests, async next(stale=false) {
     const [id, timer]=[...timers.entries()].find(([,v])=>stale?v.ms===1600:v.ms!==1600);
     now+=timer.ms;
     timers.delete(id);
@@ -145,7 +150,7 @@ test("cold searches progressively cover anchors and an occlusion hides all direc
   const h=harness();
   h.io.fix={...h.io.fix,x:-1297,y:28};
   await h.t.start(zone,0,anchors);
-  for (let i=0;i<7 && !h.events.at(-1).fix;i++) await h.next();
+  for (let i=0;i<16 && !h.events.at(-1).fix;i++) await h.next();
   assert.equal(h.events.at(-1).fix.x,-1297);
   assert.ok(h.scans.every(s=>s.centers.length<=3));
   assert.ok(h.areas.length<=4);
@@ -173,4 +178,160 @@ test("a late reference never restarts capture after close",async()=>{
   assert.deepEqual(h.calls,["stop_capture"]);
   assert.equal(h.events.length,0);
   assert.equal(h.timers.size,0);
+});
+
+test("failed first chart retries before capture and respects cancellation",async()=>{
+  for (const close of [false,true]) {
+    const h=harness();
+    const load=h.io.load;
+    h.io.load=async()=>{throw Error("timeout");};
+    await h.t.start(zone,0,anchors);
+    assert.equal(h.calls.length,0);
+    assert.equal(h.requests.length,1);
+    assert.match(h.pending.at(-1),/重试/);
+    if (close) {
+      h.t.close();
+      assert.equal(h.timers.size,0);
+      assert.deepEqual(h.calls,["stop_capture"]);
+      continue;
+    }
+    h.io.load=load;
+    for(let i=0;i<16 && !h.events.at(-1)?.fix;i++) await h.next();
+    assert.ok(h.requests[1].now >= 1000);
+    assert.ok(h.areas.filter(a=>a.x===0).length>=2);
+    assert.equal(h.events.at(-1).fix.x,7);
+    assert.equal(h.scans.at(-1).confirm,true);
+    assert.deepEqual(h.errors,[]);
+    h.t.close();
+  }
+});
+
+test("persistent failures back off and never start a worker without a usable map",async()=>{
+  for (const region of [true,false]) {
+    const h=harness();
+    h.io.load=async()=>{throw Error("failed");};
+    await h.t.start(zone,0,region?anchors:[]);
+    for(let i=0; i<10 && h.timers.size;i++) await h.next();
+    assert.ok(h.requests.length>=3 && h.requests.length<=6);
+    assert.ok(h.requests.at(-1).now>=16000);
+    assert.equal(h.timers.size,0);
+    assert.deepEqual(h.calls,["stop_capture"]);
+    assert.match(h.errors.at(-1),/地图连续加载失败/);
+  }
+});
+
+test("offline mode reads only local charts, limits misses and works with one cached leg",async()=>{
+  const absent=harness(false);
+  absent.io.load=async()=>{throw Error("cache miss");};
+  await absent.t.start(zone,0,anchors);
+  for(let i=0;i<5 && absent.timers.size;i++) await absent.next();
+  assert.match(absent.errors.at(-1),/离线参考图/);
+  assert.equal(absent.requests.length,4);
+  assert.ok(absent.requests.every(r=>r.network===false));
+  assert.deepEqual(absent.calls,["stop_capture"]);
+  for (const localOnly of [true,false]) {
+    const h=harness(false);
+    await h.t.start(zone,0,localOnly?[]:anchors);
+    await h.next();
+    assert.equal(h.events.at(-1).fix.x,7);
+    assert.ok(h.requests.every(r=>r.network===false));
+    h.t.close();
+  }
+});
+
+test("menus, a blank map and loss of game cannot cause regional downloads",async()=>{
+  const h=harness();
+  h.io.capture_minimap=async()=>frame(false);
+  await h.t.start(zone,0,anchors);
+  for(let i=0;i<7;i++) await h.next();
+  assert.match(h.events.at(-1).status,/未见角色箭头/);
+  assert.equal(h.areas.length,1);
+  assert.equal(h.scans.length,0);
+  h.t.focus(zone.points[1],zone.start,{x:-962,y:7});
+  h.io.capture_minimap=async()=>frame(true,false);
+  for(let i=0;i<5;i++) await h.next();
+  assert.match(h.events.at(-1).status,/纹理不足/);
+  assert.equal(h.areas.length,1);
+  assert.equal(h.scans.length,0);
+  h.io.allowed=false;
+  h.io.capture_minimap=async()=>frame();
+  await h.next();
+  assert.equal(h.areas.length,1);
+  assert.equal(h.timers.size,0);
+  assert.deepEqual(h.calls.slice(-1),["stop_capture"]);
+});
+
+test("capture timeouts clear the last guide, recover with two fresh frames, and stop after repeated failures",async()=>{
+  const h=harness();
+  await h.t.start(zone,0,anchors);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  const timeout=async()=>({ok:false,error:"小地图取帧超时，请重试"});
+  h.io.capture_minimap=timeout;
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  assert.equal(h.events.at(-1).heading,null);
+  assert.match(h.events.at(-1).status,/重试/);
+  h.io.capture_minimap=async()=>frame();
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  await h.next();
+  assert.equal(h.events.at(-1).fix.x,7);
+  h.io.capture_minimap=timeout;
+  for(let i=0;i<3;i++)await h.next();
+  assert.equal(h.timers.size,0);
+  assert.equal(h.errors.length,1);
+  assert.equal(h.calls.at(-1),"stop_capture");
+});
+
+test("one pending chart at a time and no same-tile retry storm on an active route",async()=>{
+  const h=harness();
+  await h.t.start(zone,0,anchors);
+  let fail;
+  h.io.load=async()=>new Promise((_,reject)=>{ fail=reject; });
+  await h.next(); await h.next();
+  assert.equal(h.requests.length,2);
+  for(let i=0;i<8;i++)await h.next();
+  assert.equal(h.requests.length,2);
+  fail(Error("temporary outage"));
+  await new Promise(resolve=>setImmediate(resolve));
+  h.io.load=async area=>({ ...area, canvas:h.events[0].chart.canvas });
+  for(let i=0;i<4;i++)await h.next();
+  assert.equal(h.requests.length,2);
+  for(let i=0;i<5;i++)await h.next();
+  assert.equal(h.requests.length,3);
+  assert.equal(h.areas[1].x,h.areas[2].x);
+  assert.ok(h.events.at(-1).fix);
+  h.t.close();
+});
+
+test("a large reference sweep does not re-request its evicted windows or let the cache grow indefinitely",async()=>{
+  const h=harness();
+  h.io.fix=null;
+  const pins=Array.from({length:44},(_,i)=>({x:(i+1)*640,y:0}));
+  await h.t.start(zone,0,pins);
+  for(let i=0;i<170;i++) await h.next();
+  assert.equal(h.requests.length,45);
+  assert.equal(new Set(h.areas.map(a=>a.x)).size,45);
+  assert.ok(h.requests.every((r,i)=>!i || r.now-h.requests[i-1].now>=750));
+  assert.ok(h.t.cache.size<=40);
+  assert.ok(h.scans.every(r=>r.centers.length<=3));
+  assert.equal(h.events.at(-1).fix,null);
+  assert.equal(h.events.at(-1).heading,null);
+  h.t.close();
+  assert.equal(h.t.cache.size,0);
+});
+
+test("permission loss before loading or between retries prevents every subsequent request",async()=>{
+  for (const initiallyAllowed of [false,true]) {
+    const h=harness();
+    h.io.allowed=initiallyAllowed;
+    h.io.load=async()=>{throw Error("temporary");};
+    await h.t.start(zone,0,anchors);
+    h.io.allowed=false;
+    if (initiallyAllowed) await h.next();
+    assert.equal(h.requests.length,Number(initiallyAllowed));
+    assert.equal(h.timers.size,0);
+    assert.deepEqual(h.calls,["stop_capture"]);
+  }
 });

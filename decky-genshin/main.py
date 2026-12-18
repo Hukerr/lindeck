@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import OrderedDict
 from contextlib import contextmanager
-from functools import lru_cache
+from hashlib import sha256
+from http.client import HTTPException
 import json
 import math
 import os
@@ -13,6 +15,8 @@ import re
 import stat
 import sys
 import tempfile
+import threading
+import time
 from urllib.request import Request, urlopen
 
 try:
@@ -27,6 +31,11 @@ POSITIONS = ("right", "center", "left")
 SIZES = ("small", "large")
 PROGRESS_LIMIT = 512 * 1024
 MAX_OVERVIEW_LEVEL = 4  # Teyvat detail_v2.min_zoom=-4. N5/N6 are not served.
+TILE_LIMIT = 320 * 1024
+CACHE_LIMIT = 32 * 1024 * 1024
+CACHE_ITEMS = 512
+META_TTL = 6 * 60 * 60
+MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, RecursionError)
 
 
 def _read(url: str, limit: int) -> bytes:
@@ -38,17 +47,19 @@ def _read(url: str, limit: int) -> bytes:
     return data
 
 
-@lru_cache(maxsize=1)
-def _geometry():
-    info = json.loads(_read(INFO, 512 * 1024))["data"]["info"]["detail_v2"]
-    version = info["map_version"]
-    ox, oy = info["origin"]
-    width, height = info["total_size"]
-    if not re.fullmatch("[0-9a-fA-F]{32}", version) or not all(
+def _checked_meta(version, ox, oy, width, height):
+    if not isinstance(version, str) or not re.fullmatch("[0-9a-fA-F]{32}", version) or not all(
         type(i) is int and 0 < i < 100000 for i in (ox, oy, width, height)
     ):
         raise ValueError("地图版本或坐标格式不受支持")
     return version, ox, oy, width, height
+
+
+def _geometry():
+    info = json.loads(_read(INFO, 512 * 1024))["data"]["info"]["detail_v2"]
+    ox, oy = info["origin"]
+    width, height = info["total_size"]
+    return _checked_meta(info["map_version"], ox, oy, width, height)
 
 
 def _axis(start, span, extent, side):
@@ -82,12 +93,17 @@ def _region(meta, x, y, span, detail=False, *, overview=False):
                    (tx * side - left) / span, (ty * side - top) / span, side / span)
 
 
-@lru_cache(maxsize=36)
+def _valid_webp(buf):
+    return (20 <= len(buf) <= TILE_LIMIT and buf[:4] == b"RIFF" and
+            int.from_bytes(buf[4:8], "little") == len(buf) - 8 and
+            buf[8:12] == b"WEBP" and buf[12:16] in (b"VP8 ", b"VP8L", b"VP8X"))
+
+
 def _tile(url):
-    buf = _read(url, 320 * 1024)
-    if buf[:4] != b"RIFF" or buf[8:12] != b"WEBP":
+    buf = _read(url, TILE_LIMIT)
+    if not _valid_webp(buf):
         raise ValueError("地图图片不可用")
-    return base64.b64encode(buf).decode("ascii")
+    return buf
 
 
 def _frame(png, position, size, opacity):
@@ -146,8 +162,8 @@ async def _close_worker(child, timeout):
 
 
 @contextmanager
-def _progress_path(path: Path, create=False):
-    """Pin the Decky settings directory while reading or replacing progress.json."""
+def _local_path(path: Path, create=False, *, cache=False):
+    """Pin the parent directory while reading or replacing a single local file."""
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("本地进度目录无效")
     fd = None
@@ -165,6 +181,9 @@ def _progress_path(path: Path, create=False):
                     child = os.open(part, flags, dir_fd=fd)
                 os.close(fd)
                 fd = child
+            info = os.fstat(fd)
+            if cache and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise ValueError("地图缓存目录权限异常")
             path = Path(f"/proc/self/fd/{fd}") / path.name
         else:
             for directory in reversed(path.parents):
@@ -186,41 +205,208 @@ def _progress_path(path: Path, create=False):
             os.close(fd)
 
 
-def _load(path: Path):
-    with _progress_path(path) as target:
+def _read_local(path: Path, limit: int, *, cache=False):
+    with _local_path(path, cache=cache) as target:
         fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("进度文件不能使用链接")
-            raw = stream.read(PROGRESS_LIMIT + 1)
-    if len(raw) > PROGRESS_LIMIT:
-        raise ValueError("本地进度文件过大")
-    data = json.loads(raw)
+            raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("本地文件过大")
+    return raw
+
+
+def _load(path: Path):
+    data = json.loads(_read_local(path, PROGRESS_LIMIT))
     if not isinstance(data, dict):
         raise ValueError("请检查本地进度格式")
     return data
+
+
+def _replace(target, encoded, *, sync=True):
+    f = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    tmp = Path(f.name)
+    try:
+        with f:
+            f.write(encoded)
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _save(path: Path, data):
     encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     if not isinstance(data, dict) or len(encoded) > PROGRESS_LIMIT:
         raise ValueError("进度数据无效或超过 512 KiB")
-    with _progress_path(path, create=True) as target:
-        f = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
-        tmp = Path(f.name)
+    with _local_path(path, create=True) as target:
+        _replace(target, encoded)
+
+
+def _cache_directory():
+    try:
+        root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        if root.is_absolute() and ".." not in root.parts:
+            return root / "lindeck-genshin" / "map-2"
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+class _MapCache:
+    """Only sanitized map metadata and official, versioned WebP tiles enter this cache."""
+
+    def __init__(self, directory=None):
+        self.directory = directory
+        self._disk_lock = threading.Lock()
+        self._meta_lock = asyncio.Lock()
+        self._downloads = asyncio.Semaphore(4)
+        self._memory = OrderedDict()
+        self._pending = {}
+        self._meta = None
+        self._check_after = 0
+        self.online = True
+        self.epoch = 0
+
+    def set_online(self, allowed):
+        if self.online != (allowed is True):
+            self.epoch += 1
+            self.online = allowed is True
+            if self._meta is None:
+                self._check_after = 0
+        return self.online
+
+    def _allowed(self, epoch):
+        return self.online and epoch == self.epoch
+
+    def _fetch(self, epoch, fn, *args):
+        # Repeat the check on the worker, after any semaphore / executor wait.
+        if not self._allowed(epoch):
+            raise ValueError("已关闭地图联网")
+        return fn(*args)
+
+    def _lookup(self, name, limit):
+        if self.directory:
+            try:
+                blob = _read_local(self.directory / name, limit + 32, cache=True)
+                digest, raw = blob[:32], blob[32:]
+                if sha256(name.encode() + raw).digest() == digest:
+                    return raw
+            except (ValueError, OSError):
+                pass
+        return b""
+
+    @staticmethod
+    def _reserve(target, size):
+        entries = []
+        with os.scandir(target.parent) as names:
+            for entry in names:
+                if entry.name == target.name or not re.fullmatch(r"[0-9a-f]{64}\.tile", entry.name):
+                    continue
+                # Windows DirEntry.stat() may omit the hard-link count.
+                st = os.stat(entry.path, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+                    entries.append((st.st_mtime_ns, entry.path, st.st_size))
+        used = size + sum(n for _, _, n in entries)
+        for index, (_, path, n) in enumerate(sorted(entries)):
+            if used <= CACHE_LIMIT and len(entries) - index < CACHE_ITEMS:
+                break
+            os.unlink(path)
+            used -= n
+        return used <= CACHE_LIMIT
+
+    def _store(self, name, raw):
+        if not self.directory:
+            return
         try:
-            with f:
-                f.write(encoded)
-                f.flush()
-                os.fsync(f.fileno())
-            tmp.replace(target)
-        finally:
-            tmp.unlink(missing_ok=True)
+            with self._disk_lock, _local_path(self.directory / name, create=True, cache=True) as target:
+                # Bind the content to its expected key. Swapping two complete
+                # files from different zoom levels must not corrupt a reference.
+                blob = sha256(name.encode() + raw).digest() + raw
+                if name == "geometry" or self._reserve(target, len(blob)):
+                    _replace(target, blob, sync=False)
+        except (ValueError, OSError):
+            pass  # Unwritable disk must not prevent a valid online result.
+
+    async def geometry(self, epoch):
+        if self._meta and (not self._allowed(epoch) or time.monotonic() < self._check_after):
+            return self._meta
+        async with self._meta_lock:
+            if self._meta is None and not self._check_after and self.directory:
+                raw = await asyncio.to_thread(self._lookup, "geometry", 256)
+                if raw:
+                    try:
+                        saved, values = json.loads(raw)
+                        if type(saved) is int and 0 < saved < 2**40:
+                            self._meta = _checked_meta(*values)
+                            age = time.time() - saved
+                            if 0 <= age < META_TTL:
+                                self._check_after = time.monotonic() + META_TTL - age
+                    except MAP_ERRORS:
+                        pass
+            if self._allowed(epoch) and time.monotonic() >= self._check_after:
+                try:
+                    meta = await asyncio.to_thread(self._fetch, epoch, _geometry)
+                except MAP_ERRORS:
+                    if self._allowed(epoch):
+                        self._check_after = time.monotonic() + 30
+                else:
+                    if self._allowed(epoch):
+                        self._meta = meta
+                        self._check_after = time.monotonic() + META_TTL
+                        raw = json.dumps([int(time.time()), meta]).encode()
+                        await asyncio.to_thread(self._store, "geometry", raw)
+            if not self._meta:
+                raise ValueError("没有可用的地图版本")
+            return self._meta
+
+    async def _load_tile(self, url, epoch):
+        # The URL is constructed only by _region, never supplied by the client.
+        # It contains map id, version, integer tile indices and zoom, no live fix.
+        name = sha256(url.encode()).hexdigest() + ".tile"
+        raw = await asyncio.to_thread(self._lookup, name, TILE_LIMIT)
+        if not _valid_webp(raw):
+            if not self._allowed(epoch):
+                return None
+            try:
+                async with self._downloads:
+                    raw = await asyncio.to_thread(self._fetch, epoch, _tile, url)
+            except MAP_ERRORS:
+                return None
+            if not self._allowed(epoch):
+                return None
+            await asyncio.to_thread(self._store, name, raw)
+        value = base64.b64encode(raw).decode("ascii")
+        self._memory[url] = value
+        if len(self._memory) > 36:
+            self._memory.popitem(last=False)
+        return value
+
+    async def tile(self, url, epoch):
+        if url in self._memory:
+            self._memory.move_to_end(url)
+            return self._memory[url]
+        # Shared overview and HUD requests should not race to download a tile.
+        # A cache-only request never waits on an online tile request.
+        key = url, epoch
+        if key not in self._pending:
+            task = asyncio.create_task(self._load_tile(url, epoch))
+            self._pending[key] = task
+            task.add_done_callback(lambda _: self._pending.pop(key, None))
+        return await asyncio.shield(self._pending[key])
 
 
 class Plugin:
+    def __init__(self):
+        self._map_cache = _MapCache()
+        self._unloading = False
+
     async def _main(self):
+        self._map_cache.directory = _cache_directory()
         self._path = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "progress.json"
         self._lock = asyncio.Lock()
         self._capture_lock = asyncio.Lock()
@@ -243,28 +429,31 @@ class Plugin:
     async def save_progress(self, state):
         await asyncio.to_thread(_save, self._path, state)
 
-    async def map_tiles(self, x, y, span, detail=False):
-        async with self._maps:
-            try:
-                meta = await asyncio.to_thread(_geometry)
-                parts = list(_region(meta, x, y, span, detail))
-                blobs = await asyncio.gather(*(asyncio.to_thread(_tile, p[0]) for p in parts))
-                return [dict(x=p[1], y=p[2], side=p[3], webp=b) for p, b in zip(parts, blobs)]
-            except (OSError, ValueError, KeyError, TypeError):
-                return []  # the offline route remains usable
+    async def set_map_online(self, online):
+        return self._map_cache.set_online(online is True and not self._unloading)
 
-    async def overview_tiles(self, x, y, span):
-        """Best-effort basemap: retain good tiles even at a map edge or CDN gap."""
+    async def map_tiles(self, x, y, span, detail=False, online=True):
+        return await self._tiles(x, y, span, detail, False, online)
+
+    async def overview_tiles(self, x, y, span, online=True):
+        return await self._tiles(x, y, span, True, True, online)
+
+    async def _tiles(self, x, y, span, detail, overview, online):
+        cache = self._map_cache
+        epoch = cache.epoch if online is True and cache.online else None
         async with self._maps:
             try:
-                meta = await asyncio.to_thread(_geometry)
-                parts = list(_region(meta, x, y, span, overview=True))
+                meta = await cache.geometry(epoch)
+                parts = list(_region(meta, x, y, span, detail, overview=overview))
                 blobs = await asyncio.gather(
-                    *(asyncio.to_thread(_tile, p[0]) for p in parts), return_exceptions=True
+                    *(cache.tile(p[0], epoch) for p in parts), return_exceptions=True
                 )
+                # Visual matching requires a complete and consistent reference.
+                if not overview and not all(isinstance(b, str) for b in blobs):
+                    return []
                 return [dict(x=p[1], y=p[2], side=p[3], webp=b)
                         for p, b in zip(parts, blobs) if isinstance(b, str)]
-            except (OSError, ValueError, KeyError, TypeError):
+            except MAP_ERRORS:
                 return []
 
     def _overlay_active(self):
@@ -384,6 +573,7 @@ class Plugin:
 
     async def _unload(self):
         self._unloading = True
+        self._map_cache.set_online(False)
         self._guard.cancel()
         await asyncio.gather(self._guard, return_exceptions=True)
         await self.hide_overlay()

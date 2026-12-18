@@ -4,8 +4,9 @@ import type { Fix } from "./vision";
 export type Ledger = { confirmed: number[]; visited: number[]; cursor: Record<string, number> };
 export type Step = Progress & {
   visited: number[]; from: number; countdown?: number; reviewing?: boolean;
+  returnTo?: number; ahead?: number[];
 };
-export type Change = "collect" | "visit" | "undo" | "previous" | "next" | "reset" | "review";
+export type Change = "collect" | "visit" | "undo" | "previous" | "next" | "reset" | "review" | "retry";
 
 // Store IDs, never map positions, screen pixels or a claim of opened chests based on GPS.
 export function migrate(all: Route[], saved?: Partial<Ledger>, legacy?: Record<string, Progress>): Ledger {
@@ -40,6 +41,17 @@ function nextOpen(route: Route, start: number, skip: Set<number>) {
   return -1;
 }
 
+// A review only visits actual pending observations. Never mix in targets the
+// player has yet to approach, or replace their ongoing route's resume point.
+function reviewIndex(route: Route, ids: Set<number>, start: number, direction = 1) {
+  const total = route.points.length;
+  for (let i=0; i<total; ++i) {
+    const j = (start+direction*i+total)%total;
+    if (ids.has(route.points[j].id)) return j;
+  }
+  return -1;
+}
+
 export function resume(route: Route, log: Ledger, reviewing = false): Step {
   const confirmed = new Set(log.confirmed), checked = new Set(log.visited);
   const collected: number[] = [], visited: number[] = [];
@@ -48,66 +60,183 @@ export function resume(route: Route, log: Ledger, reviewing = false): Step {
     else if (checked.has(p.id)) visited.push(p.id);
   }
   const cursor = Math.max(route.points.findIndex(p => p.id === log.cursor[route.id]), 0);
-  const next = nextOpen(route, cursor, new Set(reviewing ? collected : [...collected, ...visited]));
-  return { index: next < 0 ? cursor : next, from: -1, collected, visited, reviewing };
+  const next = nextOpen(route, cursor, new Set([...collected, ...visited]));
+  const index = next < 0 ? cursor : next;
+  if (reviewing && visited.length) {
+    return {index:reviewIndex(route,checked,0),returnTo:index,from:-1,collected,visited,reviewing};
+  }
+  return { index, from: -1, collected, visited, reviewing:false };
+}
+
+export function reliable(fix: Fix | null | undefined): fix is Fix {
+  return !!fix && [fix.x,fix.y,fix.span,fix.score,fix.margin].every(Number.isFinite) &&
+    fix.span > 0 && fix.score >= .63 && fix.margin >= .045;
 }
 
 // Optional entry point for players who are already out exploring. A fix is
 // consumed here only, never passed to the tile service or saved as a waypoint.
 export function nearestOpen(route: Route, step: Step, fix: Fix | null) {
-  if (!fix || fix.score < .63 || fix.margin < .045) return -1;
-  const skip = new Set(step.reviewing ? step.collected : [...step.collected, ...step.visited]);
+  if (!reliable(fix)) return -1;
+  const seen = new Set(step.visited);
+  const collected = new Set(step.collected);
   let index = -1, best = Infinity;
   route.points.forEach((p,i) => {
-    if (skip.has(p.id)) return;
+    if (collected.has(p.id) || seen.has(p.id) !== !!step.reviewing) return;
     const d = Math.hypot(fix.x-p.x,fix.y-p.y);
     if (d < best) { best = d; index = i; }
   });
   return index;
 }
 
-export function update(route: Route, step: Step, log: Ledger, action: Change | number) {
+// A leg is chosen once, using public point coordinates. Keep following it
+// through turns and small detours. Changing floors costs more than a short walk.
+export function upcoming(route: Route, step: Step, nearby: boolean, count = 4) {
+  const skip = new Set([...step.collected, ...step.visited, route.points[step.index].id]);
+  const pending = new Set(step.visited);
+  const result: number[] = [];
+  let last = step.index;
+  while (result.length < count) {
+    if (step.reviewing) pending.delete(route.points[last].id);
+    let next = step.reviewing ? reviewIndex(route,pending,last+1) : nextOpen(route,last+1,skip);
+    if (next < 0) break;
+    if (nearby && !step.reviewing) {
+      const origin = route.points[last] as Point & {layer?:number};
+      const cost = (p:Point & {layer?:number}) => Math.hypot(p.x-origin.x,p.y-origin.y) +
+        (p.layer===origin.layer ? 0 : 120);
+      let best=cost(route.points[next]) - 6; // Prefer the curated path on near ties.
+      route.points.forEach((point,i) => {
+        if (skip.has(point.id)) return;
+        const score=cost(point);
+        if (score < best) { next=i; best=score; }
+      });
+    }
+    result.push(next);
+    skip.add(route.points[next].id);
+    last=next;
+  }
+  return result;
+}
+
+export function update(route: Route, step: Step, log: Ledger, action: Change | number, nearby = false) {
   const { points } = route;
   const confirmed = new Set(log.confirmed), visited = new Set(log.visited);
-  let { index, reviewing } = step;
+  let { index, reviewing, returnTo } = step;
   const prev = index, id = points[prev].id;
+  const exitReview = () => {
+    reviewing = false;
+    const start = returnTo ?? prev;
+    const next = nextOpen(route,start,new Set([...confirmed,...visited]));
+    index = next < 0 ? start : next;
+    returnTo = undefined;
+  };
   if (action === "reset") {
     for (const p of points) { confirmed.delete(p.id); visited.delete(p.id); }
     reviewing = false;
     index = 0;
   } else if (action === "review") {
-    // Return to all unconfirmed points in this selection, without affecting other regions.
-    reviewing = !reviewing;
-    index = Math.max(0, nextOpen(route, 0, reviewing ? confirmed : new Set([...confirmed, ...visited])));
+    if (reviewing) exitReview();
+    else if (step.visited.length) {
+      returnTo = index;
+      reviewing = true;
+      index = reviewIndex(route,visited,0);
+    }
   } else if (action === "collect" || action === "visit") {
     if (action === "collect") { visited.delete(id); confirmed.add(id); }
     else if (!confirmed.has(id)) visited.add(id);
-    const next = nextOpen(route, prev + 1, reviewing ? confirmed : new Set([...confirmed,...visited]));
-    if (next >= 0) index = next;
+    if (reviewing) {
+      const next = reviewIndex(route,visited,prev+1);
+      if (next < 0) exitReview();
+      else index=next;
+    } else index=upcoming(route,step,nearby,1)[0] ?? prev;
   } else if (action === "undo") {
     confirmed.delete(id);
     visited.delete(id);
-  } else if (action === "next") index = Math.min(points.length - 1, index + 1);
-  else if (action === "previous") index = step.from >= 0 ? step.from : Math.max(0, index - 1);
-  else if (Number.isInteger(action) && points[action]) index = action;
-  const ledger = {confirmed:[...confirmed], visited:[...visited], cursor:{...log.cursor, [route.id]:points[index].id}};
+  } else if (action === "retry") {
+    visited.delete(id);
+    reviewing=false;
+  } else if (action === "next") index = upcoming(route,step,nearby,1)[0] ?? index;
+  else if (action === "previous") index = reviewing ? reviewIndex(route,visited,index-1,-1)
+    : step.from >= 0 ? step.from : Math.max(0, index - 1);
+  else if (Number.isInteger(action) && points[action]) {
+    index = action;
+    if (!visited.has(points[index].id)) reviewing=false;
+  }
+  const resumeAt = reviewing ? returnTo ?? index : index;
+  const ledger = {confirmed:[...confirmed], visited:[...visited], cursor:{...log.cursor, [route.id]:points[resumeAt].id}};
   const progress = resume(route, ledger, reviewing);
   progress.index = index;
+  if (progress.reviewing) progress.returnTo = returnTo;
   // A point chosen from a menu is approached from its named landmark.
-  progress.from = action === "visit" || action === "collect" || action === "next" ? prev : -1;
+  progress.from = !step.reviewing && index !== prev &&
+    (action === "visit" || action === "collect" || action === "next") ? prev : -1;
   return {ledger, progress};
+}
+
+export function correctVisit(route:Route, step:Step, log:Ledger, previous:number, undo:boolean) {
+  const id=route.points[previous]?.id;
+  if (!id || !step.visited.includes(id) || !log.visited.includes(id) || step.reviewing) return;
+  const index=undo ? previous : step.index;
+  const ledger:Ledger={
+    visited:log.visited.filter(p=>p!==id),
+    confirmed:undo ? log.confirmed : [...log.confirmed,id],
+    cursor:{...log.cursor,[route.id]:route.points[index].id},
+  };
+  const progress=resume(route,ledger);
+  progress.index=index;
+  progress.from=undo ? -1 : step.from;
+  return {ledger,progress};
+}
+
+// Do not change the user's goal just because another target happens to
+// become closer along the way. Only acquire at the start or after a large
+// discontinuity, and only with a short sequence of agreeing fixes.
+export class NearbyStart {
+  private last?: {x:number;y:number};
+  private sampleAt?: {x:number;y:number; time:number; count:number};
+  private held = false;
+  reset() { this.last = this.sampleAt = undefined; this.held = false; }
+  pin() { this.sampleAt=undefined; this.held=true; }
+  nextLeg() { this.held=false; this.sampleAt=undefined; }
+  sample(route:Route, step:Step, fix:Fix | null, now:number): number | null {
+    if (step.reviewing || !reliable(fix) || fix.score < .66 || fix.margin < .065) {
+      this.sampleAt=undefined;
+      return null;
+    }
+    const {x,y}=fix;
+    if (this.held || (this.last && Math.hypot(x-this.last.x,y-this.last.y) < 220)) {
+      this.last={x,y};
+      this.sampleAt=undefined;
+      return null;
+    }
+    const p=this.sampleAt;
+    const count=p && now>p.time && now-p.time<=1500 && Math.hypot(x-p.x,y-p.y)<15 ? p.count+1 : 1;
+    this.sampleAt={x,y,count,time:now};
+    if (count < 3) return null;
+    const candidate=nearestOpen(route,step,fix);
+    const dist = (i:number) => Math.hypot(route.points[i].x-x,route.points[i].y-y);
+    this.sampleAt=undefined;
+    const first=!this.last;
+    this.last={x,y};
+    if (candidate < 0 || candidate === step.index || dist(candidate)>220) return null;
+    // Landing at the recommended anchor shouldn't steal a nearby selected stop.
+    if (!first && dist(step.index)<dist(candidate)+90) return null;
+    return candidate;
+  }
 }
 
 // A visual fix is a horizontal observation only. Separate reaching a point from
 // collecting it. Discontinuous frames, ambiguity and teleports reset the timer.
 export class Arrival {
-  private near?: { id: number; at: number; last: number; count: number; x: number; y: number };
+  private near?: { id: number; at: number; last: number; count: number; x: number; y: number; inside:number; closest:number };
   private lastVisit?: { x: number; y: number };
   reset() { this.near = undefined; this.lastVisit = undefined; }
+  hold(fix:Fix | null | undefined) {
+    this.near=undefined;
+    this.lastVisit=reliable(fix) ? {x:fix.x,y:fix.y} : undefined;
+  }
 
   sample(target: Point, fix: Fix | null, now: number, dwell = 5): number | undefined {
-    if (!fix || ![fix.score,fix.margin,fix.x,fix.y,now].every(Number.isFinite) ||
-        fix.score < .63 || fix.margin < .045) {
+    if (!reliable(fix) || !Number.isFinite(now)) {
       this.near = undefined;
       return;
     }
@@ -120,17 +249,23 @@ export class Arrival {
     const n = this.near;
     if (!n || n.id !== target.id || now <= n.last || now - n.last > 1500 ||
         Math.hypot(n.x-fix.x,n.y-fix.y) > 14) {
-      this.near = distance <= radius ? {id:target.id,at:now,last:now,count:1,x:fix.x,y:fix.y} : undefined;
+      this.near = distance <= radius ? {id:target.id,at:now,last:now,count:1,x:fix.x,y:fix.y,inside:now,closest:distance} : undefined;
       return this.near ? dwell : undefined;
     }
     const elapsed = now - n.at;
     const left = distance > radius + 3;
-    this.near = left ? undefined : {...n, last:now, count:n.count+1, x:fix.x,y:fix.y};
-    if (n.count >= 3 && (elapsed >= dwell*1000 || (left && n.last-n.at >= 1400))) {
+    const inside = distance <= radius ? now : n.inside;
+    this.near = left || now-inside>900 ? undefined : {
+      ...n, last:now, count:n.count+1, x:fix.x,y:fix.y, inside, closest:Math.min(n.closest,distance),
+    };
+    // The outer ring absorbs small oscillations only. Hovering outside it
+    // must not complete a stop. An early departure requires a close approach.
+    const departed = left && n.closest<=radius*.7 && n.inside-n.at>=1400;
+    if (n.count >= 3 && ((inside===now && elapsed >= dwell*1000) || departed)) {
       this.lastVisit = {x:fix.x, y:fix.y};
       this.near = undefined;
       return 0;
     }
-    return left ? undefined : Math.max(1, Math.ceil(dwell - elapsed/1000));
+    return this.near ? Math.max(1, Math.ceil(dwell - elapsed/1000)) : undefined;
   }
 }

@@ -1,9 +1,9 @@
 import { callable } from "@decky/api";
 import { Router } from "@decky/ui";
 import { isGenshin, routes, type Progress, type Route } from "./routes";
-import { Arrival, migrate, nearestOpen, resume, update, type Change, type Ledger, type Step } from "./journey";
+import { Arrival, NearbyStart, correctVisit, migrate, nearestOpen, reliable, resume, upcoming, update, type Change, type Ledger, type Step } from "./journey";
 import type { Plan, PlannedRoute } from "./planner";
-import { mapImages, paint, type NavigationFrame } from "./hud";
+import { mapImages, paint, setMapOnline, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { calibration, type Calibration } from "./vision";
 
@@ -55,11 +55,19 @@ export class Guide {
   private choices: Route[];
   private byRoute = new Map<string,Plan>();
   private arrival = new Arrival();
+  private nearbyStart = new NearbyStart();
+  private nearMode = false;
+  private pendingNear = false;
   private pendingGame = 0;
+  private lastAuto?: {index:number; until:number};
+  private autoPaused = false;
+  private panelOpen = false;
+  private lookup = new Map<string,Route>();
 
   constructor(plans: Plan[] = []) {
     this.plans = plans;
     this.choices = plans.flatMap(p => [p.all, ...p.sections] as Route[]).concat(routes);
+    for (const route of this.choices) this.lookup.set(route.id,route);
     for (const p of plans) {
       this.byRoute.set(p.id, p);
       for (const section of p.sections) this.byRoute.set(section.id, p);
@@ -83,9 +91,18 @@ export class Guide {
   private cameraStatus = "";
   calibrationCanvas: HTMLCanvasElement | null = null;
   get tracking() { return !!this.tracker; }
-  get located() { return !!this.nav?.fix && this.nav.fix.score >= .63 && this.nav.fix.margin >= .045; }
+  get nearby() { return this.nearMode; }
+  get paused() { return this.autoPaused; }
+  get located() { return reliable(this.nav?.fix); }
+  get position() { return this.located ? this.nav!.fix : null; }
+  get heading() { return this.located ? this.nav!.heading : null; }
+  get recentIndex() {
+    const now=Date.now();
+    return this.lastAuto && now<=this.lastAuto.until && now>=this.lastAuto.until-8000 &&
+      !this.progress.countdown ? this.lastAuto.index : -1;
+  }
   get trackingStatus() { return this.nav?.status ?? this.cameraStatus; }
-  get canTrack() { return this.active && this.showing && this.settings.online && this.recognized; }
+  get canTrack() { return this.active && this.showing && this.recognized; }
   private active = false;
   private disposed = false;
   private revision = 0;
@@ -94,23 +111,48 @@ export class Guide {
   private saving = Promise.resolve();
   private tick?: ReturnType<typeof setInterval>;
   private input?: { unregister(): void };
-  private held = new Set<number>();
+  private held = new Map<number,{at:number; id:number; game:number; recent:number}>();
   private lastBeat = 0;
   private listeners = new Set<() => void>();
 
-  get route() { return this.choices.find(r => r.id === this.settings.route)!; }
+  get route() { return this.lookup.get(this.settings.route)!; }
   get plan() { return this.byRoute.get(this.settings.route); }
   get regional() { return "anchor" in this.route.points[0] ? this.route as PlannedRoute : null; }
   get walks() { return routes.filter(r => this.byRoute.get(r.id) === this.plan); }
   get finished() {
     const step = this.progress;
-    return step.collected.length + (step.reviewing ? 0 : step.visited.length) === this.route.points.length;
+    return !step.reviewing && step.collected.length + step.visited.length === this.route.points.length;
   }
 
   fromHere() {
     if (!this.tracking || !this.located || currentGame().id !== this.trackingGame) return;
     const index = nearestOpen(this.route,this.progress,this.nav?.fix ?? null);
     if (index >= 0) this.move(index);
+  }
+  togglePause() {
+    if (!this.tracking || !this.settings.auto || this.progress.reviewing) return;
+    this.autoPaused=!this.autoPaused;
+    this.arrival.reset();
+    this.progress.countdown=undefined;
+    this.redraw();
+  }
+
+  setPanelOpen(visible:boolean) {
+    if (this.disposed || visible===this.panelOpen) return;
+    this.panelOpen=visible;
+    this.held.clear();
+    this.arrival.sample(this.route.points[this.progress.index], null, Date.now());
+    this.progress.countdown=undefined;
+    // Keep showing the route without covering the right-hand panel.
+    if (this.ready && this.active) this.redraw();
+  }
+
+  private planAhead() {
+    const route=this.route, step=this.progress;
+    step.ahead=upcoming(route,step,this.nearMode);
+    const target=route.points[step.index];
+    const anchor=this.regional?.points[step.index].anchor ?? route.start;
+    this.tracker?.focus(target,route.points[step.from] ?? anchor,route.points[step.ahead[0]]);
   }
   get recognized() {
     return !!this.game.id && (isGenshin(this.game.name) || this.settings.binding === this.game.id);
@@ -130,7 +172,9 @@ export class Guide {
         this.settings.route = this.plan.id;
       }
       this.progress = resume(this.route,this.settings.ledger);
+      this.planAhead();
       this.saveError = "";
+      await setMapOnline(this.settings.online);
     } catch {
       this.saveError = "读取进度失败，原有记录未改动。";
       this.notify();
@@ -152,13 +196,20 @@ export class Guide {
   private notify() { for (const listener of this.listeners) listener(); }
 
   configure(change: Partial<Settings>) {
-    if (change.route && !this.choices.some(r => r.id === change.route)) return;
+    if (!this.ready || this.disposed || (change.route && !this.lookup.has(change.route))) return;
     const changed = !!change.route && change.route !== this.settings.route;
-    const switchRoute = changed && this.tracking;
-    if (changed || change.enabled === false || change.online === false ||
+    const switchRoute = changed && this.tracking && currentGame().id===this.trackingGame;
+    const wasNearby = this.nearMode;
+    const mapChange = change.online!==undefined && change.online!==this.settings.online;
+    if (changed || change.enabled === false || mapChange ||
         change.binding !== undefined) this.stopTracking();
     this.settings = { ...this.settings, ...change };
-    if (changed) this.progress = resume(this.route, this.settings.ledger);
+    if (mapChange) void setMapOnline(this.settings.online);
+    if (changed) {
+      this.progress = resume(this.route, this.settings.ledger);
+      this.planAhead();
+    }
+    if (change.auto !== undefined) this.autoPaused=false;
     if (change.crop || change.auto !== undefined || change.dwell !== undefined) {
       this.arrival.reset();
       this.progress.countdown = undefined;
@@ -173,11 +224,15 @@ export class Guide {
       if (this.saveError) { this.saveError = ""; this.notify(); }
     }).catch(() => { this.saveError = "本次进度未写入，请检查插件设置目录。"; this.notify(); });
     this.updateGame(true);
-    if (switchRoute && this.canTrack) this.setTracking(true);
+    if (switchRoute && this.canTrack) this.setTracking(true,wasNearby);
   }
 
   private stopTracking(reason = "") {
     this.pendingGame = 0;
+    this.pendingNear = this.nearMode = this.autoPaused = false;
+    this.lastAuto=undefined;
+    this.held.clear();
+    this.nearbyStart.reset();
     this.arrival.reset();
     this.progress.countdown = undefined;
     this.tracker?.close();
@@ -189,15 +244,18 @@ export class Guide {
   }
 
   // Only an explicit panel action can start visual guidance, even on a previously bound game.
-  begin() {
+  begin(nearby = false) {
     if (!this.ready || !this.recognized || currentGame().id !== this.game.id || this.tracking) return;
     this.pendingGame = this.game.id;
-    this.configure({ enabled:true, online:true });
-    if (this.canTrack) this.setTracking(true);
+    this.pendingNear=nearby;
+    this.configure({ enabled:true });
+    if (this.canTrack) this.setTracking(true,nearby);
   }
 
-  setTracking(enable: boolean) {
+  setTracking(enable: boolean, nearby = false) {
     this.stopTracking();
+    this.nearMode = enable && nearby && this.canTrack;
+    this.planAhead();
     if (!enable || !this.canTrack || currentGame().id !== this.game.id) {
       this.redraw();
       return;
@@ -208,7 +266,7 @@ export class Guide {
       () => this.canTrack && this.tracker === tracker && !this.disposed &&
         currentGame().id === this.trackingGame,
       async (nav, pixels) => {
-        if (this.tracker !== tracker) return;
+        if (this.tracker !== tracker || currentGame().id !== this.trackingGame) return;
         this.nav = nav;
         if (this.calibrationCanvas && pixels) {
           const ctx = this.calibrationCanvas.getContext("2d");
@@ -220,10 +278,16 @@ export class Guide {
         }
         const step = this.progress;
         const target = this.route.points[step.index];
-        const canAdvance = this.settings.auto && !this.finished && !step.reviewing &&
-          !step.collected.includes(target.id) && !step.visited.includes(target.id) && !this.calibrationCanvas;
-        step.countdown = this.arrival.sample(target, canAdvance ? nav.fix : null, Date.now(), this.settings.dwell);
-        if (step.countdown === 0) this.move("visit");
+        const now=Date.now();
+        const pressing=[...this.held.values()].some(button=>now-button.at<5000);
+        const canGuide = !this.finished && !step.reviewing && !this.calibrationCanvas &&
+          !this.autoPaused && !this.panelOpen && !pressing;
+        const canAdvance = canGuide && this.settings.auto &&
+          !step.collected.includes(target.id) && !step.visited.includes(target.id);
+        const nearby=this.nearMode ? this.nearbyStart.sample(this.route,step,canGuide ? nav.fix : null,now) : null;
+        step.countdown = this.arrival.sample(target, canAdvance ? nav.fix : null, now, this.settings.dwell);
+        if (nearby!==null) this.move(nearby,true);
+        else if (step.countdown === 0) this.move("visit",true);
         else this.previewFrame();
         await this.queued;
       },
@@ -231,27 +295,55 @@ export class Guide {
         if (this.tracker !== tracker) return;
         this.stopTracking(message);
         this.redraw();
-      });
+      },
+      message => {
+        if (this.tracker!==tracker) return;
+        this.cameraStatus=message;
+        this.notify();
+      }, this.settings.online);
     this.tracker = tracker;
     this.redraw();
     void tracker.start(this.route, this.progress.index, this.plan?.anchors);
+    this.planAhead();
+  }
+
+  private get cues() {
+    return { paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
+      buttons:this.settings.buttons && this.inputAvailable, unsaved:Boolean(this.saveError) };
   }
 
   private previewFrame() {
     if (!this.nav) return;
-    const image = paint(this.route, this.progress, [], this.nav);
+    const image = paint(this.route, this.progress, [], this.nav,this.cues);
     if (image !== this.preview || !this.showing) this.publish(image, this.revision);
     else this.notify();
   }
 
-  move(action: Change | number) {
+  correctLast(undo:boolean) {
+    const result=correctVisit(this.route,this.progress,this.settings.ledger,this.recentIndex,undo);
+    if (!result) return;
+    this.lastAuto=undefined;
+    this.progress=result.progress;
+    if (undo) {
+      this.nearbyStart.pin();
+      this.arrival.hold(this.nav?.fix);
+    }
+    this.planAhead();
+    this.configure({ledger:result.ledger});
+  }
+
+  move(action: Change | number, automatic = false) {
     if (!this.ready || this.disposed) return;
     const route = this.route;
-    const {ledger,progress} = update(route,this.progress,this.settings.ledger,action);
-    if (action !== "visit") this.arrival.reset();
+    const previous=this.progress.index;
+    const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode);
+    this.lastAuto=action==="visit" && automatic ? {index:previous,until:Date.now()+8000} : undefined;
+    if (action==="collect" || (action==="visit" && !automatic) || action==="retry") this.arrival.hold(this.nav?.fix);
+    else if (action !== "visit") this.arrival.reset();
+    if (!automatic && action!=="visit" && action!=="collect") this.nearbyStart.pin();
+    else this.nearbyStart.nextLeg();
     this.progress = progress;
-    const anchor = this.regional?.points[progress.index].anchor ?? route.start;
-    this.tracker?.focus(route.points[progress.index],route.points[progress.from] ?? anchor);
+    this.planAhead();
     this.configure({ ledger });
   }
 
@@ -311,12 +403,25 @@ export class Guide {
       try {
         this.input = window.SteamClient.Input.RegisterForControllerInputMessages((_index, key, pressed) => {
           if (key !== 32 && key !== 33) return;
-          if (!pressed) { this.held.delete(key); return; }
-          if (!this.active || !this.showing || this.disposed || !this.settings.buttons || this.held.has(key)) return;
-          if (currentGame().id !== this.game.id) return;
-          this.held.add(key);
-          if (key === 32) this.move("previous");
-          if (key === 33) this.move("collect");
+          const held=this.held.get(key);
+          if (!pressed) this.held.delete(key);
+          if (!this.active || !this.showing || this.disposed || this.panelOpen || !this.settings.buttons ||
+              currentGame().id !== this.game.id) return;
+          const id=this.route.points[this.progress.index].id;
+          const now=Date.now();
+          if (pressed) {
+            if (!held) this.held.set(key,{ at:now,id,game:this.game.id,recent:this.recentIndex });
+            return;
+          }
+          if (!held || held.game!==this.game.id || held.id!==id || now<held.at || now-held.at>5000) return;
+          if (now-held.at>=700) {
+            if (key===32) this.togglePause();
+            else if (!this.progress.reviewing && !this.progress.collected.includes(id)) this.move("visit");
+            return;
+          }
+          if (held.recent!==this.recentIndex) return;
+          if (held.recent>=0) this.correctLast(key===32);
+          else this.move(key===32 ? "previous" : "collect");
         });
       } catch { this.input = undefined; }
     }
@@ -331,14 +436,15 @@ export class Guide {
     this.queued = this.queued.then(async () => {
       if (this.disposed || this.revision !== revision || !this.active) return;
       const s = this.settings;
-      const position = this.tracking && s.position === "left" ? "right" : s.position;
+      const position = this.panelOpen ? "center" : this.tracking && s.position === "left" ? "right" : s.position;
       const result = await show(image.slice(image.indexOf(",") + 1), position, s.size, s.opacity);
       if (this.disposed || this.revision !== revision) return;
       this.showing = result.ok;
       if (!result.ok) this.stopTracking();
       this.lastBeat = Date.now();
       this.error = result.ok ? "" : (result.error || "无法开启游戏浮窗");
-      if (this.pendingGame && this.canTrack && this.pendingGame === currentGame().id) this.setTracking(true);
+      if (this.pendingGame && this.canTrack && this.pendingGame === currentGame().id)
+        this.setTracking(true,this.pendingNear);
       this.notify();
     }).catch(() => {
       if (this.revision !== revision) return;
@@ -354,13 +460,13 @@ export class Guide {
     const route = this.route, progress = this.progress;
     if (this.nav) {
       this.mapStatus = "视觉导航";
-      this.publish(paint(route, progress, [], this.nav), rev);
+      this.publish(paint(route, progress, [], this.nav,this.cues), rev);
       return;
     }
     this.mapStatus = this.settings.online ? "加载底图…" : "离线简图";
     const draw = (pictures: Awaited<ReturnType<typeof mapImages>>) => {
       if (this.disposed || rev !== this.revision || this.nav) return;
-      try { this.publish(paint(route, progress, pictures), rev); }
+      try { this.publish(paint(route, progress, pictures,undefined,this.cues), rev); }
       catch {
         this.preview = "";
         this.error = "地图绘制失败，请使用下方文字指引。";
@@ -370,10 +476,10 @@ export class Guide {
       }
     };
     draw([]);
-    if (!this.settings.online || this.tracking) return;
-    void mapImages(route, progress.index, progress.from).catch(() => []).then(pictures => {
+    if (this.tracking || this.pendingGame) return;
+    void mapImages(route, progress.index, progress.from,this.settings.online).catch(() => []).then(pictures => {
       if (this.disposed || rev !== this.revision) return;
-      this.mapStatus = pictures.length ? "米游社底图" : "底图暂不可用 · 简图";
+      this.mapStatus = pictures.length ? (this.settings.online ? "米游社底图" : "本地底图") : "底图暂不可用 · 简图";
       if (pictures.length) draw(pictures);
       else this.notify();
     });

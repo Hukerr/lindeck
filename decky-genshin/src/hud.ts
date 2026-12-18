@@ -6,8 +6,19 @@ import { turnCue, type Area, type Fix } from "./vision";
 
 type Tile = { x: number; y: number; side: number; webp: string };
 type Picture = Tile & { image: HTMLImageElement };
-const fetchMap = callable<[number, number, number, boolean], Tile[]>("map_tiles");
-const fetchOverview = callable<[number, number, number], Tile[]>("overview_tiles");
+const fetchMap = callable<[number, number, number, boolean,boolean], Tile[]>("map_tiles");
+const fetchOverview = callable<[number, number, number, boolean], Tile[]>("overview_tiles");
+const mapPermission = callable<[boolean], boolean>("set_map_online");
+let mapEpoch=0;
+let mapReady=Promise.resolve(true);
+
+// A request issued under an earlier preference must not start a network
+// download after an offline transition, including rapid off/on toggling.
+export function setMapOnline(online:boolean) {
+  ++mapEpoch;
+  mapReady=mapReady.then(()=>mapPermission(online)).then(value=>value===online).catch(()=>false);
+  return mapReady;
+}
 export type Chart = Area & { canvas: HTMLCanvasElement; city: boolean };
 export type NavigationFrame = { chart: Chart; fix: Fix | null; heading: number | null; status: string };
 
@@ -20,12 +31,15 @@ export function legFor(route: Route, index: number, from = index - 1) {
     leg.target.x-leg.start.x,leg.target.y-leg.start.y)) };
 }
 
-export async function mapImages(route: Route, index: number, from?: number): Promise<Picture[]> {
-  return images(legFor(route, index, from), false);
+export async function mapImages(route: Route, index: number, from?: number, online=true): Promise<Picture[]> {
+  return images(legFor(route, index, from), false, online);
 }
 
-async function images({ x,y,span }: Area, detail: boolean, overview = false): Promise<Picture[]> {
-  const tiles = overview ? await fetchOverview(x,y,span) : await fetchMap(x,y,span,detail);
+async function images({ x,y,span }: Area, detail: boolean, online:boolean, overview = false): Promise<Picture[]> {
+  const epoch=mapEpoch;
+  if (!await mapReady || epoch!==mapEpoch) return [];
+  const tiles = overview ? await fetchOverview(x,y,span,online) : await fetchMap(x,y,span,detail,online);
+  if (epoch!==mapEpoch) return [];
   return Promise.all(tiles.map(async tile => {
     const image = new Image();
     image.src = "data:image/webp;base64," + tile.webp;
@@ -36,24 +50,24 @@ async function images({ x,y,span }: Area, detail: boolean, overview = false): Pr
 
 // Request a fixed area around the public route once, independent of the
 // player's position. Never send a live fix or any pixels to the map provider.
-export async function chartFor(route: Route): Promise<Chart> {
+export async function chartFor(route: Route, online=true): Promise<Chart> {
   const points = [route.start, ...route.points];
   const middle = (a: number[]) => Math.round((Math.max(...a)+Math.min(...a))/2);
   const city = route.kind === "宝箱";
   const span = city ? 512 : 1024;
-  return chartForArea({ x: middle(points.map(p => p.x)), y: middle(points.map(p => p.y)), span }, city);
+  return chartForArea({ x: middle(points.map(p => p.x)), y: middle(points.map(p => p.y)), span }, city,online);
 }
 
-export async function chartForArea(area: Area, city = false): Promise<Chart> {
-  return { ...area, city, canvas: await buildCanvas(area,false) };
+export async function chartForArea(area: Area, city = false, online=true): Promise<Chart> {
+  return { ...area, city, canvas: await buildCanvas(area,false,online) };
 }
 
-export function overviewImage(area: Area): Promise<HTMLCanvasElement> {
-  return buildCanvas(area, true);
+export function overviewImage(area: Area, online=true): Promise<HTMLCanvasElement> {
+  return buildCanvas(area, true,online);
 }
 
-async function buildCanvas(area: Area, overview: boolean) {
-  const tiles = await images(area, true, overview);
+async function buildCanvas(area: Area, overview:boolean,online:boolean) {
+  const tiles = await images(area, true, online,overview);
   if (!tiles.length) throw Error("未能加载本路线的参考地图，请联网后重试");
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
@@ -62,7 +76,8 @@ async function buildCanvas(area: Area, overview: boolean) {
   return canvas;
 }
 
-export function paint(route: Route, progress: Step, tiles: Picture[], live?: NavigationFrame): string {
+type Cues = { paused:boolean; nearby:boolean; recent:number; buttons:boolean; unsaved:boolean };
+export function paint(route: Route, progress: Step, tiles: Picture[], live?: NavigationFrame, cues?: Cues): string {
   const canvas = document.createElement("canvas");
   canvas.width = 600;
   canvas.height = 248;
@@ -94,7 +109,7 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   const distance = Math.hypot(target.x-from.x,target.y-from.y);
   const span = fix ? Math.max(62, Math.min(fix.span*.85,distance*2.65)) : leg.span;
   const checked = new Set([...visited, ...collected]);
-  const finished = (progress.reviewing ? collected.length : checked.size) === route.points.length;
+  const finished = !progress.reviewing && checked.size === route.points.length;
   const done = collected.includes(target.id);
   const gold = "#ffdb84", mint = "#74f2cb", white = "#f8fbff";
   box(0, 0, 300, 124, 13, "#182736f5");
@@ -103,7 +118,9 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   ctx.clip();
   ctx.translate(6, 6);
   const project = (a: number, b: number) => [56 + (a - x) * 112 / span, 56 + (b - y) * 112 / span] as const;
-  if (live) {
+  const chartVisible = live && Math.abs(live.chart.x-x)<(live.chart.span+span)/2 &&
+    Math.abs(live.chart.y-y)<(live.chart.span+span)/2;
+  if (live && chartVisible) {
     const chart = live.chart;
     const [left, top] = project(chart.x-chart.span/2, chart.y-chart.span/2);
     ctx.drawImage(chart.canvas, left, top, chart.span*112/span, chart.span*112/span);
@@ -124,9 +141,9 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   // Keep the direction readable even when the next stop is outside the viewport.
   ctx.lineCap = "round";
   let previous = target;
-  for (let i=index+1, count=0; i<route.points.length && count<4; ++i) {
+  for (const i of progress.ahead ?? []) {
     const point = route.points[i];
-    if (checked.has(point.id)) continue;
+    if (!point || (checked.has(point.id) && !progress.reviewing)) continue;
     if (Math.hypot(point.x-previous.x, point.y-previous.y)>210) break;
     ctx.beginPath();
     ctx.moveTo(...project(previous.x, previous.y));
@@ -134,7 +151,6 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
     ctx.strokeStyle="#0e2636aa"; ctx.lineWidth=3; ctx.stroke();
     ctx.strokeStyle="#f5f6e3cc"; ctx.lineWidth=1.4; ctx.stroke();
     previous=point;
-    count++;
   }
   for (const p of route.points) {
     if (p === start || p === target) continue;
@@ -181,18 +197,21 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
     ctx.strokeStyle = "#0c2434"; ctx.lineWidth = 3; ctx.stroke();
     ctx.fillStyle = mint; ctx.fill();
     ctx.restore();
-  } else {
+  } else if (!live || fix) {
     dot(ax, ay, 6, "#0e2736");
     dot(ax, ay, 4, mint);
   }
   box(2, 2, 16, 16, 6, "#0d1a2bbf");
   text("N", 6, 14, 11, 10, white, 800);
-  if (!live && !tiles.length) text("简图", 84, 106, 11, 25, white);
+  if (!chartVisible && !tiles.length) text("简图", 84, 106, 11, 25, white);
   ctx.restore();
   const pin = (route as PlannedRoute).points[index];
-  text((pin.anchor?.place || pin.area || route.area) + " · " + route.kind, 127, 19, 12, 104, "#bee1ee");
+  const mode = progress.reviewing ? "复核" : cues?.paused ? "暂停" : cues?.nearby ? "就近" : route.kind;
+  text((pin.anchor?.place || pin.area || route.area) + " · " + mode, 127, 19, 12, 104, "#bee1ee");
   ctx.textAlign = "right";
-  text((index + 1) + "/" + route.points.length, 292, 19, 12, 58, white);
+  // In nearest-first mode the target number can move backwards. Show
+  // distinct stops reached instead of implying that skipped IDs are done.
+  text((cues?.nearby ? checked.size : index + 1) + "/" + route.points.length, 292, 19, 12, 58, white);
   ctx.textAlign = "left";
   const cue = fix && live ? turnCue(fix,target,live.heading)
     : live ? live.status : leg.teleport ? "从锚点出发" : "往" + direction;
@@ -208,10 +227,18 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   let line = "";
   ctx.font = '500 13px "Noto Sans CJK SC", sans-serif';
   const showAnchor = leg.teleport && (!fix || distance > 140) && !finished;
-  const hint = finished ? (visited.length ? "打开侧栏复核到过但未确认的点。" : "本条路线的目标均已确认。")
-    : showAnchor ? start.name + "\n传送后往" + direction + (leg.distance ? "约" + leg.distance + "格" : "") : target.tip;
+  const last = cues && cues.recent >= 0 ? route.points[cues.recent] : null;
+  const next = countdown && progress.ahead?.length ? legFor(route,progress.ahead[0],index) : null;
+  const outgoing = !next ? "" : next.teleport ? "建议传送 · " + next.start.name
+    : next.distance < 4 ? "同一位置，留意高差" : "往" + next.direction + "约" + next.distance + "格";
+  const hint = cues?.unsaved ? "进度保存失败，请检查本机存储。"
+    : last && cues?.buttons ? "刚到过 · " + last.name + "\n左背键撤回  右背键补记"
+    : finished ? (visited.length ? "本线待核 " + visited.length + " 个，已确认 " + collected.length + " 个。" : "本条路线的目标均已确认。")
+    : showAnchor ? start.name + "\n传送后往" + direction + (leg.distance ? "约" + leg.distance + "格" : "")
+    : next ? "下一站 · " + next.target.name + "\n" + outgoing
+    : target.tip;
   for (const char of hint) {
-    if (char === "\n" || (!showAnchor && ctx.measureText(line + char).width > 162 && lines.length === 0)) {
+    if (char === "\n" || (!hint.includes("\n") && ctx.measureText(line + char).width > 162 && lines.length === 0)) {
       lines.push(line);
       line = "";
       if (char === "\n") continue;
