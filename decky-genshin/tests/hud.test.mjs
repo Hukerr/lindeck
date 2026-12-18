@@ -6,6 +6,7 @@ import ts from "typescript";
 import * as planner from "../src/planner.ts";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
+import * as compass from "../src/compass.ts";
 import { guidedPlan, nextReward } from "../src/courses.ts";
 
 const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
@@ -13,23 +14,102 @@ const source=readFileSync(new URL("../src/hud.ts",import.meta.url),"utf8");
 const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 
 function renderer() {
-  const labels=[], requests=[];
+  const labels=[], requests=[], draws=[], rotations=[];
   const context = new Proxy({
     fillText(text,x,y,maxWidth){ assert.ok(maxWidth>0); labels.push([text,x,y]); },
     measureText(text){return {width:[...text].length*13};},
+    createRadialGradient(){ return {addColorStop(){}}; },
+    drawImage(...args){draws.push(args);},
+    rotate(radians){rotations.push(radians);},
     roundRect(x,y,w,h){assert.ok(w>=0 && h>=0);},
     arc(x,y,r){ assert.ok(Number.isFinite(x+y+r) && r>0); },
   }, {get(obj,key){ return obj[key] ?? (()=>{}); }});
   const document={createElement(){return {getContext:()=>context,toDataURL:()=>"png"};}};
   const exports={};
-  const mods={"./courses":{nextReward},"./planner":planner,"./routes":routes,"./vision":vision,
+  const mods={"./compass":compass,"./courses":{nextReward},"./planner":planner,"./routes":routes,"./vision":vision,
     "@decky/api":{callable:name=>async (...args)=>{
       requests.push([name,...args]); return name==="set_map_online" ? args[0] : [];
     }}};
   vm.runInNewContext(js,{document,exports,require:key=>mods[key]});
-  return {hud:exports,labels,requests};
+  return {hud:exports,labels,requests,draws,rotations};
 }
 const step={index:0,from:-1,visited:[],collected:[]};
+
+test("a turn rotates the ground, north and destination together while the player stays facing up",()=>{
+  const fix={x:577,y:-233,span:357};
+  const north={x:577,y:-303};
+  for(let h=0;h<360;h+=5){
+    const area={...fix,span:208};
+    const v=compass.compassView(area,north,fix,h);
+    assert.equal(v.facing,true);
+    const angle=h*Math.PI/180;
+    assert.ok(Math.abs(v.north.x-(120-98*Math.sin(angle)))<1e-6);
+    assert.ok(Math.abs(v.north.y-(115-98*Math.cos(angle)))<1e-6);
+    const ahead=v.project({x:fix.x+50*Math.sin(angle),y:fix.y-50*Math.cos(angle)});
+    assert.ok(Math.abs(ahead.x-v.pivot.x)<1e-6 && ahead.y<v.pivot.y);
+    const far=compass.compassView(area,{x:fix.x+1500,y:fix.y},fix,h);
+    assert.ok(far.offscreen);
+    assert.ok(Math.abs(Math.hypot(far.end.x-120,far.end.y-115)-75)<1e-6);
+    const east=far.project({x:fix.x+1500,y:fix.y});
+    const determinant=(east.x-far.pivot.x)*(far.end.y-far.pivot.y)-
+      (east.y-far.pivot.y)*(far.end.x-far.pivot.x);
+    assert.ok(Math.abs(determinant)<1e-5);
+  }
+  for(const h of [null,NaN,Infinity]){
+    const v=compass.compassView(fix,north,fix,h);
+    assert.equal(v.facing,false);
+    assert.equal(v.angle,0);
+    assert.equal(v.north.x,v.pivot.x);
+  }
+});
+
+test("Starfell Lake keeps its terrain while the arrow is lost, then rotates again on recovery",()=>{
+  const {hud,labels,draws,rotations,requests}=renderer();
+  const data=JSON.parse(readFileSync(new URL("../src/starfell.json",import.meta.url),"utf8"));
+  const route=guidedPlan(plans,"蒙德",[data.find(r=>r.page===17)]).all;
+  const index=route.points.findIndex(p=>p.id===881);
+  const pin=route.points[index];
+  const tile={x:578,y:-255,span:448,image:{}};
+  const fix={x:577,y:-233,span:357};
+  const heading=vision.bearing(fix,pin);
+  const chart={x:640,y:0,span:1024,canvas:{}};
+  const cues={recent:-1,stage:{index:pin.script.via.length,total:pin.script.via.length}};
+  for(const [pos,angle,tip,marker] of [[fix,heading,"直行",false],
+    [fix,heading+90,"左转 90°",false],[fix,null,"往东北",false],
+    [null,heading,"未见角色箭头",true],[fix,heading-90,"右转 90°",false]]){
+    draws.length=rotations.length=labels.length=0;
+    hud.paint(route,{...step,index,from:index-1},[tile],{chart,fix:pos,heading:angle,status:"未见角色箭头"},cues);
+    assert.equal(draws.at(-1)[0],tile.image);
+    assert.equal(rotations[0],pos && angle!==null ? -angle*Math.PI/180 : 0);
+    assert.ok(labels.some(([s])=>s===tip),tip);
+    assert.equal(labels.some(([s])=>s==="起"),marker);
+    assert.equal(labels.some(([s])=>s==="185"),true);
+  }
+  assert.equal(requests.length,0);
+});
+
+test("a remote portal preview only draws the destination terrain and stops giving turns",()=>{
+  const {hud,labels,rotations,draws}=renderer();
+  const route=guidedPlan(plans,"蒙德",JSON.parse(readFileSync(new URL("../src/cape.json",import.meta.url),"utf8"))).all;
+  const via=route.points[8].script.via;
+  const target=via[1];
+  const tile={x:target.x,y:target.y,span:448,image:{}};
+  const frame={fix:{x:target.x-1500,y:target.y,span:357},heading:90,status:"已定位"};
+  hud.paint(route,{...step,index:8,from:7},[tile],frame,{recent:-1,stage:{index:1,total:2,via:target}});
+  assert.equal(rotations[0],0);
+  assert.equal(draws.at(-1)[0],tile.image);
+  assert.ok(labels.some(([s])=>s==="门"));
+  labels.length=draws.length=rotations.length=0;
+  // A saved spot at the portal entrance must never replace the exit marker.
+  const last={x:frame.fix.x,y:frame.fix.y};
+  hud.paint(route,{...step,index:8,from:7},[tile],frame,{recent:-1,
+    stage:{index:1,total:2,via:target,frozen:true,last}});
+  assert.equal(rotations[0],0);
+  assert.ok(labels.some(([s])=>s==="门"));
+  assert.ok(labels.some(([s])=>s==="目的地 · 北向上"));
+  assert.ok(!labels.some(([s])=>s==="断点" || s==="已到达附近"));
+  assert.ok(!labels.some(([s])=>/^起$|转|直行/.test(s)));
+});
 
 test("guided HUD follows the active step and only projects saved fixes locally",async()=>{
   const {hud,labels,requests}=renderer();
@@ -49,7 +129,8 @@ test("guided HUD follows the active step and only projects saved fixes locally",
   assert.equal(requests.length,0);
   await hud.mapImages(route,8,7,true,0);
   const leg=planner.plannedLeg(route,8,7,0);
-  assert.deepEqual(requests,[["map_tiles",leg.x,leg.y,leg.span,false,true]]);
+  assert.deepEqual(requests,[["map_tiles",leg.x,leg.y,Math.max(448,leg.span),true,true],
+    ["map_tiles",leg.x,leg.y,208,false,true]]);
 });
 
 test("a multi-reward quest shows the right chest and manual cue before recording its map point",()=>{
@@ -64,9 +145,9 @@ test("a multi-reward quest shows the right chest and manual cue before recording
     const via=script.via[index];
     assert.equal(nextReward(script,index).t,t);
     hud.paint(route,step,[],undefined,{recent:-1,stage:{index,total:script.via.length,via}});
-    assert.ok(labels.some(([s,,y])=>y===19 && s.endsWith(number)));
+    assert.ok(labels.some(([s,,y])=>y===255 && s===number.replace("箱 ","宝箱 ")));
     assert.equal(labels.some(([s])=>s==="手动确认"),index===2 || index===4 || index===7);
-    assert.equal(labels.filter(([,x,y])=>x===127 && y>=77).map(([s])=>s).join(""),via?.tip ?? script.tip);
+    assert.equal(labels.filter(([,x,y])=>x===12 && y>=293).map(([s])=>s).join(""),via?.tip ?? script.tip);
   }
 });
 
@@ -79,7 +160,7 @@ test("all overview walks render a bounded north-up first leg, even offline",asyn
     assert.equal(method,"map_tiles");
     assert.ok(Number.isFinite(x+y) && span<=1024 && span>=40);
   }
-  assert.equal(labels.filter(([s])=>s==="N").length,32);
+  assert.equal(labels.filter(([s])=>s==="北").length,32);
   assert.ok(labels.some(([s])=>s.includes("骑士团")));
 });
 
@@ -106,7 +187,7 @@ test("offline HUD, overview and search all explicitly request local maps after a
   await hud.mapImages(plans[0].all,0,-1,false);
   await assert.rejects(hud.overviewImage(area,false));
   await assert.rejects(hud.chartForArea(area,false,false));
-  assert.deepEqual(requests.map(r=>r[0]),["set_map_online","map_tiles","overview_tiles","map_tiles"]);
+  assert.deepEqual(requests.map(r=>r[0]),["set_map_online","map_tiles","map_tiles","overview_tiles","map_tiles"]);
   assert.ok(requests.every(r=>r.at(-1)===false));
   await hud.setMapOnline(true);
   await hud.mapImages(plans[0].all,0,-1,true);

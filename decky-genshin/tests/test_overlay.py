@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import overlay  # noqa: E402
 
 
-def png(width=600, height=248):
+def png(width=360, height=510):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
@@ -39,7 +39,7 @@ class TestOverlay(unittest.TestCase):
                          overlay.Frame(PNG, "left", "large", 0.5))
         for bad in (
             b"{}", b"[]", b"not json", line(png="not base64"), line(png="YWJj"),
-            line(png=base64.b64encode(png(601, 248)).decode("ascii")),
+            line(png=base64.b64encode(png(600, 248)).decode("ascii")),
             line(size="huge"), line(position="top"), line(opacity=True),
             line(opacity=float("nan")), line(opacity=0.49), line(opacity=1.1),
         ):
@@ -48,9 +48,10 @@ class TestOverlay(unittest.TestCase):
 
     def test_placement_scales_and_stays_on_screen(self):
         x, y, scale = overlay.placement(1280, 800, "right", "small")
-        self.assertEqual((x, y, round(scale * 600), round(scale * 248)), (975, 92, 282, 116))
+        self.assertEqual((x, y, round(scale * 360), round(scale * 510)), (912, 92, 240, 340))
         _, large_y, large_scale = overlay.placement(1280, 800, "right", "large")
-        self.assertLess(large_y + large_scale * 248, 255)
+        self.assertEqual(round(large_scale * 360), 312)
+        self.assertLess(large_y + large_scale * 510, 550)
         self.assertGreater(overlay.placement(3840, 2160, "right", "small")[2], scale * 2)
         for width, height in ((800, 480), (1280, 800), (1920, 1080), (5120, 1440), (800, 1280)):
             for size in ("small", "large"):
@@ -59,9 +60,9 @@ class TestOverlay(unittest.TestCase):
                 ]
                 self.assertLess(left[0], middle[0])
                 self.assertLess(middle[0], right[0])
-                self.assertLessEqual(abs(middle[0] * 2 + round(600 * middle[2]) - width), 1)
-                self.assertEqual(left[0], width - right[0] - round(600 * right[2]))
-                self.assertLess(right[1] + 248 * right[2], height)
+                self.assertLessEqual(abs(middle[0] * 2 + round(360 * middle[2]) - width), 1)
+                self.assertEqual(left[0], width - right[0] - round(360 * right[2]))
+                self.assertLess(right[1] + 510 * right[2], height)
 
     def test_local_displays_only_and_root_refused_before_loading_libraries(self):
         for display in (None, "", ":0", "example.com:0"):

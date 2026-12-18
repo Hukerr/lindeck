@@ -1,11 +1,11 @@
 {
   "name": "原神跑图助手",
   "author": "LinDeck",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "api_version": 1,
   "flags": [],
   "publish": {
     "tags": ["map", "utility", "genshin"],
-    "description": "蒙德、璃月攻略跟跑，按步骤提示传送、攀爬和机关，可从本机断点继续。保留八大区收集地图、可选小地图定位和离线缓存。"
+    "description": "选择蒙德或璃月，按攻略顺序连跑。开启本机定位后，圆形地图随角色转向，提示当前目标和下一步操作。支持断点续跑与离线地图缓存。"
   }
 }

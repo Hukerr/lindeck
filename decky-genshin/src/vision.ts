@@ -265,7 +265,10 @@ export class Locator {
     // orders the two scales and can never force a zoom or a world position.
     const scales = previous ? [previous.span,previous.span*.975,previous.span*1.025]
       : (this.city ? [119,357] : [357,119]).flatMap(base =>
-          [1,.945,1.055,.89,1.11].map(s => base*s*cropScale));
+          // Some HUD layouts show about 300 map units outdoors. Keep this
+          // extra scale out of the denser city scan and subsequent fixes.
+          (base===357 ? [1,.945,1.055,.89,1.11,.84] : [1,.945,1.055,.89,1.11])
+            .map(s => base*s*cropScale));
     const cx = side/2 + (previous ? (previous.x-this.area.x)/this.unit : 0);
     const cy = side/2 + (previous ? (previous.y-this.area.y)/this.unit : 0);
     const radius = previous ? Math.ceil(34/this.unit) : side/2;
@@ -291,14 +294,13 @@ export class Locator {
       }
     }
     const results: Candidate[] = [];
-    for (const peak of peaks) {
-      if (cancelled()) return [];
-      const range = Math.max(2, Math.ceil(peak.span / (previous ? 55 : 36)));
-      const step = Math.max(1, Math.floor(range / 3));
+    function refine(peak: Candidate, range: number, step: number, unit: number) {
       for (const scale of [.975,1,1.025]) {
         const span = peak.span * scale;
-        const base = (span * this.unit < 210 * cropScale ? 119 : 357) * cropScale;
-        if (span * this.unit < base * .85 || span * this.unit > base*1.15) continue;
+        const width = span * unit / cropScale;
+        const city = width < 210;
+        const zoom = width / (city ? 119 : 357);
+        if (zoom < (city ? .85 : .82) || zoom > 1.15) continue;
         const edge = Math.ceil(span*.38)+1;
         const indices = offsets(fine, side, span);
         for (let y = peak.y-range; y <= peak.y+range; y+=step) {
@@ -309,9 +311,25 @@ export class Locator {
           }
         }
       }
+    }
+    for (const peak of peaks) {
+      if (cancelled()) return [];
+      const range = Math.max(2, Math.ceil(peak.span / (previous ? 55 : 36)));
+      refine(peak, range, Math.max(1, Math.floor(range / 3)), this.unit);
       if (performance.now()-lastYield > 7) {
         await new Promise(resolve => setTimeout(resolve, 0));
         lastYield = performance.now();
+      }
+    }
+    // A neighbouring zoom can suppress the optimal centre in the coarse pass.
+    // Recenter competitive cold-search peaks with a one-pixel stride. Give
+    // lookalikes the same refinement so they can still veto an ambiguous fix.
+    if (!previous && results.length && results[0].score >= .58) {
+      const cutoff = results[0].score - .1;
+      for (const peak of results.slice()) {
+        if (peak.score < cutoff) break;
+        if (cancelled()) return [];
+        refine(peak, Math.max(2, Math.ceil(peak.span / 42)), 1, this.unit);
       }
     }
     return results.map(best => ({

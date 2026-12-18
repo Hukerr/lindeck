@@ -4,7 +4,7 @@ import { isGenshin, routes, type Progress, type Route } from "./routes";
 import { Arrival, NearbyStart, correctVisit, migrate, nearestOpen, reliable, resume, upcoming, update, type Change, type Ledger, type Step } from "./journey";
 import type { Plan, PlannedRoute } from "./planner";
 import { approachAfterSkip, nextReward } from "./courses";
-import { mapImages, paint, setMapOnline, type NavigationFrame } from "./hud";
+import { mapImages, paint, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { calibration, type Calibration } from "./vision";
 import { BackKeys, type BackPair } from "./backkeys";
@@ -104,7 +104,10 @@ export class Guide {
   }
   ready = false;
   preview = "";
-  mapStatus = "路线简图";
+  mapStatus = "正在加载地形";
+  private terrain?: {
+    key:string; pictures:Awaited<ReturnType<typeof mapImages>>; loading:boolean;
+  };
   error = "";
   saveError = "";
   game = currentGame();
@@ -230,7 +233,7 @@ export class Guide {
     this.keys.clear();
     this.arrival.sample(this.route.points[this.progress.index], null, Date.now());
     this.progress.countdown=undefined;
-    // Keep showing the route without covering the right-hand panel.
+    // Switch the live map between the side panel and the external overlay.
     if (this.ready && this.active) this.redraw();
   }
 
@@ -327,7 +330,10 @@ export class Guide {
     if (changed || change.enabled === false || mapChange ||
         change.binding !== undefined) this.stopTracking();
     this.settings = { ...this.settings, ...change };
-    if (mapChange) void setMapOnline(this.settings.online);
+    if (mapChange) {
+      this.terrain=undefined;
+      void setMapOnline(this.settings.online);
+    }
     if (changed) {
       this.progress = resume(this.route, this.settings.ledger);
       this.planAhead();
@@ -441,6 +447,7 @@ export class Guide {
         step.countdown = this.arrival.sample(target, canAdvance && !waiting ? this.position : null, now, this.settings.dwell);
         if (nearby!==null) this.move(nearby,true);
         else if (step.countdown === 0) this.move("visit",true);
+        else if (stage?.advanced) this.redraw();
         else this.previewFrame();
         await this.queued;
       },
@@ -464,12 +471,13 @@ export class Guide {
     return { stage:this.guided ? this.checkpoint : undefined, careful:this.settings.careful, auto:this.settings.auto,
       paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
       buttons:this.settings.buttons && this.keys.verified, unsaved:Boolean(this.saveError),
-      cameraStatus:this.cameraStatus };
+      cameraStatus:this.cameraStatus, anchors:this.plan?.anchors,
+      loading:this.terrain?.loading,offline:!this.settings.online };
   }
 
   private previewFrame() {
     if (!this.nav) return;
-    const image = paint(this.route, this.progress, [], this.nav,this.cues);
+    const image = paint(this.route,this.progress,this.terrain?.pictures ?? [],this.nav,this.cues);
     if (image !== this.preview || !this.showing) this.publish(image, this.revision);
     else this.notify();
   }
@@ -600,8 +608,9 @@ export class Guide {
     this.queued = this.queued.then(async () => {
       if (this.disposed || this.revision !== revision || !this.active) return;
       const s = this.settings;
-      const position = this.panelOpen ? "center" : this.tracking && s.position === "left" ? "right" : s.position;
-      const result = await show(image.slice(image.indexOf(",") + 1), position, s.size, s.opacity);
+      const position = this.tracking && s.position === "left" ? "right" : s.position;
+      const frame = this.panelOpen ? transparentFrame() : image;
+      const result = await show(frame.slice(frame.indexOf(",") + 1), position, s.size, s.opacity);
       if (this.disposed || this.revision !== revision) return;
       this.showing = result.ok;
       if (!result.ok) this.stopTracking();
@@ -619,40 +628,54 @@ export class Guide {
     });
   }
 
+  private renderStep() {
+    const {pictures,loading}=this.terrain!;
+    this.mapStatus=loading ? "正在加载地形" : pictures.length
+      ? (this.settings.online ? "米游社地形" : "离线地形")
+      : this.settings.online ? "地形加载失败" : "该区域未缓存";
+    try {
+      this.publish(paint(this.route,this.progress,pictures,this.nav,this.cues),this.revision);
+    } catch {
+      this.preview = "";
+      this.error = "地图绘制失败，请使用下方文字指引。";
+      if (this.active) this.queued = this.queued.then(() => hide()).catch(() => {});
+      this.showing = false;
+      this.notify();
+    }
+  }
+
   redraw() {
-    const rev = ++this.revision;
-    const route = this.route, progress = this.progress;
-    if (this.nav) {
-      this.mapStatus = "视觉导航";
-      this.publish(paint(route, progress, [], this.nav,this.cues), rev);
+    if (this.disposed) return;
+    ++this.revision;
+    const route=this.route, progress=this.progress;
+    const script=this.regional?.points[progress.index].script;
+    const stage=progress.reviewing ? script?.via?.length : this.checkpoint.index;
+    const online=this.settings.online;
+    const key=[route.id,progress.index,progress.from,stage,script?.viaFrom,script?.viaStart,online].join("/");
+    // Keep a single public leg alive through camera startup, lost frames and
+    // panel toggles. A changing player position never starts a map request.
+    if(this.terrain?.key===key && (this.terrain.loading || this.terrain.pictures.length)){
+      this.renderStep();
       return;
     }
-    this.mapStatus = this.settings.online ? "加载底图…" : "离线简图";
-    const draw = (pictures: Awaited<ReturnType<typeof mapImages>>) => {
-      if (this.disposed || rev !== this.revision || this.nav) return;
-      try { this.publish(paint(route, progress, pictures,undefined,this.cues), rev); }
-      catch {
-        this.preview = "";
-        this.error = "地图绘制失败，请使用下方文字指引。";
-        if (this.active) this.queued = this.queued.then(() => hide()).catch(() => {});
-        this.showing = false;
-        this.notify();
-      }
-    };
-    draw([]);
-    if (this.tracking || this.pendingGame) return;
-    const stage=progress.reviewing ? this.regional?.points[progress.index].script?.via?.length : this.checkpoint.index;
-    void mapImages(route, progress.index, progress.from,this.settings.online,stage).catch(() => []).then(pictures => {
-      if (this.disposed || rev !== this.revision) return;
-      this.mapStatus = pictures.length ? (this.settings.online ? "米游社底图" : "本地底图") : "底图暂不可用 · 简图";
-      if (pictures.length) draw(pictures);
-      else this.notify();
+    const terrain:NonNullable<typeof this.terrain>={key,loading:true,pictures:this.terrain?.pictures ?? []};
+    this.terrain=terrain;
+    this.renderStep();
+    void mapImages(route,progress.index,progress.from,online,stage).catch(()=>[]).then(pictures=>{
+      if(this.disposed || this.terrain!==terrain) return;
+      terrain.pictures=pictures;
+      terrain.loading=false;
+      // Use the newest frame and the current settings, never replay the fix
+      // from when a slow tile download was started.
+      if(this.active || this.listeners.size) this.renderStep();
+      else this.preview="";
     });
   }
 
   close() {
     this.stopTracking();
     this.disposed = true;
+    this.terrain=undefined;
     this.active = false;
     ++this.revision;
     clearInterval(this.tick);

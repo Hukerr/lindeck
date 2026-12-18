@@ -22,10 +22,12 @@ function frame(angle, shape = "cyan", size = 160, noise = 0, shift = 0) {
       if (w < (1.1 - f) * 0.34 && f > -0.29 - w * 0.65) rgb = [31, 121, 247];
     } else if (shape === "disk" && Math.hypot(f, w) < 0.72) rgb = [96, 218, 247];
     else if (shape === "diamond" && w + Math.abs(f) < 1) rgb = [96, 218, 247];
-    else if (shape === "cyan" || shape === "symmetric") {
+    else if (shape === "cyan" || shape === "symmetric" || shape === "bright") {
       if (w < (1.18 - f) / Math.sqrt(3) && f > -0.6) rgb = [250, 252, 255];
       if (w < (1 - f) / Math.sqrt(3) && f > -0.5) {
-        rgb = shape === "cyan" && w < -f * 0.7 ? [102, 250, 253] : [104, 223, 253];
+        const tail = w < -f * 0.7;
+        if (shape === "bright") rgb = tail ? [45, 252, 252] : [45, 237, 237];
+        else rgb = shape === "cyan" && tail ? [102, 250, 253] : [104, 223, 253];
       }
     }
     for (let k = 0; k < 3; ++k) pixels[4 * j + k] = rgb[k] + noise * (random() - 0.5);
@@ -47,6 +49,13 @@ test("clockwise compass angles, white border, other icons, noise and crop offset
   for (const angle of [0, 23, 45, 90, 135, 180, 203, 225, 270, 315, 359]) {
     check(angle, "cyan", 160, 14, 2);
     check(angle, "cyan", 224, 8, -2);
+  }
+});
+
+test("a bright tail still resolves all three corners when cyan channels brighten together", () => {
+  for (let angle = 0; angle < 360; angle += 5) {
+    check(angle, "bright", 160, 6, 1);
+    assert.equal(estimateHeading(frame(angle, "symmetric", 160, 6), 160), null);
   }
 });
 

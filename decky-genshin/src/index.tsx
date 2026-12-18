@@ -20,7 +20,7 @@ import harbor from "./harbor.json";
 import treasure from "./treasure.json";
 import oculiOrder from "./oculiOrder.json";
 import oculiTips from "./oculiTips.json";
-import { legFor } from "./hud";
+import { legFor, transferView } from "./hud";
 import { AtlasMap } from "./AtlasMap";
 import atlas from "./atlas.json";
 
@@ -32,28 +32,35 @@ const row = { display: "flex", gap: 6 };
 function Panel({ guide }: { guide: Guide }) {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [more, setMore] = useState(false);
+  const [choose, setChoose] = useState(false);
+  const [atlasOpen, setAtlasOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [adjust, setAdjust] = useState(false);
   const visible = useQuickAccessVisible();
   useEffect(() => guide.subscribe(refresh), [guide]);
   useEffect(() => {
     guide.setPanelOpen(visible);
-    if (!visible) { setAdjust(false); setConfirm(false); }
+    if (!visible) { setAdjust(false); setConfirm(false); setChoose(false); setAtlasOpen(false); setMore(false); }
     return () => guide.setPanelOpen(false);
   },[guide,visible]);
   const s = guide.settings;
   const route = guide.route;
   const { collected, visited, index, from, reviewing, countdown } = guide.progress;
   const stage = guide.checkpoint;
-  const { target, start, direction, teleport, crossing } = legFor(route, index, from, stage.index);
   const plan = guide.plan;
   const region = guide.regional;
   const pin = region?.points[index];
   const script = pin?.script;
+  const leg=legFor(route,index,from,reviewing ? script?.via?.length : stage.index);
+  const { target, start, teleport } = leg;
+  const {previewTransfer}=transferView(leg,guide.position);
   const manual = s.careful && (stage.via ? stage.via.manual : script?.manual);
   const reward = script && nextReward(script,stage.index);
-  const bookmarks = guide.bookmarks;
-  const needsPortal = crossing && (!guide.position || Math.hypot(guide.position.x-target.x,guide.position.y-target.y)>240);
+  const bookmarks = choose ? guide.bookmarks : [];
+  const guides=guide.plans.filter(p=>p.kind==="guided");
+  const home=guides.find(p=>p.nation===plan?.nation);
+  const nations=[...new Set(guide.plans.map(p=>p.nation))];
+  const headingUp=!previewTransfer && guide.located && guide.heading!=null;
   const done = collected.includes(target.id);
   const pending = visited.includes(target.id);
   const visual = guide.tracking;
@@ -61,10 +68,17 @@ function Panel({ guide }: { guide: Guide }) {
   const select = (id: string) => {
     setConfirm(false);
     setAdjust(false);
+    setAtlasOpen(false);
+    setChoose(false);
     guide.configure({route:id});
   };
+  const selectNation = (nation:string) => {
+    const next=guide.plans.find(p=>p.nation===nation && p.kind==="guided") ??
+      guide.plans.find(p=>p.nation===nation && p.kind==="mixed");
+    if (next) select(next.id);
+  };
   const tour = useMemo(() => {
-    if (!region || (plan?.kind!=="mixed" && plan?.kind!=="guided")) return null;
+    if (!choose || !region || (plan?.kind!=="mixed" && plan?.kind!=="guided")) return null;
     const counts:Record<Category,number>={chest:0,oculus:0,puzzle:0,extra:0};
     const stages=new Map<string,{first:number; next:number; total:number; visited:number}>();
     const seen=new Set([...collected,...visited]);
@@ -81,9 +95,9 @@ function Panel({ guide }: { guide: Guide }) {
       totals:(Object.keys(counts) as Category[]).filter(k=>counts[k]).map(k=>categoryNames[k]+" "+counts[k]).join(" · "),
       stages,
     };
-  },[plan,region,collected,visited]);
+  },[choose,plan,region,collected,visited]);
   const options = useMemo(() => {
-    if (!plan) return [];
+    if (!plan || !choose) return [];
     const skipped = new Set([...s.ledger.confirmed,...s.ledger.visited]);
     return [
       { data:plan.id, label:(plan.kind==="guided" ? "攻略连跑 · " : "全境连跑 · ") + plan.all.points.length + " 点" },
@@ -96,8 +110,9 @@ function Panel({ guide }: { guide: Guide }) {
         return {data:r.id,label:(left ? i+1 : "✓") + "  " + prefix + r.area + " · " + (left ? "余 "+left : "已到齐")};
       }),
     ];
-  },[guide,plan,s.ledger]);
+  },[guide,plan,s.ledger,choose]);
   const jump = useMemo(() => {
+    if (!choose) return [];
     const candidates = region && region.id === plan?.id
       ? region.points[index].sectionId : null;
     const confirmed = new Set(collected), checked = new Set(visited);
@@ -108,95 +123,52 @@ function Panel({ guide }: { guide: Guide }) {
       const number=script && first!==script.no ? first+"–"+script.no.replace(/^箱 /,"") : first;
       return [{data:i,label:(confirmed.has(p.id) ? "✓ " : checked.has(p.id) ? "◇ " : "")+(number ?? i+1)+". "+p.name}];
     });
-  },[region,index,plan,route,collected,visited]);
+  },[region,index,plan,route,collected,visited,choose]);
   if (!guide.ready) return <PanelSection title={guide.saveError || "正在读取探索进度…"}>
     {guide.saveError && <PanelSectionRow>
       <DialogButton onClick={() => void guide.start()}>重试读取</DialogButton>
     </PanelSectionRow>}
   </PanelSection>;
   return <>
-    <PanelSection title="探索地图">
-      {plan && <>
-      <PanelSectionRow>
+    <PanelSection title={plan?.kind==="guided" ? "影月月 · 攻略跟跑" : "跑图助手"}>
+      {plan && <PanelSectionRow>
         <DropdownItem label="国家与地区" selectedOption={plan.nation}
-          rgOptions={[...new Set(guide.plans.map(p => p.nation))].map(n => ({data:n,label:n}))}
-          onChange={({data}) => {
-            const plans = guide.plans.filter(p => p.nation === data);
-            select((plans.find(p => p.kind === plan.kind) ?? plans[0]).id);
-          }} />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <DropdownItem label="收集地图" layout="below" selectedOption={plan.id}
-          rgOptions={guide.plans.filter(p => p.nation === plan.nation)
-            .sort((a,b)=>Number(b.kind==="guided")-Number(a.kind==="guided") ||
-              Number(b.kind==="mixed")-Number(a.kind==="mixed")).map(p => ({
-            label:p.label+" · "+p.all.points.length, data:p.id
-          }))}
-          onChange={({data}) => select(data)}
-        />
-      </PanelSectionRow>
-      {tour && pin && <PanelSectionRow>
-        <div style={{width:"100%",...small}}>
-          <div style={{color:"#91ecdb"}}>{tour.totals}</div>
-          <div>{script ? "编号和时间对应原片，进度按地图点记录。全境补漏可切换到一条龙。" : "同一段里顺路收集，已记录的点会跳过。数字为地图标记数。"}</div>
-          {!script && pin.chapter?.note && <div style={{color:"#ffe09e"}}>{pin.chapter.note}</div>}
-        </div>
+          rgOptions={guides.map(p=>p.nation).concat(home ? [] : [plan.nation]).map(n=>({data:n,label:n}))}
+          onChange={({data})=>selectNation(data)} />
+      </PanelSectionRow>}
+      {home && route.id!==home.id && <PanelSectionRow>
+        <DialogButton onClick={()=>select(home.id)}>切回{home.nation}攻略连跑</DialogButton>
       </PanelSectionRow>}
       <PanelSectionRow>
-        <DropdownItem label="范围" layout="below" selectedOption={route.id}
-          rgOptions={options} onChange={({data}) => select(data)} />
-      </PanelSectionRow>
-      {script && pin && !reviewing && !guide.finished && <PanelSectionRow>
         <div style={{width:"100%",...small}}>
-          <div style={{color:"#80efdc",fontSize:14}}>{pin.chapter?.name} · {reward?.no}</div>
-          {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t)}
-            {script.joined && " · 顺路收集"}</div>}
-          {pin.chapter?.note && <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
-          <div style={{marginTop:5,color:"#fff",fontSize:14,lineHeight:"21px"}}>
-            {stage.via && <b>{stage.index+1}/{stage.total} {stage.via.name} · </b>}{target.tip}
+          <div style={{display:"flex",gap:6,justifyContent:"space-between",marginBottom:5}}>
+            <span style={{color:"#92f2dc"}}>{script
+              ? (route.id===plan?.id ? "连跑" : "单段")+" · "+(pin?.chapter?.name ?? route.area)
+              : route.id===plan?.id ? plan.label : route.area}</span>
+            <span style={{flexShrink:0}}>{index+1} / {route.points.length}</span>
           </div>
-          {stage.frozen && <div style={{color:"#ffdb95"}}>偏离路线，已保留断点。返回原路后继续。</div>}
-          {stage.total>0 && <Focusable flow-children="row" style={{...row,marginTop:6}}>
-            <DialogButton style={half} disabled={!stage.index} onClick={()=>guide.shiftAction(-1)}>上一步</DialogButton>
-            <DialogButton style={half} disabled={!stage.via} onClick={()=>guide.shiftAction(1)}>
-              {stage.via ? "完成这一步" : "已到目标步骤"}
-            </DialogButton>
-          </Focusable>}
-          {manual && !done && !pending && <div style={{color:"#ffdb95"}}>
-            {stage.via ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。` : "此处请手动确认，避免高低差或机关导致误切。"}
+          {guide.preview && <img style={{width:"100%",maxWidth:240,display:"block",margin:"0 auto"}}
+            src={guide.preview} alt={headingUp ? "角色朝前，地形随朝向旋转" : "当前路线，北向上"} />}
+          <div style={{display:"flex",justifyContent:"space-between",marginTop:6}}>
+            <span>{guide.located ? (previewTransfer ? "目的地 · 北向上" : headingUp ? "朝前导航" : "北向上") : guide.mapStatus}</span>
+            <span>已收 {collected.length} · 待核 {visited.length}</span>
+          </div>
+          {guide.mapStatus==="地形加载失败" && !guide.located &&
+            <DialogButton onClick={()=>guide.redraw()}>重新加载地形</DialogButton>}
+          {!guide.located && !visual && <div style={{marginTop:4}}>
+            {guide.recognized ? "路线预览 · 开启导航后显示当前位置" : "路线预览 · 进入原神后可开始导航"}
           </div>}
-          {!done && !pending && !stage.via && <DialogButton style={{...half,width:"100%",marginTop:6}}
-            onClick={()=>guide.move("collect")}>确认完成 · {script.no}</DialogButton>}
         </div>
-      </PanelSectionRow>}
-      {tour && pin && region?.id===plan.id && tour.stages.size>1 && <PanelSectionRow>
-        <DropdownItem label="从这段接着跑" layout="below" selectedOption={pin.chapter?.name ?? pin.area}
-          rgOptions={[...tour.stages].map(([name,stage])=>({
-            data:name,label:name+" · "+stage.visited+"/"+stage.total,
-          }))}
-          onChange={({data})=>{
-            const stage=tour.stages.get(data);
-            if (stage) guide.move(stage.next>=0 ? stage.next : stage.first);
-          }} />
-      </PanelSectionRow>}
-      </>}
-      {bookmarks.length>0 && <PanelSectionRow>
-        <DropdownItem label="从最近断点继续" layout="below" selectedOption={-1}
-          rgOptions={[{data:-1,label:"选择已保存的步骤"},...bookmarks.map(({mark,label},i)=>({
-            data:i,label:(i===0 ? "最近 · " : "")+label+(mark.x===undefined ? "" : " ⚑"),
-          }))]}
-          onChange={({data})=>{if (bookmarks[data]) { setConfirm(false); setAdjust(false); guide.restoreBookmark(bookmarks[data].mark); }}} />
-      </PanelSectionRow>}
+      </PanelSectionRow>
       {guide.recognized && !visual && <PanelSectionRow>
         <div style={{width:"100%"}}>
-          <div style={{...small,marginBottom:6}}>本次实时导航 · {s.online ? "米游社底图" : "仅用本地底图"}</div>
           <Focusable flow-children="row" style={row}>
-            <DialogButton style={{...half,background:"#087964",color:"#fff"}}
+            <DialogButton style={{...half,background:"#087964",color:"#fff",width:script ? "100%" : undefined}}
               onClick={() => guide.begin()}>按路线出发</DialogButton>
             {!script && <DialogButton style={{...half,background:"#11627a",color:"#fff"}} disabled={reviewing || guide.finished}
               onClick={() => guide.begin(true)}>就近连跑</DialogButton>}
           </Focusable>
-          <div style={{...small,marginTop:5}}>固定小地图北向上，只在本机识别。{script ? "攻略按顺序走，断点仅在本机保存步骤和估算位置。" : tour ? "按路线出发依次走各段，就近连跑优先找身边的点。" : "就近连跑会在定位后选附近的目标。"}{!s.auto ? "当前为手动切点。" : script && s.careful ? "手动确认点会等你操作。" : "停留后自动切点。"}</div>
+          <div style={{...small,marginTop:5}}>游戏小地图请固定北向上。圆图随角色转向，画面仅在本机识别。攻略断点会在本机保存估算位置。</div>
         </div>
       </PanelSectionRow>}
       {visual && <PanelSectionRow>
@@ -214,6 +186,27 @@ function Panel({ guide }: { guide: Guide }) {
       {guide.trackingStatus && !visual && <PanelSectionRow>
         <div style={{...small,color:"#ffcf86"}}>{guide.trackingStatus}</div>
       </PanelSectionRow>}
+      {script && pin && !reviewing && !guide.finished && <PanelSectionRow>
+        <div style={{width:"100%",...small}}>
+          {!guide.preview && <div style={{color:"#80efdc",fontSize:14}}>{reward?.no} · {target.name}</div>}
+          {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t)}
+            {script.joined && " · 顺路收集"}</div>}
+          {pin.chapter?.note && <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
+          {!guide.preview && <div style={{color:"#fff"}}>{target.tip}</div>}
+          {stage.frozen && <div style={{color:"#ffdb95"}}>偏离路线，已保留断点。返回原路后继续。</div>}
+          {stage.total>0 && <Focusable flow-children="row" style={{...row,marginTop:6}}>
+            <DialogButton style={half} disabled={!stage.index} onClick={()=>guide.shiftAction(-1)}>上一步</DialogButton>
+            <DialogButton style={half} disabled={!stage.via} onClick={()=>guide.shiftAction(1)}>
+              {stage.via ? "完成这一步" : "已到目标步骤"}
+            </DialogButton>
+          </Focusable>}
+          {manual && !done && !pending && <div style={{color:"#ffdb95"}}>
+            {stage.via ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。` : "此处请手动确认，避免高低差或机关导致误切。"}
+          </div>}
+          {!done && !pending && !stage.via && <DialogButton style={{...half,width:"100%",marginTop:6}}
+            onClick={()=>guide.move("collect")}>确认完成 · {script.no}</DialogButton>}
+        </div>
+      </PanelSectionRow>}
       {recentIndex>=0 && <PanelSectionRow>
         <div style={{width:"100%"}}>
           <div style={{...small,color:"#ffde91",marginBottom:5}}>刚到过 {recentIndex+1} · {route.points[recentIndex].name}</div>
@@ -223,41 +216,20 @@ function Panel({ guide }: { guide: Guide }) {
           </Focusable>
         </div>
       </PanelSectionRow>}
-      {region && <PanelSectionRow>
-        <AtlasMap route={region} index={index} collected={collected} visited={visited}
-          online={s.online} fix={guide.position} heading={guide.heading} stage={reviewing ? script?.via?.length : stage.index}
-          bookmark={stage.last?.x!==undefined && stage.last.y!==undefined ? {x:stage.last.x,y:stage.last.y} : undefined}
-          onSelect={i => guide.move(i)} />
-      </PanelSectionRow>}
-      <PanelSectionRow>
-        <div style={{ width: "100%", paddingBottom: 6 }}>
-          {guide.preview && <img style={{ width: "100%", display: "block" }} src={guide.preview} alt="当前探索路段，地图上方为北" />}
-          <div style={{ ...small, display: "flex", justifyContent: "space-between", marginTop: 6 }}>
-            <span>{visual ? (guide.paused ? "切点暂停" : "实时导航") : guide.mapStatus}</span>
-            <span style={{ color: "#83efcd" }}>已收 {collected.length} · 待核 {visited.length}</span>
-          </div>
-          <div style={{ ...small, marginTop: 4, color:"#8bdfea" }}>
-            {script ? "本段起点 · "+pin.anchor.name : needsPortal ? "誓言岬风场 → 空中传送门 → 马斯克礁" :
-              guide.located ? "附近地标 · " + (region?.points[index].anchor.name ?? route.start.name)
-              : teleport ? "建议传送 · " + start.name : "从" + start.name + "往" + direction}
-          </div>
-          {!script && teleport && start.tip && !guide.located && <div style={small}>{start.tip}</div>}
-          <div style={{ fontSize: 14, marginTop: 6, lineHeight: "21px" }}>
-            标记 {index+1} · {route.points[index].name}
-          </div>
-          <div style={{ ...small, color: "#e5edf6" }}>{route.points[index].tip}</div>
-          <div style={{ ...small, color:"#ffdf9c" }}>{countdown ? "到达附近 · "+countdown+" 秒后切点" :
-            guide.finished && !visited.length ? "本线已全部确认。" :
-            guide.finished && visited.length ? "路线已走完，可复核尚未确认的点。" :
-            reviewing ? "只复核到过的点，确认后回到原进度。" :
-            guide.paused ? "自动切换已暂停，仍会显示位置和方向。" :
-            "到过的点只记为待核，已收集的点会自动跳过。"}</div>
-          {guide.saveError && <div style={{ ...small, color: "#ffbf79" }}>
-            {guide.saveError}
-            <DialogButton onClick={()=>guide.retrySave()}>重试保存当前进度</DialogButton>
-          </div>}
+      {(!script || !!countdown || reviewing || guide.finished) && <PanelSectionRow>
+        <div style={{width:"100%",...small}}>
+          {!script && teleport && !guide.located && <div>建议传送 · {start.name}</div>}
+          {!script && pin?.chapter?.note && <div>{pin.chapter.note}</div>}
+          <div style={{color:"#ffdf9c"}}>{countdown ? "到达附近 · "+countdown+" 秒后切点" :
+            guide.finished ? visited.length ? "路线已走完，可复核尚未确认的点。" : "本线已全部确认。" :
+            reviewing ? "只复核到过的点，确认后回到原进度。" : "自动切点只记待核，拿到后可手动确认。"}</div>
         </div>
-      </PanelSectionRow>
+      </PanelSectionRow>}
+      {guide.saveError && <PanelSectionRow>
+        <div style={{...small,color:"#ffbf79"}}>{guide.saveError}
+          <DialogButton onClick={()=>guide.retrySave()}>重试保存当前进度</DialogButton>
+        </div>
+      </PanelSectionRow>}
       {(visited.length > 0 || reviewing) && <PanelSectionRow>
         <DialogButton onClick={() => guide.move("review")}>{reviewing ? "返回原进度" : "只看待核的 " + visited.length + " 个点"}</DialogButton>
       </PanelSectionRow>}
@@ -279,13 +251,71 @@ function Panel({ guide }: { guide: Guide }) {
       {!pending && !done && !reviewing && <PanelSectionRow>
         <DialogButton onClick={() => guide.move("visit")}>先跳过，留待复核</DialogButton>
       </PanelSectionRow>}
+      {region && <PanelSectionRow>
+        <DialogButton onClick={()=>setAtlasOpen(!atlasOpen)}>{atlasOpen ? "收起地图" : "查看路线全图"}</DialogButton>
+      </PanelSectionRow>}
+      {atlasOpen && region && <PanelSectionRow>
+        <AtlasMap route={region} index={index} collected={collected} visited={visited}
+          online={s.online} fix={guide.position} heading={guide.heading} stage={reviewing ? script?.via?.length : stage.index}
+          bookmark={stage.last?.x!==undefined && stage.last.y!==undefined ? {x:stage.last.x,y:stage.last.y} : undefined}
+          onSelect={i => guide.move(i)} />
+      </PanelSectionRow>}
       <PanelSectionRow>
-        <ToggleField label="游戏内悬浮路线" checked={s.enabled}
-          description={guide.showing ? "悬浮窗已显示，关掉侧栏即可继续跑图。" :
-            !s.enabled ? "进入原神后显示，绿点为起点，金色菱形为目标。" :
-            guide.recognized ? "正在准备浮窗" : "等待原神启动。快捷方式改过名可在下方绑定。"}
-          onChange={enabled => guide.configure({ enabled })} />
+        <DialogButton onClick={()=>setChoose(!choose)}>{choose ? "收起路线" : "更多路线与断点"}</DialogButton>
       </PanelSectionRow>
+      {choose && <>
+      {plan && <>
+      <PanelSectionRow>
+        <DropdownItem label="全部地区" selectedOption={plan.nation}
+          rgOptions={nations.map(n=>({data:n,label:n}))}
+          onChange={({data})=>selectNation(data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="收集地图" layout="below" selectedOption={plan.id}
+          rgOptions={guide.plans.filter(p => p.nation === plan.nation)
+            .sort((a,b)=>Number(b.kind==="guided")-Number(a.kind==="guided") ||
+              Number(b.kind==="mixed")-Number(a.kind==="mixed")).map(p => ({
+            label:p.label+" · "+p.all.points.length, data:p.id
+          }))}
+          onChange={({data}) => select(data)}
+        />
+      </PanelSectionRow>
+      {tour && pin && <PanelSectionRow>
+        <div style={{width:"100%",...small}}>
+          <div style={{color:"#91ecdb"}}>{tour.totals}</div>
+          <div>{script ? "编号和时间对应原片，进度按地图点记录。" : "同一段里顺路收集，已记录的点会跳过。数字为地图标记数。"}</div>
+        </div>
+      </PanelSectionRow>}
+      <PanelSectionRow>
+        <DropdownItem label="范围" layout="below" selectedOption={route.id}
+          rgOptions={options} onChange={({data}) => select(data)} />
+      </PanelSectionRow>
+      {tour && pin && region?.id===plan.id && tour.stages.size>1 && <PanelSectionRow>
+        <DropdownItem label="从这段接着跑" layout="below" selectedOption={pin.chapter?.name ?? pin.area}
+          rgOptions={[...tour.stages].map(([name,stage])=>({
+            data:name,label:name+" · "+stage.visited+"/"+stage.total,
+          }))}
+          onChange={({data})=>{
+            const stage=tour.stages.get(data);
+            if (stage) guide.move(stage.next>=0 ? stage.next : stage.first);
+          }} />
+      </PanelSectionRow>}
+      </>}
+      {bookmarks.length>0 && <PanelSectionRow>
+        <DropdownItem label="从最近断点继续" layout="below" selectedOption={-1}
+          rgOptions={[{data:-1,label:"选择已保存的步骤"},...bookmarks.map(({mark,label},i)=>({
+            data:i,label:(i===0 ? "最近 · " : "")+label+(mark.x===undefined ? "" : " ⚑"),
+          }))]}
+          onChange={({data})=>{if (bookmarks[data]) {
+            setConfirm(false); setAdjust(false); setChoose(false); setAtlasOpen(false);
+            guide.restoreBookmark(bookmarks[data].mark);
+          }}} />
+      </PanelSectionRow>}
+      <PanelSectionRow>
+        <DropdownItem label="跳到本段路点" layout="below" selectedOption={index}
+          rgOptions={jump} onChange={({data}) => guide.move(data)} />
+      </PanelSectionRow>
+      </>}
       {guide.game.id > 0 && (!guide.recognized || guide.game.id === s.binding) && <PanelSectionRow>
         <ToggleField label="绑定当前快捷方式" description={guide.game.name || "请确认当前正在运行原神"}
           checked={s.binding === guide.game.id} onChange={bind => guide.configure({ binding: bind ? guide.game.id : 0 })} />
@@ -294,6 +324,20 @@ function Panel({ guide }: { guide: Guide }) {
         <div style={{...small,color:"#ffcd8a"}}>{guide.error}</div>
         <DialogButton onClick={() => guide.redraw()}>重试浮窗</DialogButton>
       </PanelSectionRow>}
+      <PanelSectionRow>
+        <DialogButton onClick={()=>{setMore(!more);setAdjust(false);setConfirm(false);}}>
+          {more ? "收起设置" : "导航、校准与背键"}
+        </DialogButton>
+      </PanelSectionRow>
+    </PanelSection>
+    {more && <PanelSection title="指引设置">
+      <PanelSectionRow>
+        <ToggleField label="游戏内悬浮路线" checked={s.enabled}
+          description={guide.showing ? "悬浮窗已显示，关掉侧栏即可继续跑图。" :
+            !s.enabled ? "进入原神后显示，白圈为路线起点，金色菱形为目标。" :
+            guide.recognized ? "正在准备浮窗" : "等待原神启动。快捷方式改过名可在下方绑定。"}
+          onChange={enabled => guide.configure({ enabled })} />
+      </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField label="视觉导航 · 本次游戏" checked={visual}
           disabled={!visual && !guide.canTrack}
@@ -350,15 +394,6 @@ function Panel({ guide }: { guide: Guide }) {
         <DialogButton onClick={() => Navigation.NavigateToExternalWeb(MAP)}>打开米游社大地图</DialogButton>
       </PanelSectionRow>
       <PanelSectionRow>
-        <DialogButton onClick={() => setMore(!more)}>{more ? "收起设置" : "选点、位置与背键"}</DialogButton>
-      </PanelSectionRow>
-    </PanelSection>
-    {more && <PanelSection title="指引设置">
-      <PanelSectionRow>
-        <DropdownItem label="跳到本段路点" layout="below" selectedOption={index}
-          rgOptions={jump} onChange={({data}) => guide.move(data)} />
-      </PanelSectionRow>
-      <PanelSectionRow>
         <DropdownItem label="位置" selectedOption={visual && s.position === "left" ? "right" : s.position}
           rgOptions={[{data:"right", label:"右上方"}, {data:"center",label:"顶部居中"}, ...(visual ? [] : [{data:"left",label:"左上方"}])]}
           onChange={({data}) => guide.configure({ position: data })} />
@@ -372,7 +407,7 @@ function Panel({ guide }: { guide: Guide }) {
           onChange={({data}) => guide.configure({opacity: data})} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label="联网加载米游社底图" description="本地最多缓存 32 MiB 公开地图。切换后需重新开启定位。关闭联网后可用已缓存的区域，缺图时显示简图。"
+        <ToggleField label="联网加载米游社底图" description="本地最多缓存 32 MiB 公开地图。切换后需重新开启定位。关闭联网后仅使用缓存，缺图时显示目标与文字。"
           checked={s.online} onChange={online => guide.configure({ online })} />
       </PanelSectionRow>
       <PanelSectionRow>

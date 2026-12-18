@@ -52,6 +52,7 @@ function harness(initial = {}, plans = []) {
       }
     },
     "./hud": {
+      transparentFrame: () => "data:image/png;base64,clear",
       paint: (route,p,tiles,_frame,cues) => "data:image/png;base64," + [route.id,p.index,tiles.length].join("/") +
         (cues.unsaved ? "/unsaved" : ""),
       setMapOnline: async allowed => {permissions.push(allowed);return true;},
@@ -324,6 +325,11 @@ test("a guided detour survives menu, game exit, reload and switching between mod
   h.guide.begin(true);
   await flush();
   const tracker=h.trackers[0];
+  const pendingLoads=h.loads.length;
+  assert.ok(pendingLoads>0);
+  h.guide.togglePause();
+  h.guide.togglePause();
+  assert.equal(h.loads.length,pendingLoads);
   assert.equal(h.guide.nearby,false);
   assert.equal(tracker.focused.name,"第二次升空");
   const sample=async (x,y,time)=>{
@@ -336,8 +342,14 @@ test("a guided detour survives menu, game exit, reload and switching between mod
   await sample(1339,783,101000);
   assert.equal(h.guide.checkpoint.index,0);
   h.guide.setPanelOpen(false);
+  assert.equal(h.loads.length,pendingLoads);
   await sample(1339,783,102000);
   assert.equal(h.guide.checkpoint.index,1);
+  assert.equal(h.loads.length,pendingLoads+1,"auto-advancing a step must load its terrain");
+  h.loads.at(-1)([{},{}]);
+  h.loads.at(-2)([{}]);
+  await flush();
+  assert.ok(h.frames.at(-1).endsWith("/8/2"),"arrival of stale terrain must not replace the active step");
   assert.equal(tracker.focused.mode,"portal");
   await sample(500,100,104000);
   assert.ok(h.guide.checkpoint.frozen);
@@ -641,19 +653,21 @@ test("cache-only consent keeps map networking off, nearby mode starts without op
   h.guide.close();
 });
 
-test("quick access pauses the countdown and moves the overlay away from the panel",async()=>{
+test("quick access pauses the countdown, keeps the panel map and clears the duplicate game overlay",async()=>{
   const h=await readyWalk();
   await h.see(0,6);
   h.guide.setPanelOpen(true);
   h.press(33);
   await h.see(0,18);
-  assert.equal(h.positions.at(-1),"center");
+  assert.equal(h.frames.at(-1),"clear");
+  assert.ok(h.guide.preview.includes("knights/0/"));
   assert.equal(h.guide.progress.countdown,undefined);
   assert.equal(h.guide.progress.index,0);
   h.guide.setPanelOpen(false);
   await h.see(0,9);
   assert.equal(h.guide.progress.index,1);
   assert.equal(h.positions.at(-1),"right");
+  assert.ok(h.frames.at(-1).includes("knights/1/"));
   assert.equal(h.trackers.length,1);
   h.guide.close();
 });

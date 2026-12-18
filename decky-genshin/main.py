@@ -39,7 +39,7 @@ MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, Recursion
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.6.0"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.7.0"})
     with urlopen(req, timeout=4) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -112,8 +112,8 @@ def _frame(png, position, size, opacity):
     if not isinstance(png, str) or not 32 <= len(png) <= 650000:
         raise ValueError("浮窗图片大小异常")
     raw = base64.b64decode(png, validate=True)
-    if raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:24] != b"IHDR\x00\x00\x02\x58\x00\x00\x00\xf8":
-        raise ValueError("浮窗图片必须为 600×248 PNG")
+    if raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:24] != b"IHDR\x00\x00\x01\x68\x00\x00\x01\xfe":
+        raise ValueError("浮窗图片必须为 360×510 PNG")
     return json.dumps(dict(png=png, position=position, size=size, opacity=opacity)).encode() + b"\n"
 
 

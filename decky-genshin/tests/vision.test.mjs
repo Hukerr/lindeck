@@ -56,12 +56,34 @@ test("map correlation handles the outdoor and city zoom, player movement and HUD
   }
 });
 
+test("an outdoor minimap spanning 300 units can lock without a manual scale adjustment",async()=>{
+  const locator=new Locator(atlas,512,{x:0,y:0,span:1024},false);
+  const a=await locator.locate(mini(282,221,150));
+  assert.ok(a && Math.hypot(a.x-52,a.y+70)<6);
+  assert.ok(Math.abs(a.span-300)<9);
+});
+
 test("uniform or repeated terrain is insufficient for a fix",async()=>{
   const locator=new Locator(atlas,512,{x:0,y:0,span:1024},false);
   assert.equal(await locator.locate(image(160,()=>[60,110,90])),null);
   const repeat=(x,y)=>terrain(x%128,y%128);
   const duplicates=new Locator(image(512,repeat),512,{x:0,y:0,span:512},true);
   assert.equal(await duplicates.locate(image(160,(x,y)=>repeat(192+(x-80)*119/160,192+(y-80)*119/160))),null);
+});
+
+test("300-unit outdoor views reject repeated terrain within and across reference windows",async()=>{
+  const repeat=(x,y)=>terrain(x%213,y);
+  const ref=new Locator(image(512,repeat),512,{x:0,y:0,span:1024},false);
+  // The two identical patches fall between different coarse search positions.
+  const copy=image(160,(i,j)=>repeat(107+(i-80)*150/160,154+(j-80)*150/160));
+  assert.equal(await ref.locate(copy),null);
+
+  const near=region(0,0), far=region(6400,0,512,0);
+  const frame=mini(212,233,300);
+  const first=await near.locate(frame);
+  assert.ok(first && Math.hypot(first.x-212,first.y-233)<6);
+  assert.equal(await locateAmong([near,far],frame),null);
+  assert.equal(await locateAmong([far,near],frame,first,()=>false,1,true),null);
 });
 
 test("two consistent fixes to acquire, no stale directions, reacquire after teleport",()=>{

@@ -4,7 +4,7 @@ type Pixel = { x: number; y: number; tint: number };
 type Heading = { degrees: number; confidence: number };
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
-function direction(points: Pixel[], size: number): Heading | null {
+function direction(points: Pixel[], size: number, cyan: boolean): Heading | null {
   const area = points.length;
   if (area < Math.max(18, size * size * 0.0014) || area > size * size * 0.017) return null;
   const cx = points.reduce((s, p) => s + p.x, 0) / area;
@@ -56,9 +56,9 @@ function direction(points: Pixel[], size: number): Heading | null {
     const shape = axial / r2 + 1.6 * notch;
     candidates.push({ angle, tint, shape });
   }
-  const colored = candidates.some(c => c.tint > 9);
+  const colored = candidates.some(c => c.tint > (cyan ? 6 : 9));
   const score = (c: typeof candidates[number]) =>
-    colored ? c.tint / 30 + 0.22 * c.shape : c.shape;
+    colored ? c.tint / (cyan ? 24 : 30) + 0.22 * c.shape : c.shape;
   candidates.sort((a, b) => score(b) - score(a));
   const [best, next] = candidates;
   const gap = score(best) - score(next);
@@ -99,7 +99,11 @@ export function estimateHeading(rgba: Uint8ClampedArray, size: number): Heading 
       const x = pos % side, y = Math.floor(pos / side);
       if (!x || !y || x === side - 1 || y === side - 1) { edge = true; continue; }
       const k = index(pos);
-      points.push({ x: origin + x, y: origin + y, tint: rgba[k + 1] - rgba[k + 2] });
+      // On the cyan glyph the rear wedge brightens both G and B. Subtracting
+      // blue cancels the cue on a scaled or compressed minimap. Compare G
+      // within the same glyph. Deep blue pointers retain the hue test.
+      const tint = kind === 1 ? rgba[k + 1] : rgba[k + 1] - rgba[k + 2];
+      points.push({ x: origin + x, y: origin + y, tint });
       for (const next of [pos - 1, pos + 1, pos - side, pos + side]) {
         if (mask[next] !== kind) continue;
         if (kind === 2 && Math.abs(rgba[index(next)] - rgba[k]) > 44) continue;
@@ -108,7 +112,7 @@ export function estimateHeading(rgba: Uint8ClampedArray, size: number): Heading 
       }
     }
     if (edge) continue;
-    const found = direction(points, size);
+    const found = direction(points, size, kind === 1);
     if (!found) continue;
     if (result) return null;
     result = found;

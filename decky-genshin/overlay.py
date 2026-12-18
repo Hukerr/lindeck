@@ -17,7 +17,7 @@ import struct
 from typing import NamedTuple
 
 
-IMAGE_SIZE = (600, 248)
+IMAGE_SIZE = (360, 510)
 MAX_LINE = 1 << 20  # Even an uncompressible RGBA frame fits after base64 encoding.
 
 
@@ -45,7 +45,7 @@ def parse_frame(line: bytes) -> Frame:
     # Bound decoded dimensions before passing the stream to libpng via Cairo.
     if (len(png) < 33 or png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
             or struct.unpack_from(">II", png, 16) != IMAGE_SIZE):
-        raise ValueError("浮窗需要 600×248 PNG 图片")
+        raise ValueError("浮窗需要 360×510 PNG 图片")
     return Frame(png, position, size, float(opacity))
 
 
@@ -53,14 +53,13 @@ def placement(width: int, height: int, position: str, size: str) -> tuple[int, i
     """Scale uniformly, capping height on ultrawide displays."""
     if width <= 0 or height <= 0:
         raise ValueError("屏幕尺寸无效")
-    scale = min(width * 0.22 / IMAGE_SIZE[0], height * 0.16 / IMAGE_SIZE[1])
+    scale = min(width * 0.1875 / IMAGE_SIZE[0], height * 0.425 / IMAGE_SIZE[1])
     if size == "large":
-        scale *= 1.32
-    padding = round(width * 0.018)
+        scale *= 1.30
+    # Leave room for the party portraits on the right and the top icons.
+    padding = round(min(width * 0.10, height * 0.16))
     space = width - round(IMAGE_SIZE[0] * scale)
     x = {"left": padding, "center": space // 2, "right": space - padding}[position]
-    # On the 800p controller HUD the top-right icons/latency take ~80 px.
-    # Keep the entire card in the gap before the first character portrait.
     return x, round(height * (0.115 if position == "right" else 0.085)), scale
 
 
