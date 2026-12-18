@@ -6,12 +6,13 @@ import type { Plan, PlannedRoute } from "./planner";
 import { mapImages, paint, setMapOnline, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { calibration, type Calibration } from "./vision";
+import { BackKeys, type BackPair } from "./backkeys";
 
 type Position = "left" | "center" | "right";
 type Size = "small" | "large";
 type Settings = {
   route: string; ledger: Ledger; position: Position; size: Size;
-  auto: boolean; dwell: number;
+  auto: boolean; dwell: number; pair: BackPair;
   opacity: number; online: boolean; enabled: boolean; buttons: boolean; binding: number;
   crop: Calibration;
 };
@@ -26,7 +27,8 @@ const show = callable<[string, Position, Size, number], Reply>("show_overlay");
 function restore(saved: Saved, choices: Route[]): Settings {
   return {
     crop: calibration(saved.crop),
-    route: choices.find(r => r.id === saved.route)?.id ?? choices[0].id,
+    route: choices.find(r => r.id === saved.route)?.id ?? choices.find(r=>r.kind==="一条龙")?.id ?? choices[0].id,
+    pair:saved.pair==="upper" ? "upper" : "lower",
     ledger: migrate(choices, saved.ledger, saved.progress),
     auto: saved.auto !== false, dwell: [3,5,9].includes(saved.dwell!) ? saved.dwell! : 5,
     position: saved.position === "left" || saved.position === "center" ? saved.position : "right",
@@ -71,7 +73,9 @@ export class Guide {
     for (const p of plans) {
       this.byRoute.set(p.id, p);
       for (const section of p.sections) this.byRoute.set(section.id, p);
-      for (const r of routes) if (p.all.points.some(point => point.id === r.points[0].id)) this.byRoute.set(r.id,p);
+      if (p.kind!=="mixed") {
+        for (const r of routes) if (p.all.points.some(point => point.id === r.points[0].id)) this.byRoute.set(r.id,p);
+      }
     }
     this.settings = restore({},this.choices);
     this.progress = resume(this.route,this.settings.ledger);
@@ -84,6 +88,7 @@ export class Guide {
   game = currentGame();
   showing = false;
   inputAvailable = false;
+  get keysVerified() { return this.keys.verified; }
   // Never persist screen capture consent, coordinates or preview images.
   private tracker?: Tracking;
   private nav?: NavigationFrame;
@@ -111,7 +116,7 @@ export class Guide {
   private saving = Promise.resolve();
   private tick?: ReturnType<typeof setInterval>;
   private input?: { unregister(): void };
-  private held = new Map<number,{at:number; id:number; game:number; recent:number}>();
+  private keys = new BackKeys();
   private lastBeat = 0;
   private listeners = new Set<() => void>();
 
@@ -140,7 +145,7 @@ export class Guide {
   setPanelOpen(visible:boolean) {
     if (this.disposed || visible===this.panelOpen) return;
     this.panelOpen=visible;
-    this.held.clear();
+    this.keys.clear();
     this.arrival.sample(this.route.points[this.progress.index], null, Date.now());
     this.progress.countdown=undefined;
     // Keep showing the route without covering the right-hand panel.
@@ -201,6 +206,7 @@ export class Guide {
     const switchRoute = changed && this.tracking && currentGame().id===this.trackingGame;
     const wasNearby = this.nearMode;
     const mapChange = change.online!==undefined && change.online!==this.settings.online;
+    if (change.pair!==undefined && change.pair!==this.settings.pair) this.keys.reset();
     if (changed || change.enabled === false || mapChange ||
         change.binding !== undefined) this.stopTracking();
     this.settings = { ...this.settings, ...change };
@@ -231,7 +237,7 @@ export class Guide {
     this.pendingGame = 0;
     this.pendingNear = this.nearMode = this.autoPaused = false;
     this.lastAuto=undefined;
-    this.held.clear();
+    this.keys.clear();
     this.nearbyStart.reset();
     this.arrival.reset();
     this.progress.countdown = undefined;
@@ -267,7 +273,9 @@ export class Guide {
         currentGame().id === this.trackingGame,
       async (nav, pixels) => {
         if (this.tracker !== tracker || currentGame().id !== this.trackingGame) return;
-        this.nav = nav;
+        this.nav = nav.fix && !reliable(nav.fix)
+          ? { ...nav, fix:null, heading:null, status:"正在复核位置" }
+          : nav;
         if (this.calibrationCanvas && pixels) {
           const ctx = this.calibrationCanvas.getContext("2d");
           const image = ctx?.createImageData(160,160);
@@ -279,7 +287,7 @@ export class Guide {
         const step = this.progress;
         const target = this.route.points[step.index];
         const now=Date.now();
-        const pressing=[...this.held.values()].some(button=>now-button.at<5000);
+        const pressing=this.keys.pressing(now);
         const canGuide = !this.finished && !step.reviewing && !this.calibrationCanvas &&
           !this.autoPaused && !this.panelOpen && !pressing;
         const canAdvance = canGuide && this.settings.auto &&
@@ -299,7 +307,7 @@ export class Guide {
       message => {
         if (this.tracker!==tracker) return;
         this.cameraStatus=message;
-        this.notify();
+        this.redraw();
       }, this.settings.online);
     this.tracker = tracker;
     this.redraw();
@@ -309,7 +317,8 @@ export class Guide {
 
   private get cues() {
     return { paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
-      buttons:this.settings.buttons && this.inputAvailable, unsaved:Boolean(this.saveError) };
+      buttons:this.settings.buttons && this.keys.verified, unsaved:Boolean(this.saveError),
+      cameraStatus:this.cameraStatus };
   }
 
   private previewFrame() {
@@ -334,6 +343,7 @@ export class Guide {
 
   move(action: Change | number, automatic = false) {
     if (!this.ready || this.disposed) return;
+    this.keys.clear();
     const route = this.route;
     const previous=this.progress.index;
     const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode);
@@ -351,6 +361,7 @@ export class Guide {
     if (this.disposed) return;
     const old = this.game;
     this.game = currentGame();
+    if (old.id !== this.game.id) this.keys.reset();
     if (this.pendingGame && this.pendingGame !== this.game.id) this.pendingGame = 0;
     const active = this.settings.enabled && this.recognized;
     if (this.tracker && (!active || this.trackingGame !== this.game.id)) this.stopTracking();
@@ -396,32 +407,30 @@ export class Guide {
     if (!this.active || !this.settings.buttons) {
       this.input?.unregister();
       this.input = undefined;
-      this.held.clear();
+      this.keys.reset();
     } else if (!this.input) {
       // Steam's public controller UI messages, LBACK and RBACK. No simulated
       // input and no changes to the game's Steam Input configuration.
       try {
-        this.input = window.SteamClient.Input.RegisterForControllerInputMessages((_index, key, pressed) => {
-          if (key !== 32 && key !== 33) return;
-          const held=this.held.get(key);
-          if (!pressed) this.held.delete(key);
+        this.input = window.SteamClient.Input.RegisterForControllerInputMessages((controller, key, pressed) => {
           if (!this.active || !this.showing || this.disposed || this.panelOpen || !this.settings.buttons ||
-              currentGame().id !== this.game.id) return;
+              currentGame().id !== this.game.id) {
+            this.keys.clear();
+            return;
+          }
           const id=this.route.points[this.progress.index].id;
-          const now=Date.now();
-          if (pressed) {
-            if (!held) this.held.set(key,{ at:now,id,game:this.game.id,recent:this.recentIndex });
-            return;
+          const action=this.keys.event(controller,key,pressed,{
+            pair:this.settings.pair, game:this.game.id, id, recent:this.recentIndex, now:Date.now(),
+          });
+          switch (action) {
+            case "pause": this.togglePause(); break;
+            case "visit":
+              if (!this.progress.reviewing && !this.progress.collected.includes(id)) this.move("visit");
+              break;
+            case "undoRecent": this.correctLast(true); break;
+            case "confirmRecent": this.correctLast(false); break;
+            case "previous": case "collect": this.move(action); break;
           }
-          if (!held || held.game!==this.game.id || held.id!==id || now<held.at || now-held.at>5000) return;
-          if (now-held.at>=700) {
-            if (key===32) this.togglePause();
-            else if (!this.progress.reviewing && !this.progress.collected.includes(id)) this.move("visit");
-            return;
-          }
-          if (held.recent!==this.recentIndex) return;
-          if (held.recent>=0) this.correctLast(key===32);
-          else this.move(key===32 ? "previous" : "collect");
         });
       } catch { this.input = undefined; }
     }

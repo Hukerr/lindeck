@@ -30,17 +30,38 @@ def mock_map():
                  {"id": 9, "name": "独立地下地图", "map_id": 9}],
         categories=[
             {"id": 1, "children": [label(3, "传送锚点", 1), label(154, "秘境", 1)]},
-            {"id": 4, "children": [label(5, "风神瞳", 1), label(141, "绯红玉髓", 1)]},
+            {"id": 4, "children": [label(5, "风神瞳", 1), label(834, "影生翼滴", 1)]},
             {"id": 13, "children": [label(44, "精致的宝箱", 2)]},
             {"id": 186, "children": [label(547, "地方传奇", 1), label(18, "指引仙灵", 2)]},
         ],
         locations=[region(10, 1, "甲区", 0), region(20, 2, "乙区", 100)],
         pins=[marker(1, 3, 1), marker(2, 5, 2), marker(3, 44, 2), marker(4, 44, 2, {"3": 43}),
-              marker(5, 18, 1), marker(6, 18, 0), marker(7, 547, 2), marker(8, 141, 1), marker(9, 154, 1)],
+              marker(5, 18, 1), marker(6, 18, 0), marker(7, 547, 2), marker(8, 834, 1), marker(9, 154, 1)],
     )
 
 
 class ImportTests(unittest.TestCase):
+    def test_extra_labels_preserve_coordinates_and_dragonspine_region(self):
+        fixture = mock_map()
+        fixture["nations"][0]["name"] = "蒙德"
+        fixture["locations"].append(dict(fixture["locations"][0], id="69", name="龙脊雪山", l_x=100, r_x=300))
+        labels = fixture["categories"][1]["children"]
+        labels.extend([{"id": 141, "point_count": 1, "name": "绯红玉髓"},
+                       {"id": 356, "point_count": 1, "name": "旋曜玉帛"}])
+        pin = fixture["pins"][0]
+        fixture["pins"].extend([dict(pin, id=10, label_id=141), dict(pin, id=11, label_id=356, icon_sign=1)])
+        # Both points are near the other region. Only the Agate overrides it.
+        built = importer.build(**fixture)
+        self.assertEqual(built["points"][-2:], [[10, 31.57, 1, 69, 141, 0], [11, 31.57, 1, 10, 356, 1]])
+        self.assertEqual([row for row in built["labels"] if row[1] == "extra"],
+                         [[141, "extra", "绯红玉髓"], [356, "extra", "旋曜玉帛"]])
+        fixture["locations"].pop()
+        with self.assertRaisesRegex(ValueError, "Dragonspine"):
+            importer.build(**fixture)
+        labels[-1]["name"] = "其它收集物"
+        with self.assertRaisesRegex(ValueError, "collectible name"):
+            importer.build(**fixture)
+
     def test_filters_unassigned_records_and_preserves_official_nation_over_distance(self):
         fixture = mock_map()
         atlas = importer.build(**fixture)
@@ -77,7 +98,15 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(labels), len(data["labels"]))
         self.assertNotIn(547, labels)
         self.assertEqual({key for key, kind in labels.items() if kind == "chest"}, importer.CHESTS)
-        self.assertEqual(set(labels.values()), {"waypoint", "statue", "chest", "oculus", "puzzle"})
+        self.assertEqual(set(labels.values()), {"waypoint", "statue", "chest", "oculus", "puzzle", "extra"})
+        self.assertEqual({key:name for key, kind, name in data["labels"] if kind == "extra"},
+                         {141:"绯红玉髓", 356:"旋曜玉帛"})
+        extras = [row for row in data["points"] if labels[row[4]] == "extra"]
+        self.assertEqual(Counter(row[4] for row in extras), {141:80, 356:145})
+        self.assertEqual({row[3] for row in extras if row[4] == 141}, {69})
+        self.assertIn([69, "蒙德", "龙脊雪山"], data["areas"])
+        self.assertEqual(Counter(areas[row[3]] for row in extras if row[4] == 356),
+                         {"蒙德":10, "璃月":14, "稻妻":8, "须弥":26, "枫丹":22, "纳塔":25, "挪德卡莱":20, "至冬":20})
         self.assertEqual({row[3] for row in data["points"] if row[4] in importer.TRAVEL and row[5] == 0}, set(areas))
         last = 0
         for row in data["points"]:

@@ -27,7 +27,7 @@ export type NavigationFrame = { chart: Chart; fix: Fix | null; heading: number |
 export function legFor(route: Route, index: number, from = index - 1) {
   if ("anchor" in route.points[index]) return plannedLeg(route as PlannedRoute,index,from);
   const leg = segment(route,index);
-  return { ...leg, teleport:index===0, clipped:false, distance:Math.round(Math.hypot(
+  return { ...leg, teleport:index===0, crossing:false, clipped:false, distance:Math.round(Math.hypot(
     leg.target.x-leg.start.x,leg.target.y-leg.start.y)) };
 }
 
@@ -76,7 +76,7 @@ async function buildCanvas(area: Area, overview:boolean,online:boolean) {
   return canvas;
 }
 
-type Cues = { paused:boolean; nearby:boolean; recent:number; buttons:boolean; unsaved:boolean };
+type Cues = { paused:boolean; nearby:boolean; recent:number; buttons:boolean; unsaved:boolean; cameraStatus?:string };
 export function paint(route: Route, progress: Step, tiles: Picture[], live?: NavigationFrame, cues?: Cues): string {
   const canvas = document.createElement("canvas");
   canvas.width = 600;
@@ -104,9 +104,11 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   const leg = legFor(route, index, progress.from);
   const { start, target, direction } = leg;
   const fix = live?.fix;
+  const searching = !fix && Boolean(live || cues?.cameraStatus);
   const from = fix ?? start;
   const x = fix?.x ?? leg.x, y = fix?.y ?? leg.y;
   const distance = Math.hypot(target.x-from.x,target.y-from.y);
+  const crossing = leg.crossing && (!fix || distance>240);
   const span = fix ? Math.max(62, Math.min(fix.span*.85,distance*2.65)) : leg.span;
   const checked = new Set([...visited, ...collected]);
   const finished = !progress.reviewing && checked.size === route.points.length;
@@ -157,21 +159,25 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
     const [px, py] = project(p.x, p.y);
     if (px < -3 || px > 115 || py < -3 || py > 115) continue;
     dot(px, py, 3.5, "#172638");
-    dot(px, py, 2.2, checked.has(p.id) ? "#82adad" : white);
+    const category = (p as Partial<PlannedRoute["points"][number]>).category;
+    const color = route.kind!=="一条龙" ? white : category==="oculus" ? "#7ce3ff"
+      : category==="puzzle" ? "#e4baff" : category==="extra" ? "#ffaea1" : white;
+    dot(px, py, 2.2, checked.has(p.id) ? "#82adad" : color);
   }
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(ax, ay);
-  ctx.lineTo(bx, by);
-  ctx.lineWidth = 4.5;
-  ctx.strokeStyle = "#102333";
-  ctx.stroke();
-  ctx.setLineDash([3, 3]);
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = gold;
-  ctx.stroke();
-  ctx.setLineDash([]);
-  if (scale < 1) {
+  if (!searching && !crossing && !finished) {
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = "#102333";
+    ctx.stroke();
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = gold;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (scale < 1 && !searching && !crossing) {
     ctx.save();
     ctx.translate(bx,by);
     ctx.rotate(Math.atan2(ty-56,tx-56));
@@ -197,7 +203,7 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
     ctx.strokeStyle = "#0c2434"; ctx.lineWidth = 3; ctx.stroke();
     ctx.fillStyle = mint; ctx.fill();
     ctx.restore();
-  } else if (!live || fix) {
+  } else if (!searching) {
     dot(ax, ay, 6, "#0e2736");
     dot(ax, ay, 4, mint);
   }
@@ -207,14 +213,16 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   ctx.restore();
   const pin = (route as PlannedRoute).points[index];
   const mode = progress.reviewing ? "复核" : cues?.paused ? "暂停" : cues?.nearby ? "就近" : route.kind;
-  text((pin.anchor?.place || pin.area || route.area) + " · " + mode, 127, 19, 12, 104, "#bee1ee");
+  text((pin.chapter?.name || pin.anchor?.place || pin.area || route.area) + " · " + mode, 127, 19, 12, 104, "#bee1ee");
   ctx.textAlign = "right";
   // In nearest-first mode the target number can move backwards. Show
   // distinct stops reached instead of implying that skipped IDs are done.
   text((cues?.nearby ? checked.size : index + 1) + "/" + route.points.length, 292, 19, 12, 58, white);
   ctx.textAlign = "left";
-  const cue = fix && live ? turnCue(fix,target,live.heading)
-    : live ? live.status : leg.teleport ? "从锚点出发" : "往" + direction;
+  const cue = searching ? (live?.status || (cues?.cameraStatus?.includes("正在") ? "等待定位" : "定位暂停"))
+    : crossing ? "先走空中传送门"
+    : fix && live ? turnCue(fix,target,live.heading)
+    : leg.teleport ? "从锚点出发" : "往" + direction;
   const message = finished ? (collected.length===route.points.length ? "本线已收齐" : "已走完 · 待核 " + visited.length)
     : done ? "已收集" : countdown ? "已到附近 · " + countdown + " 秒后切换" : cue;
   text(message, 127, 43, 17, 164, done || finished ? mint : gold, 700);
@@ -229,11 +237,13 @@ export function paint(route: Route, progress: Step, tiles: Picture[], live?: Nav
   const showAnchor = leg.teleport && (!fix || distance > 140) && !finished;
   const last = cues && cues.recent >= 0 ? route.points[cues.recent] : null;
   const next = countdown && progress.ahead?.length ? legFor(route,progress.ahead[0],index) : null;
-  const outgoing = !next ? "" : next.teleport ? "建议传送 · " + next.start.name
+  const outgoing = !next ? "" : next.crossing ? "乘风场进入空中传送门" : next.teleport ? "建议传送 · " + next.start.name
     : next.distance < 4 ? "同一位置，留意高差" : "往" + next.direction + "约" + next.distance + "格";
   const hint = cues?.unsaved ? "进度保存失败，请检查本机存储。"
     : last && cues?.buttons ? "刚到过 · " + last.name + "\n左背键撤回  右背键补记"
     : finished ? (visited.length ? "本线待核 " + visited.length + " 个，已确认 " + collected.length + " 个。" : "本条路线的目标均已确认。")
+    : searching ? (live ? "暂停切点 · 等待可靠位置" : cues?.cameraStatus ?? "等待定位")
+    : crossing ? "誓言岬三只仙灵归位后，乘风场进入传送门。"
     : showAnchor ? start.name + "\n传送后往" + direction + (leg.distance ? "约" + leg.distance + "格" : "")
     : next ? "下一站 · " + next.target.name + "\n" + outgoing
     : target.tip;

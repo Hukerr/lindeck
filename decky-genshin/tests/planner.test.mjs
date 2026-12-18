@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { buildPlans, plannedLeg } from "../src/planner.ts";
+import { buildPlans, plannedLeg, videoReference } from "../src/planner.ts";
 
 const base = {
   mapId: 2,
@@ -72,6 +72,7 @@ test("bundled atlas has complete, continuous, non-duplicating nationwide walks",
   const atlas = JSON.parse(readFileSync(process.env.GENSHIN_ATLAS ?? new URL("../src/atlas.json", import.meta.url), "utf8"));
   const plans = buildPlans(atlas);
   const ids = new Set();
+  const mixed = new Set();
   const routes = new Set();
   const anchors = new Set();
   for (const plan of plans) {
@@ -92,13 +93,15 @@ test("bundled atlas has complete, continuous, non-duplicating nationwide walks",
           assert.ok(Math.max(...values) - Math.min(...values) <= 620);
         }
         for (const p of route.points) {
-          assert.ok(!ids.has(p.id));
-          ids.add(p.id);
+          const pool=plan.kind==="mixed" ? mixed : ids;
+          assert.ok(!pool.has(p.id));
+          pool.add(p.id);
           assert.equal(p.sectionId, route.id);
           assert.equal(p.area, route.points[0].area);
           assert.equal(p.layer, route.points[0].layer);
           assert.ok(plan.anchors.includes(p.anchor));
-          assert.ok(p.tip.includes(p.anchor.name));
+          if (plan.kind!=="mixed") assert.ok(p.tip.includes(p.anchor.name));
+          else assert.ok(p.tip.trim() && p.category);
         }
       }
       for (let i = 0; i < route.points.length; i++) {
@@ -109,10 +112,46 @@ test("bundled atlas has complete, continuous, non-duplicating nationwide walks",
       }
     }
   }
-  assert.equal(ids.size + anchors.size, atlas.points.length);
+  assert.equal(ids.size,9488);
+  assert.equal(mixed.size,9713);
+  assert.equal(mixed.size + anchors.size, atlas.points.length);
+  assert.ok([...ids].every(id=>mixed.has(id)));
+  assert.equal(plans.filter(p=>p.kind==="mixed").length,8);
   const mond = plans.find(p => p.label === "蒙德宝箱一览");
   assert.match(mond.all.start.name, /骑士团楼顶/);
   assert.match(plans.find(p => p.label === "蒙德神瞳一览").all.start.name, /风起地/);
   assert.match(plans.find(p => p.label === "璃月宝箱一览").all.start.name, /璃月港/);
   assert.match(plans.find(p => p.label === "璃月神瞳一览").all.start.name, /望舒客栈/);
+});
+
+test("mixed routes interleave types by location, with approximate regional references only",()=>{
+  const data=JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8"));
+  const mixed=buildPlans(data).filter(p=>p.kind==="mixed");
+  const mond=mixed.find(p=>p.nation==="蒙德");
+  const route=mond.all;
+  assert.equal(route.points.length,968);
+  assert.equal(route.start.id,17);
+  assert.match(route.start.name,/誓言岬/);
+  assert.equal(new Set(mond.sections[0].points.map(p=>p.category)).size,3);
+  assert.equal(route.points.filter(p=>p.name==="绯红玉髓").length,80);
+  assert.equal(route.points.filter(p=>p.name==="旋曜玉帛").length,10);
+  const at=id=>route.points.find(p=>p.id===id);
+  assert.match(videoReference("蒙德",at(393)).url,/BV1cE4m197fY\/\?p=2$/);
+  assert.match(videoReference("蒙德",at(2118)).url,/\?p=23$/);
+  assert.match(videoReference("蒙德",at(115)).url,/\?p=9$/);
+  assert.match(videoReference("蒙德",route.points.find(p=>p.name==="绯红玉髓")).url,/BV1BWknYKEgB/);
+  assert.equal(videoReference("璃月",mixed.find(p=>p.nation==="璃月").all.points[0]),null);
+  const sources=new Set();
+  for(const plan of mixed) for(const p of plan.all.points){
+    const video=videoReference(plan.nation,p);
+    if (!video) continue;
+    assert.match(video.url,/^https:\/\/www\.bilibili\.com\/video\/BV[A-Za-z0-9]{10}\/(\?p=[1-9]\d?)?$/);
+    sources.add(video.url.split("?")[0]);
+  }
+  assert.equal(sources.size,19);
+  const reef=route.points.findIndex(p=>p.chapter.name==="马斯克礁");
+  assert.equal(plannedLeg(route,reef).crossing,true);
+  assert.equal(plannedLeg(route,reef+1).crossing,false);
+  assert.equal(route.points.slice(0,reef).filter(p=>p.name==="指引仙灵").length,3);
+  for(let i=1;i<route.points.length;i++) assert.ok(route.points[i].chapter.order>=route.points[i-1].chapter.order);
 });

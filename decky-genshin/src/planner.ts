@@ -1,18 +1,21 @@
 // Pure planning for the public map_id=2 point snapshot. All coordinates are in
 // the map's zero-zoom plane: east is +x and south is +y. No network or game I/O.
-export type PlanKind = "chest" | "oculus" | "puzzle";
+type Single = "chest" | "oculus" | "puzzle";
+export type Category = Single | "extra";
+export type PlanKind = Single | "mixed";
 type AnchorKind = "waypoint" | "statue";
 export type MapData = {
   mapId: number;
   mapVersion?: string;
   areas: readonly (readonly [number, string, string])[];
-  labels: readonly (readonly [number, PlanKind | AnchorKind, string])[];
+  labels: readonly (readonly [number, Category | AnchorKind, string])[];
   points: readonly (readonly [number, number, number, number, number, number, string?])[];
 };
 type XY = { x: number; y: number };
 type Pin = XY & { id: number; area: string; layer: number; name: string; tip: string };
 export type Anchor = Pin & { kind: AnchorKind; place: string };
-export type PlannedPoint = Pin & { anchor: Anchor; sectionId: string };
+type Target = Pin & { category: Category };
+export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter };
 export type PlannedRoute = {
   id: string; area: string; kind: string; start: Anchor; points: PlannedPoint[];
 };
@@ -21,7 +24,8 @@ export type Plan = {
   anchors: Anchor[]; all: PlannedRoute; sections: PlannedRoute[];
 };
 
-const categories = { chest: "宝箱", oculus: "神瞳", puzzle: "解谜" };
+const categories = { chest: "宝箱", oculus: "神瞳", puzzle: "解谜", mixed:"一条龙" };
+export const categoryNames = {chest:"宝箱",oculus:"神瞳",puzzle:"解谜",extra:"玉帛及玉髓"};
 const floors = ["", "地下", "水下", "水下洞穴"];
 const directions = ["东", "东南", "南", "西南", "西", "西北", "北", "东北"];
 const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
@@ -39,6 +43,8 @@ const landmarks = new Map<number, [number, number, string]>([
   [55, [2.5, 70.5, "蒙德城骑士团楼顶锚点"]],
   [57, [128, 47, "蒙德城东侧锚点"]],
   [13, [516.5, 404, "风起地七天神像"]],
+  [17, [1254, 897.5, "誓言岬西南锚点"]],
+  [18, [689, 875.5, "达达乌帕谷西北锚点"]],
   [10, [889, -483.5, "望风角北侧锚点"]],
   [51, [-1075, 1449.5, "望舒客栈锚点"]],
   [33, [-1004, 1056, "荻花洲七天神像"]],
@@ -159,28 +165,122 @@ function orderWalk(points: PlannedPoint[], first: number) {
   return ordered;
 }
 
-function makePlan(nation: string, kind: PlanKind, pins: Pin[], anchors: Anchor[]): Plan {
+// Region-level cross references to the creator's public chapter index.
+// These are not video point numbers. The actual walk uses our own map IDs,
+// clustering, distance and floor constraints, independent of video playback.
+type Chapter = { name:string; order:number; bvid?:string; part?:number; end?:number; note?:string };
+const MOND = "BV1cE4m197fY";
+const chapter = (name:string, part:number, end=part, note?:string):Chapter =>
+  ({name,order:part,bvid:MOND,part,end,note});
+
+// Source: https://www.bilibili.com/list/ml3324613945 . Match only stated
+// regions. These links are opened on demand, never fetched while navigating.
+const references: [string,string,string[]][] = [
+  ["璃月","BV13A4m1j7d8",["沉玉谷·上谷","沉玉谷·南陵","来歆山"]],
+  ["须弥","BV1xw4m1v7cf",["阿陀河谷","善见地","桓那兰那","二净甸","道成林","护世森","失落的苗圃"]],
+  ["须弥","BV1P24y1A7J4",["荒石苍漠","浮罗囿"]],
+  ["枫丹","BV1Cm4y1n7VS",["枫丹廷区","苍晶区","白露区"]],
+  ["枫丹","BV16z4y137cn",["黎翡区","枫丹动能工程科学研究院区"]],
+  ["枫丹","BV1ww411x7rm",["伊黎耶林区","莫尔泰区"]],
+  ["枫丹","BV1qH4y1A74y",["诺思托伊区"]],
+  ["纳塔","BV14Z421L7DN",["踞石山","涌流地","万火之瓯","坚岩隘谷"]],
+  ["纳塔","BV1P6SNYREo8",["镜璧山","翘枝崖","奥奇卡纳塔"]],
+  ["纳塔","BV13zoeYeEuJ",["安饶之野"]],
+  ["纳塔","BV1AihAz5EsW",["悠悠度假村"]],
+  ["挪德卡莱","BV1CMHQzsEJV",["伦波岛","希汐岛","帕哈岛"]],
+  ["挪德卡莱","BV1qprpBcEZN",["烟硌山峰","逐浪野","虚海望"]],
+  ["挪德卡莱","BV1uMTY6aEZv",["杜南纳深坑"]],
+  ["至冬","BV1BMgj6MEz4",["焰羽谷","古兽冰原","霜殛寒峰","永凝冻土","白桦雪藏地"]],
+  ["至冬","BV1PyxQ6sEbH",["新基捷城","如翼之峰"]],
+];
+
+function region(nation:string, pin:Target):Chapter | undefined {
+  const {x,y,area}=pin;
+  if (nation!=="蒙德") return;
+  if (area==="风啸山坡") {
+    if (x>1560) return {...chapter("马斯克礁",2),order:2.5,
+      note:"先在誓言岬引导三只仙灵归位，乘风场进入空中的传送门。"};
+    if (x>=1150) return chapter("誓言岬",2);
+    if (y>=659 && x>=585) return chapter("达达乌帕谷",3,7);
+    if (x>760 && y>=402) return chapter("鹰翔海滩",8);
+    return chapter("风起地周边",9,12);
+  }
+  if (area==="坠星山谷") {
+    if (x>1400) return chapter("无人岛",15,15,"离岸很远，先确认体力与过海路线。");
+    if (x<245 && y>=-120) return chapter("蒙德城周边",23,24);
+    if (y<-400 && x>757) return chapter("望风角",18,19);
+    if (y<-370) return chapter("望风山地",20,22);
+    if (x>835 && y<-127) return chapter("摘星崖",14);
+    if (x>=753 && y>=-127) return chapter("千风神殿",13);
+    if (y<-154 && x>410) return chapter("星落湖周边",17);
+    if (x<245) return chapter("果酒湖周边",23,24);
+    return chapter("低语森林周边",16);
+  }
+  if (area==="苍风高地") {
+    if (x>=-72) return chapter("清泉镇周边",25,26);
+    if (y>=360) return chapter("晨曦酒庄周边",27,28);
+    return chapter("奔狼领周边",29,32);
+  }
+  if (area==="明冠山地") return x>-570 ? chapter("明冠峡",33) :
+    chapter("风龙废墟",34,39,"风龙废墟需推进魔神任务后进入。");
+  if (area==="龙脊雪山") return {name:area,order:44,bvid:"BV1BWknYKEgB",note:"注意严寒值，提前找好取暖点。"};
+  if (area==="风息山") return {name:area,order:45,bvid:"BV1YiDjB8EK9"};
+  return undefined;
+}
+
+export function videoReference(nation:string, point:PlannedPoint) {
+  if (nation!=="蒙德") {
+    const ref=references.find(([country,,areas])=>country===nation && areas.includes(point.area));
+    return ref ? {title:point.area, url:"https://www.bilibili.com/video/"+ref[1]+"/"} : null;
+  }
+  const c = nation==="蒙德" && point.name==="蒙德地灵龛" ? chapter("蒙德地灵龛",40)
+    : point.chapter ?? region(nation,point);
+  if (!c?.bvid) return null;
+  const range = c.part ? " P"+c.part+(c.end && c.end!==c.part ? "–"+c.end : "") : "";
+  return { title:c.name+range, url:"https://www.bilibili.com/video/"+c.bvid+"/" + (c.part ? "?p="+c.part : "") };
+}
+
+// On-screen landmark notes are independent of the direction of approach.
+// In particular the route to Musk Reef is a portal, not a straight swim.
+function fieldNote(pin:Target) {
+  if (pin.id===56) return "深境螺旋入口上方，借岛上风场升高。";
+  if ([363,366,375].includes(pin.id)) return "跟随仙灵归位，三只齐后开风场。";
+  if (pin.id===393) return "誓言岬锚点西侧，先找精致宝箱。";
+  if (pin.id===383) return "誓言岬锚点北侧，沿坡找普通宝箱。";
+  if (pin.id===5016) return "从高处滑进风障，留意下方宝箱。";
+  if (pin.id===379) return "誓言岬东北端，检查崖边和高差。";
+  if (pin.id===58) return "无人岛上空，先确认过海路线。";
+  return "";
+}
+
+function makePlan(nation: string, kind: PlanKind, pins: Target[], anchors: Anchor[]): Plan {
   const id = `map2:${nation}:${kind}`;
   const title = kind === "oculus" && pins.every(p => p.name === pins[0].name) ? pins[0].name : categories[kind];
   const groups = new Map<string, PlannedPoint[]>();
   for (const pin of pins.sort(byId)) {
-    const key = pin.area + "/" + pin.layer;
+    const chapter = kind==="mixed" ? region(nation,pin) : undefined;
+    const key = pin.area + "/" + pin.layer + "/" + (chapter?.name ?? "");
     const group = groups.get(key) ?? [];
     const anchor = nearest(pin, anchors);
-    group.push({ ...pin, tip: describe(pin, anchor), anchor, sectionId: "" });
+    const tip = (kind==="mixed" && fieldNote(pin)) || describe(pin, anchor);
+    group.push({ ...pin, tip, anchor, sectionId: "", chapter });
     groups.set(key, group);
   }
   const walks: PlannedPoint[][] = [];
   for (const group of groups.values()) split(group, walks);
   const sections: PlannedRoute[] = [];
   const allPoints: PlannedPoint[] = [];
-  const preferred = nation === "蒙德" ? (kind === "oculus" ? 13 : 55)
+  const preferred = nation === "蒙德" ? (kind === "mixed" ? 17 : kind === "oculus" ? 13 : 55)
     : nation === "璃月" ? (kind === "oculus" ? 51 : 937) : 0;
   const counts = new Map<string, number>();
+  // Finish each geographical group before moving on.
+  const phase = (walk:PlannedPoint[])=>walk[0].chapter?.order ?? 100;
+  walks.sort((a,b)=>phase(a)-phase(b));
   while (walks.length) {
     const prev = allPoints[allPoints.length - 1];
     let wi = 0, pi = 0, best = Infinity;
     for (let i = 0; i < walks.length; i++) {
+      if (phase(walks[i])!==phase(walks[0])) break;
       for (let j = 0; j < walks[i].length; j++) {
         const p = walks[i][j];
         let cost: number;
@@ -199,7 +299,7 @@ function makePlan(nation: string, kind: PlanKind, pins: Pin[], anchors: Anchor[]
     if (prev && suggestTeleport(prev, walk[pi])) pi = cheapest(walk, p => squared(p.anchor, p));
     const points = orderWalk(walk, pi);
     const start = points[0].anchor;
-    const label = points[0].area + (points[0].layer ? " · " + floors[points[0].layer] : "");
+    const label = (points[0].chapter?.name ?? points[0].area) + (points[0].layer ? " · " + floors[points[0].layer] : "");
     const number = (counts.get(label) ?? 0) + 1;
     counts.set(label, number);
     const area = `${label} ${number} · ${start.name}`;
@@ -209,7 +309,7 @@ function makePlan(nation: string, kind: PlanKind, pins: Pin[], anchors: Anchor[]
     allPoints.push(...points);
   }
   const all = { id, kind: title, area: nation + "全境", start: sections[0].start, points: allPoints };
-  return { id, nation, kind, label: nation + categories[kind] + "一览", anchors, all, sections };
+  return { id, nation, kind, label: nation + categories[kind] + (kind==="mixed" ? "" : "一览"), anchors, all, sections };
 }
 
 export function buildPlans(data: MapData): Plan[] {
@@ -217,9 +317,9 @@ export function buildPlans(data: MapData): Plan[] {
   const areas = new Map(data.areas.map(row => [row[0], row]));
   const labels = new Map(data.labels.map(row => [row[0], row]));
   const ids = new Set<number>();
-  const groups = new Map<string, { anchors: Anchor[]; targets: Record<PlanKind, Pin[]> }>();
+  const groups = new Map<string, { anchors: Anchor[]; targets: Record<Category, Target[]> }>();
   for (const [, nation] of data.areas) {
-    if (!groups.has(nation)) groups.set(nation, { anchors: [], targets: { chest: [], oculus: [], puzzle: [] } });
+    if (!groups.has(nation)) groups.set(nation, { anchors: [], targets: { chest: [], oculus: [], puzzle: [], extra:[] } });
   }
   for (const [id, x, y, areaId, labelId, layer, place] of data.points) {
     const area = areas.get(areaId), label = labels.get(labelId);
@@ -234,7 +334,7 @@ export function buildPlans(data: MapData): Plan[] {
     if (kind === "statue" || kind === "waypoint") {
       group.anchors.push({ ...pin, kind, place: place?.trim() || pin.area });
     } else {
-      group.targets[kind].push(pin);
+      group.targets[kind].push({...pin,category:kind});
     }
   }
   const plans: Plan[] = [];
@@ -247,6 +347,13 @@ export function buildPlans(data: MapData): Plan[] {
       plans.push(makePlan(nation, kind, targets[kind], anchors));
     }
   }
+  // Keep single-type ordering and IDs stable, especially for 0.2/0.3 saves.
+  for (const [nation, {anchors,targets}] of groups) {
+    const all=Object.values(targets).flat();
+    if (!all.length) continue;
+    if (!anchors.length) throw Error(`${nation}没有可用传送锚点`);
+    plans.push(makePlan(nation,"mixed",all,anchors));
+  }
   return plans;
 }
 
@@ -256,6 +363,7 @@ export function plannedLeg(route: PlannedRoute, index: number, fromIndex = index
   if (!Number.isInteger(index) || !route.points[index]) throw RangeError("目标序号超出路线");
   const target = route.points[index];
   const previous = route.points[fromIndex];
+  const crossing = target.chapter?.name === "马斯克礁" && previous?.chapter?.name !== "马斯克礁";
   const teleport = !previous || previous === target || suggestTeleport(previous, target);
   const start = teleport ? target.anchor : previous;
   const extent = Math.max(Math.abs(start.x - target.x), Math.abs(start.y - target.y));
@@ -264,7 +372,7 @@ export function plannedLeg(route: PlannedRoute, index: number, fromIndex = index
   // Keep the target visible and report that the origin is off the chart.
   const clipped = extent > 0.88 * span;
   return {
-    start, target, direction: bearing(start, target), distance: Math.round(distance(start, target)),
+    start, target, crossing, direction: bearing(start, target), distance: Math.round(distance(start, target)),
     teleport, clipped, span,
     x: clipped ? target.x : (start.x + target.x) / 2,
     y: clipped ? target.y : (start.y + target.y) / 2,

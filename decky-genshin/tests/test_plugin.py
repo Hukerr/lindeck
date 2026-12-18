@@ -274,6 +274,84 @@ class MapCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("/" + "b"*32 + "/", read.call_args.args[0])
             self.assertEqual(len(list(self.directory.glob("*.tile"))), 2)
 
+    async def test_complete_previous_map_survives_partial_version_rollout_and_restart(self):
+        widget = await self.plugin()
+        with (patch.object(main, "_geometry", return_value=META),
+              patch.object(main, "_tile", return_value=WEBP)):
+            old = await widget.map_tiles(0, 0, 512, True)
+        self.assertEqual(len(old), 9)
+        widget._map_cache._check_after = 0
+        updated = ("b" * 32, *META[1:])
+        fresh = WEBP[:-1] + b"B"
+        missing = next(main._region(updated, 0, 0, 512, True))[0]
+
+        def partial(url):
+            if url == missing:
+                raise TimeoutError()
+            return fresh
+
+        with (patch.object(main, "_geometry", return_value=updated),
+              patch.object(main, "_tile", side_effect=partial) as download):
+            self.assertEqual(await widget.map_tiles(0, 0, 512, True), old)
+            self.assertEqual(download.call_count, 9)
+            self.assertTrue(all(updated[0] in call.args[0] for call in download.call_args_list))
+        offline = await self.plugin()
+        with patch.object(main, "_read") as read:
+            self.assertEqual(await offline.map_tiles(0, 0, 512, True, False), old)
+            self.assertEqual(await offline.overview_tiles(0, 0, 512, False), old)
+            read.assert_not_called()
+
+        # A gap in each version cannot be patched with a tile from the other.
+        old_url = list(main._region(META, 0, 0, 512, True))[-1][0]
+        (self.directory / (main.sha256(old_url.encode()).hexdigest()+".tile")).unlink()
+        incomplete = await self.plugin()
+        with patch.object(main, "_read") as read:
+            self.assertEqual(await incomplete.map_tiles(0, 0, 512, True, False), [])
+            overview = await incomplete.overview_tiles(0, 0, 512, False)
+            self.assertEqual(len(overview), 8)
+            self.assertTrue(all(base64.b64decode(p["webp"]) == fresh for p in overview))
+            read.assert_not_called()
+
+    async def test_changed_projection_never_reuses_previous_tiles(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read):
+            self.assertTrue(await widget.map_tiles(4, 73.75, 40))
+        widget._map_cache._check_after = 0
+        shifted = ("b" * 32, META[1] + 1, *META[2:])
+        with (patch.object(main, "_geometry", return_value=shifted),
+              patch.object(main, "_tile", side_effect=TimeoutError)):
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40), [])
+        previous = json.loads((self.directory / "geometry").read_bytes()[32:])
+        # Even a cached metadata file containing inconsistent geometry is rejected.
+        widget._map_cache._store("geometry", json.dumps([*previous[:2], META]).encode())
+        reopened = await self.plugin()
+        with patch.object(main, "_read") as read:
+            self.assertEqual(await reopened.map_tiles(4, 73.75, 40, False, False), [])
+            read.assert_not_called()
+
+    async def test_offline_reads_never_wait_on_an_inflight_online_download(self):
+        widget = await self.plugin()
+        with patch.object(main, "_read", side_effect=self.read):
+            shown = await widget.map_tiles(4, 73.75, 40)
+        widget._maps = asyncio.Semaphore(1)
+        started, release = threading.Event(), threading.Event()
+
+        def waiting(*args):
+            started.set()
+            release.wait(3)
+            return self.read(*args)
+
+        with patch.object(main, "_read", side_effect=waiting) as read:
+            request = asyncio.create_task(widget.map_tiles(260, 73.75, 40))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                await widget.set_map_online(False)
+                self.assertEqual(await asyncio.wait_for(widget.map_tiles(4, 73.75, 40), 1), shown)
+                read.assert_called_once()
+            finally:
+                release.set()
+            self.assertEqual(await request, [])
+
     async def test_tampered_cache_and_readonly_directory_cannot_replace_valid_online_result(self):
         widget = await self.plugin()
         with patch.object(main, "_read", side_effect=self.read):
@@ -422,6 +500,88 @@ class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):
         self.reader.stdin.close.assert_called_once()
         self.overlay.stdin.close.assert_not_called()
         self.assertTrue(await self.plugin.heartbeat())
+
+    async def test_hiding_during_overlay_spawn_rejects_the_old_frame_and_queued_writes(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def spawn(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return self.overlay
+
+        self.spawn.side_effect = spawn
+        show = self.plugin.show_overlay
+        first = asyncio.create_task(show(ENCODED, "right", "small", 1))
+        await asyncio.wait_for(started.wait(), 1)
+        queued = asyncio.create_task(show(ENCODED, "right", "small", 1))
+        await asyncio.sleep(0)
+        hiding = asyncio.create_task(self.plugin.hide_overlay())
+        await asyncio.sleep(0)
+        self.assertTrue(self.plugin._hiding)
+        self.assertFalse(await self.plugin.heartbeat())
+        release.set()
+        self.assertFalse((await first)["ok"])
+        self.assertFalse((await queued)["ok"])
+        await asyncio.wait_for(hiding, 1)
+        self.spawn.assert_awaited_once()
+        self.overlay.stdin.write.assert_not_called()
+        self.overlay.stdin.close.assert_called_once()
+
+    async def test_cancelled_overlay_frame_reaps_both_workers_and_drops_reply(self):
+        await self.show()
+        self.assertTrue((await self.plugin.capture_minimap(CROP))["ok"])
+        started = asyncio.Event()
+
+        async def unread():
+            started.set()
+            await asyncio.Future()
+
+        self.overlay.stdout.readline.side_effect = unread
+        request = asyncio.create_task(self.show())
+        await asyncio.wait_for(started.wait(), 1)
+        request.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await request
+        self.reader.stdin.close.assert_called_once()
+        self.overlay.stdin.close.assert_called_once()
+        self.assertFalse(await self.plugin.heartbeat())
+        fresh = worker({"ok": True})
+        self.spawn.side_effect = [fresh]
+        await self.show()
+        fresh.stdin.write.assert_called_once()
+
+    async def test_spawn_timeout_and_corrupt_replies_leave_no_overlay(self):
+        self.spawn.side_effect = asyncio.TimeoutError()
+        result = await self.plugin.show_overlay(ENCODED, "right", "small", 1)
+        self.assertFalse(result["ok"])
+        self.assertIn("超时", result["error"])
+        for malformed in ([], {"ok": "true"}, {"ok": 1}, {}):
+            broken = worker(malformed)
+            self.spawn.side_effect = [broken]
+            result = await self.plugin.show_overlay(ENCODED, "right", "small", 1)
+            self.assertFalse(result["ok"])
+            self.assertFalse(await self.plugin.heartbeat())
+            broken.stdin.close.assert_called_once()
+
+    async def test_hide_before_overlay_reply_cannot_acknowledge_a_new_frame(self):
+        await self.show()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def late():
+            started.set()
+            await release.wait()
+            return b'{"ok":true}\n'
+
+        self.overlay.stdout.readline.side_effect = late
+        pending = asyncio.create_task(self.plugin.show_overlay(ENCODED, "right", "small", 1))
+        await asyncio.wait_for(started.wait(), 1)
+        hiding = asyncio.create_task(self.plugin.hide_overlay())
+        await asyncio.sleep(0)
+        self.assertFalse(await self.plugin.heartbeat())
+        release.set()
+        self.assertFalse((await pending)["ok"])
+        await asyncio.wait_for(hiding, 1)
+        self.overlay.stdin.close.assert_called_once()
 
     async def test_hide_discards_a_late_frame_without_blocking_overlay_updates(self):
         await self.show()

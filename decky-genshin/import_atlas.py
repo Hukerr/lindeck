@@ -31,6 +31,8 @@ ENDPOINTS = {
 DEFAULT_ATLAS = Path(__file__).resolve().parent / "src" / "atlas.json"
 CHESTS = {17, 44, 45, 46, 269}
 TRAVEL = {2: "statue", 3: "waypoint"}
+CRIMSON_AGATE = 141
+EXTRA_LABELS = {CRIMSON_AGATE: "绯红玉髓", 356: "旋曜玉帛"}
 MAX_RESPONSE = 64 * 1024 * 1024
 
 
@@ -62,6 +64,10 @@ def label_index(categories):
             name = item["name"]
             if group["id"] == 1 and label in TRAVEL:
                 kind = TRAVEL[label]
+            elif group["id"] == 4 and label in EXTRA_LABELS:
+                if name != EXTRA_LABELS[label]:
+                    raise ValueError(f"Unexpected collectible name for label {label}")
+                kind = "extra"
             elif group["id"] == 4 and name.endswith("神瞳"):
                 kind = "oculus"
             elif group["id"] == 13 and label in CHESTS:
@@ -166,6 +172,8 @@ def build(metadata, nations, categories, locations, pins):
             raise ValueError(f"Duplicate or invalid point {pid}")
         seen.add(pid)
         if nation not in countries:
+            if label in EXTRA_LABELS:
+                raise ValueError(f"Missing nation for collectible {pid}")
             skipped.append(pid)
             continue
         if not partitions[nation]:
@@ -176,7 +184,14 @@ def build(metadata, nations, categories, locations, pins):
         sign = point["icon_sign"]
         if type(sign) is not int or sign not in (0, 1, 2, 3):
             raise ValueError(f"Unknown icon_sign on {pid}")
-        area, landmarks = region_for(partitions[nation], x, y)
+        choices = partitions[nation]
+        if label == CRIMSON_AGATE:
+            # The generic rectangle heuristic places two border points outside
+            # Dragonspine. This collectible belongs to that region exclusively.
+            choices = [pair for pair in choices if pair[0].name == "龙脊雪山"]
+            if countries[nation] != "蒙德" or len(choices) != 1:
+                raise ValueError(f"No unique Dragonspine region for collectible {pid}")
+        area, landmarks = region_for(choices, x, y)
         # A chest explicitly flagged as requiring a puzzle is not a free-standing one.
         kind, name = labels[label]
         if kind == "chest" and point.get("ext_attrs_map", {}).get("3") == 43:
@@ -228,6 +243,9 @@ def main():
     counts = summarize(atlas)
     if counts["蒙德"]["oculus"] < 66 or counts["璃月"]["oculus"] < 131:
         raise ValueError("Incomplete map: missing known Mondstadt or Liyue oculi")
+    extra = Counter(row[4] for row in atlas["points"] if row[4] in EXTRA_LABELS)
+    if extra[CRIMSON_AGATE] < 80 or extra[356] < 145:
+        raise ValueError("Incomplete map: missing known Crimson Agates or Radiant Spincrystals")
     for nation, data in counts.items():
         print(nation, dict(data))
     payload = encode(atlas)

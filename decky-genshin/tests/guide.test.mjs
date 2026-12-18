@@ -6,6 +6,7 @@ import ts from "typescript";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as journey from "../src/journey.ts";
+import * as backkeys from "../src/backkeys.ts";
 import { buildPlans } from "../src/planner.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
@@ -32,6 +33,7 @@ function harness(initial = {}, plans = []) {
     "@decky/ui": { Router: steam },
     "./routes": routes,
     "./journey": journey,
+    "./backkeys": backkeys,
     "./vision": vision,
     "./tracking": {
       Tracking: class {
@@ -62,7 +64,7 @@ function harness(initial = {}, plans = []) {
   });
   return { guide:new exports.Guide(plans), steam, frames, loads, saved, rpc, trackers, permissions, localReads, positions,
     clock: t => { now = t; },
-    tick: () => tick?.(), button: (key,down) => input?.(0,key,down) };
+    tick: () => tick?.(), button: (key,down,controller=0) => input?.(controller,key,down) };
 }
 
 test("offline frame is immediate, late tiles are ignored, QAM close keeps HUD until game exit", async () => {
@@ -333,5 +335,41 @@ test("long back keys pause and resume, defer without confirmation and ignore sta
   h.guide.move("next");
   h.button(33,false);
   assert.equal(h.guide.progress.collected.length,0);
+  h.guide.close();
+});
+
+test("only matching active back keys on one controller can verify and record a pickup",async()=>{
+  const h=await readyWalk();
+  assert.ok(h.guide.inputAvailable && !h.guide.keysVerified);
+  h.guide.configure({pair:"upper"});
+  h.press(33);
+  h.button(45,true,0);
+  h.button(45,false,1);
+  assert.equal(h.guide.keysVerified,false);
+  assert.equal(h.guide.progress.collected.length,0);
+  h.button(45,false,0);
+  assert.equal(h.guide.keysVerified,true);
+  assert.deepEqual(h.guide.progress.collected,[2118]);
+  h.guide.configure({pair:"lower"});
+  assert.equal(h.guide.keysVerified,false);
+  h.guide.close();
+});
+
+test("a mixed walk shares IDs with categories without stealing a legacy route or its resume point",async()=>{
+  const plans=buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  const h=harness({},plans);
+  await h.guide.start();
+  const mixed=h.guide.plan, first=mixed.all.points[0];
+  assert.equal(mixed.label,"蒙德一条龙");
+  assert.equal(first.name,"精致的宝箱");
+  h.guide.move("collect");
+  const second=h.guide.progress.index;
+  const single=plans.find(p=>p.label==="蒙德宝箱一览");
+  h.guide.configure({route:single.id});
+  assert.ok(h.guide.progress.collected.includes(first.id));
+  assert.ok(h.guide.walks.some(r=>r.id==="knights"));
+  h.guide.configure({route:mixed.id});
+  assert.equal(h.guide.progress.index,second);
+  assert.equal(h.guide.walks.length,0);
   h.guide.close();
 });

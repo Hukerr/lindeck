@@ -55,7 +55,7 @@ test("touch selection scales with the panel and the nearby list can reach stacke
 
 // Exercise just the canvas functions. No game, live tile connection or React host.
 const source = readFileSync(new URL("../src/AtlasMap.tsx",import.meta.url),"utf8");
-const js = ts.transpileModule(source+"\nexport {paintAtlas, drawPlayer};", {
+const js = ts.transpileModule(source+"\nexport {paintAtlas, drawPlayer, mixedPin, marks};", {
   fileName:"AtlasMap.tsx",
   compilerOptions:{target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS, jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
@@ -70,6 +70,37 @@ function canvas() {
   });
   return {ctx,calls};
 }
+
+test("mixed routes keep four shapes and colours, with progress colours and hollow floors", () => {
+  const mixed = plans.filter(p=>p.all.kind==="一条龙");
+  assert.equal(mixed.length,8);
+  const colours = new Set(), silhouettes = new Set();
+  for (const category of ["chest","oculus","puzzle","extra"]) {
+    const {ctx,calls} = canvas();
+    const point = {x:10,y:10};
+    renderer.mixedPin(ctx,category,point,6,false,false);
+    colours.add(ctx.fillStyle);
+    silhouettes.add(calls.map(([method])=>method).join(","));
+    assert.equal(ctx.fillStyle,renderer.marks[category].color);
+    const normalOutline = ctx.strokeStyle;
+    renderer.mixedPin(ctx,category,point,6,false,true);
+    assert.equal(ctx.strokeStyle,renderer.marks[category].color);
+    assert.equal(ctx.fillStyle,normalOutline);
+    renderer.mixedPin(ctx,category,point,3,true,true,"#6fe9ff");
+    assert.equal(ctx.strokeStyle,"#6fe9ff");
+    renderer.mixedPin(ctx,category,point,3,true,false,"#62e4a2");
+    assert.equal(ctx.fillStyle,"#62e4a2");
+  }
+  assert.equal(colours.size,4);
+  assert.equal(silhouettes.size,4);
+  for (const {all} of mixed) {
+    const i = all.points.findIndex(p=>p.category==="extra");
+    assert.ok(i >= 0);
+    const {ctx,calls} = canvas();
+    renderer.paintAtlas(ctx,view.geometry(all,"current",i),all,i,new Set(),new Set(),null);
+    assert.ok(calls.some(([key,value])=>key==="fillText" && value.includes(all.points[i].name)));
+  }
+});
 
 test("the first Mondstadt chest and the roof waypoint both draw at their actual positions", () => {
   const route = plans.find(p=>p.label==="蒙德宝箱一览").all;

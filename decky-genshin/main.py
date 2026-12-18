@@ -39,7 +39,7 @@ MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, Recursion
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.3"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.4"})
     with urlopen(req, timeout=4) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -263,11 +263,14 @@ class _MapCache:
     def __init__(self, directory=None):
         self.directory = directory
         self._disk_lock = threading.Lock()
+        self._load_lock = asyncio.Lock()
+        self._loaded = False
         self._meta_lock = asyncio.Lock()
         self._downloads = asyncio.Semaphore(4)
         self._memory = OrderedDict()
         self._pending = {}
         self._meta = None
+        self._previous = None
         self._check_after = 0
         self.online = True
         self.epoch = 0
@@ -332,23 +335,43 @@ class _MapCache:
         except (ValueError, OSError):
             pass  # Unwritable disk must not prevent a valid online result.
 
+    def _load_geometry(self, raw):
+        # 0.3.1 initially wrote just [time, current]. The optional third item
+        # keeps an already downloaded map usable during a partial CDN rollout.
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, list) or len(data) not in (2, 3):
+                return
+            saved, current = data[:2]
+            if type(saved) is not int or not 0 < saved < 2**40:
+                return
+            self._meta = _checked_meta(*current)
+            age = time.time() - saved
+            if 0 <= age < META_TTL:
+                self._check_after = time.monotonic() + META_TTL - age
+            if len(data) == 3:
+                previous = _checked_meta(*data[2])
+                if previous[1:] == self._meta[1:] and previous != self._meta:
+                    self._previous = previous
+        except MAP_ERRORS:
+            pass
+
     async def geometry(self, epoch):
-        if self._meta and (not self._allowed(epoch) or time.monotonic() < self._check_after):
-            return self._meta
-        async with self._meta_lock:
-            if self._meta is None and not self._check_after and self.directory:
-                raw = await asyncio.to_thread(self._lookup, "geometry", 256)
-                if raw:
-                    try:
-                        saved, values = json.loads(raw)
-                        if type(saved) is int and 0 < saved < 2**40:
-                            self._meta = _checked_meta(*values)
-                            age = time.time() - saved
-                            if 0 <= age < META_TTL:
-                                self._check_after = time.monotonic() + META_TTL - age
-                    except MAP_ERRORS:
-                        pass
-            if self._allowed(epoch) and time.monotonic() >= self._check_after:
+        # A cache-only request must never queue behind a slow HTTP refresh.
+        if not self._loaded:
+            async with self._load_lock:
+                if not self._loaded:
+                    if self.directory:
+                        raw = await asyncio.to_thread(self._lookup, "geometry", 256)
+                        if raw:
+                            self._load_geometry(raw)
+                    self._loaded = True
+        if self._allowed(epoch) and time.monotonic() >= self._check_after:
+            async with self._meta_lock:
+                if not self._allowed(epoch) or time.monotonic() < self._check_after:
+                    if not self._meta:
+                        raise ValueError("没有可用的地图版本")
+                    return self._meta
                 try:
                     meta = await asyncio.to_thread(self._fetch, epoch, _geometry)
                 except MAP_ERRORS:
@@ -356,13 +379,18 @@ class _MapCache:
                         self._check_after = time.monotonic() + 30
                 else:
                     if self._allowed(epoch):
+                        if self._meta != meta:
+                            self._previous = self._meta if self._meta and self._meta[1:] == meta[1:] else None
                         self._meta = meta
                         self._check_after = time.monotonic() + META_TTL
-                        raw = json.dumps([int(time.time()), meta]).encode()
+                        data = [int(time.time()), meta]
+                        if self._previous:
+                            data.append(self._previous)
+                        raw = json.dumps(data).encode()
                         await asyncio.to_thread(self._store, "geometry", raw)
-            if not self._meta:
-                raise ValueError("没有可用的地图版本")
-            return self._meta
+        if not self._meta:
+            raise ValueError("没有可用的地图版本")
+        return self._meta
 
     async def _load_tile(self, url, epoch):
         # The URL is constructed only by _region, never supplied by the client.
@@ -403,6 +431,7 @@ class _MapCache:
 class Plugin:
     def __init__(self):
         self._map_cache = _MapCache()
+        self._offline_maps = asyncio.Semaphore(2)
         self._unloading = False
 
     async def _main(self):
@@ -413,7 +442,8 @@ class Plugin:
         self._capture = None
         self._capture_epoch = 0
         self._visible = False
-        self._hiding = False
+        self._hiding = 0
+        self._overlay_epoch = 0
         self._unloading = False
         self._maps = asyncio.Semaphore(2)
         self._child = None
@@ -440,19 +470,34 @@ class Plugin:
 
     async def _tiles(self, x, y, span, detail, overview, online):
         cache = self._map_cache
-        epoch = cache.epoch if online is True and cache.online else None
-        async with self._maps:
+        generation = cache.epoch
+        epoch = generation if online is True and cache.online else None
+
+        async def batch(meta, permission):
+            parts = list(_region(meta, x, y, span, detail, overview=overview))
+            blobs = await asyncio.gather(
+                *(cache.tile(p[0], permission) for p in parts), return_exceptions=True
+            )
+            found = [dict(x=p[1], y=p[2], side=p[3], webp=b)
+                     for p, b in zip(parts, blobs) if isinstance(b, str)]
+            return found, len(found) == len(parts)
+
+        async with (self._offline_maps if epoch is None else self._maps):
             try:
-                meta = await cache.geometry(epoch)
-                parts = list(_region(meta, x, y, span, detail, overview=overview))
-                blobs = await asyncio.gather(
-                    *(cache.tile(p[0], epoch) for p in parts), return_exceptions=True
-                )
-                # Visual matching requires a complete and consistent reference.
-                if not overview and not all(isinstance(b, str) for b in blobs):
+                if self._unloading or generation != cache.epoch:
                     return []
-                return [dict(x=p[1], y=p[2], side=p[3], webp=b)
-                        for p, b in zip(parts, blobs) if isinstance(b, str)]
+                meta = await cache.geometry(epoch)
+                previous = cache._previous
+                found, complete = await batch(meta, epoch)
+                if not complete and previous and not self._unloading and generation == cache.epoch:
+                    # The old projection must match exactly. Never fetch an old
+                    # URL or mix fragments from two versions in one reference.
+                    older, intact = await batch(previous, None)
+                    if intact:
+                        found, complete = older, True
+                if self._unloading or generation != cache.epoch:
+                    return []
+                return found if complete or overview else []
             except MAP_ERRORS:
                 return []
 
@@ -495,6 +540,8 @@ class Plugin:
                     self._capture = child
                 child.stdin.write(request)
                 await asyncio.wait_for(child.stdin.drain(), 1.0)
+                if epoch != self._capture_epoch or not self._overlay_active():
+                    raise RuntimeError("小地图定位已关闭")
                 reply = await asyncio.wait_for(child.stdout.readline(), 5.0)
                 if epoch != self._capture_epoch or not self._overlay_active():
                     raise RuntimeError("小地图定位已关闭")
@@ -522,24 +569,36 @@ class Plugin:
                     await self._stop()
 
     async def heartbeat(self):
+        if not self._overlay_active():
+            return False
         self._last_seen = asyncio.get_running_loop().time()
-        return bool(self._child and self._child.returncode is None)
+        return True
 
     async def hide_overlay(self):
-        self._hiding = True
+        # Invalidate queued frames before waiting for an in-flight writer.
+        self._overlay_epoch += 1
+        self._hiding += 1
         try:
             if self._lock.locked():
                 await self.stop_capture()
             async with self._lock:
                 await self._stop()
         finally:
-            self._hiding = False
+            self._hiding -= 1
+
+    def _check_overlay_epoch(self, epoch):
+        if self._hiding or self._unloading or epoch != self._overlay_epoch:
+            raise RuntimeError("浮窗正在关闭")
 
     async def show_overlay(self, png, position, size, opacity):
+        if self._hiding or self._unloading:
+            return {"ok": False, "error": "浮窗正在关闭"}
+        epoch = self._overlay_epoch
         async with self._lock:
+            if epoch != self._overlay_epoch:
+                return {"ok": False, "error": "浮窗已关闭"}
             try:
-                if self._hiding or self._unloading:
-                    return {"ok": False, "error": "浮窗正在关闭"}
+                self._check_overlay_epoch(epoch)
                 if os.geteuid() == 0:
                     raise ValueError("请使用无 root 权限的插件安装方式")
                 frame = _frame(png, position, size, opacity)
@@ -547,26 +606,38 @@ class Plugin:
                     self._visible = False
                     if self._capture:
                         await self.stop_capture()
+                        self._check_overlay_epoch(epoch)
                     env = {k: os.environ[k] for k in (
                         "HOME", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG"
                     ) if k in os.environ}
                     env.update(PATH="/usr/bin:/bin", PYTHONUTF8="1")
-                    self._child = await asyncio.create_subprocess_exec(
+                    self._child = await asyncio.wait_for(asyncio.create_subprocess_exec(
                         "/usr/bin/python3", "-I", str(ROOT / "overlay.py"),
                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.DEVNULL, env=env,
-                    )
+                    ), 2.0)
+                    self._check_overlay_epoch(epoch)
                 self._child.stdin.write(frame)
                 await asyncio.wait_for(self._child.stdin.drain(), 3)
+                self._check_overlay_epoch(epoch)
                 reply = await asyncio.wait_for(self._child.stdout.readline(), 4)
+                self._check_overlay_epoch(epoch)
                 if not reply:
                     raise RuntimeError("浮窗已退出，请确认处于游戏模式并关闭冲突的叠加层")
                 result = json.loads(reply)
-                self._visible = result.get("ok") is True
-                if not self._visible:
-                    await self._stop()
+                if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+                    raise ValueError("浮窗响应格式异常")
+                if not result["ok"]:
+                    error = result.get("error")
+                    raise RuntimeError(error[:240] if isinstance(error, str) and error else "浮窗绘制失败")
+                self._visible = True
                 self._last_seen = asyncio.get_running_loop().time()
-                return result
+                return {"ok": True}
+            except asyncio.CancelledError:
+                # A pipe may contain a stale reply after cancellation. Never
+                # reuse it as an acknowledgement for the next frame.
+                await self._stop()
+                raise
             except (OSError, ValueError, RuntimeError, asyncio.TimeoutError) as exc:
                 await self._stop()
                 return {"ok": False, "error": str(exc) or "浮窗响应超时，请重试"}

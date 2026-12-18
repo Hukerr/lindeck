@@ -1,11 +1,11 @@
 {
   "name": "原神跑图助手",
   "author": "LinDeck",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "api_version": 1,
   "flags": [],
   "publish": {
     "tags": ["map", "utility", "genshin"],
-    "description": "选地区和收集地图，按路线出发或就近连跑。支持本地小地图定位、已缓存区域离线导航、到点自动切换和补记上一站。"
+    "description": "按地段一趟收集宝箱、神瞳、解谜点和玉帛等目标。可分段接着跑，支持本机小地图定位、到点切换、离线缓存与进度复核。"
   }
 }

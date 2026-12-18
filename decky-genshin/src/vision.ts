@@ -4,20 +4,21 @@ export type XY = { x: number; y: number };
 export type Area = XY & { span: number };
 export type Fix = XY & { span: number; score: number; margin: number };
 
-// Public reference windows overlap by 384 world units, enough margin for
-// the sampled annulus even at the largest outdoor zoom. Do not feed a live
+// Public reference windows overlap by 384 world units. Do not feed a live
 // player fix into this function. The output drives remote tile requests.
-export function referenceAreas(target: XY, previous: XY | undefined, anchors: readonly XY[]): Area[] {
+export function publicCells(points: readonly XY[]): Area[] {
   const cells = new Map<string, Area>();
-  const add = (p?: XY) => {
+  for (const p of points) {
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
-        Math.abs(p.x) > 30000 || Math.abs(p.y) > 30000) return;
+        Math.abs(p.x) > 30000 || Math.abs(p.y) > 30000) continue;
     const x = Math.round(p.x / 640) * 640 || 0;
     const y = Math.round(p.y / 640) * 640 || 0;
     cells.set(x + "/" + y, { x, y, span: 1024 });
-  };
-  add(target);
-  add(previous);
+  }
+  return [...cells.values()];
+}
+
+export function referenceAreas(target: XY, previous: XY | undefined, anchors: readonly XY[]): Area[] {
   // Prefer anchors along this leg, including both ends. Never assume that
   // the player actually teleported to the chosen waypoint.
   const start = previous ?? target;
@@ -26,8 +27,7 @@ export function referenceAreas(target: XY, previous: XY | undefined, anchors: re
     const t = Math.min(1, Math.max(0, ((p.x-start.x)*dx + (p.y-start.y)*dy) / (dx*dx+dy*dy || 1)));
     return Math.hypot(p.x-start.x-dx*t, p.y-start.y-dy*t);
   };
-  for (const p of [...anchors].sort((a, b) => distance(a) - distance(b))) add(p);
-  return [...cells.values()];
+  return publicCells([target, start, ...[...anchors].sort((a, b) => distance(a) - distance(b))]);
 }
 export type Calibration = { layout: "deck" | "letterbox" | "pc"; dx: number; dy: number; scale: number };
 export function calibration(raw?: Partial<Calibration>): Calibration {
@@ -229,9 +229,9 @@ export async function locateAmong(
   if (!q) return null;
   const peaks: Candidate[] = [];
   for (const ref of refs) {
-    // An initial match is only a hypothesis. Test distant challengers at
-    // both zooms before the second frame can promote it to a live fix.
-    const hint = confirmAcrossRegions && previous && !ref.overlaps(previous) ? undefined : previous;
+    // A newly loaded chart may overlap the hint and still hold a distant
+    // lookalike. Only narrow the search after a multi-window lock is stable.
+    const hint = confirmAcrossRegions && refs.length > 1 ? undefined : previous;
     const matches = await ref.candidates(q, hint, cancelled, cropScale);
     if (cancelled()) return null;
     peaks.push(...matches);
@@ -250,11 +250,6 @@ export class Locator {
     this.area = area;
     this.unit = area.span / size;
     this.city = city;
-  }
-
-  overlaps(fix: Fix) {
-    const d = Math.max(Math.abs(fix.x-this.area.x), Math.abs(fix.y-this.area.y));
-    return d + fix.span * .38 + 2 * this.unit < this.area.span / 2;
   }
 
   // Backwards-compatible single-chart entry point.

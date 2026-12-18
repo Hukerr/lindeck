@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { DialogButton, Focusable } from "@decky/ui";
 import { overviewImage } from "./hud";
-import { plannedLeg, type PlannedRoute } from "./planner";
+import { plannedLeg, type Category, type PlannedRoute } from "./planner";
 import { floors, geometry, hit, neighbours, player, type Geometry, type View, type XY } from "./atlasView";
 
 type Props = {
@@ -16,6 +16,34 @@ type Props = {
 };
 const views = [["all", "全图"], ["part", "本段"], ["current", "当前"], ["origin", "起点"]] as const;
 const ink = "#102535", gold = "#ffd16a", cyan = "#6fe9ff", mint = "#62e4a2", orange = "#ff9262";
+const marks = {
+  chest:  { icon:"■", label:"宝箱", color:gold },
+  oculus: { icon:"◆", label:"神瞳", color:"#8bafff" },
+  puzzle: { icon:"●", label:"解谜", color:"#d4a3ff" },
+  extra:  { icon:"▲", label:"玉帛/玉髓", color:"#ff94b8" },
+};
+
+// Progress takes precedence over category colour. Keep the silhouette and
+// hollow centre so category and floor remain readable once a pin is visited.
+function mixedPin(ctx: CanvasRenderingContext2D, category: Category, {x,y}: XY,
+                  radius: number, dense: boolean, hollow: boolean, status?: string) {
+  const color = status ?? marks[category].color;
+  const r = radius;
+  ctx.beginPath();
+  if (category === "chest") {
+    ctx.rect(x-r*.86,y-r*.86,r*1.72,r*1.72);
+  } else if (category === "oculus") {
+    ctx.moveTo(x,y-r*1.26); ctx.lineTo(x+r*1.2,y);
+    ctx.lineTo(x,y+r*1.26); ctx.lineTo(x-r*1.2,y); ctx.closePath();
+  } else if (category === "extra") {
+    ctx.moveTo(x,y-r*1.35); ctx.lineTo(x+r*1.2,y+r); ctx.lineTo(x-r*1.2,y+r); ctx.closePath();
+  } else {
+    ctx.arc(x,y,r,0,Math.PI*2);
+  }
+  ctx.fillStyle = hollow ? ink : color; ctx.fill();
+  ctx.strokeStyle = hollow ? color : ink;
+  ctx.lineWidth = dense ? (hollow ? 1.6 : 1.25) : (hollow ? 3 : 2.5); ctx.stroke();
+}
 
 function paintAtlas(
   ctx: CanvasRenderingContext2D, view: Geometry, route: PlannedRoute, index: number,
@@ -66,8 +94,14 @@ function paintAtlas(
     ctx.setLineDash([]);
   }
   const radius = dense ? (pins.length > 500 ? 3.4 : 4.6) : 7;
+  const mixed = route.kind === "一条龙";
   for (const p of pins) {
-    const color = done.has(p.point.id) ? mint : seen.has(p.point.id) ? cyan : gold;
+    const status = done.has(p.point.id) ? mint : seen.has(p.point.id) ? cyan : undefined;
+    if (mixed) {
+      mixedPin(ctx,p.point.category,p,radius,dense,p.point.layer!==0,status);
+      continue;
+    }
+    const color = status ?? gold;
     // Hollow markers distinguish underground or underwater pins on the surface map.
     if (p.point.layer !== 0) circle(p, radius, ink, color, dense ? 1.5 : 3);
     else circle(p, radius, color, ink, dense ? 1.25 : 2.5);
@@ -111,7 +145,9 @@ function paintAtlas(
     return false;
   }
   const anchorName = mode === "current" ? (view.anchor.kind === "statue" ? "神像" : "锚点") : "起点";
-  const pointName = `${target.i === index ? "当前" : "首站"} ${target.i + 1}`;
+  const category = target.point.category;
+  const pointName = (mixed ? category === "extra" ? target.point.name : marks[category].label
+    : target.i === index ? "当前" : "首站") + " " + (target.i + 1);
   if (stacked) label(origin, `${anchorName} · ${pointName}`, cyan, true);
   else {
     label(origin, anchorName, cyan, true);
@@ -241,11 +277,15 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       <canvas ref={overlay} width={512} height={512} aria-hidden="true"
         style={{position:"absolute", inset:0, width:"100%", height:"100%", pointerEvents:"none"}} />
     </div>
+    {route.kind === "一条龙" && <div style={{ display:"flex", flexWrap:"wrap", gap:"0 7px", marginTop:4 }}>
+      {Object.values(marks).map(m => <span key={m.icon} style={{color:m.color}}>{m.icon} {m.label}</span>)}
+    </div>}
     <div style={{ display: "flex", flexWrap: "wrap", gap: "0 8px", marginTop: 4 }}>
-      <span style={{ color: orange }}>◎ {view.target.i === index ? "当前" : "首站"}</span><span style={{ color: gold }}>● 待找</span>
+      <span style={{ color: orange }}>◎ {view.target.i === index ? "当前" : "首站"}</span>
+      {route.kind !== "一条龙" && <span style={{ color: gold }}>● 待找</span>}
       <span style={{ color: cyan }}>● 已到</span><span style={{ color: mint }}>● 已收</span>
       {fix && <span style={{ color: mint }}>{me ? (Number.isFinite(heading) ? "▲ 我" : "● 我") : "我在图外"}</span>}
-      {view.pins.some(p => p.point.layer !== 0) && <span>○ 地下或水下</span>}
+      {view.pins.some(p => p.point.layer !== 0) && <span>空心为地下或水下</span>}
       {group.length > 1 && <span>{mapLabel}</span>}
     </div>
   </div>;

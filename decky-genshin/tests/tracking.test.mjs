@@ -4,6 +4,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { readFileSync } from "node:fs";
 import * as vision from "../src/vision.ts";
+import { buildPlans } from "../src/planner.ts";
 
 // Fake the Decky RPC and timers. No live video device or Steam UI is involved.
 const source = readFileSync(new URL("../src/tracking.ts", import.meta.url), "utf8");
@@ -41,7 +42,7 @@ function harness(online=true) {
     }, locateAmong:async (refs,_pixels,hint,_cancelled,_scale,confirm)=>{
       scans.push({centers:refs.map(ref=>ref.area.x),hint,confirm});
       if (!io.fix || (hint && Math.abs(io.fix.x-hint.x)>34)) return null;
-      return refs.some(ref=>Math.abs(io.fix.x-ref.area.x)<355) ? io.fix : null;
+      return refs.some(ref=>Math.max(Math.abs(io.fix.x-ref.area.x),Math.abs(io.fix.y-ref.area.y))<355) ? io.fix : null;
     }},
     "./heading": {estimateHeading:()=>io.heading},
     "./hud": {chartFor:async(_route,network)=>{
@@ -305,16 +306,122 @@ test("one pending chart at a time and no same-tile retry storm on an active rout
   h.t.close();
 });
 
+test("offline search reaches a cached island beyond the first four anchors without scanning the whole region at once",async()=>{
+  const plans=buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  for (const [label,id] of [["蒙德宝箱一览",726],["蒙德神瞳一览",56]]) {
+    const plan=plans.find(p=>p.label===label), stop=plan.all.points.find(p=>p.id===id);
+    assert.ok(stop && stop.layer===0);
+    const cell=vision.publicCells([stop])[0];
+    const h=harness(false);
+    h.io.fix={...h.io.fix,x:stop.x,y:stop.y};
+    const load=h.io.load;
+    h.io.load=async area=>{
+      if(area.x!==cell.x || area.y!==cell.y) throw Error("not cached");
+      return load(area);
+    };
+    await h.t.start(plan.all,0,plan.anchors);
+    assert.equal(h.requests.length,3);
+    assert.equal(h.calls.length,0);
+    for(let i=0;i<24 && h.timers.size && !h.events.at(-1)?.fix;i++) {
+      const before=h.requests.length;
+      await h.next();
+      assert.ok(h.requests.length-before<=3);
+    }
+    assert.ok(h.requests.length>4);
+    assert.ok(h.requests.every(r=>r.network===false));
+    assert.equal(h.events.at(-1)?.fix?.x,stop.x);
+    assert.equal(h.events.at(-1)?.fix?.y,stop.y);
+    assert.equal(h.errors.length,0);
+    h.t.close();
+  }
+});
+
+test("closing or losing permission stops the next offline cache probes",async()=>{
+  const h=harness(false);
+  h.io.load=async()=>{ h.io.allowed=false; throw Error("not cached"); };
+  await h.t.start(zone,0,anchors);
+  assert.equal(h.requests.length,1);
+  assert.deepEqual(h.calls,["stop_capture"]);
+  assert.equal(h.timers.size,0);
+});
+
+test("large mixed routes can find the last offline reference and promote a manually selected evicted cell",async()=>{
+  const plans=buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
+  const plan=plans.find(p=>p.nation==="须弥" && p.kind==="mixed");
+  const key=({x,y})=>x+"/"+y;
+  const stops=new Map(plan.all.points.map(p=>[key(vision.publicCells([p])[0]),p]));
+  assert.ok(stops.size>=40);
+  const a=harness(false);
+  const load=a.io.load;
+  a.io.load=async area=>{
+    const last=a.t.plan.filter(cell=>stops.has(key(cell))).at(-1);
+    if(key(area)!==key(last)) throw Error("not cached");
+    const stop=stops.get(key(last));
+    a.io.fix={...a.io.fix,x:stop.x,y:stop.y};
+    return load(area);
+  };
+  await a.t.start(plan.all,0,plan.anchors);
+  assert.equal(a.requests.length,3);
+  for(let i=0;i<30 && a.timers.size && !a.events.at(-1)?.fix;i++) await a.next();
+  assert.ok(a.requests.length>=stops.size);
+  assert.ok(a.requests.every(r=>r.network===false));
+  assert.equal(a.events.at(-1)?.fix?.x,a.io.fix.x);
+  assert.equal(a.events.at(-1)?.fix?.y,a.io.fix.y);
+  a.t.close();
+
+  // Additional public anchors simulate an expanded region without reducing
+  // the production memory cap or depending on exact future atlas totals.
+  const h=harness(false);
+  h.io.fix=null;
+  const extended=[...plan.anchors,...Array.from({length:10},(_,i)=>({x:19200+i*640,y:0}))];
+  await h.t.start(plan.all,0,extended);
+  for(let i=0;i<150 && h.requests.length<h.t.plan.length;i++) await h.next();
+  assert.equal(h.t.cache.size,48);
+  assert.equal(h.requests.length,h.t.plan.length);
+  const count=h.requests.length;
+  const evicted=[...stops].find(([id])=>!h.t.cache.has(id))[1];
+  h.t.focus(evicted,plan.all.start);
+  h.io.fix={x:evicted.x,y:evicted.y,score:.89,margin:.25,span:357};
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  await h.next();
+  assert.equal(h.events.at(-1).fix?.x,evicted.x);
+  assert.equal(h.requests.length,count+1);
+  assert.equal(h.t.cache.size,48);
+  assert.ok(h.requests.every(r=>r.network===false));
+  h.t.close();
+});
+
+test("selecting a previously cached destination prioritizes it after an extended loss",async()=>{
+  const h=harness(false);
+  h.io.fix=null;
+  const pins=Array.from({length:12},(_,i)=>({x:(i+1)*640,y:0}));
+  await h.t.start(zone,0,pins);
+  for(let i=0;i<35;i++) await h.next();
+  const stop=pins.at(-1);
+  h.t.focus(stop,zone.start);
+  h.io.fix={...stop,score:.87,margin:.22,span:357};
+  await h.next();
+  assert.ok(h.scans.at(-1).centers.includes(stop.x));
+  assert.equal(h.events.at(-1).fix,null);
+  await h.next();
+  assert.equal(h.events.at(-1).fix?.x,stop.x);
+  assert.equal(h.requests.length,13);
+  h.t.close();
+});
+
 test("a large reference sweep does not re-request its evicted windows or let the cache grow indefinitely",async()=>{
   const h=harness();
   h.io.fix=null;
-  const pins=Array.from({length:44},(_,i)=>({x:(i+1)*640,y:0}));
+  const pins=Array.from({length:54},(_,i)=>({x:(i%30+1)*640,y:Math.floor(i/30)*640}));
   await h.t.start(zone,0,pins);
-  for(let i=0;i<170;i++) await h.next();
-  assert.equal(h.requests.length,45);
-  assert.equal(new Set(h.areas.map(a=>a.x)).size,45);
+  for(let i=0;i<205;i++) await h.next();
+  assert.equal(h.requests.length,55);
+  assert.equal(new Set(h.areas.map(a=>a.x+"/"+a.y)).size,55);
   assert.ok(h.requests.every((r,i)=>!i || r.now-h.requests[i-1].now>=750));
-  assert.ok(h.t.cache.size<=40);
+  assert.ok(h.t.cache.size<=48);
   assert.ok(h.scans.every(r=>r.centers.length<=3));
   assert.equal(h.events.at(-1).fix,null);
   assert.equal(h.events.at(-1).heading,null);

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {readFileSync} from "node:fs";
+import {buildPlans} from "../src/planner.ts";
 import { calibration, cropWindow, Locator, Lock, bearing, turnCue,
-  locateAmong, referenceAreas } from "../src/vision.ts";
+  locateAmong, publicCells, referenceAreas } from "../src/vision.ts";
 
 // Synthetic terrain only. No user photos, cropped game images or tile data in fixtures.
 function terrain(x,y) {
@@ -111,6 +113,20 @@ test("public targets and anchors produce overlapping, bounded and deduplicated w
   assert.deepEqual(pins[0],{x:80,y:42});
 });
 
+test("public map entries with no nearby waypoint are covered even before selecting them",()=>{
+  const atlas=JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8"));
+  const plans=buildPlans(atlas);
+  assert.equal(plans.filter(p=>p.kind==="mixed").length,8);
+  for (const p of plans) {
+    const {start,points}=p.all;
+    const cells=referenceAreas(points[0],start,[...p.anchors,...publicCells(points)]);
+    assert.equal(new Set(cells.map(c=>c.x+"/"+c.y)).size,cells.length);
+    for (const point of points) {
+      assert.ok(cells.some(c=>Math.max(Math.abs(c.x-point.x),Math.abs(c.y-point.y))<=320),p.label+"/"+point.id);
+    }
+  }
+});
+
 test("seam duplicates agree while a second distant copy must block the fix", async()=>{
   const first=region(0,0), second=region(640,0);
   const frame=mini(314,230,357);
@@ -122,6 +138,9 @@ test("seam duplicates agree while a second distant copy must block the fix", asy
   assert.equal(await locateAmong([first,distant],frame),null);
   // A chart arriving just after the first scan is still allowed to veto it.
   assert.equal(await locateAmong([first,distant],frame,found,()=>false,1,true),null);
+  const overlap=region(640,0,512,0);
+  assert.equal(await locateAmong([first,overlap],frame,found,()=>false,1,true),null);
+  assert.equal(await locateAmong([overlap,first],frame,found,()=>false,1,true),null);
   assert.ok(await locateAmong([first,second],frame,found,()=>false,1,true));
   assert.equal(await locateAmong([first,second],frame,undefined,()=>true),null);
 });
@@ -132,9 +151,11 @@ test("regional scans accept both city and outdoor zoom independent of item type"
     const result=await locateAmong([ref],mini(212,233,span*scale),undefined,()=>false,scale);
     assert.ok(result && Math.hypot(result.x-212,result.y-233)<6);
   }
-  const compact=region(0,0,256);
-  const loc=await locateAmong([compact],mini(104,190,357));
-  assert.ok(loc && Math.hypot(loc.x-104,loc.y-190)<7);
+  for (const side of [224,256]) {
+    const compact=region(0,0,side);
+    const loc=await locateAmong([compact],mini(104,190,357));
+    assert.ok(loc && Math.hypot(loc.x-104,loc.y-190)<7);
+  }
 });
 
 test("transparent map holes and nonsensical or low-quality measurements are never promoted",async()=>{

@@ -1,7 +1,7 @@
 import { callable } from "@decky/api";
 import { estimateHeading } from "./heading";
 import { chartFor, chartForArea, type Chart, type NavigationFrame } from "./hud";
-import { cropWindow, locateAmong, Locator, Lock, referenceAreas, type Area, type Calibration, type XY } from "./vision";
+import { cropWindow, locateAmong, Locator, Lock, publicCells, referenceAreas, type Area, type Calibration, type XY } from "./vision";
 import type { Route } from "./routes";
 
 type Frame = { ok: false; error: string } | {
@@ -40,7 +40,10 @@ function pointerVisible(pixels: Uint8ClampedArray) {
 type Reference = { chart: Chart; locator: Locator };
 const key = (p: XY) => p.x + "/" + p.y;
 const distance = (a: XY, b: XY) => Math.max(Math.abs(a.x-b.x), Math.abs(a.y-b.y));
-const CACHE_LIMIT = 40; // At most two full charts and 38 compact ones (~35 MiB of pixel buffers).
+// Large regions cover up to 47 public cells. Two full-resolution references
+// plus 46 at 224² occupy ~33 MiB of canvas and correlation buffers.
+const CACHE_LIMIT = 48;
+const OFFLINE_BATCH = 3;
 const FIRST_RETRY_MS = 1200;
 const recoveryDelay = (attempt: number) => Math.min(30000, FIRST_RETRY_MS * 2 ** Math.min(attempt - 1, 5));
 const transientCapture = /^(?:小地图取帧超时|小地图取帧失败|小地图取帧服务已退出|正在读取上一帧小地图|Gamescope 画面超时|读取 PipeWire 视频源超时)/;
@@ -64,12 +67,12 @@ function textured(pixels: Uint8ClampedArray) {
 
 // Keep only a few charts at full resolution. The compact regional cache
 // retains enough context to find a previous waypoint without fetching it again.
-function reference(chart: Chart, compact: boolean): Reference {
+function reference(chart: Chart, maxSide = 512): Reference {
   let canvas = chart.canvas;
-  if (compact && canvas.width > 256) {
+  if (canvas.width > maxSide) {
     canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 256;
-    canvas.getContext("2d", {willReadFrequently:true})!.drawImage(chart.canvas,0,0,256,256);
+    canvas.width = canvas.height = maxSide;
+    canvas.getContext("2d", {willReadFrequently:true})!.drawImage(chart.canvas,0,0,maxSide,maxSide);
   }
   const side = canvas.width || 512;
   const pixels = canvas.getContext("2d")!.getImageData(0,0,side,side).data;
@@ -94,6 +97,7 @@ export class Tracking {
   private hidden = 0;
   private loading = "";
   private cursor = 0;
+  private promoted = false;
   private misses = 0;
   private newest?: Reference;
   private width = 1280;
@@ -120,7 +124,9 @@ export class Tracking {
   async start(route: Route, index = 0, anchors: readonly XY[] = []) {
     if (!this.valid()) return;
     if (anchors.length && route.points?.[index]) {
-      this.anchors = [route.start, ...anchors];
+      // Some islands and map edges have no waypoint. Include each distinct
+      // route cell once, without sorting thousands of targets on every leg.
+      this.anchors = [route.start, ...anchors, ...publicCells(route.points)];
       this.focus(route.points[index],route.points[index-1] ?? route.start,route.points[index+1]);
     }
     await this.prepare(route,0);
@@ -136,19 +142,21 @@ export class Tracking {
       try {
         const chart = await chartFor(route,this.online);
         if (!this.valid()) return;
-        this.active = reference(chart,false);
+        this.active = reference(chart);
       } catch { /* retry below */ }
     }
     if (!this.valid()) return;
     if (this.active) return this.poll();
-    const limit = this.online ? 6 : Math.min(4,this.plan.length || 1);
-    if (attempt+1 >= limit) {
+    const exhausted = this.online ? attempt+1 >= 6
+      : !this.plan.some(area => !this.retry.has(key(area)));
+    if (exhausted) {
       this.fail(this.online ? "地图连续加载失败，已暂停定位。网络恢复后请重试。"
-        : "附近没有可用的离线参考图，请联网加载本段地图后再试。");
+        : "本区域没有完整的离线参考图，请联网开启实时导航加载后再试。");
       return;
     }
-    const delay = this.online ? recoveryDelay(attempt+1) : 350;
-    this.pending?.(this.online ? "参考图加载失败，"+Math.ceil(delay/1000)+" 秒后重试" : "正在查找本地参考图");
+    const delay = this.online ? recoveryDelay(attempt+1) : 150;
+    this.pending?.(this.online ? "参考图加载失败，"+Math.ceil(delay/1000)+" 秒后重试"
+      : "查找离线参考图 "+this.retry.size+"/"+this.plan.length);
     this.timeout = setTimeout(() => void this.prepare(route,attempt+1),delay);
   }
 
@@ -157,6 +165,15 @@ export class Tracking {
   focus(target: XY, previous?: XY, next?: XY) {
     if (this.closed || !this.anchors.length) return;
     const priority = referenceAreas(target,previous,next ? [next] : []);
+    if (!priority.length) return;
+    const selected = key(priority[0]);
+    if (this.plan.length && selected !== key(this.plan[0])) {
+      // A long sweep may have evicted the new target or left it at the end
+      // of a 48-window scan. Give it one early attempt without inventing a fix.
+      this.promoted = true;
+      this.retry.delete(selected);
+      this.nextRequest = Math.min(this.nextRequest, performance.now() + FIRST_RETRY_MS);
+    }
     const seen = new Set(priority.map(key));
     this.plan = [...priority, ...referenceAreas(target,previous,this.anchors).filter(p => !seen.has(key(p)))];
     this.priority = priority.length;
@@ -169,6 +186,14 @@ export class Tracking {
   }
 
   private async loadNext(nearbyOnly: boolean) {
+    // A cache miss is cheap, but an entire country should never be read in
+    // one tick. Stop on the first success, cancellation or throttled request.
+    for (let i=0; i<(this.online ? 1 : OFFLINE_BATCH); i++) {
+      if (!await this.loadOne(nearbyOnly)) break;
+    }
+  }
+
+  private async loadOne(nearbyOnly: boolean) {
     if (this.loading || !this.valid()) return;
     // Timers can fire a fraction of a millisecond before the scheduled tick.
     const now = performance.now()+1;
@@ -189,7 +214,7 @@ export class Tracking {
       // this RPC. At most one request can be outstanding across all polls.
       const chart = await chartForArea(area,false,this.online);
       if (!this.valid()) return;
-      const ref = reference(chart,this.cache.size >= 2);
+      const ref = reference(chart,this.cache.size < 2 ? 512 : this.plan.length > 40 ? 224 : 256);
       this.failures = 0;
       this.retry.delete(id);
       this.nextRequest = performance.now() + (this.online ? 750 : 300);
@@ -211,15 +236,17 @@ export class Tracking {
       if (this.closed) return;
       const attempt = (this.retry.get(id)?.failures ?? 0)+1;
       const ended = performance.now();
-      this.nextRequest = ended + (this.online ? recoveryDelay(++this.failures) : 250);
+      this.nextRequest = ended + (this.online ? recoveryDelay(++this.failures) : 0);
       // Do not keep retrying a missing tile outside the current walk.
       const priority = this.plan.slice(0,this.priority).some(a=>key(a)===id);
       const exhausted = !this.online || (this.active && !priority && attempt >= 3);
       const delay = recoveryDelay(attempt) * (this.active ? 2 : 1);
       this.retry.set(id,{failures:attempt, after:exhausted ? Infinity : ended+delay});
+      return !this.online;
     } finally {
       this.loading = "";
     }
+    return false;
   }
 
   private regions() {
@@ -235,7 +262,10 @@ export class Tracking {
     const batch = new Set<Reference>();
     if (this.active && this.misses <= 2) batch.add(this.active);
     const target = this.cache.get(key(this.plan[0]));
-    if (target && this.misses <= 2) batch.add(target);
+    if (target && (this.promoted || this.misses <= 2)) {
+      batch.add(target);
+      this.promoted = false;
+    }
     if (this.newest) batch.add(this.newest);
     this.newest = undefined;
     for (let i=0; i<refs.length && batch.size<3; ++i)

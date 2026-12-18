@@ -39,7 +39,7 @@ test("all overview walks render a bounded north-up first leg, even offline",asyn
     assert.equal(method,"map_tiles");
     assert.ok(Number.isFinite(x+y) && span<=1024 && span>=40);
   }
-  assert.equal(labels.filter(([s])=>s==="N").length,24);
+  assert.equal(labels.filter(([s])=>s==="N").length,32);
   assert.ok(labels.some(([s])=>s.includes("骑士团")));
 });
 
@@ -82,4 +82,21 @@ test("countdown previews the actual upcoming stop, then explains both back keys"
   labels.length=0;
   hud.paint(route,{...step,index:3,visited:[route.points[0].id]},[],frame,{recent:0,buttons:true,nearby:true});
   assert.ok(labels.some(([t])=>t.includes("左背键撤回") && t.includes("右背键补记")));
+});
+
+test("a missing chart cannot present the start dot or a stale bearing as live guidance",()=>{
+  const {hud,labels}=renderer();
+  hud.paint(plans[0].all,step,[],undefined,{cameraStatus:"地图连续加载失败，请重试",recent:-1});
+  assert.ok(labels.some(([t])=>t==="定位暂停"));
+  assert.ok(!labels.some(([t])=>/^往|右转|左转|从锚点出发/.test(t)));
+});
+
+test("the approach to Musk Reef prompts the portal instead of a cross-sea heading",()=>{
+  const {hud,labels}=renderer();
+  const route=plans.find(p=>p.label==="蒙德一条龙").all;
+  const index=route.points.findIndex(p=>p.chapter.name==="马斯克礁");
+  const frame={chart:{x:1280,y:640,span:1024,canvas:{}},fix:{x:1312,y:753,span:357},heading:0,status:"ok"};
+  hud.paint(route,{...step,index,from:index-1},[],frame);
+  assert.ok(labels.some(([t])=>t.includes("传送门")));
+  assert.ok(!labels.some(([t])=>/直行|右转|左转/.test(t)));
 });
