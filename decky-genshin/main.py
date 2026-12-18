@@ -5,6 +5,7 @@ import asyncio
 import base64
 from collections import OrderedDict
 from contextlib import contextmanager
+from functools import lru_cache
 from hashlib import sha256
 from http.client import HTTPException
 import json
@@ -12,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import re
+import ssl
 import stat
 import sys
 import tempfile
@@ -35,12 +37,35 @@ TILE_LIMIT = 320 * 1024
 CACHE_LIMIT = 32 * 1024 * 1024
 CACHE_ITEMS = 512
 META_TTL = 6 * 60 * 60
+# Same public map snapshot as src/atlas.json. A cold start can fetch its
+# versioned tiles even if only the metadata endpoint is unavailable.
+ATLAS_META = ("bd70cde160dbd523926208d9fa8961a1", 24207, 16411, 36864, 32768)
 MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, RecursionError)
 
 
+@lru_cache(maxsize=1)
+def _map_ssl_context():
+    # Decky's bundled OpenSSL can default to /usr/lib/ssl while SteamOS
+    # installs its roots under /etc/ssl. Keep platform trust and add the
+    # same CA bundle Decky uses for its own downloads.
+    context = ssl.create_default_context()
+    try:
+        import certifi
+        context.load_verify_locations(cafile=certifi.where())
+    except (ImportError, OSError):
+        if sys.platform.startswith("linux"):
+            for path in ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"):
+                try:
+                    context.load_verify_locations(cafile=path)
+                    break
+                except OSError:
+                    continue
+    return context
+
+
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.7.0"})
-    with urlopen(req, timeout=4) as response:
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.7.1"})
+    with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("地图响应过大")
@@ -272,6 +297,7 @@ class _MapCache:
         self._meta = None
         self._previous = None
         self._check_after = 0
+        self._log_after = 0
         self.online = True
         self.epoch = 0
 
@@ -290,7 +316,18 @@ class _MapCache:
         # Repeat the check on the worker, after any semaphore / executor wait.
         if not self._allowed(epoch):
             raise ValueError("已关闭地图联网")
-        return fn(*args)
+        try:
+            return fn(*args)
+        except MAP_ERRORS as exc:
+            # Report the failing layer, never URLs, coordinates or user data.
+            logger = getattr(decky, "logger", None)
+            now = time.monotonic()
+            if logger and now >= self._log_after:
+                self._log_after = now + 30
+                reason = getattr(exc, "reason", exc)
+                logger.warning("Map %s failed (%s)", "info" if fn is _geometry else "tile",
+                               type(reason).__name__ if isinstance(reason, Exception) else type(exc).__name__)
+            raise
 
     def _lookup(self, name, limit):
         if self.directory:
@@ -369,14 +406,12 @@ class _MapCache:
         if self._allowed(epoch) and time.monotonic() >= self._check_after:
             async with self._meta_lock:
                 if not self._allowed(epoch) or time.monotonic() < self._check_after:
-                    if not self._meta:
-                        raise ValueError("没有可用的地图版本")
-                    return self._meta
+                    return self._meta or ATLAS_META
                 try:
                     meta = await asyncio.to_thread(self._fetch, epoch, _geometry)
                 except MAP_ERRORS:
                     if self._allowed(epoch):
-                        self._check_after = time.monotonic() + 30
+                        self._check_after = time.monotonic() + (30 if self._meta else 2)
                 else:
                     if self._allowed(epoch):
                         if self._meta != meta:
@@ -388,9 +423,9 @@ class _MapCache:
                             data.append(self._previous)
                         raw = json.dumps(data).encode()
                         await asyncio.to_thread(self._store, "geometry", raw)
-        if not self._meta:
-            raise ValueError("没有可用的地图版本")
-        return self._meta
+        # No fabricated refresh timestamp. Offline tile lookups still use
+        # only the exact version and the normal cache integrity checks.
+        return self._meta or ATLAS_META
 
     async def _load_tile(self, url, epoch):
         # The URL is constructed only by _region, never supplied by the client.

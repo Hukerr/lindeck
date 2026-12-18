@@ -3083,7 +3083,7 @@ fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
     let _lock = INSTALL.try_lock().ok_or("原神跑图助手正在安装，请稍候")?;
     let status = genshin_routes_status();
     if !status.bundled {
-        return Err("当前版本未内置跑图助手，请在「游戏模式与插件」导入本地 LinDeckGenshinRoutes-0.7.0.zip。".into());
+        return Err("当前版本未内置跑图助手，请在「游戏模式与插件」导入本地 LinDeckGenshinRoutes-0.7.1.zip。".into());
     }
     if let Some(reason) = status.restart_blocker {
         return Err(format!("Decky 暂时无法安全重启，未更改跑图助手。{reason}"));
@@ -3107,7 +3107,7 @@ fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
     #[cfg(not(unix))]
     std::fs::create_dir(&path).map_err(map_err)?;
     let staging = StagingDirGuard { path };
-    let zip = staging.path.join("LinDeckGenshinRoutes-0.7.0.zip");
+    let zip = staging.path.join("LinDeckGenshinRoutes-0.7.1.zip");
     std::fs::File::create_new(&zip)
         .and_then(|mut f| f.write_all(GENSHIN_ROUTES_ZIP))
         .map_err(map_err)?;

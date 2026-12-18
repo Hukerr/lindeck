@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import threading
@@ -32,6 +33,35 @@ def worker(reply):
 
 
 class PluginTests(unittest.IsolatedAsyncioTestCase):
+    def test_map_https_uses_decky_ca_even_with_empty_system_trust(self):
+        # Decky's Linux binary can point at a CA directory absent on SteamOS.
+        # The platform store and certifi are additive. Neither failure may
+        # turn off certificate or hostname verification.
+        def empty_store():
+            return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+        def reset():
+            main._map_ssl_context.cache_clear()
+
+        reset()
+        self.addCleanup(reset)
+        for bundle in ("decky-ca.pem", None):
+            reset()
+            where = Mock(return_value=bundle)
+            certifi = Mock(where=where) if bundle else None
+            with (patch.dict(sys.modules, {"certifi": certifi}),
+                  patch.object(ssl, "create_default_context", side_effect=empty_store),
+                  patch.object(ssl.SSLContext, "load_verify_locations") as load,
+                  patch.object(main, "urlopen") as connect):
+                connect.return_value.__enter__.return_value.read.return_value = WEBP
+                self.assertEqual(main._read(main.INFO, 4096), WEBP)
+                context = connect.call_args.kwargs["context"]
+                self.assertTrue(context.check_hostname)
+                self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+                if bundle:
+                    load.assert_called_once_with(cafile=bundle)
+                self.assertIs(main._map_ssl_context(), context)
+
     def test_projection_handles_tile_boundaries(self):
         for span in (40, 90, 256, 300, 512, 1024):
             tiles = list(main._region(META, 0, 0, span))
@@ -52,7 +82,8 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(tile.call_args.args[0].endswith("/94_64_P0.webp"))
             self.assertEqual(result[0]["webp"], TILE)
         widget._map_cache = main._MapCache()
-        with patch.object(main, "_geometry", side_effect=TimeoutError):
+        with (patch.object(main, "_geometry", side_effect=TimeoutError),
+              patch.object(main, "_tile", side_effect=TimeoutError)):
             self.assertEqual(await widget.map_tiles(0, 0, 100), [])
 
     async def test_registration_detail_is_limited_to_nine_public_tiles(self):
@@ -109,7 +140,8 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await widget.overview_tiles(math.inf, 0, 1024), [])
             tile.assert_not_called()
         widget._map_cache = main._MapCache()
-        with patch.object(main, "_geometry", side_effect=TimeoutError()):
+        with (patch.object(main, "_geometry", side_effect=TimeoutError()),
+              patch.object(main, "_tile", side_effect=TimeoutError())):
             self.assertEqual(await widget.overview_tiles(0, 0, 4096), [])
 
     async def test_progress_survives_restart_and_failed_write(self):
@@ -221,6 +253,52 @@ class MapCacheTests(unittest.IsolatedAsyncioTestCase):
             fields = dict(map_version=META[0], origin=META[1:3], total_size=META[3:])
             return json.dumps({"data": {"info": {"detail_v2": fields}}}).encode()
         return WEBP
+
+    async def test_cape_chest_three_on_a_cold_start_during_map_info_outage(self):
+        atlas = json.loads((main.ROOT / "src" / "atlas.json").read_text(encoding="utf-8"))
+        self.assertEqual((atlas["mapId"], atlas["mapVersion"]), (2, main.ATLAS_META[0]))
+        self.assertEqual(main.ATLAS_META[1:], META[1:])
+        widget = await self.plugin()
+        cape = (1254, 897.5, 448, True)
+        walk = (1235, 901.25, 448, True)
+        with (patch.object(main, "_geometry", side_effect=TimeoutError) as info,
+              patch.object(main, "_tile", return_value=WEBP) as tile):
+            shown = await widget.map_tiles(*cape)
+            self.assertEqual(len(shown), 9)
+            self.assertEqual(len(await widget.map_tiles(*walk)), 9)
+            self.assertEqual(tile.call_count, 9)
+            self.assertEqual(info.call_count, 1)
+            self.assertTrue(all(f"/{atlas['mapVersion']}/" in c.args[0] for c in tile.call_args_list))
+            self.assertTrue(any(c.args[0].endswith("/99_67_P0.webp") for c in tile.call_args_list))
+        # Never date the bundled map as a successful server refresh.
+        self.assertFalse((self.directory / "geometry").exists())
+        reopened = await self.plugin()
+        with patch.object(main, "_read") as read:
+            self.assertEqual(await reopened.map_tiles(*cape, False), shown)
+            read.assert_not_called()
+        with (patch.object(main, "_geometry", return_value=META),
+              patch.object(main, "_tile", return_value=WEBP) as tile):
+            self.assertEqual(len(await reopened.map_tiles(*cape)), 9)
+            self.assertEqual(tile.call_count, 9)
+            self.assertTrue(all(META[0] in c.args[0] for c in tile.call_args_list))
+
+    async def test_cape_coarser_terrain_works_without_a_central_detail_tile(self):
+        widget = await self.plugin()
+
+        def incomplete(url):
+            if url.endswith("/99_67_P0.webp"):
+                raise TimeoutError()
+            return WEBP
+
+        with (patch.object(main, "_geometry", return_value=META),
+              patch.object(main, "_tile", side_effect=incomplete)):
+            self.assertEqual(await widget.map_tiles(1254, 897.5, 448, True), [])
+            self.assertEqual(await widget.map_tiles(1254, 897.5, 240), [])
+            terrain = await widget.map_tiles(1254, 897.5, 512)
+            self.assertEqual(len(terrain), 4)
+            self.assertTrue(all(t["side"] == 1 for t in terrain))
+            # Visual registration still requires a complete detailed reference.
+            self.assertEqual(await widget.map_tiles(1254, 897.5, 512, True), [])
 
     async def test_private_cache_survives_restart_and_never_requests_when_offline(self):
         widget = await self.plugin()

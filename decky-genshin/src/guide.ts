@@ -25,6 +25,7 @@ const read = callable<[], Saved>("get_progress");
 const write = callable<[Settings], void>("save_progress");
 const hide = callable<[], void>("hide_overlay");
 const heartbeat = callable<[], boolean>("heartbeat");
+const terrainDelays = [3000,9000,24000];
 const show = callable<[string, Position, Size, number], Reply>("show_overlay");
 
 // Permit absent fields from older versions, but never treat a damaged
@@ -107,6 +108,7 @@ export class Guide {
   mapStatus = "正在加载地形";
   private terrain?: {
     key:string; pictures:Awaited<ReturnType<typeof mapImages>>; loading:boolean;
+    attempt:number; retryAt?:number;
   };
   error = "";
   saveError = "";
@@ -472,7 +474,7 @@ export class Guide {
       paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
       buttons:this.settings.buttons && this.keys.verified, unsaved:Boolean(this.saveError),
       cameraStatus:this.cameraStatus, anchors:this.plan?.anchors,
-      loading:this.terrain?.loading,offline:!this.settings.online };
+      loading:this.terrain?.loading,offline:!this.settings.online,retrying:this.terrain?.retryAt!==undefined };
   }
 
   private previewFrame() {
@@ -534,6 +536,12 @@ export class Guide {
       if (active || this.listeners.size) this.redraw();
       else { ++this.revision; this.preview = ""; }
       this.notify();
+    }
+    // The existing 1.5 s game tick owns the retry schedule. No timers
+    // survive a route change, an offline transition or unloading the plugin.
+    if ((this.active || this.listeners.size) && this.settings.online &&
+        this.terrain?.retryAt!==undefined && Date.now()>=this.terrain.retryAt) {
+      this.retryTerrain();
     }
     if (this.active && this.showing && Date.now() - this.lastBeat >= 5500) {
       this.lastBeat = Date.now();
@@ -644,7 +652,14 @@ export class Guide {
     }
   }
 
-  redraw() {
+  retryTerrain() {
+    const previous=this.terrain;
+    if (!previous || previous.loading || previous.pictures.length || !this.settings.online) return;
+    this.terrain=undefined;
+    this.redraw(previous.retryAt===undefined ? 0 : previous.attempt+1);
+  }
+
+  redraw(attempt=0) {
     if (this.disposed) return;
     ++this.revision;
     const route=this.route, progress=this.progress;
@@ -654,17 +669,19 @@ export class Guide {
     const key=[route.id,progress.index,progress.from,stage,script?.viaFrom,script?.viaStart,online].join("/");
     // Keep a single public leg alive through camera startup, lost frames and
     // panel toggles. A changing player position never starts a map request.
-    if(this.terrain?.key===key && (this.terrain.loading || this.terrain.pictures.length)){
+    if(this.terrain?.key===key){
       this.renderStep();
       return;
     }
-    const terrain:NonNullable<typeof this.terrain>={key,loading:true,pictures:this.terrain?.pictures ?? []};
+    const terrain:NonNullable<typeof this.terrain>={key,attempt,loading:true,pictures:this.terrain?.pictures ?? []};
     this.terrain=terrain;
     this.renderStep();
     void mapImages(route,progress.index,progress.from,online,stage).catch(()=>[]).then(pictures=>{
       if(this.disposed || this.terrain!==terrain) return;
       terrain.pictures=pictures;
       terrain.loading=false;
+      if(online && !pictures.length && attempt<terrainDelays.length)
+        terrain.retryAt=Date.now()+terrainDelays[attempt];
       // Use the newest frame and the current settings, never replay the fix
       // from when a slow tile download was started.
       if(this.active || this.listeners.size) this.renderStep();

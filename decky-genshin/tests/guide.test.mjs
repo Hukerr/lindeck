@@ -434,6 +434,65 @@ test("manual actions, back keys, guarded locations and optional automatic visits
   h.guide.close();
 });
 
+test("first chest recovers in place after a transient outage without moving or writing progress",async()=>{
+  const h=harness({enabled:true},capeGuide());
+  await h.guide.start();
+  assert.equal(h.guide.route.points[h.guide.progress.index].id,393);
+  const led=structuredClone(h.guide.settings.ledger);
+  const via=h.guide.checkpoint.via;
+  assert.equal(via.mode,"teleport");
+  h.loads[0]([]);
+  await flush();
+  h.guide.setPanelOpen(true);
+  h.guide.setPanelOpen(false);
+  h.clock(101500);
+  h.tick();
+  assert.equal(h.loads.length,1,"display changes must not hammer the network");
+  h.clock(103000);
+  h.tick();
+  assert.equal(h.loads.length,2);
+  h.tick();
+  assert.equal(h.loads.length,2);
+  h.loads[1]([{},{}]);
+  await flush();
+  assert.equal(h.guide.mapStatus,"米游社地形");
+  assert.ok(h.frames.at(-1).endsWith("/0/2"));
+  assert.equal(h.guide.checkpoint.via,via);
+  assert.deepEqual(structuredClone(h.guide.settings.ledger),led);
+  assert.equal(h.saved.length,0);
+  h.clock(200000);
+  h.tick();
+  assert.equal(h.loads.length,2);
+  h.guide.close();
+});
+
+test("map retries are bounded, restart by hand and stop immediately in cache-only mode",async()=>{
+  const h=harness({enabled:true},capeGuide());
+  await h.guide.start();
+  for(let i=0;i<4;i++){
+    assert.equal(h.loads.length,i+1);
+    h.loads[i]([]);
+    await flush();
+    h.clock(150000+i*50000);
+    h.tick();
+  }
+  assert.equal(h.loads.length,4);
+  assert.equal(h.guide.mapStatus,"地形加载失败");
+  h.guide.retryTerrain();
+  assert.equal(h.loads.length,5);
+  h.loads.at(-1)([]);
+  await flush();
+  h.guide.configure({online:false});
+  h.localReads.at(-1)([]);
+  await flush();
+  h.clock(450000);
+  h.tick();
+  assert.equal(h.guide.mapStatus,"该区域未缓存");
+  assert.equal(h.loads.length,5);
+  assert.equal(h.localReads.length,1);
+  h.guide.close();
+});
+
 test("offline frame is immediate, late tiles are ignored, QAM close keeps HUD until game exit", async () => {
   const h = harness({ enabled:true });
   await h.guide.start();

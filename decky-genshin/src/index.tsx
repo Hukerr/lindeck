@@ -154,7 +154,7 @@ function Panel({ guide }: { guide: Guide }) {
             <span>已收 {collected.length} · 待核 {visited.length}</span>
           </div>
           {guide.mapStatus==="地形加载失败" && !guide.located &&
-            <DialogButton onClick={()=>guide.redraw()}>重新加载地形</DialogButton>}
+            <DialogButton onClick={()=>guide.retryTerrain()}>重新加载地形</DialogButton>}
           {!guide.located && !visual && <div style={{marginTop:4}}>
             {guide.recognized ? "路线预览 · 开启导航后显示当前位置" : "路线预览 · 进入原神后可开始导航"}
           </div>}

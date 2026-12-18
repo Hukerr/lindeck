@@ -15,13 +15,19 @@ const fetchOverview = callable<[number, number, number, boolean], Tile[]>("overv
 const mapPermission = callable<[boolean], boolean>("set_map_online");
 let mapEpoch=0;
 let mapReady=Promise.resolve(true);
+let mapOnline=true;
+
+function syncPermission(online:boolean) {
+  mapReady=mapReady.then(()=>mapPermission(online)).then(value=>value===online).catch(()=>false);
+  return mapReady;
+}
 
 // A request issued under an earlier preference must not start a network
 // download after an offline transition, including rapid off/on toggling.
 export function setMapOnline(online:boolean) {
   ++mapEpoch;
-  mapReady=mapReady.then(()=>mapPermission(online)).then(value=>value===online).catch(()=>false);
-  return mapReady;
+  mapOnline=online;
+  return syncPermission(online);
 }
 export type Chart = Area & { canvas: HTMLCanvasElement; city: boolean };
 export type NavigationFrame = { chart: Chart; fix: Fix | null; heading: number | null; status: string };
@@ -60,8 +66,15 @@ export async function mapImages(route: Route, index: number, from?: number, onli
   // Project each tile once, in world coordinates. Previous tiles can remain
   // visible while an adjacent leg loads without shifting under the player.
   const epoch=mapEpoch;
-  for(const detail of [true,false]){
-    const span=detail ? Math.max(448,leg.span) : leg.span;
+  const attempts=[
+    {span:Math.max(448,leg.span),detail:true},
+    {span:leg.span,detail:false},
+  ];
+  // Short legs use P0 for both requests. If the central tile itself is
+  // missing, only a different zoom can recover the view. This fallback
+  // is for drawing, never for minimap matching.
+  if(leg.span<=256) attempts.push({span:512,detail:false});
+  for(const {span,detail} of attempts){
     const tiles=await images({...leg,span},detail,online).catch(()=>[]);
     if(epoch!==mapEpoch)return [];
     if(tiles.length)return tiles.map(t=>({
@@ -74,15 +87,25 @@ export async function mapImages(route: Route, index: number, from?: number, onli
 
 async function images({ x,y,span }: Area, detail: boolean, online:boolean, overview = false): Promise<Picture[]> {
   const epoch=mapEpoch;
-  if (!await mapReady || epoch!==mapEpoch) return [];
+  if (online && !mapOnline) return [];
+  const permission=mapReady;
+  const ready=await permission;
+  if (epoch!==mapEpoch) return [];
+  if (!ready) {
+    // Replay only the current setting after a failed startup RPC. Concurrent
+    // requests share that retry, even if one wants a cache-only lookup.
+    if (permission===mapReady) syncPermission(mapOnline);
+    if (!await mapReady || epoch!==mapEpoch) return [];
+  }
   const tiles = overview ? await fetchOverview(x,y,span,online) : await fetchMap(x,y,span,detail,online);
   if (epoch!==mapEpoch) return [];
-  return Promise.all(tiles.map(async tile => {
+  const pictures=await Promise.all(tiles.map(async tile => {
     const image = new Image();
     image.src = "data:image/webp;base64," + tile.webp;
     await image.decode();
     return { ...tile, image };
   }));
+  return epoch===mapEpoch ? pictures : [];
 }
 
 // Request a fixed area around the public route once, independent of the
@@ -116,7 +139,7 @@ async function buildCanvas(area: Area, overview:boolean,online:boolean) {
 type Cues = {
   paused:boolean; nearby:boolean; recent:number; buttons:boolean; unsaved:boolean;
   cameraStatus?:string; stage?:CheckpointState; careful?:boolean; auto?:boolean;
-  anchors?:readonly Anchor[]; loading?:boolean; offline?:boolean;
+  anchors?:readonly Anchor[]; loading?:boolean; offline?:boolean; retrying?:boolean;
 };
 
 function instruction(ctx:CanvasRenderingContext2D,hint:string) {
@@ -189,7 +212,8 @@ export function paint(route: Route, progress: Step, tiles: Terrain[], live?: Nav
   }
   ctx.textAlign="center";
   if(!terrain){
-    const message=cues?.loading ? "正在加载地形" : cues?.offline ? "未缓存此处地形" : "地形加载失败";
+    const message=cues?.loading ? "正在加载地形" : cues?.offline ? "未缓存此处地形" :
+      cues?.retrying ? "地形暂缺 · 将重试" : "地形加载失败";
     text(message,120,189,12,128,"#ffdd9a");
   }
   ctx.textAlign="left";

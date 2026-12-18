@@ -13,7 +13,7 @@ const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.jso
 const source=readFileSync(new URL("../src/hud.ts",import.meta.url),"utf8");
 const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 
-function renderer() {
+function renderer(tiles=()=>[],permission=value=>value) {
   const labels=[], requests=[], draws=[], rotations=[];
   const context = new Proxy({
     fillText(text,x,y,maxWidth){ assert.ok(maxWidth>0); labels.push([text,x,y]); },
@@ -28,9 +28,10 @@ function renderer() {
   const exports={};
   const mods={"./compass":compass,"./courses":{nextReward},"./planner":planner,"./routes":routes,"./vision":vision,
     "@decky/api":{callable:name=>async (...args)=>{
-      requests.push([name,...args]); return name==="set_map_online" ? args[0] : [];
+      requests.push([name,...args]); return name==="set_map_online" ? permission(args[0]) : tiles(...args);
     }}};
-  vm.runInNewContext(js,{document,exports,require:key=>mods[key]});
+  class Image { async decode(){ if(this.src.endsWith(",broken"))throw Error("bad webp"); } }
+  vm.runInNewContext(js,{document,exports,Image,require:key=>mods[key]});
   return {hud:exports,labels,requests,draws,rotations};
 }
 const step={index:0,from:-1,visited:[],collected:[]};
@@ -111,6 +112,32 @@ test("a remote portal preview only draws the destination terrain and stops givin
   assert.ok(!labels.some(([s])=>/^起$|转|直行/.test(s)));
 });
 
+test("Cape Oath chest 3 falls back to a different zoom at the same waypoint",async()=>{
+  const data=JSON.parse(readFileSync(new URL("../src/cape.json",import.meta.url),"utf8"));
+  const route=guidedPlan(plans,"蒙德",data).all;
+  assert.equal(route.points[0].id,393);
+  const {hud,requests,draws,labels}=renderer((_x,_y,span,detail)=>{
+    if(span===512 && !detail)return [{x:-113/512,y:-156.5/512,side:1,webp:"ok"}];
+    return detail ? [] : [{x:0,y:0,side:1,webp:"broken"}];
+  });
+  const tiles=await hud.mapImages(route,0,-1,true,0);
+  assert.deepEqual(requests,[
+    ["map_tiles",1254,897.5,448,true,true],
+    ["map_tiles",1254,897.5,240,false,true],
+    ["map_tiles",1254,897.5,512,false,true],
+  ]);
+  assert.equal(tiles.length,1);
+  assert.equal(tiles[0].span,512);
+  assert.equal(tiles[0].x,1141);
+  assert.equal(tiles[0].y,741);
+  hud.paint(route,step,tiles,undefined,{recent:-1,stage:{index:0,total:1,via:route.points[0].script.via[0]}});
+  assert.ok(draws.length);
+  assert.ok(labels.some(([s])=>s==="宝箱 3"));
+  assert.ok(labels.some(([s])=>s==="请手动传送"));
+  assert.ok(!labels.some(([s])=>/加载失败|暂缺/.test(s)));
+  await assert.rejects(hud.chartForArea({x:1254,y:897.5,span:512}));
+});
+
 test("guided HUD follows the active step and only projects saved fixes locally",async()=>{
   const {hud,labels,requests}=renderer();
   const data=JSON.parse(readFileSync(new URL("../src/cape.json",import.meta.url),"utf8"));
@@ -130,7 +157,7 @@ test("guided HUD follows the active step and only projects saved fixes locally",
   await hud.mapImages(route,8,7,true,0);
   const leg=planner.plannedLeg(route,8,7,0);
   assert.deepEqual(requests,[["map_tiles",leg.x,leg.y,Math.max(448,leg.span),true,true],
-    ["map_tiles",leg.x,leg.y,208,false,true]]);
+    ["map_tiles",leg.x,leg.y,208,false,true],["map_tiles",leg.x,leg.y,512,false,true]]);
 });
 
 test("a multi-reward quest shows the right chest and manual cue before recording its map point",()=>{
@@ -178,6 +205,27 @@ test("direction disappears with a lost fix and a long route stays local on scree
   assert.equal(requests.length,0);
 });
 
+test("an interrupted permission call can recover and a stale request cannot re-enable networking",async()=>{
+  let failures=1;
+  const {hud,requests}=renderer(()=>[],value=>{
+    if(failures-- > 0) throw Error("Decky reconnecting");
+    return value;
+  });
+  assert.equal(await hud.setMapOnline(true),false);
+  await hud.mapImages(plans[0].all,0,-1,true);
+  assert.deepEqual(requests.slice(0,2),[["set_map_online",true],["set_map_online",true]]);
+  assert.equal(requests[2][0],"map_tiles");
+  requests.length=0;
+  failures=1;
+  assert.equal(await hud.setMapOnline(false),false);
+  await hud.mapImages(plans[0].all,0,-1,true);
+  assert.deepEqual(requests,[["set_map_online",false]]);
+  await hud.mapImages(plans[0].all,0,-1,false);
+  assert.equal(requests[1][0],"set_map_online");
+  assert.equal(requests[2][0],"map_tiles");
+  assert.ok(requests.every(r=>r.at(-1)===false));
+});
+
 test("offline HUD, overview and search all explicitly request local maps after a mode change",async()=>{
   const {hud,requests}=renderer();
   const area={x:0,y:0,span:512};
@@ -187,7 +235,7 @@ test("offline HUD, overview and search all explicitly request local maps after a
   await hud.mapImages(plans[0].all,0,-1,false);
   await assert.rejects(hud.overviewImage(area,false));
   await assert.rejects(hud.chartForArea(area,false,false));
-  assert.deepEqual(requests.map(r=>r[0]),["set_map_online","map_tiles","map_tiles","overview_tiles","map_tiles"]);
+  assert.deepEqual(requests.map(r=>r[0]),["set_map_online","map_tiles","map_tiles","map_tiles","overview_tiles","map_tiles"]);
   assert.ok(requests.every(r=>r.at(-1)===false));
   await hud.setMapOnline(true);
   await hud.mapImages(plans[0].all,0,-1,true);
