@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.20",
+    app_version: "0.9.21",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.20";
+  const latest = "0.9.21";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手 v0.6.0`,
+    `### LinDeck v${latest} 原神跑图助手 v0.7.0 朝前导航`,
     "- **安装或升级**。在「游戏专区 → 原神」安装或更新跑图助手，保留已有收集记录。",
-    "- **攻略跟跑**。蒙德 43 段、璃月 158 段，包含沉玉谷。可逐段选择或连续跟跑，侧栏列出原片分集和参考时间。",
-    "- **断点续跑**。暂停后可继续上一步。自动切点只记待核，手动确认后在各条路线同步。",
+    "- **选国家直接连跑**。首页选择蒙德或璃月，分段和其他地图收在「更多路线与断点」。",
+    "- **朝前导航**。将游戏小地图固定为北向上，点「按路线出发」。定位后圆图随角色转向，丢失位置时暂停自动切点。",
   ].join("\n");
 
   return {
-    current_version: "0.9.20",
+    current_version: "0.9.21",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
