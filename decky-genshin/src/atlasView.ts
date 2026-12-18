@@ -16,8 +16,10 @@ export function geometry(route: PlannedRoute, mode: View, index: number) {
     mode === "part" ? slice[0].point.anchor : route.start;
   let left = anchor.x, right = left, top = anchor.y, bottom = top;
   for (const { point } of close ? [selected] : slice) {
-    left = Math.min(left, point.x); right = Math.max(right, point.x);
-    top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+    for (const p of [point,...point.script?.via ?? []]) {
+      left = Math.min(left, p.x); right = Math.max(right, p.x);
+      top = Math.min(top, p.y); bottom = Math.max(bottom, p.y);
+    }
   }
   const area = {
     x: Math.round((left + right) / 2),

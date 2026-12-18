@@ -1,6 +1,6 @@
 {
   "name": "lindeck-genshin-routes",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "提瓦特探索地图，按地区连跑宝箱、神瞳和解谜点，支持本地小地图定位和到点自动切换",
   "type": "module",
   "license": "MIT",

@@ -12,6 +12,8 @@ type Props = {
   online: boolean;
   fix?: XY | null;
   heading?: number | null;
+  stage?: number;
+  bookmark?: XY;
   onSelect: (index: number) => void;
 };
 const views = [["all", "全图"], ["part", "本段"], ["current", "当前"], ["origin", "起点"]] as const;
@@ -47,7 +49,7 @@ function mixedPin(ctx: CanvasRenderingContext2D, category: Category, {x,y}: XY,
 
 function paintAtlas(
   ctx: CanvasRenderingContext2D, view: Geometry, route: PlannedRoute, index: number,
-  done: Set<number>, seen: Set<number>, background: HTMLCanvasElement | null,
+  done: Set<number>, seen: Set<number>, background: HTMLCanvasElement | null, stage=0,
 ) {
   const { origin, pins, first, target, mode } = view;
   ctx.save();
@@ -79,7 +81,7 @@ function paintAtlas(
   ctx.beginPath();
   for (let j = 1; j < pins.length; j++) {
     const p = pins[j], prev = pins[j - 1];
-    if (prev.i + 1 !== p.i || prev.point.sectionId !== p.point.sectionId || plannedLeg(route, p.i).teleport) continue;
+    if (p.point.script || prev.i + 1 !== p.i || prev.point.sectionId !== p.point.sectionId || plannedLeg(route, p.i).teleport) continue;
     ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y);
   }
   ctx.lineWidth = dense ? 1.5 : 3;
@@ -87,14 +89,31 @@ function paintAtlas(
   ctx.stroke();
   // The current walk begins at the anchor when zoomed into a section.
   const lead = target.i === first || mode === "current" ? origin : view.project(plannedLeg(route, target.i).start);
-  if (lead.x >= 0 && lead.x < 512 && lead.y >= 0 && lead.y < 512) {
+  if (target.point.script) {
+    for (const p of pins) {
+      const points=p.point.script?.via ?? [];
+      for (let j=0;j<=points.length;j++) {
+        const leg=plannedLeg(route,p.i,p.i-1,j);
+        const a=view.project(leg.start), b=view.project(leg.target);
+        const active=p.i===index && j===stage;
+        if (!leg.teleport && !leg.crossing) {
+          ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y);
+          if (points[j]?.mode==="glide") ctx.setLineDash([6,6]);
+          ctx.strokeStyle=active ? gold : "#ffebafad";
+          ctx.lineWidth=active ? 5 : dense ? 1.5 : 3;
+          ctx.stroke(); ctx.setLineDash([]);
+        }
+        if (points[j]) circle(b,active ? 10 : dense ? 3 : 5,active ? gold : ink,active ? "#fff" : cyan,2);
+      }
+    }
+  } else if (lead.x >= 0 && lead.x < 512 && lead.y >= 0 && lead.y < 512) {
     ctx.beginPath(); ctx.moveTo(lead.x, lead.y); ctx.lineTo(target.x, target.y);
     ctx.lineWidth = 6; ctx.strokeStyle = "#102535ca"; ctx.stroke();
     ctx.setLineDash([7, 7]); ctx.lineWidth = 3; ctx.strokeStyle = "#fff"; ctx.stroke();
     ctx.setLineDash([]);
   }
   const radius = dense ? (pins.length > 500 ? 3.4 : 4.6) : 7;
-  const mixed = route.kind === "一条龙";
+  const mixed = route.kind === "一条龙" || !!target.point.script;
   for (const p of pins) {
     const status = done.has(p.point.id) ? mint : seen.has(p.point.id) ? cyan : undefined;
     if (mixed) {
@@ -146,8 +165,8 @@ function paintAtlas(
   }
   const anchorName = mode === "current" ? (view.anchor.kind === "statue" ? "神像" : "锚点") : "起点";
   const category = target.point.category;
-  const pointName = (mixed ? category === "extra" ? target.point.name : marks[category].label
-    : target.i === index ? "当前" : "首站") + " " + (target.i + 1);
+  const pointName = target.point.script?.no ?? ((mixed ? category === "extra" ? target.point.name : marks[category].label
+    : target.i === index ? "当前" : "首站") + " " + (target.i + 1));
   if (stacked) label(origin, `${anchorName} · ${pointName}`, cyan, true);
   else {
     label(origin, anchorName, cyan, true);
@@ -173,8 +192,16 @@ function paintAtlas(
 }
 
 // Separate overlay: a 3 Hz location stream must not redraw thousands of pins.
-function drawPlayer(ctx: CanvasRenderingContext2D, at?: XY, heading?: number | null, overlap = false) {
+function drawPlayer(ctx: CanvasRenderingContext2D, at?: XY, heading?: number | null, overlap = false, mark?:XY) {
   ctx.clearRect(0,0,512,512);
+  if (mark) {
+    ctx.save();
+    ctx.translate(mark.x,mark.y);
+    ctx.beginPath(); ctx.moveTo(0,1); ctx.lineTo(0,-33); ctx.lineTo(24,-26); ctx.lineTo(0,-17);
+    ctx.lineCap="round"; ctx.lineWidth=6; ctx.strokeStyle=ink; ctx.stroke();
+    ctx.lineWidth=3; ctx.strokeStyle="#fff"; ctx.stroke(); ctx.fillStyle="#ff76ae"; ctx.fill();
+    ctx.restore();
+  }
   if (!at) return;
   ctx.save();
   ctx.translate(at.x, at.y);
@@ -201,9 +228,11 @@ function drawPlayer(ctx: CanvasRenderingContext2D, at?: XY, heading?: number | n
 }
 
 type Zoom = { routeId: string; mode: View; group?: number[] };
-export const AtlasMap = memo(function AtlasMap({ route, index, collected, visited, online, onSelect, fix, heading }: Props) {
-  const [zoom, setZoom] = useState<Zoom>({ routeId: route.id, mode: "all" });
-  const mode = route.id === zoom.routeId ? zoom.mode : "all";
+export const AtlasMap = memo(function AtlasMap({ route, index, collected, visited, online, onSelect, fix, heading, stage, bookmark }: Props) {
+  const guided=!!route.points[index].script;
+  const initial=guided ? "part" : "all";
+  const [zoom, setZoom] = useState<Zoom>({ routeId: route.id, mode: initial });
+  const mode = route.id === zoom.routeId ? zoom.mode : initial;
   const view = useMemo(() => geometry(route, mode, index), [route, mode, index]);
   const group = useMemo(() => mode !== "current" ? []
     : zoom.group?.includes(index) ? zoom.group : neighbours(route,index), [mode,zoom,route,index]);
@@ -225,14 +254,15 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
   const image = tiles?.key === key ? tiles.image : null;
   useLayoutEffect(() => {
     const ctx = canvas.current?.getContext("2d");
-    if (ctx) paintAtlas(ctx, view, route, index, new Set(collected), new Set(visited), image);
-  }, [view, route, index, collected, visited, image]);
+    if (ctx) paintAtlas(ctx, view, route, index, new Set(collected), new Set(visited), image,stage);
+  }, [view, route, index, collected, visited, image, stage]);
   const me = player(view,fix);
+  const mark=player(view,bookmark);
   const overlap = !!me && [view.origin,view.target].some(p=>Math.hypot(me.x-p.x,me.y-p.y)<25);
   useLayoutEffect(() => {
     const ctx = overlay.current?.getContext("2d");
-    if (ctx) drawPlayer(ctx, me, heading, overlap);
-  }, [me?.x, me?.y, heading, overlap]);
+    if (ctx) drawPlayer(ctx, me, heading, overlap,mark);
+  }, [me?.x, me?.y, heading, overlap,mark?.x,mark?.y]);
 
   function cycle() {
     const next = group[(group.indexOf(index)+1) % group.length];
@@ -277,12 +307,13 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       <canvas ref={overlay} width={512} height={512} aria-hidden="true"
         style={{position:"absolute", inset:0, width:"100%", height:"100%", pointerEvents:"none"}} />
     </div>
-    {route.kind === "一条龙" && <div style={{ display:"flex", flexWrap:"wrap", gap:"0 7px", marginTop:4 }}>
+    {(guided || route.kind === "一条龙") && <div style={{ display:"flex", flexWrap:"wrap", gap:"0 7px", marginTop:4 }}>
       {Object.values(marks).map(m => <span key={m.icon} style={{color:m.color}}>{m.icon} {m.label}</span>)}
     </div>}
     <div style={{ display: "flex", flexWrap: "wrap", gap: "0 8px", marginTop: 4 }}>
       <span style={{ color: orange }}>◎ {view.target.i === index ? "当前" : "首站"}</span>
-      {route.kind !== "一条龙" && <span style={{ color: gold }}>● 待找</span>}
+      {guided ? <span style={{color:gold}}>● 途经</span> : route.kind !== "一条龙" && <span style={{ color: gold }}>● 待找</span>}
+      {bookmark && <span style={{color:"#ff98bd"}}>⚑ {mark ? "断点" : "断点在图外"}</span>}
       <span style={{ color: cyan }}>● 已到</span><span style={{ color: mint }}>● 已收</span>
       {fix && <span style={{ color: mint }}>{me ? (Number.isFinite(heading) ? "▲ 我" : "● 我") : "我在图外"}</span>}
       {view.pins.some(p => p.point.layer !== 0) && <span>空心为地下或水下</span>}

@@ -1,11 +1,11 @@
 {
   "name": "原神跑图助手",
   "author": "LinDeck",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "api_version": 1,
   "flags": [],
   "publish": {
     "tags": ["map", "utility", "genshin"],
-    "description": "按地段一趟收集宝箱、神瞳、解谜点和玉帛等目标。可分段接着跑，支持本机小地图定位、到点切换、离线缓存与进度复核。"
+    "description": "蒙德、璃月攻略跟跑，按步骤提示传送、攀爬和机关，可从本机断点继续。保留八大区收集地图、可选小地图定位和离线缓存。"
   }
 }

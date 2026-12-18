@@ -1,8 +1,9 @@
 // Pure planning for the public map_id=2 point snapshot. All coordinates are in
 // the map's zero-zoom plane: east is +x and south is +y. No network or game I/O.
+import type { Via } from "./checkpoints";
 type Single = "chest" | "oculus" | "puzzle";
 export type Category = Single | "extra";
-export type PlanKind = Single | "mixed";
+export type PlanKind = Single | "mixed" | "guided";
 type AnchorKind = "waypoint" | "statue";
 export type MapData = {
   mapId: number;
@@ -15,7 +16,10 @@ type XY = { x: number; y: number };
 type Pin = XY & { id: number; area: string; layer: number; name: string; tip: string };
 export type Anchor = Pin & { kind: AnchorKind; place: string };
 type Target = Pin & { category: Category };
-export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter };
+export type Script = {
+  no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean;
+};
+export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {
   id: string; area: string; kind: string; start: Anchor; points: PlannedPoint[];
 };
@@ -253,7 +257,7 @@ function fieldNote(pin:Target) {
   return "";
 }
 
-function makePlan(nation: string, kind: PlanKind, pins: Target[], anchors: Anchor[]): Plan {
+function makePlan(nation: string, kind: keyof typeof categories, pins: Target[], anchors: Anchor[]): Plan {
   const id = `map2:${nation}:${kind}`;
   const title = kind === "oculus" && pins.every(p => p.name === pins[0].name) ? pins[0].name : categories[kind];
   const groups = new Map<string, PlannedPoint[]>();
@@ -359,13 +363,22 @@ export function buildPlans(data: MapData): Plan[] {
 
 // Pass the actual last visited index when skipping completed targets. Passing
 // -1 explicitly starts a resumed walk at the current target's nearest anchor.
-export function plannedLeg(route: PlannedRoute, index: number, fromIndex = index - 1) {
+export function plannedLeg(route: PlannedRoute, index: number, fromIndex = index - 1, stage = 0) {
   if (!Number.isInteger(index) || !route.points[index]) throw RangeError("目标序号超出路线");
-  const target = route.points[index];
+  const point = route.points[index];
+  const via = point.script?.via;
+  const action = via?.[stage];
+  // An action borrows only the public marker ID. It cannot create a new
+  // collectible or affect another route's marker coordinates.
+  const target = action ? { ...point, ...action } : point;
   const previous = route.points[fromIndex];
-  const crossing = target.chapter?.name === "马斯克礁" && previous?.chapter?.name !== "马斯克礁";
-  const teleport = !previous || previous === target || suggestTeleport(previous, target);
-  const start = teleport ? target.anchor : previous;
+  const crossing = point.script ? action?.mode==="portal"
+    : target.chapter?.name === "马斯克礁" && previous?.chapter?.name !== "马斯克礁";
+  const teleport = point.script ? action?.mode==="teleport"
+    : !previous || previous === target || suggestTeleport(previous, target);
+  const prior = route.points[index-1];
+  const start = point.script ? via?.[stage-1] ??
+    (prior?.sectionId === point.sectionId ? prior : point.anchor) : teleport ? target.anchor : previous;
   const extent = Math.max(Math.abs(start.x - target.x), Math.abs(start.y - target.y));
   const span = Math.max(40, Math.min(1024, Math.ceil(extent * 1.65)));
   // On very remote islands the two pins may not fit into a single map request.

@@ -6,6 +6,7 @@ import ts from "typescript";
 import * as planner from "../src/planner.ts";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
+import { guidedPlan } from "../src/courses.ts";
 
 const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
 const source=readFileSync(new URL("../src/hud.ts",import.meta.url),"utf8");
@@ -29,6 +30,27 @@ function renderer() {
   return {hud:exports,labels,requests};
 }
 const step={index:0,from:-1,visited:[],collected:[]};
+
+test("guided HUD follows the active step and only projects saved fixes locally",async()=>{
+  const {hud,labels,requests}=renderer();
+  const data=JSON.parse(readFileSync(new URL("../src/cape.json",import.meta.url),"utf8"));
+  const route=guidedPlan(plans,"蒙德",data).all;
+  const chart={x:1280,y:640,span:1024,canvas:{}};
+  const frame={chart,fix:{x:1339,y:783,span:119},heading:0,status:"ok"};
+  const via=route.points[8].script.via;
+  const cues={recent:-1,stage:{index:1,total:2,via:via[1]}};
+  hud.paint(route,{...step,index:8},[],frame,cues);
+  assert.ok(labels.some(([text])=>text.includes("传送门")));
+  assert.ok(!labels.some(([text])=>/直行|右转|左转/.test(text)));
+  labels.length=0;
+  const last={x:1234.567,y:891.234};
+  hud.paint(route,{...step,index:8},[],frame,{...cues,stage:{...cues.stage,index:0,via:via[0],last,frozen:true}});
+  assert.ok(labels.some(([text])=>text.includes("回断点")));
+  assert.equal(requests.length,0);
+  await hud.mapImages(route,8,7,true,0);
+  const leg=planner.plannedLeg(route,8,7,0);
+  assert.deepEqual(requests,[["map_tiles",leg.x,leg.y,leg.span,false,true]]);
+});
 
 test("all overview walks render a bounded north-up first leg, even offline",async()=>{
   const {hud,labels,requests}=renderer();

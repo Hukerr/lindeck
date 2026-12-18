@@ -138,8 +138,8 @@
             </span>
           {/if}
         </div>
-        <p class="text-xs text-ink-muted">8 条区域一条龙 · 24 张单项地图 · 9,713 个目标</p>
-        <p class="text-xs text-ink-muted">本次游戏开启实时导航后，到点可自动切换。已到和已收集分开记录。</p>
+        <p class="text-xs text-ink-muted">蒙德与璃月攻略跟跑 · 8 条区域一条龙 · 24 张单项地图</p>
+        <p class="text-xs text-ink-muted">攻略分步提示，离开后可从最近断点继续。已到和已收集分开记录。</p>
       </div>
     </div>
     <div class="flex items-center flex-wrap gap-2 text-xs">
@@ -163,7 +163,7 @@
             <RefreshCw class="h-3.5 w-3.5 animate-spin" />正在安装…
           {:else}
             <Download class="h-3.5 w-3.5" />
-            {["0.1.0", "0.2.0", "0.3.0", "0.3.1"].includes(status?.installed_version ?? "") ? "更新到 0.4.0" : status?.installed_version != null ? "重新安装" : "安装跑图助手"}
+            {["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0"].includes(status?.installed_version ?? "") ? "更新到 0.5.0" : status?.installed_version != null ? "重新安装" : "安装跑图助手"}
           {/if}
         </button>
       {:else}
@@ -215,7 +215,7 @@
       {/if}
       {#if !status.bundled && status.installed_version == null}
         此版本未内置插件包。可在「游戏模式与插件 → 导入本地 .zip」选择
-        <code class="font-mono break-all">LinDeckGenshinRoutes-0.4.0.zip</code>。
+        <code class="font-mono break-all">LinDeckGenshinRoutes-0.5.0.zip</code>。
       {/if}
     </div>
   {/if}
@@ -223,7 +223,7 @@
   {#if confirming}
     <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
       <p class="flex-1 min-w-[200px] leading-relaxed text-ink">
-        将安装跑图助手 0.4.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
+        将安装跑图助手 0.5.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
       </p>
       <div class="flex items-center gap-2">
         <button type="button" class="ld-btn-ghost rounded-lg px-3 py-2 cursor-pointer" onclick={() => (confirming = false)}>取消</button>
@@ -237,10 +237,10 @@
   {#if showGuide}
     <ol class="border-t border-border pt-2.5 pl-4 list-decimal space-y-1 text-xs text-ink-body leading-relaxed">
       <li>回到游戏模式，在《原神》中按「…」，打开小插头，选择「原神跑图助手」。</li>
-      <li>选择国家和「一条龙」，宝箱、神瞳、解谜点、玉帛等会按地段串在一起。「全境连跑」可从中途接着跑，也可选单项地图。切到「起点」查看传送锚点。</li>
-      <li>把游戏小地图固定为北向上。到锚点后选「按路线出发」，已经在野外可选「就近连跑」。关闭侧栏后自动切点。快捷方式改名后可手动绑定。</li>
+      <li>选择蒙德或璃月的「攻略跟跑」。详解段含具体操作，按图段参考片头标记顺序。需要补漏时可切到全境「一条龙」或单项地图。</li>
+      <li>把游戏小地图固定为北向上，选「按路线出发」。离开后可从最近断点继续，导航期间仅在本机保存断点的估算位置。快捷方式改名后可手动绑定。</li>
       <li>绿箭头为估算的角色朝向，金色菱形为目标。插件只在本机识别小地图，定位丢失时暂停自动切点。退出游戏后需重新开启。</li>
-      <li>到点停留后自动引向下一站，已到的点保留待核。可按背键或在侧栏确认已收集。小地图无法判断历史开箱状态。</li>
+      <li>关闭侧栏后可自动切换途经步骤。遇到高差、机关或「手动确认」时，在侧栏或用背键确认。小地图无法判断历史开箱状态。</li>
     </ol>
   {/if}
 </section>

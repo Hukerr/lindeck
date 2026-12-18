@@ -7,14 +7,16 @@ import { mapImages, paint, setMapOnline, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { calibration, type Calibration } from "./vision";
 import { BackKeys, type BackPair } from "./backkeys";
+import { Checkpoints, type Checkpoint, type CheckpointData } from "./checkpoints";
 
 type Position = "left" | "center" | "right";
 type Size = "small" | "large";
 type Settings = {
   route: string; ledger: Ledger; position: Position; size: Size;
-  auto: boolean; dwell: number; pair: BackPair;
+  auto: boolean; careful: boolean; dwell: number; pair: BackPair;
   opacity: number; online: boolean; enabled: boolean; buttons: boolean; binding: number;
   crop: Calibration;
+  checkpoints?: CheckpointData;
 };
 type Reply = { ok: boolean; error?: string };
 type Saved = Partial<Settings> & {progress?: Record<string,Progress>};
@@ -27,10 +29,11 @@ const show = callable<[string, Position, Size, number], Reply>("show_overlay");
 function restore(saved: Saved, choices: Route[]): Settings {
   return {
     crop: calibration(saved.crop),
-    route: choices.find(r => r.id === saved.route)?.id ?? choices.find(r=>r.kind==="一条龙")?.id ?? choices[0].id,
+    route: choices.find(r => r.id === saved.route)?.id ?? choices.find(r=>r.kind==="攻略跟跑")?.id ??
+      choices.find(r=>r.kind==="一条龙")?.id ?? choices[0].id,
     pair:saved.pair==="upper" ? "upper" : "lower",
     ledger: migrate(choices, saved.ledger, saved.progress),
-    auto: saved.auto !== false, dwell: [3,5,9].includes(saved.dwell!) ? saved.dwell! : 5,
+    auto: saved.auto !== false, careful:saved.careful!==false, dwell: [3,5,9].includes(saved.dwell!) ? saved.dwell! : 5,
     position: saved.position === "left" || saved.position === "center" ? saved.position : "right",
     size: saved.size === "large" ? "large" : "small",
     opacity: [0.65, 0.82, 1].includes(Number(saved.opacity)) ? Number(saved.opacity) : 1,
@@ -65,6 +68,7 @@ export class Guide {
   private autoPaused = false;
   private panelOpen = false;
   private lookup = new Map<string,Route>();
+  private book = new Checkpoints();
 
   constructor(plans: Plan[] = []) {
     this.plans = plans;
@@ -73,7 +77,7 @@ export class Guide {
     for (const p of plans) {
       this.byRoute.set(p.id, p);
       for (const section of p.sections) this.byRoute.set(section.id, p);
-      if (p.kind!=="mixed") {
+      if (p.kind!=="mixed" && p.kind!=="guided") {
         for (const r of routes) if (p.all.points.some(point => point.id === r.points[0].id)) this.byRoute.set(r.id,p);
       }
     }
@@ -89,7 +93,8 @@ export class Guide {
   showing = false;
   inputAvailable = false;
   get keysVerified() { return this.keys.verified; }
-  // Never persist screen capture consent, coordinates or preview images.
+  // Capture consent and images are session-only. Stable route bookmarks
+  // can contain a local map position, never a frame or a heading.
   private tracker?: Tracking;
   private nav?: NavigationFrame;
   private trackingGame = 0;
@@ -124,19 +129,58 @@ export class Guide {
   get plan() { return this.byRoute.get(this.settings.route); }
   get regional() { return "anchor" in this.route.points[0] ? this.route as PlannedRoute : null; }
   get walks() { return routes.filter(r => this.byRoute.get(r.id) === this.plan); }
+  get guided() { return this.plan?.kind==="guided"; }
+  get checkpoint() { return this.book.current(this.route,this.progress); }
+  get bookmarks() {
+    return this.book.history.flatMap(mark=>{
+      const route=this.lookup.get(mark.route);
+      const point=(route as PlannedRoute | undefined)?.points.find(p=>p.id===mark.id);
+      if (!route || !point) return [];
+      const via=point.script?.via?.[mark.via];
+      const title=point.chapter?.name ?? point.area;
+      return [{mark,label:title+" · "+(point.script?.no ?? point.name)+" · "+(via?.name ?? "目标")}];
+    });
+  }
+  restoreBookmark(mark:Checkpoint) {
+    if (!this.ready || this.disposed) return;
+    const route=this.lookup.get(mark.route);
+    if (!route) return;
+    const index=this.book.restore(route,mark,Date.now());
+    if (index===null) return;
+    // Set route + cursor together. A transient focus on the default target
+    // would replace the restored via before the second render.
+    if (this.route!==route) {
+      this.stopTracking();
+      this.settings={...this.settings,route:route.id};
+    }
+    this.progress=resume(route,this.settings.ledger);
+    this.move(index);
+  }
+  shiftAction(delta:1|-1) {
+    if (!this.ready || this.disposed || !this.guided || this.progress.reviewing) return;
+    if (!this.book.shift(this.route,this.progress,delta,Date.now()).advanced) return;
+    this.keys.clear();
+    this.lastAuto=undefined;
+    this.progress.countdown=undefined;
+    this.arrival.reset();
+    this.planAhead();
+    this.save();
+    this.redraw();
+  }
   get finished() {
     const step = this.progress;
     return !step.reviewing && step.collected.length + step.visited.length === this.route.points.length;
   }
 
   fromHere() {
-    if (!this.tracking || !this.located || currentGame().id !== this.trackingGame) return;
+    if (this.guided || !this.tracking || !this.located || currentGame().id !== this.trackingGame) return;
     const index = nearestOpen(this.route,this.progress,this.nav?.fix ?? null);
     if (index >= 0) this.move(index);
   }
   togglePause() {
-    if (!this.tracking || !this.settings.auto || this.progress.reviewing) return;
+    if (!this.tracking || (!this.guided && !this.settings.auto) || this.progress.reviewing) return;
     this.autoPaused=!this.autoPaused;
+    this.book.pause();
     this.arrival.reset();
     this.progress.countdown=undefined;
     this.redraw();
@@ -145,6 +189,7 @@ export class Guide {
   setPanelOpen(visible:boolean) {
     if (this.disposed || visible===this.panelOpen) return;
     this.panelOpen=visible;
+    this.book.pause();
     this.keys.clear();
     this.arrival.sample(this.route.points[this.progress.index], null, Date.now());
     this.progress.countdown=undefined;
@@ -157,7 +202,10 @@ export class Guide {
     step.ahead=upcoming(route,step,this.nearMode);
     const target=route.points[step.index];
     const anchor=this.regional?.points[step.index].anchor ?? route.start;
-    this.tracker?.focus(target,route.points[step.from] ?? anchor,route.points[step.ahead[0]]);
+    const stage=this.guided ? this.book.focus(route,step,Date.now()) : undefined;
+    const via=this.regional?.points[step.index].script?.via;
+    this.tracker?.focus(stage?.via ?? target,via?.[(stage?.index ?? 0)-1] ?? route.points[step.from] ?? anchor,
+      stage?.via ? via?.[stage.index+1] ?? target : route.points[step.ahead[0]]);
   }
   get recognized() {
     return !!this.game.id && (isGenshin(this.game.name) || this.settings.binding === this.game.id);
@@ -167,6 +215,7 @@ export class Guide {
     if (this.ready || this.disposed) return;
     try {
       const saved = await read();
+      this.book = new Checkpoints(saved.checkpoints);
       this.settings = restore(saved,this.choices);
       // On upgrade keep the old cursor, but continue through the entire country.
       if (saved.progress && !saved.ledger && this.plan) {
@@ -216,7 +265,8 @@ export class Guide {
       this.planAhead();
     }
     if (change.auto !== undefined) this.autoPaused=false;
-    if (change.crop || change.auto !== undefined || change.dwell !== undefined) {
+    if (change.crop || change.auto !== undefined || change.careful!==undefined || change.dwell !== undefined) {
+      this.book.pause();
       this.arrival.reset();
       this.progress.countdown = undefined;
     }
@@ -225,15 +275,20 @@ export class Guide {
       this.cameraStatus = this.tracking ? "正在校准" : "";
       this.tracker?.recalibrate(change.crop);
     }
-    const snapshot = this.settings;
-    this.saving = this.saving.then(() => write(snapshot)).then(() => {
-      if (this.saveError) { this.saveError = ""; this.notify(); }
-    }).catch(() => { this.saveError = "本次进度未写入，请检查插件设置目录。"; this.notify(); });
+    this.save();
     this.updateGame(true);
     if (switchRoute && this.canTrack) this.setTracking(true,wasNearby);
   }
 
+  private save() {
+    const snapshot = {...this.settings,checkpoints:this.book.data};
+    this.saving = this.saving.then(() => write(snapshot)).then(() => {
+      if (this.saveError) { this.saveError = ""; this.notify(); }
+    }).catch(() => { this.saveError = "本次进度未写入，请检查插件设置目录。"; this.notify(); });
+  }
+
   private stopTracking(reason = "") {
+    this.book.pause();
     this.pendingGame = 0;
     this.pendingNear = this.nearMode = this.autoPaused = false;
     this.lastAuto=undefined;
@@ -260,7 +315,7 @@ export class Guide {
 
   setTracking(enable: boolean, nearby = false) {
     this.stopTracking();
-    this.nearMode = enable && nearby && this.canTrack;
+    this.nearMode = enable && nearby && !this.guided && this.canTrack;
     this.planAhead();
     if (!enable || !this.canTrack || currentGame().id !== this.game.id) {
       this.redraw();
@@ -293,7 +348,15 @@ export class Guide {
         const canAdvance = canGuide && this.settings.auto &&
           !step.collected.includes(target.id) && !step.visited.includes(target.id);
         const nearby=this.nearMode ? this.nearbyStart.sample(this.route,step,canGuide ? nav.fix : null,now) : null;
-        step.countdown = this.arrival.sample(target, canAdvance ? nav.fix : null, now, this.settings.dwell);
+        const stage=this.guided ? this.book.sample(this.route,step,canGuide ? this.position : null,now,this.settings.auto) : undefined;
+        if (stage?.advanced) {
+          this.arrival.reset();
+          this.planAhead();
+        }
+        if (stage?.changed) this.save();
+        const waiting=stage?.via || stage?.frozen || stage?.advanced ||
+          (this.settings.careful && this.regional?.points[step.index].script?.manual);
+        step.countdown = this.arrival.sample(target, canAdvance && !waiting ? this.position : null, now, this.settings.dwell);
         if (nearby!==null) this.move(nearby,true);
         else if (step.countdown === 0) this.move("visit",true);
         else this.previewFrame();
@@ -316,7 +379,8 @@ export class Guide {
   }
 
   private get cues() {
-    return { paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
+    return { stage:this.guided ? this.checkpoint : undefined, careful:this.settings.careful, auto:this.settings.auto,
+      paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
       buttons:this.settings.buttons && this.keys.verified, unsaved:Boolean(this.saveError),
       cameraStatus:this.cameraStatus };
   }
@@ -346,6 +410,7 @@ export class Guide {
     this.keys.clear();
     const route = this.route;
     const previous=this.progress.index;
+    if (action==="reset") this.book.clear(route);
     const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode);
     this.lastAuto=action==="visit" && automatic ? {index:previous,until:Date.now()+8000} : undefined;
     if (action==="collect" || (action==="visit" && !automatic) || action==="retry") this.arrival.hold(this.nav?.fix);
@@ -429,7 +494,14 @@ export class Guide {
               break;
             case "undoRecent": this.correctLast(true); break;
             case "confirmRecent": this.correctLast(false); break;
-            case "previous": case "collect": this.move(action); break;
+            case "previous":
+              if (this.checkpoint.index>0) this.shiftAction(-1);
+              else this.move(action);
+              break;
+            case "collect":
+              if (this.checkpoint.via) this.shiftAction(1);
+              else this.move(action);
+              break;
           }
         });
       } catch { this.input = undefined; }
@@ -486,7 +558,8 @@ export class Guide {
     };
     draw([]);
     if (this.tracking || this.pendingGame) return;
-    void mapImages(route, progress.index, progress.from,this.settings.online).catch(() => []).then(pictures => {
+    const stage=progress.reviewing ? this.regional?.points[progress.index].script?.via?.length : this.checkpoint.index;
+    void mapImages(route, progress.index, progress.from,this.settings.online,stage).catch(() => []).then(pictures => {
       if (this.disposed || rev !== this.revision) return;
       this.mapStatus = pictures.length ? (this.settings.online ? "米游社底图" : "本地底图") : "底图暂不可用 · 简图";
       if (pictures.length) draw(pictures);

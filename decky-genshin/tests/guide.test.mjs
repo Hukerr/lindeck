@@ -7,7 +7,9 @@ import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as journey from "../src/journey.ts";
 import * as backkeys from "../src/backkeys.ts";
+import * as checkpoints from "../src/checkpoints.ts";
 import { buildPlans } from "../src/planner.ts";
+import { guidedPlan } from "../src/courses.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
@@ -34,6 +36,7 @@ function harness(initial = {}, plans = []) {
     "./routes": routes,
     "./journey": journey,
     "./backkeys": backkeys,
+    "./checkpoints": checkpoints,
     "./vision": vision,
     "./tracking": {
       Tracking: class {
@@ -66,6 +69,119 @@ function harness(initial = {}, plans = []) {
     clock: t => { now = t; },
     tick: () => tick?.(), button: (key,down,controller=0) => input?.(controller,key,down) };
 }
+
+function capeGuide() {
+  const data=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
+  const plans=buildPlans(data("atlas"));
+  return [...plans,guidedPlan(plans,"蒙德",data("cape"))];
+}
+
+test("a guided detour survives menu, game exit, reload and switching between modes",async()=>{
+  const plans=capeGuide(), course=plans.at(-1);
+  const h=harness({},plans);
+  await h.guide.start();
+  assert.equal(h.guide.route.id,course.id);
+  h.guide.move(8);
+  h.guide.begin(true);
+  await flush();
+  const tracker=h.trackers[0];
+  assert.equal(h.guide.nearby,false);
+  assert.equal(tracker.focused.name,"第二次升空");
+  const sample=async (x,y,time)=>{
+    for(let i=0;i<3;i++) {
+      h.clock(time+400*i);
+      await tracker.output({fix:{x,y,score:.91,span:119,margin:.12},heading:30,status:"ok"});
+    }
+  };
+  h.guide.setPanelOpen(true);
+  await sample(1339,783,101000);
+  assert.equal(h.guide.checkpoint.index,0);
+  h.guide.setPanelOpen(false);
+  await sample(1339,783,102000);
+  assert.equal(h.guide.checkpoint.index,1);
+  assert.equal(tracker.focused.mode,"portal");
+  await sample(500,100,104000);
+  assert.ok(h.guide.checkpoint.frozen);
+  assert.equal(h.guide.checkpoint.last.x,1339);
+  assert.equal(h.guide.progress.visited.length,0);
+  h.steam.MainRunningApp=undefined;
+  h.tick();
+  await flush();
+  h.guide.close();
+  const saved=JSON.parse(JSON.stringify(h.saved.at(-1)));
+  assert.equal(saved.checkpoints.latest[0].via,1);
+  assert.equal(saved.checkpoints.latest[0].x,1339);
+  assert.ok(!JSON.stringify(saved).includes("heading"));
+  const r=harness(saved,plans);
+  await r.guide.start();
+  assert.equal(r.trackers.length,0);
+  assert.equal(r.guide.progress.index,8);
+  assert.equal(r.guide.checkpoint.via.mode,"portal");
+  const entry=r.guide.bookmarks[0].mark;
+  r.guide.configure({route:plans[0].id});
+  r.guide.restoreBookmark(entry);
+  assert.equal(r.guide.checkpoint.index,1);
+  r.guide.shiftAction(1);
+  assert.equal(r.guide.checkpoint.via,null);
+  assert.equal(r.guide.progress.collected.length,0);
+  r.guide.move("collect");
+  assert.equal(r.guide.progress.index,9);
+  assert.deepEqual(r.guide.progress.collected,[3665]);
+  r.guide.restoreBookmark(entry);
+  assert.equal(r.guide.progress.index,9,"ignore stale copies superseded by a newer bookmark");
+  const current=r.guide.bookmarks.find(b=>b.mark.id===3665 && b.mark.via===1);
+  r.guide.restoreBookmark(current.mark);
+  assert.equal(r.guide.progress.index,8);
+  assert.equal(r.guide.checkpoint.via.mode,"portal");
+  assert.deepEqual(r.guide.progress.collected,[3665]);
+  r.guide.close();
+});
+
+test("manual actions, back keys, guarded locations and optional automatic visits stay distinct",async()=>{
+  const plans=capeGuide();
+  const h=harness({auto:false,buttons:true,dwell:3},plans);
+  await h.guide.start();
+  h.guide.begin();
+  await flush();
+  const tracker=h.trackers[0];
+  const observe=async (p,start)=>{
+    for(let i=0;i<14;i++) {
+      h.clock(start+i*400);
+      await tracker.output({fix:{x:p.x,y:p.y,score:.92,span:119,margin:.16},heading:10,status:"ok"});
+    }
+  };
+  await observe(tracker.focused,100000);
+  assert.equal(h.guide.checkpoint.index,0);
+  h.button(33,true); h.button(33,false);
+  assert.equal(h.guide.checkpoint.index,1);
+  assert.equal(h.guide.progress.collected.length,0);
+  h.button(32,true); h.button(32,false);
+  assert.equal(h.guide.checkpoint.index,0);
+  h.guide.move(6);
+  h.guide.configure({auto:true});
+  h.guide.togglePause();
+  await observe(tracker.focused,109000);
+  assert.equal(h.guide.checkpoint.index,0);
+  h.guide.togglePause();
+  await observe(tracker.focused,116000);
+  assert.equal(h.guide.checkpoint.index,1);
+  await observe(tracker.focused,123000);
+  assert.equal(h.guide.progress.index,6);
+  assert.equal(h.guide.progress.countdown,undefined);
+  h.guide.configure({careful:false});
+  await observe(tracker.focused,130000);
+  assert.equal(h.guide.progress.index,7);
+  assert.deepEqual(h.guide.progress.visited,[5016]);
+  assert.deepEqual(h.guide.progress.collected,[]);
+  h.guide.move("review");
+  h.guide.move("review");
+  assert.equal(h.guide.progress.index,7);
+  h.guide.move("reset");
+  assert.equal(h.guide.bookmarks.length,1);
+  assert.equal(h.guide.checkpoint.index,0);
+  assert.equal(h.guide.checkpoint.last.x,undefined);
+  h.guide.close();
+});
 
 test("offline frame is immediate, late tiles are ignored, QAM close keeps HUD until game exit", async () => {
   const h = harness({ enabled:true });
