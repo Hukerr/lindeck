@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.21",
+    app_version: "0.9.22",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.21";
+  const latest = "0.9.22";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手 v0.7.0 朝前导航`,
-    "- **安装或升级**。在「游戏专区 → 原神」安装或更新跑图助手，保留已有收集记录。",
-    "- **选国家直接连跑**。首页选择蒙德或璃月，分段和其他地图收在「更多路线与断点」。",
-    "- **朝前导航**。将游戏小地图固定为北向上，点「按路线出发」。定位后圆图随角色转向，丢失位置时暂停自动切点。",
+    `### LinDeck v${latest} 原神跑图助手 v0.7.1 修复地形加载失败`,
+    "- 更新 LinDeck 后，请到「游戏专区 → 原神」点「更新到 0.7.1」。安装会重启 Decky，保留已有进度。",
+    "- 修复部分掌机首次加载地形失败的问题。详细地形缺图时，圆图会尝试其他缩放级别。",
+    "- 网络中断时自动重试三次，恢复联网后也可以点「重新加载地形」。",
   ].join("\n");
 
   return {
-    current_version: "0.9.21",
+    current_version: "0.9.22",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
