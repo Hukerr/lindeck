@@ -7,6 +7,7 @@ import * as planner from "../src/planner.ts";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as compass from "../src/compass.ts";
+import {Layers} from "../src/layers.ts";
 import { guidedPlan, nextReward } from "../src/courses.ts";
 
 const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
@@ -32,7 +33,7 @@ function renderer(tiles=()=>[],permission=value=>value) {
     }}};
   class Image { async decode(){ if(this.src.endsWith(",broken"))throw Error("bad webp"); } }
   vm.runInNewContext(js,{document,exports,Image,require:key=>mods[key]});
-  return {hud:exports,labels,requests,draws,rotations};
+  return {hud:exports,labels,requests,draws,rotations,document};
 }
 const step={index:0,from:-1,visited:[],collected:[]};
 
@@ -64,6 +65,39 @@ test("a turn rotates the ground, north and destination together while the player
   }
 });
 
+test("turning on the spot never pumps zoom or turns a visible goal into an edge arrow",()=>{
+  for(const span of [119,300,357]) for(const length of [0,34,48,57,70,77,82,113,125,149,500]) {
+    const fix={x:577,y:-233,span};
+    const area={...fix,span:208};
+    const goal={x:fix.x+.6*length,y:fix.y-.8*length};
+    for(const chart of [undefined,{x:fix.x+423,y:fix.y,span:1024}]) {
+      const start=compass.compassView(area,goal,fix,0,chart);
+      for (let heading=1;heading<360;heading++) {
+        const v=compass.compassView(area,goal,fix,heading,chart);
+        assert.equal(v.scale,start.scale);
+        assert.equal(v.offscreen,start.offscreen);
+        assert.equal(v.pivot.y,start.pivot.y);
+        assert.ok(Math.hypot(v.end.x-120,v.end.y-115)<=75.01);
+        if(!v.offscreen) assert.deepEqual(v.end,v.project(goal));
+      }
+    }
+  }
+});
+
+test("a link on the 75px projection radius uses one strip through a complete rotation",()=>{
+  const target={x:608.5,y:-303.5};
+  for(const d of [70,90,220]){
+    const fix={x:target.x-d*.68,y:target.y+d,span:300};
+    const keys=new Set();
+    const layers={stamp:key=>{if(key.startsWith("link")) keys.add(key);}};
+    for(let heading=0;heading<360;++heading){
+      compass.paintCompass(null,{area:fix,fix,heading,start:fix,target,tiles:[],anchors:[],
+        label:"185",link:true,done:false},layers);
+    }
+    assert.equal(keys.size,1,Array.from(keys).join(" / "));
+  }
+});
+
 test("Starfell Lake keeps its terrain while the arrow is lost, then rotates again on recovery",()=>{
   const {hud,labels,draws,rotations,requests}=renderer();
   const data=JSON.parse(readFileSync(new URL("../src/starfell.json",import.meta.url),"utf8"));
@@ -87,6 +121,73 @@ test("Starfell Lake keeps its terrain while the arrow is lost, then rotates agai
     assert.equal(labels.some(([s])=>s==="185"),true);
   }
   assert.equal(requests.length,0);
+});
+
+test("the quick access canvas resets each frame and never serializes the live map",()=>{
+  const {hud,document,rotations}=renderer();
+  const c=document.createElement("canvas");
+  const ctx=c.getContext("2d");
+  let clears=0,depth=0;
+  ctx.save=()=>depth++;
+  ctx.restore=()=>depth--;
+  ctx.clearRect=()=>clears++;
+  c.toDataURL=()=>assert.fail("unexpected encode");
+  const route=plans[0].all, p=route.points[1];
+  const fix={x:p.x-70,y:p.y,span:300};
+  const terrain=[{...fix,span:448,image:{}}];
+  for(const heading of [90,0,180,null,75]) {
+    hud.paintPanel(c,route,{...step,index:1,from:0},terrain,{fix:heading==null ? null : fix,heading,status:""});
+    assert.equal(depth,0);
+  }
+  assert.equal(clears,5);
+  assert.ok(rotations.includes(-Math.PI/2) && rotations.includes(-Math.PI));
+});
+
+test("live layers reuse terrain and glyphs across a full turn, replace it on a chart change, and bound the LRU",()=>{
+  const {hud,document}=renderer();
+  const original=globalThis.document;
+  globalThis.document=document;
+  try {
+    const layers=new Layers();
+    const route=plans[0].all, p=route.points[1];
+    const fix={x:p.x-70,y:p.y,span:300};
+    const guide={...step,index:1,from:0};
+    const tiles=[{x:p.x,y:p.y,span:448,image:{}}];
+    const chart={...fix,span:1024,canvas:{}};
+    const render=(heading,ref=chart)=>hud.compose(layers,route,guide,tiles,{fix,heading,chart:ref,status:"ok"},{recent:-1});
+    const map=frame=>frame.put?.some(([id])=>id===0);
+    const first=render(0);
+    assert.ok(map(first));
+    assert.equal(render(0).put,undefined);
+    const still=render(24);
+    for(const sign of [1,-1]){
+      const tiny={...fix,x:fix.x+sign*1e-8};
+      const scene=hud.compose(layers,route,guide,tiles,{fix:tiny,heading:24,chart,status:"ok"},{recent:-1});
+      assert.equal(scene.draw,still.draw,"subpixel noise moved a stationary map");
+      assert.equal(scene.put,undefined);
+    }
+    const positions=new Set();
+    for(let heading=0;heading<360;heading+=2) {
+      const scene=render(heading);
+      const bytes=Buffer.from(scene.draw,"base64");
+      assert.equal(bytes[0],128);
+      assert.equal(bytes.readUInt16BE(7),Buffer.from(first.draw,"base64").readUInt16BE(7));
+      assert.equal(bytes.readInt16BE(5),Math.round(-heading*Math.PI/180*1000) || 0);
+      assert.ok(bytes.length<=282);
+      positions.add(scene.draw);
+    }
+    assert.equal(positions.size,180);
+    assert.ok(map(render(358,{...chart,canvas:{}})));
+    for(let i=0;i<400;i++){
+      layers.begin();
+      layers.stamp("item"+i,{x:50,y:50},16,16,()=>{});
+      assert.ok(layers.finish().put[0][0]<128);
+    }
+    assert.ok(layers.slots.size<=127);
+  } finally {
+    if(original)globalThis.document=original;
+    else delete globalThis.document;
+  }
 });
 
 test("a remote portal preview only draws the destination terrain and stops giving turns",()=>{
@@ -117,14 +218,14 @@ test("Cape Oath chest 3 falls back to a different zoom at the same waypoint",asy
   const route=guidedPlan(plans,"蒙德",data).all;
   assert.equal(route.points[0].id,393);
   const {hud,requests,draws,labels}=renderer((_x,_y,span,detail)=>{
-    if(span===512 && !detail)return [{x:-113/512,y:-156.5/512,side:1,webp:"ok"}];
+    if(span===512 && !detail)return [{x:-106/512,y:-144/512,side:1,webp:"ok"}];
     return detail ? [] : [{x:0,y:0,side:1,webp:"broken"}];
   });
   const tiles=await hud.mapImages(route,0,-1,true,0);
   assert.deepEqual(requests,[
-    ["map_tiles",1254,897.5,448,true,true],
-    ["map_tiles",1254,897.5,240,false,true],
-    ["map_tiles",1254,897.5,512,false,true],
+    ["map_tiles",1247,885,448,true,true],
+    ["map_tiles",1247,885,240,false,true],
+    ["map_tiles",1247,885,512,false,true],
   ]);
   assert.equal(tiles.length,1);
   assert.equal(tiles[0].span,512);
@@ -135,7 +236,7 @@ test("Cape Oath chest 3 falls back to a different zoom at the same waypoint",asy
   assert.ok(labels.some(([s])=>s==="宝箱 3"));
   assert.ok(labels.some(([s])=>s==="请手动传送"));
   assert.ok(!labels.some(([s])=>/加载失败|暂缺/.test(s)));
-  await assert.rejects(hud.chartForArea({x:1254,y:897.5,span:512}));
+  await assert.rejects(hud.chartForArea({x:1247,y:885,span:512}));
 });
 
 test("guided HUD follows the active step and only projects saved fixes locally",async()=>{
@@ -174,8 +275,27 @@ test("a multi-reward quest shows the right chest and manual cue before recording
     hud.paint(route,step,[],undefined,{recent:-1,stage:{index,total:script.via.length,via}});
     assert.ok(labels.some(([s,,y])=>y===255 && s===number.replace("箱 ","宝箱 ")));
     assert.equal(labels.some(([s])=>s==="手动确认"),index===2 || index===4 || index===7);
-    assert.equal(labels.filter(([,x,y])=>x===12 && y>=293).map(([s])=>s).join(""),via?.tip ?? script.tip);
+    assert.equal(labels.filter(([,x,y])=>x===11 && y>=293).map(([s])=>s).join(""),via?.tip ?? script.tip);
   }
+});
+
+test("turn, distance and manual action stay readable together with a three-line instruction",()=>{
+  const {hud,labels}=renderer();
+  const data=JSON.parse(readFileSync(new URL("../src/liyue.json",import.meta.url),"utf8"));
+  const route=guidedPlan(plans,"璃月",[data.find(r=>r.stops.some(s=>s.tip.length===46))]).all;
+  const index=route.points.findIndex(p=>p.script.tip.length===46);
+  const pin=route.points[index], end=pin.script.finish ?? pin;
+  const fix={x:end.x-50,y:end.y,span:300};
+  const frame={chart:{...fix,span:1024,canvas:{}},fix,heading:0,status:"已定位"};
+  const total=pin.script.via?.length ?? 0;
+  hud.paint(route,{...step,index,from:index-1},[],frame,{recent:-1,stage:{total,index:total},auto:false});
+  assert.ok(labels.some(([s,x])=>s==="右转 90°" && x<120));
+  assert.ok(labels.some(([s,x])=>s==="约 50 格" && x<120));
+  assert.ok(labels.some(([s,x])=>s==="手动确认" && x>120));
+  const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+  assert.equal(lines.length,3);
+  assert.equal(lines.map(([s])=>s).join(""),pin.script.tip);
+  assert.ok(lines.every(([s,,y])=>y<=335 && !/^[，。！？、」）]/.test(s)));
 });
 
 test("all overview walks render a bounded north-up first leg, even offline",async()=>{

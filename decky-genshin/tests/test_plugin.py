@@ -313,6 +313,10 @@ class MapCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(shown[0]["webp"], TILE)
             self.assertEqual(read.call_count, 2)
             self.assertEqual(await widget.overview_tiles(4, 73.75, 40), shown)
+            self.assertTrue(widget._map_cache._memory)
+            await widget.set_map_online(False, True)
+            self.assertFalse(widget._map_cache._memory)
+            self.assertEqual(await widget.map_tiles(4, 73.75, 40), shown)
             self.assertEqual(read.call_count, 2)
         self.assertEqual(len(list(self.directory.iterdir())), 2)
         self.assertFalse((self.base / "settings").exists())
@@ -556,6 +560,56 @@ class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):
     async def show(self):
         self.assertTrue((await self.plugin.show_overlay(ENCODED, "right", "small", 1))["ok"])
 
+    async def test_overlay_scene_is_delivered_without_new_worker_and_bounded(self):
+        await self.show()
+        pose = {"draw": "AwABAAM="}
+        self.assertTrue((await self.plugin.show_overlay(pose, "right", "small", 1))["ok"])
+        self.assertEqual(json.loads(self.overlay.stdin.write.call_args.args[0])["png"], pose)
+        self.spawn.assert_awaited_once()
+        for bad in [{}, {"draw": []}, {"draw": "x" * 400}, dict(pose, put=[[1, "x"*960000]])]:
+            with self.assertRaises(ValueError):
+                main._frame(bad, "right", "large", 1)
+
+    def test_sparse_capture_reply_requires_exact_sample_count_or_matching_token(self):
+        token = "9" * 32
+        data = dict(MINIMAP, token=token, rgb="A" * 21348)
+        self.assertEqual(main._capture_reply(json.dumps(data), ""), data)
+        compact = dict(data, grid=[119, 119], rgb="A" * (3373*4))
+        self.assertEqual(main._capture_reply(json.dumps(compact), ""), compact)
+        for grid in (False, [0, 1], [119], [160, 160], [119, 1000], [True, 119]):
+            with self.assertRaises(ValueError):
+                main._capture_reply(json.dumps(dict(compact, grid=grid)), "")
+        del data["rgb"]
+        self.assertEqual(main._capture_reply(json.dumps(data), token), data)
+        for item in [data, dict(data, rgb="A" * 21344), dict(data, token="x" * 32), MINIMAP]:
+            with self.assertRaises(ValueError):
+                main._capture_reply(json.dumps(item), "")
+        with self.assertRaises(ValueError):
+            main._crop_command(dict(CROP, samples=17))
+
+    def test_cadence_hints_require_a_valid_prior_token(self):
+        for pace in ("turn", "watch"):
+            data = dict(CROP, samples="1"*32, pace=pace)
+            self.assertEqual(json.loads(main._crop_command(data)), data)
+        for invalid in (dict(pace="turn"), dict(samples="", pace="watch"), dict(samples="1"*32, pace=60)):
+            with self.assertRaises(ValueError):
+                main._crop_command(dict(CROP, **invalid))
+
+    async def test_hidden_panel_delay_cancelled_before_sampling_and_bounded(self):
+        await self.show()
+        for invalid in (True, -1, 0.25, 1001):
+            self.assertFalse((await self.plugin.capture_minimap(CROP, invalid))["ok"])
+        pending = asyncio.create_task(self.plugin.capture_minimap(CROP, 1000))
+        await asyncio.sleep(0)
+        self.assertTrue(self.plugin._capture_wait)
+        self.assertFalse((await self.plugin.capture_minimap(CROP))["ok"])
+        await self.plugin.stop_capture()
+        self.assertFalse((await asyncio.wait_for(pending, .5))["ok"])
+        self.spawn.assert_awaited_once()
+        self.assertEqual(await self.plugin.capture_minimap(CROP, 1), MINIMAP)
+        self.assertIsNone(self.plugin._capture_wait)
+        self.assertEqual(json.loads(self.reader.stdin.write.call_args.args[0]), CROP)
+
     async def test_requires_visible_overlay_and_explicit_valid_crop(self):
         self.assertFalse((await self.plugin.capture_minimap(CROP))["ok"])
         self.spawn.assert_not_called()
@@ -726,9 +780,22 @@ class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):
         await self.show()
         self.assertTrue((await self.plugin.capture_minimap(CROP))["ok"])
         self.plugin._last_seen = asyncio.get_running_loop().time() - 20
-        with patch.object(main.asyncio, "sleep", new=AsyncMock(side_effect=[None, asyncio.CancelledError()])):
-            with self.assertRaises(asyncio.CancelledError):
-                await self.plugin._watch()
+        self.assertTrue(self.plugin._watching.is_set())
+        stopped = asyncio.Event()
+        original = self.plugin._stop
+
+        async def stop():
+            await original()
+            stopped.set()
+
+        self.plugin._stop = stop
+        with patch.object(main.asyncio, "sleep", new=AsyncMock()) as timer:
+            watch = asyncio.create_task(self.plugin._watch())
+            await asyncio.wait_for(stopped.wait(), 1)
+            self.assertFalse(self.plugin._watching.is_set())
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+            timer.assert_awaited_once_with(4)
         self.reader.stdin.close.assert_called_once()
         self.overlay.stdin.close.assert_called_once()
         self.assertFalse((await self.plugin.capture_minimap(CROP))["ok"])

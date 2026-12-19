@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import base64
 import ctypes as C
+from functools import lru_cache
+from hashlib import blake2s
+from operator import itemgetter
 import json
 import os
 import select
@@ -23,7 +26,9 @@ from typing import NamedTuple
 
 IDLE_SECONDS = 6
 MAX_LINE = 1024
-MIN_INTERVAL = 1 / 3
+MIN_INTERVAL = 1 / 30
+BURST_INTERVAL = 1 / 60  # Only during sharp turns after a confirmed lock.
+WATCH_SAMPLES = 4
 NODE = "PipeWire:Interface:Node"
 LINK = "PipeWire:Interface:Link"
 CLIENT = f"LinDeckMinimap-{os.getpid()}"
@@ -35,6 +40,9 @@ class Crop(NamedTuple):
     width: float
     height: float
     size: int
+    sparse: bool = False
+    previous: str = ""
+    pace: str = ""
 
 
 class Source(NamedTuple):
@@ -50,7 +58,7 @@ def parse_request(line: bytes) -> Crop | None:
         raise ValueError("取帧参数无效")
     if data.get("probe") is True and len(data) == 1:
         return None
-    if data.keys() - {"x", "y", "width", "height", "size"}:
+    if data.keys() - {"x", "y", "width", "height", "size", "samples", "pace"}:
         raise ValueError("取帧参数无效")
     x, y, w, h = (data.get(k) for k in ("x", "y", "width", "height"))
     size = data.get("size", 192)
@@ -60,7 +68,13 @@ def parse_request(line: bytes) -> Crop | None:
         raise ValueError("请将小地图取景框限制在屏幕左上角")
     if type(size) is not int or not 96 <= size <= 256:
         raise ValueError("小地图输出边长应在 96 到 256 像素之间")
-    return Crop(x, y, w, h, size)
+    previous = data.get("samples", "")
+    if not isinstance(previous, str) or len(previous) not in (0, 32) or ("samples" in data and size != 160):
+        raise ValueError("小地图采样参数无效")
+    pace = data.get("pace", "")
+    if pace not in ("", "turn", "watch") or (pace and not previous):
+        raise ValueError("小地图采样节奏无效")
+    return Crop(x, y, w, h, size, "samples" in data, previous, pace)
 
 
 def graph() -> list[dict]:
@@ -132,26 +146,96 @@ def pipeline_description(source: Source) -> bytes:
     ).encode("ascii")
 
 
+@lru_cache(maxsize=1)
+def sample_rows():
+    # Same row-major mask as vision.ts. Include the heading detector's entire
+    # centre, both terrain grids and the exact 3x3 box-filter neighbourhoods.
+    rows = [set() for _ in range(160)]
+    for y in range(57, 103):
+        rows[y].update(range(57, 103))
+    for step in (5, 12):
+        for j in range(-60, 61, step):
+            for i in range(-60, 61, step):
+                if 18**2 <= i*i + j*j <= 56**2:
+                    for y in range(79+j, 82+j):
+                        rows[y].update(range(79+i, 82+i))
+    return tuple(tuple(sorted(xs)) for xs in rows)
+
+
+@lru_cache(maxsize=2)
+def _sampling_plan(w, h, size, sparse):
+    # Cache column gathers, never a screen sample. Project repeated source
+    # rows only once even when a 119px minimap is sampled at 160px.
+    cols = tuple(4 * ((2*x+1) * w // (2*size)) for x in range(size))
+    gathers = {}
+    rows = []
+    seen = set()
+    for y, xs in enumerate(sample_rows() if sparse else [tuple(range(size))] * size):
+        source_y = (2*y+1) * h // (2*size)
+        if sparse and (w < size or h < size):
+            # The 119px Deck crop maps multiple detector pixels to one source
+            # pixel. Send it once, in first-use order. See tracking.unpack.
+            if not rows or rows[-1][0] != source_y:
+                seen.clear()
+            unique = []
+            for x in xs:
+                if cols[x] not in seen:
+                    seen.add(cols[x])
+                    unique.append(x)
+            xs = tuple(unique)
+        if not xs:
+            continue
+        if xs not in gathers:
+            gathers[xs] = itemgetter(*(cols[x] + c for x in xs for c in (2, 1, 0)))
+        rows.append((source_y, gathers[xs]))
+    return rows
+
+
 def crop_rgb(crop: Crop, width: int, height: int, read_row) -> bytes:
     """Sample pixel centers directly in the source. Copy only the selected rows/columns."""
     left, top = round(crop.x * width), round(crop.y * height)
     w, h = round(crop.width * width), round(crop.height * height)
-    size = crop.size
-    # Each row is BGRx. Skip padding and select RGB in a single indexing pass.
-    columns = [4 * ((2 * x + 1) * w // (2 * size)) + channel
-               for x in range(size) for channel in (2, 1, 0)]
     rgb = bytearray()
     previous = -1
-    for y in range(size):
-        row = top + (2 * y + 1) * h // (2 * size)
+    for row, gather in _sampling_plan(w, h, crop.size, crop.sparse):
         if row != previous:
-            pixels = read_row((row * width + left) * 4, w * 4)
+            pixels = read_row(((top + row) * width + left) * 4, w * 4)
             if len(pixels) != w * 4:
                 raise RuntimeError("小地图视频帧不完整")
-            selected = bytes(map(pixels.__getitem__, columns))
             previous = row
-        rgb.extend(selected)
+        rgb.extend(bytes(gather(pixels)))
     return bytes(rgb)
+
+
+class GstMapInfo(C.Structure):
+    # GStreamer 1.x gst/gstmemory.h. Includes user_data and GST_PADDING.
+    _fields_ = [("memory", C.c_void_p), ("flags", C.c_int), ("data", C.c_void_p),
+                ("size", C.c_size_t), ("maxsize", C.c_size_t),
+                ("user_data", C.c_void_p * 4), ("reserved", C.c_void_p * 4)]
+
+
+def buffer_rgb(gst, buf, crop, width, height):
+    # Map a contiguous buffer once, read-only. Only the selected minimap
+    # rows are copied. Never merge disjoint video planes to map a frame.
+    if gst.gst_buffer_n_memory(buf) == 1:
+        info = GstMapInfo()
+        if gst.gst_buffer_map(buf, C.byref(info), 1):  # GST_MAP_READ
+            try:
+                if not info.data or info.size != width * height * 4:
+                    raise RuntimeError("小地图视频帧不完整")
+                with memoryview((C.c_ubyte * info.size).from_address(info.data)).cast("B") as view:
+                    return crop_rgb(crop, width, height, lambda start, n: view[start:start+n].tobytes())
+            finally:
+                gst.gst_buffer_unmap(buf, C.byref(info))
+
+    row = C.create_string_buffer(4 * round(crop.width * width))
+
+    def read_row(offset, length):
+        if gst.gst_buffer_extract(buf, offset, row, length) != length:
+            raise RuntimeError("小地图取帧失败")
+        return row.raw
+
+    return crop_rgb(crop, width, height, read_row)
 
 
 def bind(lib, name, result, *arguments):
@@ -179,6 +263,9 @@ def libraries():
         bind(gst, "gst_structure_get_string", text, ptr, text)
         bind(gst, "gst_sample_get_buffer", ptr, ptr)
         bind(gst, "gst_buffer_get_size", size, ptr)
+        bind(gst, "gst_buffer_n_memory", C.c_uint, ptr)
+        bind(gst, "gst_buffer_map", integer, ptr, C.POINTER(GstMapInfo), integer)
+        bind(gst, "gst_buffer_unmap", None, ptr, C.POINTER(GstMapInfo))
         bind(gst, "gst_buffer_extract", size, ptr, size, ptr, size)
         bind(app, "gst_app_sink_try_pull_sample", ptr, ptr, C.c_uint64)
     except (OSError, AttributeError) as exc:
@@ -222,6 +309,13 @@ class Capture:
             if self.checked is None or time.monotonic() - self.checked > 5:
                 verify_link(graph(), self.source)
                 self.checked = time.monotonic()
+                # pw-dump can span several turns. The one-frame sink may now
+                # have a newer sample. Never wait for a second frame or copy
+                # any pixels before verifying the actual upstream link.
+                latest = self.app.gst_app_sink_try_pull_sample(self.sink, 0)
+                if latest:
+                    self.gst.gst_mini_object_unref(sample)
+                    sample = latest
             gst = self.gst
             caps = gst.gst_sample_get_caps(sample)
             spec = gst.gst_caps_get_structure(caps, 0) if caps else None
@@ -234,16 +328,19 @@ class Capture:
                     and gst.gst_buffer_get_size(buf) == 4 * w.value * h.value):
                 raise RuntimeError("Gamescope 视频像素格式或尺寸暂不支持")
 
-            def read_row(offset, length):
-                row = C.create_string_buffer(length)
-                if gst.gst_buffer_extract(buf, offset, row, length) != length:
-                    raise RuntimeError("小地图取帧失败")
-                return row.raw
-
-            rgb = crop_rgb(crop, w.value, h.value, read_row)
-            return {"ok": True, "width": crop.size, "height": crop.size,
-                    "screen_width": w.value, "screen_height": h.value,
-                    "rgb": base64.b64encode(rgb).decode("ascii")}
+            rgb = buffer_rgb(gst, buf, crop, w.value, h.value)
+            result = {"ok": True, "width": crop.size, "height": crop.size,
+                      "screen_width": w.value, "screen_height": h.value}
+            if crop.sparse:
+                grid = (min(crop.size, round(crop.width * w.value)),
+                        min(crop.size, round(crop.height * h.value)))
+                if grid != (crop.size, crop.size):
+                    result["grid"] = grid
+                result["token"] = blake2s(bytes(grid) + rgb, digest_size=16).hexdigest()
+                if result["token"] == crop.previous:
+                    return result
+            result["rgb"] = base64.b64encode(rgb).decode("ascii")
+            return result
         finally:
             self.gst.gst_mini_object_unref(sample)
 
@@ -255,6 +352,25 @@ class Capture:
                 self.gst.gst_object_unref(self.sink)
             self.gst.gst_object_unref(self.pipeline)
             self.pipeline = self.sink = None
+
+
+def read_motion(session, crop, started):
+    """Watch for a change locally. End the RPC on the first changed sample.
+
+    Every reply describes a real sample. Close the wait immediately on pipe
+    EOF, and bound even a completely static scene to four samples per RPC.
+    """
+    result = session.read(crop)
+    if crop.pace == "watch":
+        for _ in range(WATCH_SAMPLES - 1):
+            if result.get("token") != crop.previous or "rgb" in result:
+                break
+            delay = max(0, started + MIN_INTERVAL - time.monotonic())
+            if select.select([0], [], [], delay)[0]:
+                break
+            started = time.monotonic()
+            result = session.read(crop)
+    return result, started
 
 
 def requests():
@@ -283,7 +399,7 @@ def main():
         if key.startswith(("PIPEWIRE_", "GST_")):
             del os.environ[key]
     session = None
-    next_read = 0.0
+    last_read = 0.0
     try:
         for line in requests():
             # A native driver stuck in state negotiation or a blocked IPC writer
@@ -293,10 +409,11 @@ def main():
                 if uid == 0:
                     raise RuntimeError("小地图定位不能以 root 身份运行")
                 crop = parse_request(line)
-                delay = next_read - time.monotonic()
+                interval = BURST_INTERVAL if crop and crop.pace == "turn" else MIN_INTERVAL
+                delay = last_read + interval - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
-                next_read = time.monotonic() + MIN_INTERVAL
+                last_read = time.monotonic()
                 if crop is None:
                     # A probe must never start or keep a capture stream alive.
                     if session:
@@ -307,7 +424,7 @@ def main():
                 else:
                     if not session:
                         session = Capture()
-                    result = session.read(crop)
+                    result, last_read = read_motion(session, crop, last_read)
             except (ValueError, RuntimeError, OSError) as exc:
                 if session:
                     session.close()

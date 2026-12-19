@@ -15,7 +15,7 @@ export type MapData = {
 type XY = { x: number; y: number };
 type Pin = XY & { id: number; area: string; layer: number; name: string; tip: string };
 export type Anchor = Pin & { kind: AnchorKind; place: string };
-type Target = Pin & { category: Category };
+export type Target = Pin & { category: Category };
 export type Script = {
   no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
 };
@@ -316,14 +316,14 @@ function makePlan(nation: string, kind: keyof typeof categories, pins: Target[],
   return { id, nation, kind, label: nation + categories[kind] + (kind==="mixed" ? "" : "一览"), anchors, all, sections };
 }
 
-export function buildPlans(data: MapData): Plan[] {
+function groupAtlas(data: MapData, include?: (nation: string) => boolean) {
   if (data.mapId !== 2) throw Error("路线需要提瓦特 map_id=2 数据");
   const areas = new Map(data.areas.map(row => [row[0], row]));
   const labels = new Map(data.labels.map(row => [row[0], row]));
   const ids = new Set<number>();
   const groups = new Map<string, { anchors: Anchor[]; targets: Record<Category, Target[]> }>();
   for (const [, nation] of data.areas) {
-    if (!groups.has(nation)) groups.set(nation, { anchors: [], targets: { chest: [], oculus: [], puzzle: [], extra:[] } });
+    if (!groups.has(nation) && (!include || include(nation))) groups.set(nation, { anchors: [], targets: { chest: [], oculus: [], puzzle: [], extra:[] } });
   }
   for (const [id, x, y, areaId, labelId, layer, place] of data.points) {
     const area = areas.get(areaId), label = labels.get(labelId);
@@ -332,7 +332,8 @@ export function buildPlans(data: MapData): Plan[] {
       throw Error(`地图点位无效或重复：${id}`);
     }
     ids.add(id);
-    const group = groups.get(area[1])!;
+    const group = groups.get(area[1]);
+    if (!group) continue;
     const pin = { id, x, y, layer, area: area[2], name: label[2], tip: "" };
     const kind = label[1];
     if (kind === "statue" || kind === "waypoint") {
@@ -341,18 +342,36 @@ export function buildPlans(data: MapData): Plan[] {
       group.targets[kind].push({...pin,category:kind});
     }
   }
-  const plans: Plan[] = [];
-  for (const [nation, { anchors, targets }] of groups) {
+  for (const [nation, {anchors}] of groups) {
     anchors.sort(byId);
     nameAnchors(nation, anchors);
+  }
+  return groups;
+}
+
+// Scripted guides already have a start and an exact order. Resolve just
+// the landmark names and public IDs without planning any alternative walks.
+export function guideSources(data:MapData, nations:readonly string[]) {
+  const groups=groupAtlas(data,nation=>nations.includes(nation));
+  return Array.from(groups,([nation,{anchors,targets}])=>({
+    nation, anchors, kind:"mixed" as const, all:{points:Object.values(targets).flat()},
+  }));
+}
+
+export function buildPlans(data: MapData, include?: (nation: string, kind: Exclude<PlanKind, "guided">) => boolean): Plan[] {
+  const groups=groupAtlas(data, include ? nation=>
+    (["chest","oculus","puzzle","mixed"] as const).some(kind=>include(nation,kind)) : undefined);
+  const plans: Plan[] = [];
+  for (const [nation, { anchors, targets }] of groups) {
     for (const kind of ["chest", "oculus", "puzzle"] as const) {
-      if (!targets[kind].length) continue;
+      if (!targets[kind].length || (include && !include(nation,kind))) continue;
       if (!anchors.length) throw Error(`${nation}没有可用传送锚点`);
       plans.push(makePlan(nation, kind, targets[kind], anchors));
     }
   }
   // Keep single-type ordering and IDs stable, especially for 0.2/0.3 saves.
   for (const [nation, {anchors,targets}] of groups) {
+    if (include && !include(nation,"mixed")) continue;
     const all=Object.values(targets).flat();
     if (!all.length) continue;
     if (!anchors.length) throw Error(`${nation}没有可用传送锚点`);

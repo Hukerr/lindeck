@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import ts from "typescript";
 import { readFileSync } from "node:fs";
 import * as vision from "../src/vision.ts";
@@ -22,7 +23,7 @@ function frame(pointer = true, texture = true) {
 }
 
 function harness(online=true) {
-  const timers = new Map(), events = [], errors = [], calls = [];
+  const timers = new Map(), events = [], errors = [], calls = [], previews=[];
   const areas = [], scans = [], pending = [], requests = [];
   const canvas = {getContext:()=>({getImageData:()=>({data:[]})})};
   let seq=0, now=0;
@@ -55,13 +56,19 @@ function harness(online=true) {
   const exports = {};
   vm.runInNewContext(program,{
     exports, Uint8ClampedArray, atob, require:id=>mods[id], performance:{now:()=>now},
+    document:{get hidden(){return io.hidden;}},
     setTimeout(fn,ms) {timers.set(++seq,{fn,ms});return seq;},
     clearTimeout(id) {timers.delete(id);},
   });
   const t=new exports.Tracking(vision.calibration(),()=>io.allowed,
-    async event=>events.push(event),reason=>{ errors.push(reason); t.close(); },
-    message=>pending.push(message),online);
-  return { t,io,calls,events,errors,timers,areas,scans,pending,requests, async next(stale=false) {
+    async (event,pixels)=>{events.push(event);previews.push(pixels);},reason=>{ errors.push(reason); t.close(); },
+    message=>pending.push(message),online,()=>!!io.full);
+  return { t,io,calls,events,errors,timers,areas,scans,pending,requests,previews,get now(){return now;},
+    elapse(ms){now+=ms;},
+    async advance(ms) {
+      const until=now+ms;
+      while(now<until) await this.next();
+    }, async next(stale=false) {
     const [id, timer]=[...timers.entries()].find(([,v])=>stale?v.ms===1600:v.ms!==1600);
     now+=timer.ms;
     timers.delete(id);
@@ -133,6 +140,9 @@ test("changing the target never fabricates a fix and teleporting requires two fr
   await h.next();
   assert.equal(h.events.at(-1).fix.x,7);
   assert.equal(h.events.at(-1).chart.x,0);
+  assert.equal(h.areas.length,1);
+  await h.advance(750-h.now);
+  assert.equal(h.requests[1].now,750);
   assert.equal(h.areas.at(-1).x,1920);
   h.io.fix={...h.io.fix,x:1837,y:43};
   await h.next();
@@ -145,6 +155,197 @@ test("changing the target never fabricates a fix and teleporting requires two fr
   assert.ok(h.areas.every(a=>a.x%640===0 && a.y%640===0 && a.span===1024));
   assert.equal(h.scans.at(-1).hint.x,1837);
   h.t.close();
+});
+
+test("sparse frames cover both terrain filters and the full heading detector, with fresh repeats only after lock",async()=>{
+  const h=harness();
+  const indices=vision.sampleIndices();
+  const pairs=Array.from(indices,p=>[p%160,Math.floor(p/160)]).flat();
+  assert.equal(indices.length,5337);
+  assert.equal(createHash("sha256").update(Buffer.from(pairs)).digest("hex"),
+    "55f0cb39f8cb85bc97fd5f5c90d51e0fd9f543a235fad1f2bef1c2bd8ed90c90");
+  const token="0".repeat(32);
+  const raw=Buffer.from(frame().rgb,"base64");
+  const sparse=Buffer.concat(Array.from(indices,i=>raw.subarray(i*3,i*3+3))).toString("base64");
+  const requested=[];
+  h.io.capture_minimap=async area=>{
+    requested.push(area.samples);
+    if(area.samples===undefined)return frame();
+    return {ok:true,token,screen_width:1280,screen_height:800,rgb:area.samples===token ? undefined : sparse};
+  };
+  await h.t.start(zone,0,[zone.start]);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  assert.equal(h.now,50);
+  await h.advance(300);
+  assert.equal(h.scans.length,2);
+  assert.deepEqual(requested.slice(0,3),["","",token]);
+  assert.equal(h.events.at(-1).heading,90);
+  await h.next();
+  assert.equal(h.now,383); // first watch, worker returns early on movement
+  assert.ok(h.previews.every(p=>p===undefined));
+  h.io.full=true;
+  await h.next();
+  assert.equal(requested.at(-1),undefined);
+  assert.equal(h.previews.at(-1).length,160*160*4);
+  h.io.full=false;
+  await h.next();
+  assert.equal(requested.at(-1),"");
+  h.t.recalibrate(vision.calibration({dx:5}));
+  await h.next();
+  assert.equal(requested.at(-1),"");
+  assert.equal(h.events.at(-1).fix,null);
+  h.t.close();
+  assert.ok(h.t.pixels.every(x=>x===0));
+});
+
+test("turning in place only rechecks the arrow, but any terrain change forces a fresh search",async()=>{
+  const h=harness();
+  const indices=vision.sampleIndices();
+  const raw=Buffer.from(frame().rgb,"base64");
+  let n=0;
+  const mutate=(x,y)=>{raw[(160*y+x)*3]^=1;};
+  h.io.capture_minimap=async()=>({ok:true,screen_width:1280,screen_height:800,
+    token:(++n).toString(16).padStart(32,"0"),
+    rgb:Buffer.concat(Array.from(indices,i=>raw.subarray(3*i,3*i+3))).toString("base64")});
+  await h.t.start(zone,0,[zone.start]);
+  await h.next();
+  assert.equal(h.scans.length,2);
+  for(let i=1;i<=8;i++){
+    h.io.heading={degrees:90+i*5};
+    mutate(80,79);
+    await h.next();
+    assert.equal(h.events.at(-1).heading,90+i*5);
+  }
+  assert.equal(h.scans.length,2);
+  assert.equal(h.now,50+50+7*33);
+  mutate(80,99);
+  await h.next();
+  assert.equal(h.scans.length,3);
+  h.t.focus(zone.start);
+  await h.next();
+  assert.equal(h.scans.length,4);
+  for(let y=75;y<85;++y) raw.fill(0,(160*y+75)*3,(160*y+85)*3);
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  assert.equal(h.events.at(-1).heading,null);
+  h.t.close();
+});
+
+test("fast turns briefly increase cadence, but wraparound, jitter and standing still do not",async()=>{
+  const h=harness();
+  const raw=Buffer.from(frame().rgb,"base64");
+  const sparse=Buffer.concat(Array.from(vision.sampleIndices(),i=>raw.subarray(i*3,i*3+3))).toString("base64");
+  let n=0;
+  h.io.capture_minimap=async()=>({ok:true,screen_width:1280,screen_height:800,
+    token:(++n).toString(16).padStart(32,"0"),rgb:sparse});
+  h.io.heading={degrees:359};
+  await h.t.start(zone,0,[zone.start]);
+  await h.next();
+  const delay=()=>[...h.timers.values()].find(v=>v.ms!==1600).ms;
+  h.io.heading={degrees:1};
+  await h.next();
+  assert.equal(delay(),50);
+  h.io.heading={degrees:61};
+  await h.next();
+  assert.equal(delay(),17);
+  for(let i=0;i<9;++i) await h.next();
+  assert.equal(delay(),33);
+  for(let i=0;i<4;++i) await h.next();
+  assert.equal(delay(),50);
+  // A 12° jump over a long interval does not justify a 60 Hz burst.
+  h.io.heading={degrees:73};
+  await h.next();
+  assert.equal(delay(),33);
+  for(let i=0;i<4;++i) { h.io.heading.degrees+=12; h.elapse(25); await h.next(); }
+  assert.equal(delay(),33);
+  h.io.heading={degrees:151};
+  await h.next();
+  assert.equal(delay(),17);
+  h.io.heading=null;
+  await h.next();
+  assert.equal(delay(),50);
+  h.t.close();
+});
+
+test("each native source pixel is sent once and expanded at the exact detector offsets",async()=>{
+  const h=harness();
+  for(const [w,height] of [[119,119],[104,93],[160,130],[117,160],[119,119]]){
+    const raw=[], ids=new Map();
+    const expected=[];
+    for(const p of vision.sampleIndices()){
+      const x=Math.floor((p%160+.5)*w/160), y=Math.floor((Math.floor(p/160)+.5)*height/160);
+      const key=x+y*w;
+      const color=[x+20,100+y%100,90];
+      if(!ids.has(key)){ ids.set(key,true); raw.push(...color); }
+      expected.push([p,color]);
+    }
+    if(w===119) assert.equal(ids.size,3373);
+    h.io.capture_minimap=async()=>({ok:true,screen_width:1280,screen_height:800,
+      token:"b".repeat(32),grid:[w,height],rgb:Buffer.from(raw).toString("base64")});
+    if(!h.events.length) await h.t.start({});
+    else await h.next();
+    for(const [p,color] of expected) assert.deepEqual([...h.t.pixels.slice(4*p,4*p+4)],[...color,255]);
+  }
+  assert.deepEqual(h.errors,[]);
+  h.io.capture_minimap=async()=>({ok:true,screen_width:1280,screen_height:800,
+    token:"b".repeat(32),grid:[119,119],rgb:"AAAA"});
+  await h.next();
+  assert.equal(h.errors.length,1);
+  assert.equal(h.timers.size,0);
+});
+
+test("a hidden panel paces motion, idle and occlusion without waiting on throttled page timers",async()=>{
+  const h=harness(), requests=[], replies=[];
+  const token="a".repeat(32);
+  const raw=Buffer.from(frame().rgb,"base64");
+  const sparse=Buffer.concat(Array.from(vision.sampleIndices(),i=>raw.subarray(i*3,i*3+3))).toString("base64");
+  h.io.hidden=true;
+  h.io.capture_minimap=(area,wait)=>new Promise(resolve=>{
+    requests.push({area,wait}); replies.push(resolve);
+  });
+  const start=h.t.start(zone,0,[zone.start]);
+  await new Promise(resolve=>setImmediate(resolve));
+  const give=async visible=>{
+    assert.equal(replies.length,1);
+    const {area,wait}=requests.at(-1);
+    h.elapse(Math.max(42,wait));
+    replies.shift()(visible ? {ok:true,token,screen_width:1280,screen_height:800,
+      rgb:area.samples===token ? undefined : sparse} : frame(false));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok([...h.timers.values()].every(item=>item.ms===1600));
+  };
+  await give(true);
+  await start;
+  await give(true);
+  assert.equal(requests.at(-1).wait,42);
+  for(let n=0;n<6;++n)await give(true);
+  assert.ok(h.events.at(-1).fix);
+  assert.equal(requests.at(-1).wait,0);
+  assert.equal(requests.at(-1).area.pace,"watch");
+  h.io.heading={degrees:270};
+  const turnToken="c".repeat(32);
+  h.elapse(33);
+  replies.shift()({ok:true,token:turnToken,screen_width:1280,screen_height:800,rgb:sparse});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.events.at(-1).heading,270);
+  assert.equal(requests.at(-1).wait,0);
+  assert.equal(requests.at(-1).area.pace,"turn");
+  await give(false);
+  assert.equal(h.events.at(-1).fix,null);
+  await give(false);
+  await give(false);
+  assert.equal(requests.at(-1).area.pace,undefined);
+  assert.equal(requests.at(-1).wait,350); // the prior delay is outside the processing budget
+  await give(true);
+  assert.equal(h.events.at(-1).fix,null);
+  await give(true);
+  assert.ok(h.events.at(-1).fix);
+  const count=h.events.length;
+  h.t.close();
+  await give(true);
+  assert.equal(h.events.length,count);
+  assert.equal(replies.length,0);
 });
 
 test("cold searches progressively cover anchors and an occlusion hides all directions",async()=>{
@@ -290,16 +491,16 @@ test("one pending chart at a time and no same-tile retry storm on an active rout
   await h.t.start(zone,0,anchors);
   let fail;
   h.io.load=async()=>new Promise((_,reject)=>{ fail=reject; });
-  await h.next(); await h.next();
+  await h.advance(750);
   assert.equal(h.requests.length,2);
   for(let i=0;i<8;i++)await h.next();
   assert.equal(h.requests.length,2);
   fail(Error("temporary outage"));
   await new Promise(resolve=>setImmediate(resolve));
   h.io.load=async area=>({ ...area, canvas:h.events[0].chart.canvas });
-  for(let i=0;i<4;i++)await h.next();
+  await h.advance(2350);
   assert.equal(h.requests.length,2);
-  for(let i=0;i<5;i++)await h.next();
+  await h.advance(50);
   assert.equal(h.requests.length,3);
   assert.equal(h.areas[1].x,h.areas[2].x);
   assert.ok(h.events.at(-1).fix);
@@ -390,6 +591,11 @@ test("large mixed routes can find the last offline reference and promote a manua
   assert.equal(h.events.at(-1).fix?.x,evicted.x);
   assert.equal(h.requests.length,count+1);
   assert.equal(h.t.cache.size,48);
+  assert.ok(h.t.locators.size>0 && h.t.locators.size<=4);
+  for(const [ref,locator] of h.t.locators) {
+    assert.equal(h.t.cache.get(key(ref.chart)),ref);
+    assert.equal(locator.area.canvas,undefined);
+  }
   assert.ok(h.requests.every(r=>r.network===false));
   h.t.close();
 });
@@ -427,6 +633,7 @@ test("a large reference sweep does not re-request its evicted windows or let the
   assert.equal(h.events.at(-1).heading,null);
   h.t.close();
   assert.equal(h.t.cache.size,0);
+  assert.equal(h.t.locators.size,0);
 });
 
 test("permission loss before loading or between retries prevents every subsequent request",async()=>{

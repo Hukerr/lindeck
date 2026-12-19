@@ -1,26 +1,54 @@
 import { callable } from "@decky/api";
 import { estimateHeading } from "./heading";
 import { chartFor, chartForArea, type Chart, type NavigationFrame } from "./hud";
-import { cropWindow, locateAmong, Locator, Lock, publicCells, referenceAreas, type Area, type Calibration, type XY } from "./vision";
+import { cropWindow, locateAmong, Locator, Lock, publicCells, referenceAreas, sampleIndices, type Fix, type Area, type Calibration, type XY } from "./vision";
 import type { Route } from "./routes";
 
 type Frame = { ok: false; error: string } | {
-  ok: true; screen_width: number; screen_height: number; rgb: string;
+  ok: true; screen_width: number; screen_height: number; rgb?: string; token?: string; grid?: [number,number];
 };
-const capture = callable<[ReturnType<typeof cropWindow>], Frame>("capture_minimap");
+const capture = callable<[ReturnType<typeof cropWindow> & {samples?:string;pace?:"watch"|"turn"}, number?], Frame>("capture_minimap");
 const stop = callable<[], void>("stop_capture");
 
-function unpack(rgb: string) {
+const indices=sampleIndices();
+// Terrain uses 3×3 neighbourhoods at radius >=18 and texture checks
+// at radius >=24. A change strictly inside 16px can only affect heading.
+const terrainMask=Uint8Array.from(indices,p=>
+  (p%160-80)**2+(Math.floor(p/160)-80)**2>=16*16 ? 1 : 0);
+// Map repeated detector pixels to their first appearance on the wire.
+// The cache contains only offsets, never pixels. Larger grids need no remap.
+let remap: {w:number;h:number;size:number;offsets:Uint16Array}|undefined;
+function sampleLayout([w,h]:[number,number]) {
+  if (remap && w===remap.w && h===remap.h) return remap;
+  if (![w,h].every(n=>Number.isInteger(n) && n>=1 && n<=160)) throw Error("取景尺寸无效");
+  const slots=new Uint16Array(w*h), offsets=new Uint16Array(indices.length);
+  let size=0;
+  for (let i=0; i<indices.length; ++i) {
+    const x=indices[i]%160, y=Math.floor(indices[i]/160);
+    const k=Math.floor((y+.5)*h/160)*w+Math.floor((x+.5)*w/160);
+    if(!slots[k]) slots[k]=++size;
+    offsets[i]=3*(slots[k]-1);
+  }
+  return remap={w,h,size,offsets};
+}
+
+function unpack(rgb: string, sparse: boolean, pixels: Uint8ClampedArray, grid?:[number,number], compare=false) {
   const raw = atob(rgb);
-  if (raw.length !== 160*160*3) throw Error("小地图数据不完整");
-  const pixels = new Uint8ClampedArray(160*160*4);
-  for (let s=0, d=0; s<raw.length; s+=3,d+=4) {
-    pixels[d] = raw.charCodeAt(s);
-    pixels[d+1] = raw.charCodeAt(s+1);
-    pixels[d+2] = raw.charCodeAt(s+2);
+  const plan=sparse && grid ? sampleLayout(grid) : undefined;
+  const count=sparse ? indices.length : 160*160;
+  if (raw.length !== (plan?.size ?? count)*3) throw Error("小地图数据不完整");
+  for (let i=0; i<count; ++i) {
+    const s=plan ? plan.offsets[i] : i*3;
+    const d=(sparse ? indices[i] : i)*4;
+    const r=raw.charCodeAt(s), g=raw.charCodeAt(s+1), b=raw.charCodeAt(s+2);
+    if(compare && terrainMask[i] && (pixels[d]!==r || pixels[d+1]!==g || pixels[d+2]!==b))
+      compare=false;
+    pixels[d] = r;
+    pixels[d+1] = g;
+    pixels[d+2] = b;
     pixels[d+3] = 255;
   }
-  return pixels;
+  return compare;
 }
 
 // No terrain-only direction when a menu, loading screen or cutscene replaces the HUD.
@@ -37,14 +65,19 @@ function pointerVisible(pixels: Uint8ClampedArray) {
   return core >= 15 && blue >= 28 && blue < 375;
 }
 
-type Reference = { chart: Chart; locator: Locator };
+type Reference = { chart: Chart };
 const key = (p: XY) => p.x + "/" + p.y;
 const distance = (a: XY, b: XY) => Math.max(Math.abs(a.x-b.x), Math.abs(a.y-b.y));
-// Large regions cover up to 47 public cells. Two full-resolution references
-// plus 46 at 224² occupy ~33 MiB of canvas and correlation buffers.
+// Keep small maps for the whole region, but correlation buffers only for
+// one search batch and its neighbour. Rebuild from pixels, never the network.
 const CACHE_LIMIT = 48;
+const LOCATOR_LIMIT = 4;
 const OFFLINE_BATCH = 3;
 const FIRST_RETRY_MS = 1200;
+const BURST_MS = 1000/60;
+const TURN_MS = 1000/30;
+const WALK_MS = 1000/24;
+const PANEL_MS = 50;
 const recoveryDelay = (attempt: number) => Math.min(30000, FIRST_RETRY_MS * 2 ** Math.min(attempt - 1, 5));
 const transientCapture = /^(?:小地图取帧超时|小地图取帧失败|小地图取帧服务已退出|正在读取上一帧小地图|Gamescope 画面超时|读取 PipeWire 视频源超时)/;
 
@@ -74,9 +107,7 @@ function reference(chart: Chart, maxSide = 512): Reference {
     canvas.width = canvas.height = maxSide;
     canvas.getContext("2d", {willReadFrequently:true})!.drawImage(chart.canvas,0,0,maxSide,maxSide);
   }
-  const side = canvas.width || 512;
-  const pixels = canvas.getContext("2d")!.getImageData(0,0,side,side).data;
-  return {chart:{...chart, canvas}, locator:new Locator(pixels,side,chart,chart.city)};
+  return {chart:{...chart, canvas}};
 }
 
 export class Tracking {
@@ -84,11 +115,19 @@ export class Tracking {
   private timeout?: ReturnType<typeof setTimeout>;
   private stale?: ReturnType<typeof setTimeout>;
   private lock = new Lock();
+  private pixels = new Uint8ClampedArray(160*160*4);
+  private repeat?: {token:string; candidate:Fix; heading:number|null};
+  private steady = 0;
+  private turnUntil = 0;
+  private burstUntil = 0;
+  private lastTurn = 0;
+  private revision = 0;
   private active?: Reference;
   private anchors: readonly XY[] = [];
   private plan: Area[] = [];
   private priority = 0;
   private cache = new Map<string, Reference>();
+  private locators = new Map<Reference, Locator>();
   private retry = new Map<string, { failures: number; after: number }>();
   private failures = 0;
   private nextRequest = 0;
@@ -105,14 +144,16 @@ export class Tracking {
   private generation = 0;
   private options: Calibration;
   private permitted: () => boolean;
-  private output: (nav: NavigationFrame, pixels?: Uint8ClampedArray) => Promise<void>;
+  private output: (nav: NavigationFrame, pixels?: Uint8ClampedArray, receivedAt?: number) => Promise<void>;
   private fail: (message: string) => void;
   private pending?: (message: string) => void;
   private online: boolean;
+  private fullFrame: () => boolean;
 
   constructor(options: Calibration, permitted: () => boolean,
-    output: (nav: NavigationFrame, pixels?: Uint8ClampedArray) => Promise<void>,
-    fail: (message: string) => void, pending?: (message: string) => void, online = true) {
+    output: (nav: NavigationFrame, pixels?: Uint8ClampedArray, receivedAt?: number) => Promise<void>,
+    fail: (message: string) => void, pending?: (message: string) => void, online = true, fullFrame=()=>false) {
+    this.fullFrame=fullFrame;
     this.options = options;
     this.permitted = permitted;
     this.output = output;
@@ -175,6 +216,8 @@ export class Tracking {
       this.nextRequest = Math.min(this.nextRequest, performance.now() + FIRST_RETRY_MS);
     }
     const seen = new Set(priority.map(key));
+    ++this.revision;
+    this.repeat=undefined;
     this.plan = [...priority, ...referenceAreas(target,previous,this.anchors).filter(p => !seen.has(key(p)))];
     this.priority = priority.length;
     this.cursor = 0;
@@ -198,14 +241,18 @@ export class Tracking {
     // Timers can fire a fraction of a millisecond before the scheduled tick.
     const now = performance.now()+1;
     if (now < this.nextRequest) return;
-    const eligible = this.plan.filter((a,i) => {
-      if (i >= this.priority && (nearbyOnly || now < this.nextSweep)) return false;
-      const id = key(a);
-      return !this.cache.has(id) && now >= (this.retry.get(id)?.after ?? 0);
-    });
-    // If the initial chart is unavailable, try an untested candidate before
-    // repeating it. Once active, favour the user's chosen leg on retries.
-    const area = this.active ? eligible[0] : eligible.find(a => !this.retry.has(key(a))) ?? eligible[0];
+    // Once locked, skip the regional sweep entirely. Prefer untested
+    // charts only at startup, otherwise retry in the selected leg's order.
+    const limit = nearbyOnly || now < this.nextSweep ? this.priority : this.plan.length;
+    let area:Area|undefined;
+    for (let i=0;i<limit;++i) {
+      const candidate=this.plan[i], id=key(candidate);
+      if (this.cache.has(id)) continue;
+      const retry=this.retry.get(id);
+      if (retry && now<retry.after) continue;
+      if (this.active || !retry) { area=candidate; break; }
+      area ??= candidate;
+    }
     if (!area) return;
     const id = key(area);
     this.loading = id;
@@ -219,6 +266,8 @@ export class Tracking {
       this.retry.delete(id);
       this.nextRequest = performance.now() + (this.online ? 750 : 300);
       this.nextSweep = performance.now() + (this.online ? (this.cache.size < 3 ? 1200 : 2400) : 450);
+      ++this.revision;
+      this.repeat=undefined;
       this.cache.set(id,ref);
       this.newest = ref;
       this.active ??= ref;
@@ -226,6 +275,7 @@ export class Tracking {
         const keep = new Set([key(this.active.chart), id, ...this.plan.slice(0,this.priority).map(key)]);
         const old = [...this.cache.keys()].find(k => !keep.has(k));
         if (old) {
+          this.locators.delete(this.cache.get(old)!);
           this.cache.delete(old);
           // An exhaustive sweep must terminate, even if more charts exist
           // than fit in RAM. A later explicit focus can promote this chart.
@@ -247,6 +297,20 @@ export class Tracking {
       this.loading = "";
     }
     return false;
+  }
+
+  private locator(ref:Reference) {
+    let locator=this.locators.get(ref);
+    if(locator) this.locators.delete(ref);
+    else {
+      const {canvas,x,y,span,city}=ref.chart;
+      const side=canvas.width || 512;
+      const pixels=canvas.getContext("2d")!.getImageData(0,0,side,side).data;
+      locator=new Locator(pixels,side,{x,y,span},city);
+      if(this.locators.size>=LOCATOR_LIMIT) this.locators.delete(this.locators.keys().next().value!);
+    }
+    this.locators.set(ref,locator);
+    return locator;
   }
 
   private regions() {
@@ -276,6 +340,9 @@ export class Tracking {
   recalibrate(options: Calibration) {
     this.generation++;
     this.options = options;
+    this.repeat=undefined;
+    this.steady=0;
+    this.lastTurn=this.turnUntil=this.burstUntil=0;
     this.lock = new Lock();
     this.misses = 0;
     this.hidden = 0;
@@ -290,14 +357,21 @@ export class Tracking {
     return false;
   }
 
-  private async poll() {
+  private async poll(waitMs=0) {
     if (!this.valid() || !this.active) return;
-    const begin = performance.now(), generation = this.generation;
+    const begin = performance.now()+waitMs, generation = this.generation;
     const chart = this.active.chart;
-    let interval = 390;
+    // Faster turns when locked. Avoid burning CPU on a cold regional scan.
+    let interval = PANEL_MS, receivedAt:number|undefined;
     try {
       const area = cropWindow(this.width,this.height,this.options);
-      const frame = await capture(area);
+      const full=this.fullFrame();
+      const revision=this.revision;
+      const prior=!full && this.lock.stable ? this.repeat : undefined;
+      this.repeat=undefined;
+      const pace=!prior ? undefined : this.steady>=6 ? "watch" :
+        performance.now()<this.burstUntil ? "turn" : undefined;
+      const frame = await capture(full ? area : {...area,samples:prior?.token ?? "",pace},waitMs);
       if (!this.valid() || generation !== this.generation) return;
       if (!frame.ok) {
         clearTimeout(this.stale);
@@ -310,6 +384,7 @@ export class Tracking {
         } else this.fail(frame.error);
         return;
       }
+      receivedAt=performance.now();
       this.frameErrors = 0;
       if (frame.screen_width !== this.width || frame.screen_height !== this.height) {
         this.width = frame.screen_width;
@@ -319,28 +394,54 @@ export class Tracking {
         await this.output({ chart, fix:null, heading:null, status:"正在调整画幅" });
         return;
       }
-      const pixels = unpack(frame.rgb);
-      const visible = pointerVisible(pixels);
-      const readable = visible && textured(pixels);
-      const heading = readable ? estimateHeading(pixels,160)?.degrees ?? null : null;
+      // A repeat acknowledgement still requires a fresh Gamescope sample.
+      // Never reuse a fix after a loss, a source change or a cold search.
+      const same=prior && frame.token===prior.token && frame.rgb===undefined ? prior : undefined;
+      if (!same && !frame.rgb) throw Error("缺少小地图画面");
+      const pixels=this.pixels;
+      const unchanged=same || (unpack(frame.rgb!,!!frame.token,pixels,frame.grid,!!prior && !!frame.token)
+        ? prior : undefined);
+      const visible = !!same || pointerVisible(pixels);
+      const readable = visible && (!!unchanged || textured(pixels));
+      const heading = same ? same.heading : readable ? estimateHeading(pixels,160)?.degrees ?? null : null;
       const cancelled = () => this.closed || generation !== this.generation || performance.now()-begin > 1500;
-      const refs = this.plan.length && readable ? this.regions() : [this.active];
+      const refs = this.plan.length && readable && !unchanged ? this.regions() : [this.active];
       const local = this.misses ? undefined : this.lock.hint;
-      const candidate = !readable ? null : this.plan.length
-        ? await locateAmong(refs.map(r=>r.locator),pixels,local,cancelled,this.options.scale/100,
+      const candidate = !readable ? null : unchanged ? unchanged.candidate : this.plan.length
+        ? await locateAmong(refs.map(r=>this.locator(r)),pixels,local,cancelled,this.options.scale/100,
             !!local && !this.lock.stable)
-        : await this.active.locator.locate(pixels,local,cancelled,this.options.scale/100);
+        : await this.locator(this.active).locate(pixels,local,cancelled,this.options.scale/100);
       if (!this.valid() || generation !== this.generation) return;
       const measured = cancelled() ? null : candidate;
       const fix = this.lock.update(measured,performance.now());
       this.hidden = readable ? 0 : this.hidden+1;
       this.misses = measured ? 0 : !readable ? 1 : this.misses+1;
-      if (this.hidden >= 3) interval = 950;
-      else if (this.misses > 12) {
-        // Bound CPU duty on slow devices during a sustained cold search.
-        interval = Math.max(800, 2*(performance.now()-begin));
+      if (fix && frame.token && measured && revision===this.revision) this.repeat={token:frame.token,candidate:measured,heading};
+      // Pay for a higher cadence only during a turn. Ignore small heading
+      // jitter and treat 359° → 1° as a two-degree change.
+      if(!fix || heading==null || full) this.lastTurn=this.turnUntil=this.burstUntil=0;
+      else if(prior?.heading!=null) {
+        const delta=Math.abs((heading-prior.heading+540)%360-180);
+        if(delta>3) {
+          this.turnUntil=receivedAt+240;
+          // Measure velocity between real changes, including repeated
+          // frames. A slow pan on a 20 fps game cannot sustain 60 Hz.
+          const elapsed=receivedAt-this.lastTurn;
+          const turning=receivedAt<this.burstUntil;
+          if (delta>=16 || (delta>=(turning ? 5 : 10) && elapsed>0 && delta/elapsed>=.25))
+            this.burstUntil=receivedAt+150;
+          this.lastTurn=receivedAt;
+        }
       }
-      if (measured) {
+      this.steady=same ? this.steady+1 : 0;
+      if (this.hidden >= 3) interval = 350;
+      else if (this.misses > 12) interval=Math.max(800,2*(performance.now()-begin));
+      else if (!measured) interval=Math.max(this.misses>2 ? 385 : 95,2*(performance.now()-begin));
+      else if (full) interval=125;
+      else if (this.steady>=6) interval=TURN_MS; // worker coalesces identical frames
+      else if (receivedAt<this.burstUntil) interval=BURST_MS;
+      else if (receivedAt<this.turnUntil) interval=TURN_MS;
+      if (measured && !unchanged) {
         this.active = refs.sort((a,b) => distance(a.chart,measured)-distance(b.chart,measured))[0] ?? this.active;
       }
       if (readable && !cancelled() && this.plan.length) void this.loadNext(!!measured || this.misses < 2);
@@ -360,13 +461,25 @@ export class Tracking {
           }
         }, 1600);
       }
-      await this.output({ chart:this.active.chart, fix, heading:fix ? heading : null, status }, pixels);
+      await this.output({ chart:this.active.chart, fix, heading:fix ? heading : null, status },
+        full && !frame.token ? pixels : undefined, full ? undefined : receivedAt);
     } catch {
       if (!this.closed) this.fail("小地图取帧或识别失败，已切回手动路线。");
     } finally {
-      // Never enqueue a second frame while capture, matching or display is busy.
-      if (!this.closed) this.timeout = setTimeout(() => void this.poll(),
-        Math.max(35, interval - (performance.now()-begin)));
+      // When Steam hides QAM, keep using a bounded backend clock even
+      // after a standstill or an obscured frame. Wait *before* pulling
+      // the newest sample. Failed requests still follow normal backoff.
+      if (!this.closed) {
+        const wait=Math.max(5,Math.round(interval-(performance.now()-begin)));
+        if(receivedAt!==undefined && generation===this.generation && typeof document!=="undefined" && document.hidden && wait<=1000) {
+          // The capture worker limits rapid turns. For ordinary travel, time
+          // the next request from receipt so backend waits never alternate.
+          const walkWait=Math.max(0,Math.round(WALK_MS-(performance.now()-receivedAt)));
+          void this.poll(interval<=TURN_MS ? 0 : interval===PANEL_MS ? walkWait : wait);
+        } else {
+          this.timeout = setTimeout(() => void this.poll(),wait);
+        }
+      }
     }
   }
 
@@ -377,7 +490,10 @@ export class Tracking {
     clearTimeout(this.stale);
     this.active = undefined;
     this.newest = undefined;
+    this.repeat=undefined;
+    this.pixels.fill(0);
     this.cache.clear();
+    this.locators.clear();
     this.retry.clear();
     this.anchors = [];
     this.plan = [];

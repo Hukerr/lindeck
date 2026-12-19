@@ -107,6 +107,16 @@ test("two consistent fixes to acquire, no stale directions, reacquire after tele
   assert.equal(lock.hint,undefined);
 });
 
+test("identical measurements settle exactly after a stop without masking the next step",()=>{
+  const lock=new Lock();
+  const fix={x:577,y:-233,span:300,score:.9,margin:.11};
+  lock.update({...fix,x:fix.x-3,y:fix.y+4},0);
+  for(let i=1;i<=10;++i) lock.update(fix,40*i);
+  assert.deepEqual(lock.hint,fix);
+  assert.ok(lock.update({...fix,y:fix.y-1},440).y<fix.y);
+  assert.equal(lock.update(null,480),null);
+});
+
 test("turn instructions wrap across north and avoid a direction when already near",()=>{
   const from={x:0,y:0}, north={x:0,y:-50};
   assert.equal(bearing(from,north),0);

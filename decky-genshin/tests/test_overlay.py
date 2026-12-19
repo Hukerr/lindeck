@@ -46,6 +46,59 @@ class TestOverlay(unittest.TestCase):
             with self.subTest(data=bad[-32:]), self.assertRaises(ValueError):
                 overlay.parse_frame(bad)
 
+    def test_scene_protocol_rejects_bad_transforms_and_unbounded_images_before_cairo(self):
+        def scene(raw, put=None):
+            data = dict(draw=base64.b64encode(raw).decode("ascii"))
+            if put is not None:
+                data["put"] = put
+            return overlay.parse_frame(line(png=data)).png
+        ground = struct.pack(">BhhhH", 128, -42, 160, -1571, 764)
+        label = struct.pack(">Bhh", 3, 120, 80)
+        rotating = struct.pack(">Bhhh", 132, 241, 55, 785)
+        blob = base64.b64encode(png(100, 60)).decode("ascii")
+        result = scene(ground + label + rotating, [[3, blob]])
+        self.assertEqual(result.draw, [[0, -42, 160, -1571, 764], [3, 120, 80], [4, 241, 55, 785]])
+        self.assertEqual(result.put[3][1:], (100, 60))
+        for raw, put in [
+            (ground[:-1], []), (label + ground, []), (ground + ground, []), (label*41, []),
+            (struct.pack(">Bhh", 3, 8193, 1), []), (ground, [[0, blob]]),
+            (label, [[3, blob], [3, blob]]), (label, [[4, blob]]), (label, [[3, ENCODED]]),
+            (label, [[3, "!!!"]]), (label, [[3, 42]]), (rotating[:-1], []),
+        ]:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                scene(raw, put)
+
+    def test_rotation_reuses_one_screen_space_mask_and_releases_it_on_resize_and_close(self):
+        c = Mock()
+        c.cairo_surface_status.return_value = c.cairo_status.return_value = 0
+        c.cairo_image_surface_create.side_effect = [10, 11, 12, 13]
+        with (patch.object(overlay.os, "geteuid", return_value=1000, create=True),
+              patch.object(overlay, "libraries", return_value=(Mock(), Mock(), c)),
+              patch.object(overlay.Overlay, "_connect"), patch.object(overlay.Overlay, "_create_window")):
+            window = overlay.Overlay()
+        try:
+            window.layers[0] = (20, 400, 400)
+            window.layers[1] = (21, 346, 346)
+            scene = overlay.Scene([[0, 180, 173, 0, 700], [1, 180, 173]], {})
+            window.frame = overlay.Frame(scene, "right", "small", 1)
+            for angle in (0, 150, -3142):
+                scene.draw[0][3] = angle
+                window._compose(scene, 2/3)
+            self.assertEqual(c.cairo_arc.call_count, 1)
+            self.assertEqual(c.cairo_mask_surface.call_count, 6)
+            self.assertEqual(window.mask, (11, 9, 4))
+            c.cairo_surface_destroy.assert_not_called()
+            window._compose(scene, 1.3 * 2/3)
+            self.assertEqual(c.cairo_arc.call_count, 2)
+            self.assertEqual(window.mask, (13, 11, 5))
+            self.assertIn(call(11), c.cairo_surface_destroy.call_args_list)
+            self.assertIn(call(2, 222, 222), c.cairo_image_surface_create.call_args_list)
+            window._compose(overlay.Scene([[1, 180, 173]], {}), 1.3 * 2/3)
+            self.assertEqual(c.cairo_mask_surface.call_count, 8)
+        finally:
+            window.close()
+        self.assertCountEqual(c.cairo_surface_destroy.call_args_list, [call(i) for i in (10, 11, 12, 13, 20, 21)])
+
     def test_placement_scales_and_stays_on_screen(self):
         x, y, scale = overlay.placement(1280, 800, "right", "small")
         self.assertEqual((x, y, round(scale * 360), round(scale * 510)), (912, 92, 240, 340))

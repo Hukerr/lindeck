@@ -1,3 +1,4 @@
+import type { Layers } from "./layers";
 import type { Anchor } from "./planner";
 import type { Area, Fix, XY } from "./vision";
 
@@ -14,24 +15,24 @@ export function compassView(area: Area, target: XY, fix: Fix | null, heading: nu
   const angle=facing ? -heading*Math.PI/180 : 0;
   const c=Math.cos(angle), s=Math.sin(angle);
   const origin=fix ?? area;
-  const pivot={x:center.x,y:center.y+(facing ? 19 : 0)};
   const rotate=(x:number,y:number)=>({x:x*c-y*s,y:x*s+y*c});
   const ray=rotate(target.x-origin.x,target.y-origin.y);
-  const length=Math.hypot(ray.x,ray.y);
-  const offset=pivot.y-center.y;
-  // Intersect the ray from the player (not the centre) with the inner
-  // circle. Leave the outer band clear for the moving north indicator.
-  const along=offset*ray.y/(length || 1);
-  const reach=Math.sqrt(75**2-offset**2+along**2)-along;
+  // Choose one scale for a full turn, using world distance before rotation.
+  // Leave a separate outer lane for the north marker.
+  const length=distance(target,origin), reach=75, lookAhead=19;
   let span=area.span;
   if (fix) {
-    span=Math.min(400,Math.max(fix.span<190 ? 138 : 194,2*radius*length/reach));
+    span=Math.min(448,Math.max(fix.span<190 ? 138 : 194,2*radius*length/reach));
     if (coverage) {
       const room=coverage.span/2-Math.max(Math.abs(fix.x-coverage.x),Math.abs(fix.y-coverage.y));
-      if (room>0) span=Math.min(span,Math.max(95,2*(room-1)*radius/(radius+offset)));
+      if (room>0) span=Math.min(span,Math.max(95,2*(room-1)*radius/(radius+lookAhead)));
     }
   }
   const scale=2*radius/span;
+  // Move the player down only when the goal still fits at every bearing.
+  // Offscreen targets always project from the centre, along the true ray.
+  const offset=facing ? Math.max(0,Math.min(lookAhead,reach-length*scale)) : 0;
+  const pivot={x:center.x,y:center.y+offset};
   const project=(p:XY)=>{
     const delta=rotate(p.x-origin.x,p.y-origin.y);
     return {x:pivot.x+scale*delta.x,y:pivot.y+scale*delta.y};
@@ -51,7 +52,20 @@ type MapOptions = {
 
 export const font=(size:number, weight=600)=>weight+" "+size+'px "Noto Sans CJK SC", "Source Han Sans CN", sans-serif';
 
-export function paintCompass(ctx:CanvasRenderingContext2D, options:MapOptions) {
+export function paintCompass(context:CanvasRenderingContext2D|null, options:MapOptions, layers?:Layers) {
+  let ctx=context!;
+  function style(){
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.lineCap="round"; ctx.lineJoin="round";
+  }
+  function stamp(key:string,p:XY,w:number,h:number,draw:()=>void,angle=0) {
+    if(layers) layers.stamp(key,p,w,h,c=>{ctx=c;style();draw();},angle);
+    else if(!angle) draw();
+    else {
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(angle); ctx.translate(-p.x,-p.y);
+      draw();ctx.restore();
+    }
+  }
   const {area,fix,start,target,chart,tiles,anchors}=options;
   const v=compassView(area,target,fix,options.heading,chart);
   const {north,pivot,end,scale,origin,angle}=v;
@@ -90,46 +104,64 @@ export function paintCompass(ctx:CanvasRenderingContext2D, options:MapOptions) {
     dot(p,r*.38,ink);
   }
 
-  ctx.save();
-  ctx.textAlign="center";ctx.textBaseline="middle";
-  ctx.lineCap="round";ctx.lineJoin="round";
-  dot(center,radius+2,ink,"#fff2cb",1.6);
-  ctx.beginPath();ctx.arc(center.x,center.y,radius,0,turn);ctx.clip();
-  ctx.save();
-  ctx.translate(pivot.x,pivot.y);ctx.rotate(angle);ctx.scale(scale,scale);
-  let terrain=false;
-  function draw(t:Layer) {
-    const x=t.x-origin.x-t.span/2,y=t.y-origin.y-t.span/2;
-    const margin=(radius+19)/scale;
-    if (x>margin || y>margin || x+t.span< -margin || y+t.span< -margin) return;
-    ctx.drawImage(t.image,x,y,t.span+.35/scale,t.span+.35/scale);
-    terrain=true;
+  function visible(t:Layer) {
+    const margin=(radius+19)/scale + t.span/2;
+    return Math.max(Math.abs(t.x-origin.x),Math.abs(t.y-origin.y))<=margin;
   }
-  if(chart)draw(chart);
-  for(const tile of tiles)draw(tile);
-  ctx.restore();
-  if (terrain) {
+  const terrain=!!(chart && visible(chart)) || tiles.some(visible);
+  function shade(){
     const shade=ctx.createRadialGradient(center.x,center.y,20,center.x,center.y,radius);
     shade.addColorStop(0,"#06182306");shade.addColorStop(.72,"#06182317");shade.addColorStop(1,"#06182360");
     dot(center,radius,shade);
+  }
+  if(layers){
+    if(terrain) layers.map(v,chart,tiles);
+    layers.stamp("rim"+terrain,center,230,230,c=>{
+      ctx=c;
+      dot(center,radius+2,terrain ? "transparent" : ink,"#fff2cb",1.6);
+      if(terrain) {
+        dot(center,radius+1,"transparent",ink,2);
+        shade();
+      }
+    },0,1);
+  } else {
+    ctx.save(); style();
+    dot(center,radius+2,ink,"#fff2cb",1.6);
+    ctx.beginPath();ctx.arc(center.x,center.y,radius,0,turn);ctx.clip();
+    ctx.save();
+    ctx.translate(pivot.x,pivot.y);ctx.rotate(angle);ctx.scale(scale,scale);
+    const draw=(t:Layer)=>{
+      if(visible(t)) ctx.drawImage(t.image,t.x-origin.x-t.span/2,t.y-origin.y-t.span/2,t.span+.35/scale,t.span+.35/scale);
+    };
+    if(chart) draw(chart);
+    for(const tile of tiles) draw(tile);
+    ctx.restore();
+    if(terrain) shade();
   }
   // Only the active leg. No line across portals, teleports or an unverified
   // player position. The white ring in preview denotes a public route start.
   const originVisible=distance(from,center)<radius-11;
   const linked=options.link && originVisible && distance(from,end)>19;
   if(linked){
-    path([from,end], "#182333c9",5.5);
-    path([from,end], gold,2.9);
     const dx=end.x-from.x, dy=end.y-from.y;
-    const len=Math.hypot(dx,dy);
-    for(let t=26;t<len-14;t+=29){
-      const pt=(a:number,b:number)=>({x:from.x+((t+a)*dx-b*dy)/len,y:from.y+((t+a)*dy+b*dx)/len});
-      const arrow=[pt(-4,-4),pt(1,0),pt(-4,4)];
-      path(arrow,ink,4);path(arrow,gold,2.2);
-    }
-    if(!player){
+    // Both ends are buried under markers. Share one strip per 6px
+    // interval instead of uploading new artwork for every pixel of motion.
+    // Centre a bucket at the usual 75px reach, away from a rounding tie.
+    const len=3+6*Math.floor(Math.hypot(dx,dy)/6);
+    const middle={x:(from.x+end.x)/2,y:(from.y+end.y)/2};
+    const left=middle.x-len/2,y=middle.y;
+    stamp("link"+len,middle,len+8,14,()=>{
+      const line=[{x:left,y},{x:left+len,y}];
+      path(line,"#182333c9",5.5); path(line,gold,2.9);
+      for(let t=26;t<len-14;t+=29){
+        const x=left+t;
+        const arrow=[{x:x-4,y:y-4},{x:x+1,y},{x:x-4,y:y+4}];
+        path(arrow,ink,4);path(arrow,gold,2.2);
+      }
+    },Math.atan2(dy,dx));
+    if(!player) stamp("start",from,22,22,()=>{
       dot(from,9,ink,white);label(from,"起",11,white,false);
-    }
+    });
   }
   const busy=[{...north,w:24,h:24},{...end,w:25,h:25}];
   if (player || linked) busy.push({...from,w:31,h:34});
@@ -155,37 +187,38 @@ export function paintCompass(ctx:CanvasRenderingContext2D, options:MapOptions) {
   const badge=options.label;
   const badgeW=Math.max(27,Math.ceil(badge.length*8.8+10));
   const at=badge && slot(close ? pivot : end,badgeW,20,close ? 22 : 16);
-  if(at){
+  if(at) stamp("badge"+color+badge,at,badgeW+6,26,()=>{
     ctx.beginPath();ctx.roundRect(at.x-badgeW/2,at.y-10,badgeW,20,5);
     ctx.strokeStyle=ink;ctx.lineWidth=3;ctx.stroke();ctx.fillStyle=color;ctx.fill();
     label(at,badge,14,ink,false);
-  }
+  });
   // Anchor coordinates come from the public atlas, including on a detour.
   // A custom chapter origin may be a cliff or a ship, not a waypoint.
-  const visible=anchors.filter(a=>distance(a,origin)*scale<radius+20)
+  const landmarks=anchors.filter(a=>distance(a,origin)*scale<radius+20)
     .map(a=>({a,p:v.project(a)})).filter(({p})=>distance(p,center)<radius-9)
     .sort((a,b)=>distance(a.p,pivot)-distance(b.p,pivot));
   let named=0;
-  for(const {a,p} of visible){
+  for(const {a,p} of landmarks){
     if(named>=2)break;
     const near=distance(p,end)<14 || (player || linked) && distance(p,from)<18;
     if(!near){
       if(!free(p,12,14))continue;
-      diamond(p,5,cyan);busy.push({...p,w:13,h:13});
+      stamp("anchor",p,16,16,()=>diamond(p,5,cyan));busy.push({...p,w:13,h:13});
     }
     const text=a.place.replace(/·[东西南北]{1,2}$/,"")+(a.kind==="statue" ? "神像" : "锚点");
-    const q=slot(p,text.length*11+3,14,near ? 22 : 10);
-    if(q){label(q,text,11);named++;}
+    const q=slot(p,text.length*12+3,16,near ? 22 : 10);
+    if(q){stamp("name"+text,q,text.length*12+9,22,()=>label(q,text,12));named++;}
   }
   if(v.offscreen){
-    ctx.save();ctx.translate(end.x,end.y);
-    ctx.rotate(Math.atan2(end.y-from.y,end.x-from.x));
-    path([{x:10,y:0},{x:-6,y:8},{x:-3,y:0},{x:-6,y:-8}],ink,4,color);
-    ctx.restore();
+    stamp("edge"+color,end,28,26,()=>{
+      ctx.save();ctx.translate(end.x,end.y);
+      path([{x:10,y:0},{x:-6,y:8},{x:-3,y:0},{x:-6,y:-8}],ink,4,color);
+      ctx.restore();
+    },Math.atan2(end.y-from.y,end.x-from.x));
   } else if(!close){
-    dot(end,12,"#ffdb693b",color,1.3);diamond(end,9,color);
+    stamp("goal"+color,end,30,30,()=>{dot(end,12,"#ffdb693b",color,1.3);diamond(end,9,color);});
   }
-  if(player){
+  if(player) stamp("player"+v.facing+close+color,player,60,82,()=>{
     if(v.facing){
       ctx.save();ctx.translate(player.x,player.y);
       const cone=ctx.createRadialGradient(0,0,6,0,0,40);
@@ -200,9 +233,11 @@ export function paintCompass(ctx:CanvasRenderingContext2D, options:MapOptions) {
       dot(player,9,ink);dot(player,6,cyan,white);
     }
     if(close)dot(player,18,"#ffffff00",color,2.5);
-  }
-  dot(north,10.5,"#0e1c28dc","#fff1cd",1);
-  label(north,"北",12,white,false);
-  ctx.restore();
+  });
+  stamp("north",north,26,26,()=>{
+    dot(north,10.5,"#0e1c28dc","#fff1cd",1);
+    label(north,"北",12,white,false);
+  });
+  if(context) context.restore();
   return terrain;
 }

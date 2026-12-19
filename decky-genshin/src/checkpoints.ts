@@ -4,7 +4,7 @@ import type { Fix, XY } from "./vision";
 
 // Intermediate instructions never enter the atlas ledger. A return to the
 // same coordinates after another action is identified by its ordinal.
-export type Via = XY & { name: string; tip: string; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
+export type Via = XY & { name: string; tip: string; warpPin?: XY; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
 type ScriptPoint = Point & {
   anchor?: XY;
   sectionId?: string;
@@ -63,7 +63,11 @@ function clean(source: unknown, perRoute: boolean) {
 function revision(point: ScriptPoint) {
   if (!point.script) return undefined;
   const text = JSON.stringify([point.x, point.y, point.script.no,
-    point.script.via?.map(p => [p.x,p.y,p.mode,p.name])]);
+    point.script.via?.map(p => {
+      // Save the identity of the waypoint, independent of its observed spawn offset.
+      const pin=p.mode==="teleport" && p.warpPin ? p.warpPin : p;
+      return [pin.x,pin.y,p.mode,p.name];
+    })]);
   let hash = 2166136261;
   for (let i=0; i<text.length; ++i) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(16).padStart(8,"0");

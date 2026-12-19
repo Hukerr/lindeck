@@ -22,9 +22,16 @@
 |---|---|
 | [P17](https://www.bilibili.com/video/BV1Ah41117hc/?p=17) | 箱 202 要两人在爱心岛配合。它从璃月出发，地图归属蒙德。 |
 | [P19–21、P40](HARBOR.md) | 旧版船位可能变化。港口留意上下层和北国银行室内，客栈注意楼梯下木梁、桥底和仙灵归座。 |
-| [P27](https://www.bilibili.com/video/BV1Ah41117hc/?p=27)、[P29](https://www.bilibili.com/video/BV1Ah41117hc/?p=29)、[P39](https://www.bilibili.com/video/BV1Ah41117hc/?p=39) | 找 317 前先到望舒客栈上层观察假山。渌华池要做「渌华景画」，归离原须注意「宝藏归离」的两个阶段。 |
+| [P25 双座](https://www.bilibili.com/video/BV1Ah41117hc/?p=25&t=247) | 跟第一只仙灵过河，再到东南墓碑旁接第二只。跟它回到双座，连续开 285、286。 |
+| [P26 踏板](https://www.bilibili.com/video/BV1Ah41117hc/?p=26&t=147) | 翻进有铁栅门的屋子，踩踏板，在同一间屋内核对 302–305，然后出门爬到屋顶拿 306。 |
+| [P27](https://www.bilibili.com/video/BV1Ah41117hc/?p=27)、[P29](https://www.bilibili.com/video/BV1Ah41117hc/?p=29) | 找 317 前先到望舒客栈上层观察假山。渌华池要做「渌华景画」。 |
+| [P39 宝藏归离](https://www.bilibili.com/video/BV1Ah41117hc/?p=39&t=66) | 先查五块石碑（01:06、01:21、01:32、01:42、02:01），向索拉雅回报。补查东西两碑后传回秘境再找她，随后到客栈接圆盘任务。 |
 | [P50 轻策庄](https://www.bilibili.com/video/BV1Ah41117hc/?p=50) | 「古云有螭」先在遗迹圆盘找第一块碎片（01:57），再到轻策庄西锚点找第二块（03:23），最后传到无妄引咎密宫，爬上山顶找第三块（06:41）。 |
+| [P52 双仙灵](https://www.bilibili.com/video/BV1Ah41117hc/?p=52&t=143) | 从丹迪处往东经过两座空石座，到路边接两只仙灵，向西返回，开完 632、633 再确认。 |
+| [P67 岩种子](https://www.bilibili.com/video/BV1Ah41117hc/?p=67&t=42) | 到石灯后先往南下坡。打碎石珀旁的岩种子，带回北面的石灯开 822。 |
 | [P71 琥牢山](https://www.bilibili.com/video/BV1Ah41117hc/?p=71) | 871–880 逐个核对琥珀。当天没开出箱可先记为到过，次日再查。 |
+| [P77 翠玦坡](https://www.bilibili.com/video/BV1Ah41117hc/?p=77&t=412) | 开完 962 先往东北进遗迹大门，再沿通道折向西南。清怪进内室，拿宗室之花，面向台阶先开右边 963，再开左边 964。 |
+| [P87 地面圆盘](https://www.bilibili.com/video/BV1Ah41117hc/?p=87&t=201) | 先压圆盘，再往北拿 1,097，最后折回西南拿 1,098。 |
 | [P89–91 补漏](https://www.bilibili.com/video/BV1Ah41117hc/?p=89) | 检查客栈树上的普通箱，带草元素角色和弓箭手跑采樵谷。最后一箱与沉玉谷共用进度。 |
 
 ## 沉玉谷
@@ -32,8 +39,8 @@
 | 分集 | 途中要做的事 |
 |---|---|
 | [P2–5 古茶树坡与药蝶谷](https://www.bilibili.com/video/BV13A4m1j7d8/?p=3) | P3 保留两把遗迹钥匙开箱 25。桥头从鹈鹕拿的鱼留给 P7 的猫。P4 箱 38 旁的古城垣钥匙留到 P23。 |
-| [P6–9 翘英庄周边](https://www.bilibili.com/video/BV13A4m1j7d8/?p=7) | 先推进「沉玉祝珑」和「攸望三叠」，再核对任务箱 80、88、89、103。P8 在 95 旁取核心，到 96 使用。P9 的 109、110 在室内，111、112 出门上屋顶。 |
-| [P10–12 灵濛山与沉珑渊](https://www.bilibili.com/video/BV13A4m1j7d8/?p=12) | 王山厅内有多层地形。沉珑渊 02:08 到仙灵座左侧开 147，02:12 转西北看水中火方碑旁的 148。 |
+| [P6–9 翘英庄周边](https://www.bilibili.com/video/BV13A4m1j7d8/?p=7) | 先推进「沉玉祝珑」和「攸望三叠」，再核对任务箱 80、88、89、103。P8 在 95 旁取核心，到 96 使用。P9 的 109、110 在室内，111、112 出门上屋顶。连跑时从 [112 步行到草丛接仙灵](https://www.bilibili.com/video/BV13A4m1j7d8/?p=9&t=442)，单独开启后半段才从锚点起步。 |
+| [P10–12 灵濛山与沉珑渊](https://www.bilibili.com/video/BV13A4m1j7d8/?p=12) | [王山厅 137、138](https://www.bilibili.com/video/BV13A4m1j7d8/?p=11&t=367) 在两处房间解锁试炼，分别回中央圆盘选剑和枪，完成后开箱。沉珑渊 02:08 到仙灵座左侧开 147，02:12 转西北看水中火方碑旁的 148。 |
 | [P13–16 遗珑埠与暝垣山](https://www.bilibili.com/video/BV13A4m1j7d8/?p=15) | 港内留意长廊、电梯井和屋顶。P15 把仙像放回绿砖后一次核对三箱。P16 在 202 东北调查拿钥匙，208 开笼。 |
 | [P17–22 赤望台至赤璋城垣](https://www.bilibili.com/video/BV13A4m1j7d8/?p=17) | P17 和 P22 分别取右、左玉玦断片。P18 将三尊仙像放齐再取 239。P20 护送热气球到终点再取三箱。 |
 | [P23–24 赤璋城垣](https://www.bilibili.com/video/BV13A4m1j7d8/?p=23) | 304 先送回三只仙灵，再经两处光圈，借金鲤到塔旁平台开箱。集齐两份香木，修复玉玦后进壁画房拿 335。漏拿可按 [P25](https://www.bilibili.com/video/BV13A4m1j7d8/?p=25) 从东南锚点往西下坡，贴北墙进洞。 |
@@ -43,3 +50,8 @@
 ## 岩神瞳
 
 单选岩神瞳段时保留原片顺序和起点。连跑时，插件把 [P11 的 24](https://www.bilibili.com/video/BV1Df4y1i7jB/?p=11) 插入珠钿舫，把 [P18 的 42–45](https://www.bilibili.com/video/BV1Df4y1i7jB/?p=18) 插入望舒客栈附近的宝箱段。侧栏显示「顺路收集」，参考时间仍来自岩神瞳原片。其余神瞳在宝箱路线后按序跟跑。庆云顶 99 需要转动三只石鹤，已开风场可手动跳过前置动作。
+
+- [P9 神瞳 19](https://www.bilibili.com/video/BV1Df4y1i7jB/?p=9&t=27) 从 18 所在的水中大石沿沙滩向东走，也可传回本段锚点。
+- [P18 神瞳 44](https://www.bilibili.com/video/BV1Df4y1i7jB/?p=18&t=76) 在南桥侧边回满体力再跳下，贴着水面穿过桥柱。
+- [P21 神瞳 54](https://www.bilibili.com/video/BV1Df4y1i7jB/?p=21&t=64) 直接从桥下往西南过浅水，借荒星垫高取瞳。
+- [P30 神瞳 95、96](https://www.bilibili.com/video/BV1Df4y1i7jB/?p=30&t=58) 从亭顶往东到岸边，爬灯柱上屋顶。接着往北走到崖口，去水池开机关。两站之间不用回传。

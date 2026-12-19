@@ -84,8 +84,13 @@ export class Lock {
     // Damp stationary quantization noise, but don't drag a moving marker
     // behind a sprinting player.
     const movement = Math.hypot(next.x-last.x, next.y-last.y);
-    const weight = this.confirmed ? Math.min(.92, .42 + movement * .1) : .5;
-    this.hint = { ...next, x: last.x+(next.x-last.x)*weight, y: last.y+(next.y-last.y)*weight };
+    // Snap the last fraction of a pixel to the actual sample. Otherwise
+    // repeated readings can move a half-pixel boundary for dozens of ticks.
+    if (movement < .05) this.hint = next;
+    else {
+      const weight = this.confirmed ? Math.min(.92, .42 + movement * .1) : .5;
+      this.hint = { ...next, x: last.x+(next.x-last.x)*weight, y: last.y+(next.y-last.y)*weight };
+    }
     this.confirmed = true;
     return this.hint;
   }
@@ -128,19 +133,49 @@ type Samples = {
   weight: number; contrast: number;
 };
 
-function samples(frame: Plane, spacing: number): Samples {
-  const u: number[] = [], v: number[] = [], color: number[] = [], light: number[] = [];
-  const n = frame.side;
-  // Exclude rim, compass, character, quest icons and bright pin outlines.
+function grid(spacing: number) {
+  const points = [];
   for (let j = -60; j <= 60; j += spacing) {
     for (let i = -60; i <= 60; i += spacing) {
       const r2 = i*i + j*j;
-      if (r2 < 18*18 || r2 > 56*56) continue;
-      const p = Math.floor(n/2+j*n/160)*n + Math.floor(n/2+i*n/160);
-      if (!(frame.light[p] <= 221 && frame.light[p] >= 17) || frame.color[p] > 131) continue;
-      u.push(i / 160); v.push(j / 160);
-      color.push(frame.color[p]); light.push(frame.light[p]);
+      if (r2 >= 18*18 && r2 <= 56*56) points.push({p:(80+j)*160+80+i,u:i/160,v:j/160});
     }
+  }
+  return points;
+}
+const coarseGrid=grid(12), fineGrid=grid(5);
+const neighbours=[-161,-160,-159,-1,0,1,159,160,161];
+
+// Same row-major mask as capture.sample_rows. Keep the whole central 46px
+// square for the heading detector, including its edge-rejection pixels.
+export function sampleIndices() {
+  const keep = new Uint8Array(160*160);
+  for (let y=57; y<103; ++y) keep.fill(1,y*160+57,y*160+103);
+  for (const {p} of [...coarseGrid,...fineGrid]) {
+    for (const d of neighbours) keep[p+d]=1;
+  }
+  const indices=[];
+  for (let i=0; i<keep.length; ++i) if (keep[i]) indices.push(i);
+  return new Uint16Array(indices);
+}
+
+function samples(frame: Uint8ClampedArray, points: typeof coarseGrid): Samples {
+  const u: number[] = [], v: number[] = [], color: number[] = [], light: number[] = [];
+  // Evaluate planes() only at queried pixels. Preserve its Float32 rounding
+  // and alpha rejection without allocating four full buffers per frame.
+  for (const point of points) {
+    let c=0,l=0;
+    for (let i=0;i<9;++i) {
+      const k=(point.p+neighbours[i])*4;
+      if (frame[k+3]<192) { l=NaN; break; }
+      const r=frame[k],g=frame[k+1],b=frame[k+2];
+      c+=Math.fround(b-.58*r-.42*g);
+      l+=Math.fround(.3*r+.52*g+.18*b);
+    }
+    l=Math.fround(l/9);
+    c=Math.fround(c/9);
+    if (!(l <= 221 && l >= 17) || c>131) continue;
+    u.push(point.u); v.push(point.v); color.push(c); light.push(l);
   }
   function normalize(values: number[]) {
     const mean = values.reduce((a,b) => a+b, 0) / (values.length || 1);
@@ -179,6 +214,28 @@ function score(ref: Plane, p: number, s: Samples, positions: Int32Array) {
     (1-s.weight)*tl / Math.sqrt(Math.max(n*16, ll-la*la/n));
 }
 
+// Adjacent candidates share the same detector offsets and query values.
+// Advance them together in the original summation order.
+function scorePair(ref: Plane, p:number, step:number, s: Samples, positions:Int32Array, out:Float64Array) {
+  let ca=0,la=0,cc=0,ll=0,tc=0,tl=0;
+  let cb=0,lb=0,cd=0,ld=0,td=0,tm=0;
+  const color=ref.color, light=ref.light;
+  const u=s.color,v=s.light,n=positions.length;
+  for (let j=0;j<n;++j) {
+    const k=p+positions[j], h=k+step;
+    const a=color[k], b=light[k], d=color[h], f=light[h];
+    const x=u[j], y=v[j];
+    ca+=a; la+=b; cc+=a*a; ll+=b*b;
+    tc+=a*x; tl+=b*y;
+    cb+=d; lb+=f; cd+=d*d; ld+=f*f;
+    td+=d*x; tm+=f*y;
+  }
+  out[0]=s.weight*tc / Math.sqrt(Math.max(n*16,cc-ca*ca/n)) +
+    (1-s.weight)*tl / Math.sqrt(Math.max(n*16,ll-la*la/n));
+  out[1]=s.weight*td / Math.sqrt(Math.max(n*16,cd-cb*cb/n)) +
+    (1-s.weight)*tm / Math.sqrt(Math.max(n*16,ld-lb*lb/n));
+}
+
 type Candidate = XY & { span: number; score: number };
 
 // Keep distinct peaks, not the same peak with several nearly identical scales.
@@ -201,8 +258,7 @@ type Query = { coarse: Samples; fine: Samples };
 
 function query(pixels: Uint8ClampedArray): Query | null {
   if (pixels.length !== 160 * 160 * 4) return null;
-  const frame = planes(pixels, 160);
-  const coarse = samples(frame, 12), fine = samples(frame, 5);
+  const coarse = samples(pixels, coarseGrid), fine = samples(pixels, fineGrid);
   if (coarse.u.length < 40 || fine.u.length < 240 || fine.contrast < 9) return null;
   return { coarse, fine };
 }
@@ -239,6 +295,17 @@ export async function locateAmong(
   return selectFix(peaks, !!previous && !confirmAcrossRegions);
 }
 
+// A hidden Steam panel can throttle setTimeout(0) to a second. Yield to
+// other events during a cold scan without waiting for the next timer tick.
+function yieldSearch():Promise<void> {
+  if (typeof MessageChannel==="undefined") return new Promise(resolve=>setTimeout(resolve,0));
+  return new Promise(resolve=>{
+    const {port1,port2}=new MessageChannel();
+    port1.onmessage=()=>{port1.close();port2.close();resolve();};
+    port2.postMessage(0);
+  });
+}
+
 export class Locator {
   private ref: Plane;
   private unit: number;
@@ -260,6 +327,18 @@ export class Locator {
   async candidates(q: Query, previous: Fix | undefined, cancelled: () => boolean, cropScale: number) {
     const {coarse, fine} = q;
     const ref = this.ref, side = ref.side;
+    const scratch=new Float64Array(2);
+    function scan(list:Candidate[], y:number, left:number, right:number, step:number,
+      span:number, s:Samples, positions:Int32Array) {
+      let x=left;
+      for (; x+step<=right; x+=2*step) {
+        scorePair(ref,y*side+x,step,s,positions,scratch);
+        keep(list,x,y,span,scratch[0]);
+        keep(list,x+step,y,span,scratch[1]);
+      }
+      // Score the final unmatched pixel without crossing a border.
+      if (x<=right) keep(list,x,y,span,score(ref,y*side+x,s,positions));
+    }
     const peaks: Candidate[] = [];
     // A whole-region chest list can cross the city boundary. Kind merely
     // orders the two scales and can never force a zoom or a world position.
@@ -283,11 +362,9 @@ export class Locator {
       const bottom = Math.min(side-1-border, Math.ceil(cy+radius));
       const indices = offsets(coarse, side, span);
       for (let y = Math.max(border, Math.floor(cy-radius)); y <= bottom; y+=step) {
-        for (let x = left; x <= right; x+=step) {
-          keep(peaks, x, y, span, score(ref, y*side+x, coarse, indices));
-        }
+        scan(peaks,y,left,right,step,span,coarse,indices);
         if (performance.now()-lastYield > 7) {
-          await new Promise(resolve => setTimeout(resolve, 0));
+          await yieldSearch();
           if (cancelled()) return [];
           lastYield = performance.now();
         }
@@ -303,12 +380,12 @@ export class Locator {
         if (zoom < (city ? .85 : .82) || zoom > 1.15) continue;
         const edge = Math.ceil(span*.38)+1;
         const indices = offsets(fine, side, span);
+        let left=peak.x-range;
+        while (left<edge) left+=step;
+        const right=Math.min(side-1-edge,peak.x+range);
         for (let y = peak.y-range; y <= peak.y+range; y+=step) {
           if (y < edge || y >= side-edge) continue;
-          for (let x = peak.x-range; x <= peak.x+range; x+=step) {
-            if (x < edge || x >= side-edge) continue;
-            keep(results,x,y,span,score(ref,y*side+x,fine,indices));
-          }
+          scan(results,y,left,right,step,span,fine,indices);
         }
       }
     }
@@ -317,7 +394,7 @@ export class Locator {
       const range = Math.max(2, Math.ceil(peak.span / (previous ? 55 : 36)));
       refine(peak, range, Math.max(1, Math.floor(range / 3)), this.unit);
       if (performance.now()-lastYield > 7) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldSearch();
         lastYield = performance.now();
       }
     }

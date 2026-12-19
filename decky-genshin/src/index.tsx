@@ -5,7 +5,7 @@ import { FaMapMarkedAlt } from "react-icons/fa";
 import { Guide } from "./guide";
 import { calibration } from "./vision";
 import { routes } from "./routes";
-import { buildPlans, categoryNames, type Category, type MapData } from "./planner";
+import { buildPlans, categoryNames, guideSources, type Category, type MapData, type Plan } from "./planner";
 import { guidedPlan, joinLiyue, nextReward, oculusChapters, reference, type ChapterData } from "./courses";
 import cape from "./cape.json";
 import mondExtra from "./mondExtra.json";
@@ -25,8 +25,9 @@ import { AtlasMap } from "./AtlasMap";
 import atlas from "./atlas.json";
 
 const MAP = "https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2";
-const small = { fontSize: 12, lineHeight: "18px", color: "#b9c7d6" };
-const half = { flex: 1, minWidth: 0, fontSize: 13, padding: "8px 4px" };
+const small = { fontSize: 13, lineHeight: "19px", color: "#c7d7e4" };
+const half = { flex: 1, minWidth: 0, fontSize: 14, padding: "8px 4px" };
+const primary = { ...half, background:"#087562", color:"#fff" };
 const row = { display: "flex", gap: 6 };
 
 function Panel({ guide }: { guide: Guide }) {
@@ -54,7 +55,7 @@ function Panel({ guide }: { guide: Guide }) {
   const leg=legFor(route,index,from,reviewing ? script?.via?.length : stage.index);
   const { target, start, teleport } = leg;
   const {previewTransfer}=transferView(leg,guide.position);
-  const manual = s.careful && (stage.via ? stage.via.manual : script?.manual);
+  const manual = !s.auto || (s.careful && (stage.via ? stage.via.manual : script?.manual));
   const reward = script && nextReward(script,stage.index);
   const bookmarks = choose ? guide.bookmarks : [];
   const guides=guide.plans.filter(p=>p.kind==="guided");
@@ -64,6 +65,7 @@ function Panel({ guide }: { guide: Guide }) {
   const done = collected.includes(target.id);
   const pending = visited.includes(target.id);
   const visual = guide.tracking;
+  const timing = more && visible && visual ? guide.timings : undefined;
   const recentIndex = guide.recentIndex;
   const select = (id: string) => {
     setConfirm(false);
@@ -129,82 +131,119 @@ function Panel({ guide }: { guide: Guide }) {
       <DialogButton onClick={() => void guide.start()}>重试读取</DialogButton>
     </PanelSectionRow>}
   </PanelSection>;
+  if (s.off) return <PanelSection title="跑图助手已关闭">
+    <PanelSectionRow>
+      <div style={{...small,width:"100%",fontSize:14,lineHeight:"22px"}}>
+        <div style={{color:"#a5f6df",fontSize:16,fontWeight:600}}>{pin?.chapter?.name ?? route.area} · {reward?.no ?? target.name}</div>
+        <div>已收 {collected.length} · 待核 {visited.length}</div>
+        {guide.saveError ? <div style={{color:"#ffca89"}}>{guide.saveError}
+          <DialogButton onClick={()=>guide.retrySave()}>重试保存</DialogButton></div>
+          : <div>定位已停止，断点保留。</div>}
+        {guide.error && <div style={{color:"#ffca89"}}>{guide.error}</div>}
+      </div>
+    </PanelSectionRow>
+    {guide.recognized && <PanelSectionRow>
+      <DialogButton style={primary} onClick={()=>guide.wake(true)}>从断点继续导航</DialogButton>
+    </PanelSectionRow>}
+    <PanelSectionRow><DialogButton onClick={()=>guide.wake()}>打开路线预览</DialogButton></PanelSectionRow>
+  </PanelSection>;
+  const routeSelector=plan && <>
+    <PanelSectionRow>
+      <DropdownItem label="国家与地区" selectedOption={plan.nation}
+        rgOptions={guides.map(p=>p.nation).concat(home ? [] : [plan.nation]).map(n=>({data:n,label:n}))}
+        onChange={({data})=>selectNation(data)} />
+    </PanelSectionRow>
+    {home && route.id!==home.id && <PanelSectionRow>
+      <DialogButton onClick={()=>select(home.id)}>切回{home.nation}攻略连跑</DialogButton>
+    </PanelSectionRow>}
+  </>;
+  const showSteps=script && pin && !reviewing && !guide.finished;
+  const hasMap=!!guide.preview || (visual && visible);
+  const actions=showSteps && (stage.total>0 || (!done && !pending)) && (
+    <Focusable flow-children="row" style={{...row,marginTop:6,width:"100%"}}>
+      {stage.total>0 && <DialogButton style={half} disabled={!stage.index}
+        onClick={()=>guide.shiftAction(-1)}>上一步</DialogButton>}
+      {stage.via ? <DialogButton style={{...primary,flex:2}} onClick={()=>guide.shiftAction(1)}>
+        完成这一步
+      </DialogButton> : !done && !pending && <DialogButton style={{...primary,flex:2}}
+        onClick={()=>guide.move("collect")}>
+        {/\d+[–-]\d+/.test(script.no) ? "确认整组已收" : "确认完成 · "+script.no.replace(" · 主线核对","")}
+      </DialogButton>}
+    </Focusable>
+  );
   return <>
     <PanelSection title={plan?.kind==="guided" ? "影月月 · 攻略跟跑" : "跑图助手"}>
-      {plan && <PanelSectionRow>
-        <DropdownItem label="国家与地区" selectedOption={plan.nation}
-          rgOptions={guides.map(p=>p.nation).concat(home ? [] : [plan.nation]).map(n=>({data:n,label:n}))}
-          onChange={({data})=>selectNation(data)} />
-      </PanelSectionRow>}
-      {home && route.id!==home.id && <PanelSectionRow>
-        <DialogButton onClick={()=>select(home.id)}>切回{home.nation}攻略连跑</DialogButton>
-      </PanelSectionRow>}
+      <PanelSectionRow>
+        <Focusable flow-children="row" style={{...row,width:"100%"}}>
+          {guide.recognized && !visual && <DialogButton style={primary} onClick={()=>guide.begin()}>按路线出发</DialogButton>}
+          {visual && <DialogButton style={guide.paused ? primary : half}
+            disabled={(!s.auto && !script) || reviewing || guide.finished} onClick={()=>guide.togglePause()}>
+            {guide.paused ? "继续切点" : "暂停切点"}
+          </DialogButton>}
+          <DialogButton style={{...half,color:"#ffe2c2"}} onClick={()=>{
+            setChoose(false); setAdjust(false); setAtlasOpen(false); setMore(false); setConfirm(false);
+            guide.turnOff();
+          }}>关闭跑图助手</DialogButton>
+        </Focusable>
+      </PanelSectionRow>
+      {!visual && routeSelector}
       <PanelSectionRow>
         <div style={{width:"100%",...small}}>
-          <div style={{display:"flex",gap:6,justifyContent:"space-between",marginBottom:5}}>
-            <span style={{color:"#92f2dc"}}>{script
-              ? (route.id===plan?.id ? "连跑" : "单段")+" · "+(pin?.chapter?.name ?? route.area)
+          <div style={{...row,justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+            <span style={{color:"#f3f7fd",fontSize:15,fontWeight:600}}>{script
+              ? (pin?.chapter?.name ?? route.area)
               : route.id===plan?.id ? plan.label : route.area}</span>
-            <span style={{flexShrink:0}}>{index+1} / {route.points.length}</span>
+            <span style={{flexShrink:0,color:"#9feddf",fontVariantNumeric:"tabular-nums"}}>{index+1} / {route.points.length}</span>
           </div>
-          {guide.preview && <img style={{width:"100%",maxWidth:240,display:"block",margin:"0 auto"}}
-            src={guide.preview} alt={headingUp ? "角色朝前，地形随朝向旋转" : "当前路线，北向上"} />}
-          <div style={{display:"flex",justifyContent:"space-between",marginTop:6}}>
-            <span>{guide.located ? (previewTransfer ? "目的地 · 北向上" : headingUp ? "朝前导航" : "北向上") : guide.mapStatus}</span>
-            <span>已收 {collected.length} · 待核 {visited.length}</span>
+          <div style={{display:"flex",height:4,background:"#425363",borderRadius:4,overflow:"hidden"}}>
+            <div style={{width:(100*collected.length/route.points.length)+"%",background:"#67dec3"}}/>
+            <div style={{width:(100*visited.length/route.points.length)+"%",background:"#f9ce7b"}}/>
           </div>
+          <div style={{...row,justifyContent:"space-between",margin:"4px 0 6px"}}>
+            <span style={{color:"#8ee8d7"}}>已收 {collected.length}</span>
+            <span style={{color:visited.length ? "#ffda90" : undefined}}>待核 {visited.length}</span>
+            <span>{script && (visual && plan ? plan.nation+" · " : "")}{script && (route.id===plan?.id ? "攻略连跑" : "单段")}</span>
+          </div>
+          {visual && visible ? <canvas width={360} height={510} ref={guide.attachPanel}
+            role="img" aria-label={headingUp ? "角色朝前，地形随朝向旋转" : "当前路线，北向上"}
+            style={{width:"100%",maxWidth:240,display:"block",margin:"0 auto"}} /> :
+            guide.preview && <img style={{width:"100%",maxWidth:240,display:"block",margin:"0 auto"}}
+              src={guide.preview} alt="当前路线，北向上" />}
+          {visual && actions}
+          {visual ?
+            <div style={{marginTop:5,color:guide.located ? "#95eeda" : "#ffdb95"}}>
+              {guide.located ? (previewTransfer ? "目的地 · 北向上" : headingUp ? "朝前导航" : "北向上")
+                : guide.trackingStatus || "正在定位…"}
+              {guide.paused ? " · 已暂停切点" : guide.located && !reviewing && !guide.finished &&
+                (manual ? " · 等待确认" : " · 收起侧栏后自动切点")}
+            </div> :
+            <div style={{marginTop:5}}>{guide.recognized
+              ? "小地图请固定北向上。画面仅在本机识别，断点会保存估算位置。"
+              : "路线预览 · 进入原神后可开始导航"}</div>}
           {guide.mapStatus==="地形加载失败" && !guide.located &&
             <DialogButton onClick={()=>guide.retryTerrain()}>重新加载地形</DialogButton>}
-          {!guide.located && !visual && <div style={{marginTop:4}}>
-            {guide.recognized ? "路线预览 · 开启导航后显示当前位置" : "路线预览 · 进入原神后可开始导航"}
-          </div>}
         </div>
       </PanelSectionRow>
-      {guide.recognized && !visual && <PanelSectionRow>
-        <div style={{width:"100%"}}>
-          <Focusable flow-children="row" style={row}>
-            <DialogButton style={{...half,background:"#087964",color:"#fff",width:script ? "100%" : undefined}}
-              onClick={() => guide.begin()}>按路线出发</DialogButton>
-            {!script && <DialogButton style={{...half,background:"#11627a",color:"#fff"}} disabled={reviewing || guide.finished}
-              onClick={() => guide.begin(true)}>就近连跑</DialogButton>}
-          </Focusable>
-          <div style={{...small,marginTop:5}}>游戏小地图请固定北向上。圆图随角色转向，画面仅在本机识别。攻略断点会在本机保存估算位置。</div>
-        </div>
-      </PanelSectionRow>}
-      {visual && <PanelSectionRow>
-        <div style={{width:"100%"}}>
-          <div style={{...small,marginBottom:6,color:"#8ce9d0"}}>{guide.nearby ? "就近连跑" : "按路线出发"} · {guide.trackingStatus || "正在定位…"}</div>
-          {s.auto && !guide.paused && !reviewing && <div style={{...small,marginBottom:6}}>{manual ? "已停在这里，等你确认" : "关闭侧栏后自动切点"}</div>}
-          <Focusable flow-children="row" style={row}>
-            {!script && <DialogButton style={half} disabled={!guide.located || guide.finished} onClick={() => guide.fromHere()}>指向最近点</DialogButton>}
-            <DialogButton style={half} disabled={(!s.auto && !script) || reviewing || guide.finished} onClick={() => guide.togglePause()}>
-              {script ? guide.paused ? "继续跟跑" : "暂停并保留断点" : guide.paused ? "继续切点" : "暂停切点"}
-            </DialogButton>
-          </Focusable>
-        </div>
+      {guide.recognized && !script && <PanelSectionRow>
+        {visual ? <DialogButton disabled={!guide.located || guide.finished} onClick={()=>guide.fromHere()}>指向最近点</DialogButton>
+          : <DialogButton disabled={reviewing || guide.finished} onClick={()=>guide.begin(true)}>就近连跑</DialogButton>}
       </PanelSectionRow>}
       {guide.trackingStatus && !visual && <PanelSectionRow>
         <div style={{...small,color:"#ffcf86"}}>{guide.trackingStatus}</div>
       </PanelSectionRow>}
-      {script && pin && !reviewing && !guide.finished && <PanelSectionRow>
+      {showSteps && <PanelSectionRow>
         <div style={{width:"100%",...small}}>
-          {!guide.preview && <div style={{color:"#80efdc",fontSize:14}}>{reward?.no} · {target.name}</div>}
+          {!hasMap && <div style={{color:"#80efdc",fontSize:14}}>{reward?.no} · {target.name}</div>}
           {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t)}
             {script.joined && " · 顺路收集"}</div>}
           {pin.chapter?.note && <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
-          {!guide.preview && <div style={{color:"#fff"}}>{target.tip}</div>}
+          {!hasMap && <div style={{color:"#fff"}}>{target.tip}</div>}
           {stage.frozen && <div style={{color:"#ffdb95"}}>偏离路线，已保留断点。返回原路后继续。</div>}
-          {stage.total>0 && <Focusable flow-children="row" style={{...row,marginTop:6}}>
-            <DialogButton style={half} disabled={!stage.index} onClick={()=>guide.shiftAction(-1)}>上一步</DialogButton>
-            <DialogButton style={half} disabled={!stage.via} onClick={()=>guide.shiftAction(1)}>
-              {stage.via ? "完成这一步" : "已到目标步骤"}
-            </DialogButton>
-          </Focusable>}
+          {!visual && actions}
           {manual && !done && !pending && <div style={{color:"#ffdb95"}}>
-            {stage.via ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。` : "此处请手动确认，避免高低差或机关导致误切。"}
+            {stage.via?.t!=null ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。`
+              : stage.via ? "完成提示中的动作后，点「完成这一步」。" : "拿到目标后再确认，避免误切。"}
           </div>}
-          {!done && !pending && !stage.via && <DialogButton style={{...half,width:"100%",marginTop:6}}
-            onClick={()=>guide.move("collect")}>确认完成 · {script.no}</DialogButton>}
         </div>
       </PanelSectionRow>}
       {recentIndex>=0 && <PanelSectionRow>
@@ -251,6 +290,7 @@ function Panel({ guide }: { guide: Guide }) {
       {!pending && !done && !reviewing && <PanelSectionRow>
         <DialogButton onClick={() => guide.move("visit")}>先跳过，留待复核</DialogButton>
       </PanelSectionRow>}
+      {visual && routeSelector}
       {region && <PanelSectionRow>
         <DialogButton onClick={()=>setAtlasOpen(!atlasOpen)}>{atlasOpen ? "收起地图" : "查看路线全图"}</DialogButton>
       </PanelSectionRow>}
@@ -261,7 +301,7 @@ function Panel({ guide }: { guide: Guide }) {
           onSelect={i => guide.move(i)} />
       </PanelSectionRow>}
       <PanelSectionRow>
-        <DialogButton onClick={()=>setChoose(!choose)}>{choose ? "收起路线" : "更多路线与断点"}</DialogButton>
+        <DialogButton onClick={()=>{ if(!choose) guide.expandPlans(); setChoose(!choose); }}>{choose ? "收起路线" : "更多路线与断点"}</DialogButton>
       </PanelSectionRow>
       {choose && <>
       {plan && <>
@@ -361,6 +401,13 @@ function Panel({ guide }: { guide: Guide }) {
           description="攻略中的高差、机关和任务步骤默认手动切换。关闭后，稳定靠近也会切到下一站，只记为待核。"
           onChange={careful=>guide.configure({careful})} />
       </PanelSectionRow>}
+      {timing?.interval && <PanelSectionRow>
+        <div style={{...small,width:"100%",fontVariantNumeric:"tabular-nums"}}>
+          <div>定位间隔 {timing.interval.median} 毫秒 · P95 {timing.interval.p95} 毫秒</div>
+          {timing.render && <div>收到画面至绘制 {timing.render.median} 毫秒 · P95 {timing.render.p95} 毫秒</div>}
+          <div>收起侧栏后统计，显示中位数和第 95 百分位。静止时会降低刷新频率。</div>
+        </div>
+      </PanelSectionRow>}
       {visual && <PanelSectionRow>
         <DialogButton onClick={() => setAdjust(!adjust)}>{adjust ? "完成校准" : "校准小地图取景"}</DialogButton>
       </PanelSectionRow>}
@@ -434,17 +481,33 @@ function Panel({ guide }: { guide: Guide }) {
   </>;
 }
 
-export default definePlugin(() => {
-  const plans = buildPlans(atlas as unknown as MapData);
+// An inactive plugin needs just the saved route for its resume card.
+// Both guides borrow markers across the border, but use no other nations.
+function createPlans(only?: string) {
+  const key=only?.split(":");
+  const guided=key?.[0]==="guide";
+  const data=atlas as unknown as MapData;
+  const result:Plan[]=guided ? [] : buildPlans(data, only ? (nation,kind) =>
+    key?.[0]==="map2" && key[1]===nation && key[2]===kind : undefined);
   const notes = new Map(routes.flatMap(r => r.points).map(p => [p.id,p]));
-  for (const plan of plans) for (const target of plan.all.points) {
+  for (const plan of result) for (const target of plan.all.points) {
     const note = notes.get(target.id);
     if (note) target.tip = note.name + " · " + note.tip;
   }
-  const md = [...cape,...valley,...mondstadt,...islands,...starfell,...highlands,...crown,...mondExtra].sort((a,b)=>a.page-b.page);
-  const ly = [...[...treasure,...harbor].sort((a,b)=>a.page-b.page),...liyue,...oculusChapters(oculiOrder,oculiTips as Parameters<typeof oculusChapters>[1])];
-  const guide = new Guide([...plans, guidedPlan(plans,"蒙德",md as ChapterData[]),
-    joinLiyue(guidedPlan(plans,"璃月",ly as ChapterData[]))]);
+  const plans=guided ? guideSources(data,["蒙德","璃月"]) : result;
+  if (!only || (guided && (!key[1] || key[1]==="蒙德"))) {
+    const md = [...cape,...valley,...mondstadt,...islands,...starfell,...highlands,...crown,...mondExtra].sort((a,b)=>a.page-b.page);
+    result.push(guidedPlan(plans,"蒙德",md as ChapterData[]));
+  }
+  if (!only || (guided && (!key[1] || key[1]==="璃月"))) {
+    const ly = [...[...treasure,...harbor].sort((a,b)=>a.page-b.page),...liyue,...oculusChapters(oculiOrder,oculiTips as Parameters<typeof oculusChapters>[1])];
+    result.push(joinLiyue(guidedPlan(plans,"璃月",ly as ChapterData[])));
+  }
+  return result;
+}
+
+export default definePlugin(() => {
+  const guide = new Guide(createPlans,()=>createPlans("guide:"));
   void guide.start();
   return {
     name: "原神跑图助手",

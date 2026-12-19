@@ -2,6 +2,7 @@
 
 import base64
 import ctypes as C
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -83,13 +84,74 @@ class TestCapture(unittest.TestCase):
         self.assertEqual(offsets, [(44, 8), (84, 8)])
         self.assertEqual(rgb, (bytes((3, 2, 1)) * 2 + bytes((6, 5, 4)) * 2) * 4)
 
+    def test_sparse_and_full_pixels_are_identical_on_scaled_crops(self):
+        pairs = [(x, y) for y, row in enumerate(capture.sample_rows()) for x in row]
+        self.assertEqual(len(pairs), 5337)
+        self.assertEqual(hashlib.sha256(bytes(c for p in pairs for c in p)).hexdigest(),
+                         "55f0cb39f8cb85bc97fd5f5c90d51e0fd9f543a235fad1f2bef1c2bd8ed90c90")
+        crop = capture.Crop(80/1280, 31/800, 119/1280, 119/800, 160)
+        for w, h in [(1280, 800), (960, 540), (1920, 820), (1080, 1920), (1920, 1080), (2560, 1600)]:
+            def row(offset, length):
+                return bytes((i + offset//64) % 251 for i in range(length))
+            full = capture.crop_rgb(crop, w, h, row)
+            part = capture.crop_rgb(crop._replace(sparse=True), w, h, row)
+            positions = [((2*x+1)*round(crop.width*w)//320, (2*y+1)*round(crop.height*h)//320)
+                         for x, y in pairs]
+            unique = dict.fromkeys(positions)
+            self.assertEqual(len(part), 3*len(unique))
+            if w == 1280:
+                self.assertEqual(len(unique), 3373)
+            expanded = {p: part[i*3:i*3+3] for i, p in enumerate(unique)}
+            self.assertEqual(b"".join(expanded[p] for p in positions),
+                             b"".join(full[k:k+3] for k in (3*(x + y*160) for x, y in pairs)))
+
+    def test_single_memory_maps_once_per_crop_with_matching_fallback_and_guaranteed_unmap(self):
+        gst = Mock()
+        screen = bytes(range(256)) * (1280 * 800 * 4 // 256)
+        native = C.create_string_buffer(screen)
+        crop = capture.Crop(80/1280, 31/800, 119/1280, 119/800, 160, True)
+
+        def extract(buf, offset, dest, length):
+            y, x = divmod(offset // 4, 1280)
+            self.assertTrue(x == 80 and 31 <= y < 150 and length == 119*4)
+            C.memmove(dest, screen[offset:offset + length], length)
+            return length
+
+        def acquire(buf, info, flags):
+            self.assertEqual((buf, flags), (123, 1))
+            info._obj.data = C.addressof(native)
+            info._obj.size = len(screen)
+            return True
+
+        gst.gst_buffer_n_memory.return_value = 2
+        gst.gst_buffer_extract.side_effect = extract
+        ref = capture.buffer_rgb(gst, 123, crop, 1280, 800)
+        self.assertEqual(gst.gst_buffer_extract.call_count, 73)
+        gst.gst_buffer_map.assert_not_called()
+        gst.gst_buffer_n_memory.return_value = 1
+        gst.gst_buffer_map.side_effect = acquire
+        self.assertEqual(capture.buffer_rgb(gst, 123, crop, 1280, 800), ref)
+        self.assertEqual(gst.gst_buffer_extract.call_count, 73)
+        self.assertEqual(gst.gst_buffer_map.call_count, 1)
+        self.assertIs(gst.gst_buffer_map.call_args.args[1]._obj, gst.gst_buffer_unmap.call_args.args[1]._obj)
+        with self.assertRaises(RuntimeError):
+            capture.buffer_rgb(gst, 123, crop, 1280, 900)
+        with patch.object(capture, "crop_rgb", side_effect=RuntimeError("crop failed")), self.assertRaises(RuntimeError):
+            capture.buffer_rgb(gst, 123, crop, 1280, 800)
+        self.assertEqual(gst.gst_buffer_unmap.call_count, 3)
+        gst.gst_buffer_map.side_effect = None
+        gst.gst_buffer_map.return_value = False
+        self.assertEqual(capture.buffer_rgb(gst, 123, crop, 1280, 800), ref)
+        self.assertEqual(gst.gst_buffer_unmap.call_count, 3)
+        self.assertEqual(gst.gst_buffer_extract.call_count, 146)
+
     def test_native_capture_contract_and_cleanup(self):
         gst, app, glib = Mock(), Mock(), Mock()
         gst.gst_parse_launch.return_value = 1
         gst.gst_bin_get_by_name.return_value = 2
         gst.gst_structure_get_string.return_value = b"BGRx"
         gst.gst_buffer_get_size.return_value = 1280 * 800 * 4
-        app.gst_app_sink_try_pull_sample.return_value = 3
+        app.gst_app_sink_try_pull_sample.side_effect = [3, 4, 5, 6, None, None]
 
         def dimension(_spec, name, dest):
             dest._obj.value = 1280 if name == b"width" else 800
@@ -110,9 +172,23 @@ class TestCapture(unittest.TestCase):
             result = session.read(capture.parse_request(FRAME))
             self.assertEqual((result["screen_width"], result["screen_height"]), (1280, 800))
             self.assertEqual(base64.b64decode(result["rgb"]), b"\x03\x02\x01" * 160 * 160)
-            gst.gst_mini_object_unref.assert_called_once_with(3)
+            self.assertEqual(gst.gst_mini_object_unref.call_args_list, [call(3), call(4)])
+            gst.gst_sample_get_buffer.assert_called_once_with(4)
+            self.assertEqual(app.gst_app_sink_try_pull_sample.call_args_list,
+                             [call(2, 1_100_000_000), call(2, 0)])
             self.assertEqual(gst.gst_buffer_extract.call_count, 160)
-            app.gst_app_sink_try_pull_sample.return_value = None
+            reduced = capture.parse_request(json.dumps(dict(REQUEST, samples="")).encode())
+            compact = session.read(reduced)
+            self.assertEqual(len(compact["rgb"]), 21348)
+            self.assertEqual(len(compact["token"]), 32)
+            gst.gst_sample_get_buffer.assert_called_with(5)
+            self.assertEqual(app.gst_app_sink_try_pull_sample.call_count, 3)
+            # A slow graph check followed by no newer frame must not block.
+            session.checked -= 6
+            self.assertNotIn("rgb", session.read(reduced._replace(previous=compact["token"])))
+            gst.gst_sample_get_buffer.assert_called_with(6)
+            self.assertEqual(app.gst_app_sink_try_pull_sample.call_args_list[-1], call(2, 0))
+            self.assertEqual(gst.gst_mini_object_unref.call_args_list, [call(i) for i in range(3, 7)])
             with self.assertRaisesRegex(RuntimeError, "超时"):
                 session.read(capture.parse_request(FRAME))
             session.close()
@@ -131,6 +207,32 @@ class TestCapture(unittest.TestCase):
             gst.gst_buffer_extract.assert_not_called()
             gst.gst_mini_object_unref.assert_called_once_with(123)
             session.close()
+
+    def test_watch_responds_to_the_first_change_and_never_reads_after_close(self):
+        idle = {"ok": True, "token": "2"*32}
+        changed = {"ok": True, "token": "3"*32, "rgb": "test"}
+        crop = capture.parse_request(json.dumps(dict(REQUEST, samples=idle["token"], pace="watch")).encode())
+        for n in range(4):
+            reader = Mock()
+            reader.read.side_effect = [idle]*n + [changed]
+            with (patch.object(capture.select, "select", return_value=([], [], [])) as wait,
+                  patch.object(capture.time, "monotonic", return_value=1)):
+                result, _ = capture.read_motion(reader, crop, 1)
+            self.assertIs(result, changed)
+            self.assertEqual(reader.read.call_count, n+1)
+            self.assertEqual(wait.call_count, n)
+            for task in wait.call_args_list:
+                self.assertAlmostEqual(task.args[3], 1/30)
+        for pace, closed, count in [("watch", False, 4), ("watch", True, 1), ("turn", False, 1), ("", False, 1)]:
+            reader = Mock()
+            reader.read.return_value = idle
+            with patch.object(capture.select, "select", return_value=([0] if closed else [], [], [])):
+                result, _ = capture.read_motion(reader, crop._replace(pace=pace), 0)
+            self.assertIs(result, idle)
+            self.assertEqual(reader.read.call_count, count)
+        for bad in ({"pace":"turn"}, {"pace":"watch","samples":""}, {"pace":"bad","samples":"0"*32}):
+            with self.assertRaises(ValueError):
+                capture.parse_request(json.dumps(dict(REQUEST, **bad)).encode())
 
     def test_metadata_failure_is_bounded(self):
         with patch.object(capture.subprocess, "run", side_effect=capture.subprocess.TimeoutExpired("pw-dump", 1)) as run:
@@ -163,7 +265,7 @@ class TestCapture(unittest.TestCase):
         self.assertEqual(replies, [{"ok": True, "source": "gamescope"}])
         backend, delay, replies = simulate(1000, [b"bad\n" + FRAME[:20], FRAME[20:] + b"\n" + FRAME + b"\n", b""])
         self.assertEqual([r["ok"] for r in replies], [False, True, True])
-        self.assertAlmostEqual(delay.call_args.args[0], 1 / 3)
+        self.assertAlmostEqual(delay.call_args.args[0], 1 / 30)
         backend.return_value.close.assert_called_once()
         with patch.object(capture.select, "select", return_value=([], [], [])) as wait:
             self.assertEqual(list(capture.requests()), [])

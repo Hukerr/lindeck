@@ -64,7 +64,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.7.1"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.8.0"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -134,6 +134,18 @@ def _tile(url):
 def _frame(png, position, size, opacity):
     if position not in POSITIONS or size not in SIZES or type(opacity) not in (float, int) or not 0.5 <= opacity <= 1:
         raise ValueError("无效的浮窗选项")
+    if isinstance(png, dict):
+        # The unprivileged renderer checks every slot, PNG header and transform
+        # before touching Cairo. Limit the wire format before writing to stdin.
+        if (png.keys() - {"draw", "put"} or not isinstance(png.get("draw"), str)
+                or not 8 <= len(png["draw"]) <= 376 or not isinstance(png.get("put", []), list)
+                or len(png.get("put", [])) > 40):
+            raise ValueError("浮窗图层格式异常")
+        frame = json.dumps(dict(png=png, position=position, size=size, opacity=opacity),
+                           separators=(",", ":"), allow_nan=False).encode()
+        if len(frame) > 960000:
+            raise ValueError("浮窗图层过大")
+        return frame + b"\n"
     if not isinstance(png, str) or not 32 <= len(png) <= 650000:
         raise ValueError("浮窗图片大小异常")
     raw = base64.b64decode(png, validate=True)
@@ -143,7 +155,7 @@ def _frame(png, position, size, opacity):
 
 
 def _crop_command(crop):
-    if not isinstance(crop, dict) or set(crop) != {"x", "y", "width", "height", "size"}:
+    if not isinstance(crop, dict) or set(crop) - {"samples", "pace"} != {"x", "y", "width", "height", "size"}:
         raise ValueError("请指定左上角小地图取景框")
     x, y, w, h = (crop[name] for name in ("x", "y", "width", "height"))
     if not (type(crop["size"]) is int and crop["size"] == 160
@@ -151,10 +163,16 @@ def _crop_command(crop):
             and 0.03 <= w <= 0.35 and 0.03 <= h <= 0.40
             and x + w <= 0.45 and y + h <= 0.48):
         raise ValueError("小地图取景框超出允许范围")
+    token = crop.get("samples", "")
+    if not isinstance(token, str) or (token and not re.fullmatch("[0-9a-f]{32}", token)):
+        raise ValueError("小地图采样参数无效")
+    pace = crop.get("pace", "")
+    if pace not in ("", "turn", "watch") or (pace and not token):
+        raise ValueError("小地图采样节奏无效")
     return json.dumps(crop, allow_nan=False).encode() + b"\n"
 
 
-def _capture_reply(line):
+def _capture_reply(line, samples=None):
     if not line:
         raise RuntimeError("小地图取帧服务已退出，请重试")
     data = json.loads(line)
@@ -163,10 +181,32 @@ def _capture_reply(line):
         raise RuntimeError(error[:180] if isinstance(error, str) else "小地图取帧失败")
     w, h, rgb = data.get("screen_width"), data.get("screen_height"), data.get("rgb")
     if not (data.get("width") == data.get("height") == 160
-            and type(w) is int and type(h) is int and 320 <= w <= 8192 and 240 <= h <= 8192
-            and isinstance(rgb, str) and re.fullmatch(r"[A-Za-z0-9+/]{102400}", rgb)):
+            and type(w) is int and type(h) is int and 320 <= w <= 8192 and 240 <= h <= 8192):
         raise ValueError("小地图帧格式异常")
-    return dict(ok=True, width=160, height=160, screen_width=w, screen_height=h, rgb=rgb)
+    result = dict(ok=True, width=160, height=160, screen_width=w, screen_height=h)
+    compact = False
+    if samples is not None:
+        if "grid" in data:
+            grid = data["grid"]
+            if (not isinstance(grid, list) or len(grid) != 2 or
+                    not all(type(n) is int and 1 <= n <= 160 for n in grid) or min(grid) == 160):
+                raise ValueError("小地图采样尺寸异常")
+            compact = True
+            result["grid"] = grid
+        token = data.get("token")
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
+            raise ValueError("小地图采样标记异常")
+        result["token"] = token
+        if token == samples and rgb is None:
+            return result
+    # Only the frontend has the detector mask. It checks the exact count
+    # for a deduplicated grid before reading any channels.
+    limit = 21348 if samples is not None else 102400
+    if (not isinstance(rgb, str) or len(rgb) > limit or len(rgb) % 4
+            or (not compact and len(rgb) != limit) or not re.fullmatch(r"[A-Za-z0-9+/]+", rgb)):
+        raise ValueError("小地图帧格式异常")
+    result["rgb"] = rgb
+    return result
 
 
 async def _close_worker(child, timeout):
@@ -428,6 +468,7 @@ class _MapCache:
         return self._meta or ATLAS_META
 
     async def _load_tile(self, url, epoch):
+        memory = self._memory
         # The URL is constructed only by _region, never supplied by the client.
         # It contains map id, version, integer tile indices and zoom, no live fix.
         name = sha256(url.encode()).hexdigest() + ".tile"
@@ -444,9 +485,9 @@ class _MapCache:
                 return None
             await asyncio.to_thread(self._store, name, raw)
         value = base64.b64encode(raw).decode("ascii")
-        self._memory[url] = value
-        if len(self._memory) > 36:
-            self._memory.popitem(last=False)
+        memory[url] = value
+        if len(memory) > 36:
+            memory.popitem(last=False)
         return value
 
     async def tile(self, url, epoch):
@@ -476,6 +517,7 @@ class Plugin:
         self._capture_lock = asyncio.Lock()
         self._capture = None
         self._capture_epoch = 0
+        self._capture_wait = None
         self._visible = False
         self._hiding = 0
         self._overlay_epoch = 0
@@ -483,6 +525,7 @@ class Plugin:
         self._maps = asyncio.Semaphore(2)
         self._child = None
         self._last_seen = 0
+        self._watching = asyncio.Event()
         self._guard = asyncio.create_task(self._watch())
 
     async def get_progress(self):
@@ -494,8 +537,14 @@ class Plugin:
     async def save_progress(self, state):
         await asyncio.to_thread(_save, self._path, state)
 
-    async def set_map_online(self, online):
-        return self._map_cache.set_online(online is True and not self._unloading)
+    async def set_map_online(self, online, release=False):
+        cache = self._map_cache
+        if release is True and online is False:
+            # Break references to decoded responses, including in-flight
+            # offline reads. The on-disk WebP cache remains usable on resume.
+            cache.epoch += 1
+            cache._memory = OrderedDict()
+        return cache.set_online(online is True and not self._unloading)
 
     async def map_tiles(self, x, y, span, detail=False, online=True):
         return await self._tiles(x, y, span, detail, False, online)
@@ -543,10 +592,12 @@ class Plugin:
     async def stop_capture(self):
         # Never wait for the reader lock. Closing the pipe interrupts a pending pull.
         self._capture_epoch += 1
+        if self._capture_wait:
+            self._capture_wait.set()
         child, self._capture = self._capture, None
         await _close_worker(child, 0.35)
 
-    async def capture_minimap(self, crop):
+    async def capture_minimap(self, crop, wait_ms=0):
         # Do not queue old camera positions behind a delayed frame.
         if self._capture_lock.locked():
             return {"ok": False, "error": "正在读取上一帧小地图"}
@@ -558,6 +609,20 @@ class Plugin:
                 if os.geteuid() == 0:
                     raise RuntimeError("小地图定位不能以 root 身份运行")
                 request = _crop_command(crop)
+                if type(wait_ms) is not int or not 0 <= wait_ms <= 1000:
+                    raise ValueError("小地图等待时间无效")
+                if wait_ms:
+                    # CEF may throttle hidden-page timers. Sleep before pulling
+                    # a fresh sample, and let close interrupt even a long wait.
+                    self._capture_wait = asyncio.Event()
+                    try:
+                        await asyncio.wait_for(self._capture_wait.wait(), wait_ms / 1000)
+                    except asyncio.TimeoutError:
+                        pass
+                    finally:
+                        self._capture_wait = None
+                    if epoch != self._capture_epoch or not self._overlay_active():
+                        raise RuntimeError("小地图定位已关闭")
                 child = self._capture
                 if child is None or child.returncode is not None:
                     env = {k: os.environ[k] for k in ("HOME", "LANG") if k in os.environ}
@@ -580,7 +645,7 @@ class Plugin:
                 reply = await asyncio.wait_for(child.stdout.readline(), 5.0)
                 if epoch != self._capture_epoch or not self._overlay_active():
                     raise RuntimeError("小地图定位已关闭")
-                return _capture_reply(reply)
+                return _capture_reply(reply, crop.get("samples"))
             except asyncio.CancelledError:
                 await self.stop_capture()
                 raise
@@ -591,12 +656,14 @@ class Plugin:
 
     async def _stop(self):
         self._visible = False
+        self._watching.clear()
         child, self._child = self._child, None
         await asyncio.gather(self.stop_capture(), _close_worker(child, 1.0))
 
     async def _watch(self):
         # Clean up even if Steam's UI reloads without dispatching onDismount.
         while True:
+            await self._watching.wait()
             await asyncio.sleep(4)
             async with self._lock:
                 if self._child and (self._child.returncode is not None
@@ -666,6 +733,7 @@ class Plugin:
                     error = result.get("error")
                     raise RuntimeError(error[:240] if isinstance(error, str) and error else "浮窗绘制失败")
                 self._visible = True
+                self._watching.set()
                 self._last_seen = asyncio.get_running_loop().time()
                 return {"ok": True}
             except asyncio.CancelledError:

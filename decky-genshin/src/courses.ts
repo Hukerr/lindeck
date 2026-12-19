@@ -1,4 +1,4 @@
-import type { Plan, PlannedPoint, PlannedRoute, Script } from "./planner";
+import type { Plan, PlannedPoint, PlannedRoute, Script, Target } from "./planner";
 import type { Via } from "./checkpoints";
 
 export type Stop = Script & { id:number; finish?:{x:number;y:number}; region?:string; repeat?:boolean };
@@ -27,7 +27,7 @@ export function nextReward(script: Script, stage: number) {
   return reward ? {no:reward.name,t:reward.t} : script;
 }
 
-export function oculusChapters(rows:Oculi[], tips:Record<string,Omit<Script,"no">>): ChapterData[] {
+export function oculusChapters(rows:Oculi[], tips:Record<string,Omit<Script,"no"> & Pick<Stop,"finish">>): ChapterData[] {
   return rows.map(row=>({
     ...row, id:"geo-"+row.page, title:"岩神瞳 · "+row.title, bvid:"BV1Df4y1i7jB",
     stops:row.order.map(([n,id])=>({
@@ -42,7 +42,52 @@ function requirePoint<T>(point:T|undefined, id:number) {
   return point;
 }
 
-export function guidedPlan(plans:Plan[], nation:string, chapters:ChapterData[]):Plan {
+// The atlas marks the icon. The player appears a short distance away.
+// Only override guide warps with repeatable post-load fixes (example cuts
+// below). Match exact coordinates, including explicitly scripted returns.
+// Never change atlas pins, ordinary walk targets or the arrival radius.
+const guideLandings:Record<string,[number,number]> = {
+  "1254,897.5":[1247,885],          // 蒙德 P2 6s
+  "756.5,46.5":[756,24],            // 蒙德 P12 6s
+  "889,-483.5":[880,-515],          // 蒙德 P18 6s
+  "-366,45.7":[-364,24],            // 蒙德 P30 9s
+  "-513,63":[-498,64],              // 蒙德 P31 9s
+  "-949.5,767":[-956,748],          // 蒙德 P41 201s
+  "-1004,1056":[-1003,1036],        // 蒙德 P41 227s
+  "-489.5,1706.5":[-495,1691],      // 蒙德 P41 346s
+  "-76.5,2418.5":[-93,2410],        // 蒙德 P41 392s
+  "-772.5,2449":[-777,2430],        // 蒙德 P41 547s
+  "-1860.5,1155.5":[-1870,1129],    // 蒙德 P42 6s
+  "-2549,1619":[-2544,1602],        // 蒙德 P42 224s
+  "-2228,1572.5":[-2223,1556],      // 蒙德 P42 263s
+  "-1930.5,1710":[-1932,1692],      // 蒙德 P42 382s
+  "-560.5,1364.76":[-564,1349],     // 璃月宝箱 P7 3s
+  "-269,1890":[-278,1877],          // 璃月宝箱 P15 3s
+  "-1119.5,2844":[-1118,2822],      // 璃月宝箱 P21 3s
+  "-998.5,2347":[-1011,2334],       // 璃月宝箱 P30 3s
+  "-805,2196.5":[-806,2179],        // 璃月宝箱 P33 3s
+  "-1083,1790.5":[-1091,1771],      // 璃月宝箱 P37 3s
+  "-1554.5,548":[-1552,524],        // 璃月宝箱 P47 3s
+  "-1289,567":[-1297,555],          // 璃月宝箱 P48 3s
+  "-2181.5,1498":[-2182,1482],      // 璃月宝箱 P61 213s
+  "-1796,1393":[-1796,1370],        // 璃月宝箱 P66 3s
+  "-2134,1821.5":[-2139,1804],      // 璃月宝箱 P73 3s
+  "-1897.5,2191.5":[-1904,2178],    // 璃月宝箱 P78 3s
+  "-1574,2918":[-1578,2902],        // 璃月宝箱 P85 3s
+  "-1870,3324":[-1877,3303],        // 璃月宝箱 P87 3s
+  "-2750,256":[-2752,238],          // 沉玉谷 P3 6s
+  "-2611.37,744.63":[-2614,730],    // 沉玉谷 P4 601s
+  "-2436.24,686":[-2440,668],       // 沉玉谷 P6 6s
+  "-2815.75,855.75":[-2816,836],    // 沉玉谷 P21 7s
+};
+
+function arrival<T extends {x:number;y:number}>(marker:T):T {
+  const xy=guideLandings[marker.x+","+marker.y];
+  return xy ? {...marker,x:xy[0],y:xy[1]} : marker;
+}
+
+type GuideSource = Pick<Plan,"nation"|"kind"|"anchors"> & {all:{points:Target[]}};
+export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterData[]):Plan {
   // P41–42 of the Mondstadt series visit Liyue. Validate each chapter
   // against the map where it takes place, still sharing a single ID ledger.
   const names=new Set(chapters.flatMap(row=>[row.region ?? nation,...row.stops.flatMap(s=>s.region ? [s.region] : [])]));
@@ -59,7 +104,8 @@ export function guidedPlan(plans:Plan[], nation:string, chapters:ChapterData[]):
     const region=regions.get(row.region ?? nation)!;
     const {anchors}=region;
     const anchor=requirePoint(anchors.find(p=>p.id===row.anchor),row.anchor);
-    const start=row.origin ? {...anchor,...row.origin,place:row.origin.name,tip:row.note ?? ""} : anchor;
+    const entry=row.origin ? {...anchor,...row.origin,place:row.origin.name,tip:row.note ?? ""} : anchor;
+    const start=arrival(entry);
     const local=new Set<number>();
     const points=row.stops.map((stop,i):PlannedPoint=>{
       // The co-op heart island is indexed in Mondstadt, accessed from Liyue.
@@ -72,8 +118,13 @@ export function guidedPlan(plans:Plan[], nation:string, chapters:ChapterData[]):
       // A new chapter starts independently. Do not draw a path between
       // two unrelated sections or ask the player to swim across a portal.
       if (!i && via[0]?.mode!=="teleport") {
-        via.unshift({x:start.x,y:start.y,mode:"teleport",name:start.name,
+        via.unshift({x:entry.x,y:entry.y,mode:"teleport",name:start.name,
           tip:"传送到"+start.name+"，到达后继续。"});
+      }
+      for (const [j,step] of via.entries()) {
+        if (step.mode!=="teleport") continue;
+        const dest=arrival(step);
+        if (dest!==step) via[j]={...dest,warpPin:{x:step.x,y:step.y}};
       }
       const manual=stop.manual ?? (stop.t==null || pin.category==="oculus" || pin.category==="puzzle" || !!pin.layer);
       const script:Script={no:stop.no,tip:stop.tip,t:stop.t,via,manual};
@@ -141,14 +192,22 @@ export function joinLiyue(plan:Plan):Plan {
   insert(3963,256,"从木阳台沿树干爬高，跳上蓝瓦，沿屋脊去最高的尖顶。");
   insert(2106,257,"从平台往西贴檐下降，查看楼梯下层木梁之间。");
   insert(2548,145,"从南桥侧面跳下，面朝桥底开翼，贴水穿过两根桥柱。",[
-    {x:-1023,y:1504,name:"客栈南桥",mode:"glide",tip:"从小石柱飞回南桥，落到桥面上回满体力。"},
+    {x:-1034,y:1484,name:"客栈南桥",mode:"glide",tip:"从小石柱飞回南桥，落到桥面上回满体力。"},
   ]);
   insert(1207,146,"从营地沿岛链向北，到坡顶找小风车。用风元素激活，乘风场升空。");
   const moved=new Set([...after.values()].map(p=>p.id));
   const result:PlannedPoint[]=[];
   for (const point of points) {
     if (moved.has(point.id)) continue;
-    if (point.id===2804) {
+    // P9 of Chenyu has two standalone sections, but the video walks
+    // directly from the rooftop to the Seelie. Only a fresh start needs a warp.
+    const prev=result[result.length-1];
+    if (point.id===65022 && prev?.id===64799 && point.script?.via?.[0]?.mode==="teleport" && point.script.via[1]) {
+      const anchor={...point.anchor,x:prev.x,y:prev.y,name:"翘英庄 · 晒茶屋",place:"翘英庄"};
+      const via=point.script.via.slice(1);
+      via[0]={...via[0],tip:"从晒茶屋向东北走过草丛，再往东南找蓝色仙灵。"};
+      result.push({...point,anchor,script:{...point.script,via}});
+    } else if (point.id===2804) {
       const tip="从桥下回到南岸，沿西侧崖脚找碎石，打碎后取箱。";
       result.push({...point,tip,script:{...point.script!,tip,via:[],joined:true}});
     } else result.push(point);

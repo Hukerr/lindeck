@@ -1,6 +1,6 @@
 {
   "name": "lindeck-genshin-routes",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "蒙德、璃月攻略连跑，支持本机小地图定位、朝前导航和断点续跑",
   "type": "module",
   "license": "MIT",

@@ -4,7 +4,8 @@ import { isGenshin, routes, type Progress, type Route } from "./routes";
 import { Arrival, NearbyStart, correctVisit, migrate, nearestOpen, reliable, resume, upcoming, update, type Change, type Ledger, type Step } from "./journey";
 import type { Plan, PlannedRoute } from "./planner";
 import { approachAfterSkip, nextReward } from "./courses";
-import { mapImages, paint, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
+import { Layers, type Scene } from "./layers";
+import { compose, mapImages, paint, paintPanel, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { calibration, type Calibration } from "./vision";
 import { BackKeys, type BackPair } from "./backkeys";
@@ -15,7 +16,7 @@ type Size = "small" | "large";
 type Settings = {
   route: string; ledger: Ledger; position: Position; size: Size;
   auto: boolean; careful: boolean; dwell: number; pair: BackPair;
-  opacity: number; online: boolean; enabled: boolean; buttons: boolean; binding: number;
+  opacity: number; online: boolean; enabled: boolean; off: boolean; buttons: boolean; binding: number;
   crop: Calibration;
   checkpoints?: CheckpointData;
 };
@@ -26,7 +27,7 @@ const write = callable<[Settings], void>("save_progress");
 const hide = callable<[], void>("hide_overlay");
 const heartbeat = callable<[], boolean>("heartbeat");
 const terrainDelays = [3000,9000,24000];
-const show = callable<[string, Position, Size, number], Reply>("show_overlay");
+const show = callable<[string|Scene, Position, Size, number], Reply>("show_overlay");
 
 // Permit absent fields from older versions, but never treat a damaged
 // collection as an empty one and overwrite it on the next settings change.
@@ -56,7 +57,7 @@ function restore(saved: Saved, choices: Route[]): Settings {
     position: saved.position === "left" || saved.position === "center" ? saved.position : "right",
     size: saved.size === "large" ? "large" : "small",
     opacity: [0.65, 0.82, 1].includes(Number(saved.opacity)) ? Number(saved.opacity) : 1,
-    online: saved.online !== false, enabled: saved.enabled === true, buttons: saved.buttons === true,
+    online: saved.online !== false, off: saved.off === true, enabled: saved.off !== true && saved.enabled === true, buttons: saved.buttons === true,
     binding: Number.isSafeInteger(saved.binding) && saved.binding! > 0 ? saved.binding! : 0,
   };
 }
@@ -70,13 +71,33 @@ function currentGame() {
   }
 }
 
+// Time the two ends we can actually observe on Deck. Store durations only,
+// in memory, and sort only when opening settings. Never time calibration or
+// include the time spent in the quick-access panel between two samples.
+class Timings {
+  private samples=new Uint16Array(120);
+  private count=0;
+
+  add(ms:number) {
+    if (ms>=0 && Number.isFinite(ms)) {
+      this.samples[this.count++ % this.samples.length]=Math.min(65535,Math.round(ms));
+    }
+  }
+  summary() {
+    if(this.count<5) return undefined;
+    const values=this.samples.slice(0,this.count).sort();
+    return {count:values.length, median:values[Math.floor(values.length/2)], p95:values[Math.ceil(.95*values.length)-1]};
+  }
+}
+
 // The plugin, not the quick-access panel, owns the session. Closing QAM must
 // not tear down a guide while a game is running.
 export class Guide {
   settings: Settings;
   progress: Step;
-  readonly plans: Plan[];
-  private choices: Route[];
+  plans: Plan[] = [];
+  private choices: Route[] = [];
+  private readonly makePlans?: (only?:string) => Plan[];
   private byRoute = new Map<string,Plan>();
   private arrival = new Arrival();
   private nearbyStart = new NearbyStart();
@@ -89,7 +110,17 @@ export class Guide {
   private lookup = new Map<string,Route>();
   private book = new Checkpoints();
 
-  constructor(plans: Plan[] = []) {
+  private limited=false;
+  constructor(source: Plan[] | ((only?:string) => Plan[]) = [], private readonly homePlans?:()=>Plan[]) {
+    if (typeof source === "function") this.makePlans=source;
+    this.installPlans(typeof source === "function" ? [] : source);
+    this.settings = restore({},this.choices);
+    this.progress = resume(this.route,this.settings.ledger);
+  }
+
+  private installPlans(plans:Plan[]) {
+    this.lookup.clear();
+    this.byRoute.clear();
     this.plans = plans;
     this.choices = plans.flatMap(p => [p.all, ...p.sections] as Route[]).concat(routes);
     for (const route of this.choices) this.lookup.set(route.id,route);
@@ -100,9 +131,49 @@ export class Guide {
         for (const r of routes) if (p.all.points.some(point => point.id === r.points[0].id)) this.byRoute.set(r.id,p);
       }
     }
-    this.settings = restore({},this.choices);
-    this.progress = resume(this.route,this.settings.ledger);
   }
+
+  // A fresh start or a guide-only save needs no distance planning. Never
+  // validate a legacy save or discard a foreign cursor against this subset.
+  private loadActive(saved:Saved) {
+    const useHome=this.homePlans && this.makePlans && !saved.progress &&
+      (saved.route===undefined || typeof saved.route==="string" && saved.route.startsWith("guide:"));
+    this.limited=!!useHome;
+    if (this.makePlans) this.installPlans(useHome ? this.homePlans!() : this.makePlans());
+    const settings=restore(saved,this.choices);
+    const log=saved.ledger;
+    if (this.limited && ((saved.route && settings.route!==saved.route) ||
+        settings.ledger.confirmed.length!==(log?.confirmed?.length ?? 0) ||
+        settings.ledger.visited.length!==(log?.visited?.length ?? 0) ||
+        Object.keys(settings.ledger.cursor).length!==Object.keys(log?.cursor ?? {}).length)) {
+      this.expandPlans();
+      return restore(saved,this.choices);
+    }
+    return settings;
+  }
+
+  expandPlans() {
+    if (!this.limited || this.disposed || !this.makePlans) return;
+    // Keep identities used by an active approach, bookmarks and map layers.
+    const full=this.makePlans();
+    this.installPlans([...full.filter(p=>p.kind!=="guided"),...this.plans]);
+    this.limited=false;
+  }
+
+  private releasePlans() {
+    if (!this.makePlans) return;
+    // A closed panel reads only the current route and its progress. In
+    // particular, a standalone section need not retain its entire country.
+    const current=this.route;
+    this.limited=false;
+    this.approach=undefined;
+    this.plans=[];
+    this.choices=[];
+    this.lookup.clear();
+    this.lookup.set(current.id,current);
+    this.byRoute.clear();
+  }
+
   ready = false;
   preview = "";
   mapStatus = "正在加载地形";
@@ -142,6 +213,25 @@ export class Guide {
   private revision = 0;
   private reconnecting = false;
   private queued = Promise.resolve();
+  private pendingFrame?: {revision:number;image?:string;receivedAt?:number};
+  private layers?:Layers;
+  private lastProjection="";
+  private timing?:{interval:Timings; render:Timings; receivedAt?:number};
+  get timings() {
+    if(!this.timing) return undefined;
+    const {interval,render}=this.timing;
+    return {interval:interval.summary(),render:render.summary()};
+  }
+  private panelPaint=0;
+  private panelCanvas?:HTMLCanvasElement;
+  private panelSignal="";
+
+  attachPanel = (canvas: HTMLCanvasElement | null) => {
+    this.panelCanvas=canvas ?? undefined;
+    if(canvas && this.panelOpen && this.tracking && this.terrain) {
+      paintPanel(canvas,this.route,this.progress,this.terrain.pictures,this.nav,this.cues);
+    }
+  };
   private saving = Promise.resolve();
   private tick?: ReturnType<typeof setInterval>;
   private input?: { unregister(): void };
@@ -184,7 +274,8 @@ export class Guide {
     });
   }
   restoreBookmark(mark:Checkpoint) {
-    if (!this.ready || this.disposed) return;
+    if (!this.ready || this.disposed || this.settings.off) return;
+    if (!this.lookup.has(mark.route)) this.expandPlans();
     const route=this.bookmarkRoute(mark);
     if (!route) return;
     const index=this.book.restore(route,mark,Date.now());
@@ -199,7 +290,7 @@ export class Guide {
     this.move(index);
   }
   shiftAction(delta:1|-1) {
-    if (!this.ready || this.disposed || !this.guided || this.progress.reviewing) return;
+    if (!this.ready || this.disposed || this.settings.off || !this.guided || this.progress.reviewing) return;
     if (!this.book.shift(this.route,this.progress,delta,Date.now()).advanced) return;
     this.keys.clear();
     this.lastAuto=undefined;
@@ -231,6 +322,11 @@ export class Guide {
   setPanelOpen(visible:boolean) {
     if (this.disposed || visible===this.panelOpen) return;
     this.panelOpen=visible;
+    if(this.timing) this.timing.receivedAt=undefined;
+    if (this.settings.off) {
+      if (visible) { this.game=currentGame(); this.notify(); }
+      return;
+    }
     this.book.pause();
     this.keys.clear();
     this.arrival.sample(this.route.points[this.progress.index], null, Date.now());
@@ -286,7 +382,17 @@ export class Guide {
       if (this.disposed) return;
       if (!validProgress(saved)) throw Error("进度记录格式异常");
       this.book = new Checkpoints(saved.checkpoints);
-      this.settings = restore(saved,this.choices);
+      // Filter only a modern, already migrated save. A missing/renamed
+      // route and older saves must take the full migration path.
+      const ledger=saved.ledger;
+      const only=this.makePlans && saved.off===true && typeof saved.route==="string" &&
+        ledger?.confirmed && ledger.visited && ledger.cursor ? saved.route : undefined;
+      if (only && this.makePlans) this.installPlans(this.makePlans(only));
+      if (only && this.lookup.has(only)) {
+        // The resume card may read a single route, but its saved ledger is
+        // shared by all countries. Validate it on wake before saving.
+        this.settings={...restore(saved,this.choices),ledger:ledger!};
+      } else this.settings=this.loadActive(saved);
       // On upgrade keep the old cursor, but continue through the entire country.
       if (saved.progress && !saved.ledger && this.plan) {
         const oldId = this.settings.ledger.cursor[this.route.id];
@@ -297,8 +403,9 @@ export class Guide {
       }
       this.progress = resume(this.route,this.settings.ledger);
       this.planAhead();
+      if (this.settings.off) this.releasePlans();
       this.saveError = "";
-      await setMapOnline(this.settings.online);
+      await setMapOnline(!this.settings.off && this.settings.online);
     } catch {
       this.saveError = "读取进度失败，原有记录未改动。";
       this.notify();
@@ -308,8 +415,56 @@ export class Guide {
     }
     if (this.disposed || this.ready) return;
     this.ready = true;
-    this.updateGame(true);
+    if (this.settings.off) this.notify();
+    else this.watchGame();
+  }
+
+  private watchGame(follow=false) {
+    if (follow) this.game=currentGame();
+    // begin() already refreshes the game, requests terrain and saves. Do
+    // not render a manual preview immediately before the live panel.
+    if (follow && this.recognized) this.begin();
+    else this.updateGame(true);
     this.tick = setInterval(() => this.updateGame(false), 1500);
+  }
+
+  // Closing the assistant is different from hiding QAM or pausing auto-advance.
+  // Keep progress and preferences, but leave no session, tile retry or game poll.
+  turnOff() {
+    if (!this.ready || this.disposed || this.settings.off) return;
+    clearInterval(this.tick);
+    this.tick=undefined;
+    this.settings={...this.settings,off:true,enabled:false};
+    this.active=this.showing=false;
+    ++this.revision;
+    this.stopTracking();
+    this.updateInput();
+    this.terrain=undefined;
+    this.preview=this.error="";
+    this.releasePlans();
+    this.save();
+    void setMapOnline(false,true);
+    // Invalidate the backend writer now, even if a previous frame is stalled.
+    this.pendingFrame=undefined;
+    this.queued=hide().catch(()=>{
+      if (this.settings.off && !this.disposed) {
+        this.error="未收到浮窗关闭确认，服务超时后会自动回收。";
+        this.notify();
+      }
+    });
+    this.notify();
+  }
+
+  wake(follow=false) {
+    if (!this.ready || this.disposed || !this.settings.off) return;
+    if (this.makePlans) {
+      this.settings=this.loadActive(this.settings);
+      this.planAhead();
+    }
+    this.settings={...this.settings,off:false};
+    void setMapOnline(this.settings.online);
+    this.watchGame(follow);
+    if (!follow || !this.recognized) this.save();
   }
 
   subscribe(listener: () => void) {
@@ -322,7 +477,11 @@ export class Guide {
   private notify() { for (const listener of this.listeners) listener(); }
 
   configure(change: Partial<Settings>) {
-    if (!this.ready || this.disposed || (change.route && !this.lookup.has(change.route))) return;
+    if (!this.ready || this.disposed || this.settings.off) return;
+    if (change.route && !this.lookup.has(change.route)) {
+      this.expandPlans();
+      if (!this.lookup.has(change.route)) return;
+    }
     const changed = !!change.route && change.route !== this.settings.route;
     const switchRoute = changed && this.tracking && currentGame().id===this.trackingGame;
     const wasNearby = this.nearMode;
@@ -368,7 +527,7 @@ export class Guide {
     if (this.disposed || this.saveError===error) return;
     this.saveError=error;
     // Updating the panel alone leaves the in-game HUD showing the old state.
-    if (this.active || this.listeners.size) this.redraw();
+    if (!this.settings.off && (this.active || this.listeners.size)) this.redraw();
     else this.notify();
   }
 
@@ -387,6 +546,9 @@ export class Guide {
     this.progress.countdown = undefined;
     this.tracker?.close();
     this.tracker = undefined;
+    this.timing=undefined;
+    this.layers=undefined;
+    if(this.lastProjection!=="hidden") this.lastProjection="";
     this.nav = undefined;
     this.trackingGame = 0;
     this.cameraStatus = reason;
@@ -395,7 +557,7 @@ export class Guide {
 
   // Only an explicit panel action can start visual guidance, even on a previously bound game.
   begin(nearby = false) {
-    if (!this.ready || !this.recognized || currentGame().id !== this.game.id || this.tracking) return;
+    if (!this.ready || this.disposed || this.settings.off || !this.recognized || currentGame().id !== this.game.id || this.tracking) return;
     this.pendingGame = this.game.id;
     this.pendingNear=nearby;
     this.configure({ enabled:true });
@@ -403,6 +565,7 @@ export class Guide {
   }
 
   setTracking(enable: boolean, nearby = false, paused = false) {
+    if (!this.ready || this.disposed || this.settings.off) return;
     this.stopTracking();
     this.nearMode = enable && nearby && !this.guided && this.canTrack;
     this.planAhead();
@@ -412,15 +575,24 @@ export class Guide {
     }
     this.autoPaused = paused && (this.guided || this.settings.auto);
     this.trackingGame = this.game.id;
+    this.timing={interval:new Timings(),render:new Timings()};
     this.cameraStatus = "正在准备本路线地图…";
+    let paintedRevision=-1, previousNotice="";
     const tracker: Tracking = new Tracking(this.settings.crop,
       () => this.canTrack && this.tracker === tracker && !this.disposed &&
         currentGame().id === this.trackingGame,
-      async (nav, pixels) => {
+      async (nav, pixels, receivedAt) => {
         if (this.tracker !== tracker || currentGame().id !== this.trackingGame) return;
+        const previous=this.nav;
         this.nav = nav.fix && !reliable(nav.fix)
           ? { ...nav, fix:null, heading:null, status:"正在复核位置" }
           : nav;
+        if(this.timing) {
+          const last=this.timing.receivedAt;
+          this.timing.receivedAt=!this.panelOpen && this.nav.fix ? receivedAt : undefined;
+          if(last!==undefined && this.timing.receivedAt!==undefined)
+            this.timing.interval.add(this.timing.receivedAt-last);
+        }
         if (this.calibrationCanvas && pixels) {
           const ctx = this.calibrationCanvas.getContext("2d");
           const image = ctx?.createImageData(160,160);
@@ -450,8 +622,20 @@ export class Guide {
         if (nearby!==null) this.move(nearby,true);
         else if (step.countdown === 0) this.move("visit",true);
         else if (stage?.advanced) this.redraw();
-        else this.previewFrame();
-        await this.queued;
+        else {
+          // Run all arrival, watchdog and checkpoint logic on fresh frames.
+          // Only a truly unchanged view can skip canvas and layer work.
+          const next=this.nav;
+          const notice=[step.countdown,stage?.frozen,this.recentIndex,this.keys.verified].join("/");
+          if (next.chart && previous && paintedRevision===this.revision && !stage?.changed &&
+              previousNotice===notice && previous.chart===next.chart && previous.status===next.status &&
+              previous.heading===next.heading && previous.fix?.x===next.fix?.x &&
+              previous.fix?.y===next.fix?.y && previous.fix?.span===next.fix?.span) return;
+          paintedRevision=this.revision;
+          previousNotice=notice;
+          this.previewFrame();
+        }
+        // The next capture need not wait for X11 or Decky's reply.
       },
       message => {
         if (this.tracker !== tracker) return;
@@ -462,7 +646,7 @@ export class Guide {
         if (this.tracker!==tracker) return;
         this.cameraStatus=message;
         this.redraw();
-      }, this.settings.online);
+      }, this.settings.online,()=>Boolean(this.calibrationCanvas));
     this.tracker = tracker;
     this.redraw();
     void tracker.start(this.route, this.progress.index, this.plan?.anchors);
@@ -479,8 +663,29 @@ export class Guide {
 
   private previewFrame() {
     if (!this.nav) return;
-    const image = paint(this.route,this.progress,this.terrain?.pictures ?? [],this.nav,this.cues);
-    if (image !== this.preview || !this.showing) this.publish(image, this.revision);
+    if(this.active && this.tracking && !this.panelOpen && this.nav.chart) {
+      this.publish(undefined,this.timing?.receivedAt);
+      return;
+    }
+    if(this.panelOpen && !this.panelCanvas && this.nav.chart) {
+      // React's ref will draw the latest sample as soon as it attaches.
+      this.notify();
+      return;
+    }
+    if(this.panelOpen && this.panelCanvas && this.terrain) {
+      paintPanel(this.panelCanvas,this.route,this.progress,this.terrain.pictures,this.nav,this.cues);
+      // Keep side text and controls responsive on loss/recovery, without
+      // rebuilding the rest of the panel for every degree of a turn.
+      const signal=this.located ? (this.heading==null ? "north" : "live") : this.nav.status;
+      if(signal!==this.panelSignal || Date.now()-this.panelPaint>=250) {
+        this.panelPaint=Date.now();
+        this.panelSignal=signal;
+        this.notify();
+      }
+      return;
+    }
+    const image=paint(this.route,this.progress,this.terrain?.pictures ?? [],this.nav,this.cues);
+    if(image!==this.preview || !this.showing) this.publish(image);
     else this.notify();
   }
 
@@ -498,7 +703,7 @@ export class Guide {
   }
 
   move(action: Change | number, automatic = false) {
-    if (!this.ready || this.disposed) return;
+    if (!this.ready || this.disposed || this.settings.off) return;
     this.keys.clear();
     const route = this.route;
     const previous=this.progress.index;
@@ -516,7 +721,7 @@ export class Guide {
   }
 
   private updateGame(force: boolean) {
-    if (this.disposed) return;
+    if (this.disposed || this.settings.off) return;
     const old = this.game;
     this.game = currentGame();
     if (old.id !== this.game.id) this.keys.reset();
@@ -608,30 +813,70 @@ export class Guide {
     this.inputAvailable = !!this.input;
   }
 
-  private publish(image: string, revision: number) {
-    this.preview = image;
-    this.notify();
-    if (!this.active) return;
-    // Serialize frames so a late tile response cannot resurrect an old step.
-    this.queued = this.queued.then(async () => {
-      if (this.disposed || this.revision !== revision || !this.active) return;
-      const s = this.settings;
-      const position = this.tracking && s.position === "left" ? "right" : s.position;
-      const frame = this.panelOpen ? transparentFrame() : image;
-      const result = await show(frame.slice(frame.indexOf(",") + 1), position, s.size, s.opacity);
-      if (this.disposed || this.revision !== revision) return;
-      this.showing = result.ok;
-      if (!result.ok) this.stopTracking();
-      this.lastBeat = Date.now();
-      this.error = result.ok ? "" : (result.error || "无法开启游戏浮窗");
-      if (this.pendingGame && this.canTrack && this.pendingGame === currentGame().id)
-        this.setTracking(true,this.pendingNear);
+  // At most one RPC in flight and one replaceable pending draw. Compose at
+  // send time so discarded frames never mutate the worker's image cache.
+  private publish(image?:string, receivedAt?:number) {
+    if (image!==undefined) {
+      this.preview=image;
       this.notify();
-    }).catch(() => {
-      if (this.revision !== revision) return;
-      this.error = "无法连接叠加层，请确认 Decky 服务正在运行。";
+    }
+    if (!this.active) return;
+    const pending=this.pendingFrame;
+    if(pending) {
+      pending.revision=this.revision;
+      pending.image=image;
+      pending.receivedAt=receivedAt;
+      return;
+    }
+    const job={revision:this.revision,image,receivedAt};
+    this.pendingFrame=job;
+    this.queued=this.queued.then(async()=>{
+      if (this.pendingFrame!==job) return;
+      this.pendingFrame=undefined;
+      const {revision}=job;
+      if (this.disposed || this.revision!==revision || !this.active) return;
+      const s=this.settings;
+      const position=this.tracking && s.position==="left" ? "right" : s.position;
+      let frame:string|Scene;
+      let projection="";
+      if (this.panelOpen) {
+        if (this.showing && this.lastProjection==="hidden" && !this.pendingGame) return;
+        frame=transparentFrame();
+        projection="hidden";
+      } else if(job.image!==undefined) frame=job.image;
+      else {
+        const args=[this.route,this.progress,this.terrain!.pictures,this.nav,this.cues] as const;
+        try {
+          frame=compose(this.layers??=new Layers(),...args);
+          projection=JSON.stringify([position,s.size,s.opacity,frame.draw]);
+          if (!frame.put && this.showing && this.lastProjection===projection) return;
+        } catch {
+          this.layers=undefined;
+          frame=paint(...args);
+        }
+      }
+      if(typeof frame==="string") frame=frame.slice(frame.indexOf(",")+1);
+      this.lastProjection="";
+      // Snapshot at send time. A newer fix can arrive while this draw waits
+      // for the X11 acknowledgement. A tile-only repaint is not a new fix.
+      const sentAt=job.receivedAt;
+      const result=await show(frame,position,s.size,s.opacity);
+      if(this.disposed || this.revision!==revision) return;
+      if(result.ok && sentAt!==undefined) this.timing?.render.add(performance.now()-sentAt);
+      this.lastProjection=projection;
+      this.showing=result.ok;
+      if (!result.ok) { ++this.revision; this.stopTracking(); }
+      this.lastBeat=Date.now();
+      this.error=result.ok ? "" : (result.error || "无法开启游戏浮窗");
+      if (this.pendingGame && this.canTrack && this.pendingGame===currentGame().id)
+        this.setTracking(true,this.pendingNear);
+      if (this.panelOpen || !this.tracking || this.error) this.notify();
+    }).catch(()=>{
+      if (this.revision!==job.revision) return;
+      ++this.revision;
+      this.error="无法连接叠加层，请确认 Decky 服务正在运行。";
       this.stopTracking();
-      this.showing = false;
+      this.showing=false;
       this.notify();
     });
   }
@@ -642,7 +887,12 @@ export class Guide {
       ? (this.settings.online ? "米游社地形" : "离线地形")
       : this.settings.online ? "地形加载失败" : "该区域未缓存";
     try {
-      this.publish(paint(this.route,this.progress,pictures,this.nav,this.cues),this.revision);
+      if(this.panelOpen && (this.pendingGame || this.tracking)) {
+        if(this.panelCanvas) paintPanel(this.panelCanvas,this.route,this.progress,pictures,this.nav,this.cues);
+        this.notify();
+        this.publish();
+      } else if(this.active && this.tracking && !this.panelOpen && this.nav?.chart) this.publish();
+      else this.publish(paint(this.route,this.progress,pictures,this.nav,this.cues));
     } catch {
       this.preview = "";
       this.error = "地图绘制失败，请使用下方文字指引。";
@@ -660,7 +910,7 @@ export class Guide {
   }
 
   redraw(attempt=0) {
-    if (this.disposed) return;
+    if (this.disposed || this.settings.off) return;
     ++this.revision;
     const route=this.route, progress=this.progress;
     const script=this.regional?.points[progress.index].script;
@@ -692,12 +942,13 @@ export class Guide {
   close() {
     this.stopTracking();
     this.disposed = true;
+    this.panelCanvas=undefined;
     this.terrain=undefined;
     this.active = false;
     ++this.revision;
     clearInterval(this.tick);
     this.input?.unregister();
     this.listeners.clear();
-    void this.queued.then(() => hide()).catch(() => {});
+    void hide().catch(() => {});
   }
 }

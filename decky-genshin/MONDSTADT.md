@@ -15,6 +15,10 @@
 | [P15 无人岛](https://www.bilibili.com/video/BV1cE4m197fY/?p=15) | 6 | 摘星崖起飞前准备体力。上岛后先挖两处，再沿北岸和石柱找箱，最后从海面回到石墙外侧。 |
 | [P23–24 蒙德城](https://www.bilibili.com/video/BV1cE4m197fY/?p=23) | 26 | 城墙灯柱、城门塔楼、风车、教堂和湖心岛，留意墙头和塔根的高度变化。 |
 
+[P9 箱 92](https://www.bilibili.com/video/BV1cE4m197fY/?p=9&t=105) 从风神瞳 16 往西北去草坡接仙灵，再跟它折回东南。原片在 [02:03 左右](https://www.bilibili.com/video/BV1cE4m197fY/?p=9&t=123) 到仙灵座开箱。参考时间有时标记出发点，走到目标还要一段路。
+
+[P5 箱 51、52](https://www.bilibili.com/video/BV1cE4m197fY/?p=5&t=330) 先在坡上碰到仙灵，向东去冰雾花旁开箱。回头往西上坡，再向西南走到草丛接仙灵。两次接应位置不同。[P27 第 306 箱的第一只仙灵](https://www.bilibili.com/video/BV1cE4m197fY/?p=27&t=378) 从湖边步行经过锚点，碰两次后先去拿 305。
+
 仙灵座、起飞点、风场等途经位置依据地标估算。传送门与锚点之间不画跨海步行线。遇到定位偏差可手动切步。
 
 ## 机关、塔内和补充分集
@@ -27,5 +31,7 @@
 | [P33–39 明冠峡和风龙废墟](https://www.bilibili.com/video/BV1cE4m197fY/?p=33)、[P40 地灵龛](https://www.bilibili.com/video/BV1cE4m197fY/?p=40) | 134 | 主线解开风龙废墟风障后再进塔。P38 的木箱堆和高台有相邻箱群，按方位逐个核对。P40 每座地灵龛消耗一把钥匙。 |
 | [P41–42 璃月境内的补充箱](https://www.bilibili.com/video/BV1cE4m197fY/?p=41) | 23 | 箱 500–522 沿用蒙德编号，位置在璃月，进度与璃月地图同步。其中 22 个也在璃月攻略里。 |
 | [P43 明冠峡](https://www.bilibili.com/video/BV1cE4m197fY/?p=43) | 1 | 00:31 借瀑布旁的飞行机关升空，往南到水池中央清怪，核对箱 523。 |
+
+[P33 果酒湖](https://www.bilibili.com/video/BV1cE4m197fY/?p=33&t=324) 先在湖心岛激活风碑升空，取神瞳 53 后保持开翼向东南飞。[05:51 左右](https://www.bilibili.com/video/BV1cE4m197fY/?p=33&t=351) 在下一座小岛前下降取 54，别飞到岛上才找。
 
 分集时间方便回看地标、操作或奖励画面。实际跑图时，上下层和相邻宝箱可能在小地图上重合，建议保留「复杂目标等我确认」。

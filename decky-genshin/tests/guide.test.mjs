@@ -19,9 +19,9 @@ const js = ts.transpileModule(source, {compilerOptions: {
 }}).outputText;
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(initial = {}, plans = []) {
+function harness(initial = {}, plans = [], home) {
   const steam = { MainRunningApp: { appid: 801, display_name: "原神 (国服官服)" } };
-  const frames = [], loads = [], saved = [], trackers = [], permissions = [], localReads = [], positions=[];
+  const frames = [], loads = [], saved = [], trackers = [], permissions = [], localReads = [], positions=[], encodes=[];
   let tick, input;
   const rpc = {
     get_progress: async () => initial,
@@ -51,10 +51,13 @@ function harness(initial = {}, plans = []) {
         recalibrate(crop) { this.crop = crop; }
       }
     },
+    "./layers": { Layers: class {} },
     "./hud": {
+      compose: (_layers,_route,step,_tiles,nav)=>({draw:[step.index,nav.heading].join("/")}),
+      paintPanel: (canvas,_route,step,_tiles,nav)=>canvas.record(step.index,nav?.heading),
       transparentFrame: () => "data:image/png;base64,clear",
-      paint: (route,p,tiles,_frame,cues) => "data:image/png;base64," + [route.id,p.index,tiles.length].join("/") +
-        (cues.unsaved ? "/unsaved" : ""),
+      paint: (route,p,tiles,_frame,cues) => { encodes.push(p.index); return "data:image/png;base64," + [route.id,p.index,tiles.length].join("/") +
+        (cues.unsaved ? "/unsaved" : ""); },
       setMapOnline: async allowed => {permissions.push(allowed);return true;},
       mapImages: (_r,_i,_p,online) => new Promise(resolve => (online ? loads : localReads).push(resolve)),
     },
@@ -65,13 +68,176 @@ function harness(initial = {}, plans = []) {
     return { unregister() { input = undefined; } };
   }};
   let now = 100000;
-  vm.runInNewContext(js, {require: id => mods[id], exports, Date:{now:()=>now}, window: {SteamClient: {Input}},
+  vm.runInNewContext(js, {require: id => mods[id], exports, Date:{now:()=>now}, performance:{now:()=>now}, window: {SteamClient: {Input}},
     setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = undefined; },
   });
-  return { guide:new exports.Guide(plans), steam, frames, loads, saved, rpc, trackers, permissions, localReads, positions,
+  return { guide:new exports.Guide(plans,home), steam, frames, encodes, loads, saved, rpc, trackers, permissions, localReads, positions,
     clock: t => { now = t; },
     tick: () => tick?.(), button: (key,down,controller=0) => input?.(controller,key,down) };
 }
+
+test("turning the assistant off ends capture, input, terrain retries and game polling until explicit resume",async()=>{
+  const plans=capeGuide();
+  const h=harness({enabled:true,buttons:true},plans);
+  const g=h.guide;
+  const unsub=g.subscribe(()=>{});
+  await g.start();
+  await flush();
+  g.shiftAction(1);
+  g.move("collect");
+  g.begin();
+  await flush();
+  const t=h.trackers.at(-1);
+  assert.ok(g.tracking && g.showing && t.permitted());
+  const index=g.progress.index, pending=h.loads.length;
+  const step=g.checkpoint.index;
+  g.turnOff();
+  assert.equal(t.permitted(),false);
+  assert.ok(t.closed);
+  assert.ok(!g.tracking && !g.showing && !g.inputAvailable && !g.settings.enabled && g.settings.off);
+  h.loads.at(-1)([{}]);
+  h.button(33,true);
+  await t.output({fix:{x:12,y:14},heading:0,status:"ok"});
+  h.clock(1000000);
+  h.tick();
+  g.redraw();
+  g.begin();
+  await flush();
+  assert.equal(h.frames.at(-1),"hidden");
+  assert.equal(h.permissions.at(-1),false);
+  assert.equal(g.preview,"");
+  assert.equal(h.loads.length,pending);
+  assert.equal(g.progress.index,index);
+  assert.equal(g.tick,undefined);
+  const saved=structuredClone(h.saved.at(-1));
+  assert.ok(saved.off && !saved.enabled);
+  unsub();
+  g.close();
+  const other=harness(saved,plans);
+  other.guide.subscribe(()=>{});
+  await other.guide.start();
+  other.tick();
+  assert.equal(other.loads.length+other.frames.length+other.trackers.length,0);
+  assert.equal(other.guide.tick,undefined);
+  other.guide.wake(true);
+  await flush();
+  assert.equal(other.guide.checkpoint.index,step);
+  assert.equal(other.guide.progress.index,index);
+  assert.equal(other.guide.progress.collected.length,1);
+  assert.equal(other.guide.tracking,true);
+  assert.equal(other.permissions.at(-1),true);
+  assert.equal(other.saved.at(-1).off,false);
+  other.guide.turnOff();
+  other.guide.wake();
+  await flush();
+  assert.ok(!other.guide.tracking && !other.guide.showing && other.guide.preview);
+  other.guide.close();
+});
+
+test("the default menu plans only the guides until a different route or a foreign save requires the full atlas",async()=>{
+  const plans=capeGuide(), home=()=>plans.slice(-1);
+  const away=plans.find(p=>p.nation==="璃月" && p.kind==="mixed").all;
+  let builds=0;
+  const factory=id=>id ? home() : (++builds,plans);
+  const h=harness({},factory,home),g=h.guide;
+  await g.start();
+  g.shiftAction(1);
+  g.turnOff();
+  await g.saving;
+  g.wake();
+  assert.equal(g.checkpoint.index,1);
+  assert.equal(builds,0);
+  assert.equal(g.plans.length,1);
+  const active=g.route;
+  g.expandPlans();
+  g.expandPlans();
+  assert.equal(g.route,active);
+  assert.equal(g.checkpoint.index,1);
+  assert.equal(builds,1);
+  assert.equal(g.plans.length,plans.length);
+  g.close();
+  for (const ledger of [
+    {confirmed:[away.points[0].id]}, {visited:[away.points[1].id]}, {cursor:{[away.id]:away.points[2].id}}
+  ]) {
+    const r=harness({route:active.id,ledger},factory,home);
+    await r.guide.start();
+    assert.equal(r.guide.plans.length,plans.length);
+    r.guide.configure({route:away.id});
+    const s=r.guide.progress;
+    if(ledger.cursor) assert.equal(s.index,2);
+    if(ledger.confirmed) assert.deepEqual(s.collected,ledger.confirmed);
+    if(ledger.visited) assert.deepEqual(s.visited,ledger.visited);
+    r.guide.close();
+  }
+  assert.equal(builds,4);
+});
+
+test("closing and restarting retain only the resume route and preserve progress in other countries",async()=>{
+  const plans=capeGuide(), guide=plans.at(-1), route=guide.sections[0];
+  const away=plans.find(p=>p.kind==="mixed" && p.nation==="璃月").all;
+  const ledger={confirmed:[away.points[0].id],visited:[away.points[1].id],cursor:{[away.id]:away.points[2].id}};
+  const loads=[];
+  const make=id=>{loads.push(id);return !id ? plans : plans.filter(p=>p.id===id || p.sections.some(s=>s.id===id));};
+  const h=harness({route:route.id,ledger},make);
+  assert.equal(loads.length,0);
+  await h.guide.start();
+  h.guide.shiftAction(1);
+  h.guide.turnOff();
+  await h.guide.saving;
+  const record=structuredClone(h.saved.at(-1));
+  assert.equal(h.guide.lookup.size,1);
+  assert.equal(h.guide.plans.length,0);
+  h.guide.close();
+  const r=harness(record,make),g=r.guide;
+  await g.start();
+  assert.deepEqual(loads,[undefined,route.id]);
+  assert.equal(g.route.id,route.id);
+  assert.deepEqual(g.settings.ledger.confirmed,ledger.confirmed);
+  assert.deepEqual(g.settings.ledger.visited,ledger.visited);
+  assert.equal(g.lookup.size,1);
+  const stage=g.checkpoint.index;
+  g.shiftAction(-1);
+  g.restoreBookmark(record.checkpoints.history.at(-1));
+  g.begin();
+  g.setTracking(true);
+  assert.equal(r.saved.length+r.trackers.length+r.loads.length,0);
+  g.wake();
+  assert.equal(g.checkpoint.index,stage);
+  assert.deepEqual(loads,[undefined,route.id,undefined]);
+  g.configure({route:away.id});
+  assert.equal(g.progress.index,2);
+  assert.deepEqual(g.progress.collected,ledger.confirmed);
+  assert.deepEqual(g.progress.visited,ledger.visited);
+  await g.saving;
+  assert.equal(r.saved.at(-1).ledger.cursor[away.id],away.points[2].id);
+  g.close();
+});
+
+test("close preempts a blocked writer and cancels a pending start even after a failed save",async()=>{
+  const h=harness();
+  const g=h.guide;
+  await g.start();
+  let ack;
+  h.rpc.show_overlay=()=>new Promise(done=>{ack=done;});
+  g.begin();
+  await flush();
+  assert.ok(ack);
+  h.rpc.save_progress=async()=>{throw Error("full");};
+  g.turnOff();
+  await flush();
+  assert.equal(h.frames.at(-1),"hidden");
+  assert.ok(g.saveError);
+  ack({ok:true});
+  await flush();
+  assert.equal(h.trackers.length,0);
+  assert.equal(g.showing,false);
+  h.rpc.save_progress=async state=>h.saved.push(state);
+  g.retrySave();
+  await flush();
+  assert.equal(h.saved.at(-1).off,true);
+  assert.equal(g.saveError,"");
+  g.close();
+});
 
 function capeGuide() {
   const data=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
@@ -710,6 +876,158 @@ test("cache-only consent keeps map networking off, nearby mode starts without op
   assert.equal(h.guide.progress.visited.length,0);
   assert.equal(h.trackers[0].next.id,h.guide.route.points[h.guide.progress.ahead[0]].id);
   h.guide.close();
+});
+
+test("resuming in quick access goes directly to the live canvas and never encodes the discarded preview",async()=>{
+  const h=harness({off:true});
+  const g=h.guide;
+  await g.start();
+  g.subscribe(()=>{});
+  g.setPanelOpen(true);
+  g.wake(true);
+  await flush();
+  assert.ok(g.tracking && g.showing);
+  assert.deepEqual(h.frames,["clear"]);
+  assert.equal(h.encodes.length,0);
+  const poses=[];
+  g.attachPanel({record:(_,heading)=>poses.push(heading)});
+  const chart={};
+  const t=h.trackers.at(-1);
+  const input=heading=>t.output({fix:{x:17,y:20,score:.95,span:300,margin:.12},heading,status:"ok",chart});
+  await input(20);
+  for(let i=0;i<200;++i) {h.clock(100100+134*i);await input(20);}
+  assert.deepEqual(poses,[undefined,20]);
+  await input(21);
+  h.loads.at(-1)([{}]);
+  await flush();
+  await t.output({fix:null,heading:null,chart,status:"lost"});
+  assert.deepEqual(poses.slice(-3),[21,21,null]);
+  assert.equal(h.encodes.length,0);
+  g.setPanelOpen(false);
+  await input(23);
+  await flush();
+  assert.equal(h.frames.at(-1).draw,"0/23");
+  g.turnOff();
+  g.wake();
+  assert.ok(g.preview);
+  g.close();
+});
+
+test("stationary fixes still advance dwell and change a countdown before a new target",async()=>{
+  const h=await readyWalk();
+  const g=h.guide,chart={},target=g.route.points[0];
+  const frame={chart,heading:24,status:"ok",fix:{x:target.x,y:target.y,score:.95,span:119,margin:.13}};
+  const seen=new Set();
+  for(let i=0;i<35;++i){
+    h.elapse(100);
+    await h.trackers[0].output(frame);
+    await flush();
+    seen.add(g.progress.countdown);
+  }
+  assert.ok(seen.has(3) && seen.has(2) && seen.has(1));
+  assert.equal(g.progress.index,1);
+  assert.deepEqual(g.progress.visited,[target.id]);
+  assert.equal(h.frames.at(-1).draw,"1/24");
+  g.close();
+});
+
+test("on-device timings exclude the panel, lost fixes and tile-only redraws, retain 120 samples and clear on stop",async()=>{
+  const h=await readyWalk();
+  const g=h.guide,t=h.trackers[0];
+  let now=1000;
+  const turn=async (fix=true,dt=42,delay=4)=>{
+    now+=dt;
+    h.clock(now+delay);
+    await t.output({fix:fix ? {x:0,y:0,span:300,score:.9,margin:.1} : null,heading:now%360,chart:{},status:"ok"},undefined,now);
+    await flush();
+  };
+  for(let i=0;i<5;i++) await turn();
+  assert.equal(g.timings.interval,undefined);
+  await turn(true,80,20);
+  assert.deepEqual({...g.timings.interval},{count:5,median:42,p95:80});
+  assert.deepEqual({...g.timings.render},{count:6,median:4,p95:20});
+  g.redraw();
+  await flush();
+  await turn(false);
+  g.setPanelOpen(true);
+  await turn();
+  g.setPanelOpen(false);
+  await turn(true,3000);
+  assert.equal(g.timings.interval.count,5);
+  assert.equal(g.timings.render.count,7);
+  for(let i=0;i<121;i++) await turn();
+  assert.deepEqual({...g.timings.interval},{count:120,median:42,p95:42});
+  assert.deepEqual({...g.timings.render},{count:120,median:4,p95:4});
+  g.turnOff();
+  await flush();
+  assert.equal(g.timings,undefined);
+  assert.doesNotMatch(JSON.stringify(h.saved),/timing|receivedAt|p95/);
+  g.close();
+});
+
+test("a slow X11 acknowledgement never queues old turns, duplicates or work after shutdown",async()=>{
+  const h=await readyWalk();
+  const g=h.guide,t=h.trackers[0],frames=[];
+  let release;
+  h.rpc.show_overlay=async frame=>{
+    frames.push(frame);
+    if(frames.length===1 || frames.length===3) await new Promise(resolve=>{release=resolve;});
+    return {ok:true};
+  };
+  const turn=heading=>t.output({fix:{x:0,y:0,span:300,score:.9,margin:.1},heading,chart:{},status:"ok"});
+  await turn(0);
+  await flush();
+  for (let i=1;i<=120;i++) await turn(i);
+  assert.deepEqual(frames.map(f=>f.draw),["0/0"]);
+  release();
+  await flush();
+  assert.deepEqual(frames.map(f=>f.draw),["0/0","0/120"]);
+  for(let i=0;i<8;i++){await turn(120);await flush();}
+  assert.equal(frames.length,2);
+  await turn(130);
+  await flush();
+  await turn(140);
+  g.turnOff();
+  await flush();
+  assert.equal(h.frames.at(-1),"hidden");
+  release();
+  await flush();
+  assert.equal(frames.length,3);
+  assert.equal(g.showing,false);
+  assert.equal(g.tracking,false);
+  g.close();
+});
+
+test("live panel turns and loses the arrow on the very next sample without PNG uploads or repeated notifications",async()=>{
+  const h=await readyWalk();
+  const g=h.guide,t=h.trackers[0],headings=[];
+  g.setPanelOpen(true);
+  g.attachPanel({record:(_index,heading)=>headings.push(heading)});
+  let refresh=0;
+  const unsub=g.subscribe(()=>refresh++);
+  await flush();
+  const frames=h.frames.length;
+  refresh=0;
+  const sample=heading=>t.output({fix:heading==null ? null : {x:0,y:0,span:300,score:.9,margin:.1},
+    heading,chart:{},status:heading==null ? "lost" : "ok"});
+  for(let i=0;i<=90;i+=3) await sample(i);
+  assert.equal(refresh,1);
+  await sample(null);
+  assert.equal(refresh,2);
+  await sample(123);
+  await flush();
+  assert.deepEqual(headings.slice(-5),[84,87,90,null,123]);
+  assert.equal(refresh,3);
+  assert.equal(h.frames.length,frames);
+  assert.equal(h.frames.at(-1),"clear");
+  g.attachPanel(null);
+  g.setPanelOpen(false);
+  await sample(150);
+  await flush();
+  assert.equal(headings.at(-1),123);
+  assert.equal(h.frames.at(-1).draw,"0/150");
+  unsub();
+  g.close();
 });
 
 test("quick access pauses the countdown, keeps the panel map and clears the duplicate game overlay",async()=>{

@@ -1,4 +1,4 @@
-"""Unprivileged Gamescope HUD. One PNG request and one reply per JSON line.
+"""Unprivileged Gamescope HUD. One image or layer update and one reply per JSON line.
 
 Only our own X11 window is painted. The compositor reads GAMESCOPE_EXTERNAL_OVERLAY
 on its primary Xwayland server and composites this plane in output pixels.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import ctypes as C
 import json
+import math
 import os
 import re
 import select
@@ -21,8 +22,65 @@ IMAGE_SIZE = (360, 510)
 MAX_LINE = 1 << 20  # Even an uncompressible RGBA frame fits after base64 encoding.
 
 
+class Scene(NamedTuple):
+    draw: list
+    put: dict
+
+
+def parse_scene(value) -> Scene:
+    # Positions are projected on the client. Only bounded PNGs and local
+    # canvas transforms enter Cairo. There is no path, font or URL input.
+    poses, put = value.get("draw"), value.get("put", [])
+    if (value.keys() - {"draw", "put"} or not isinstance(poses, str)
+            or not 8 <= len(poses) <= 376 or not isinstance(put, list) or len(put) > 40):
+        raise ValueError("浮窗图层数量无效")
+    data = base64.b64decode(poses, validate=True)
+    slots, draw = set(), []
+    offset = 0
+    # Mirrored by Layers.place. Seven-bit slot, signed x/y, optional
+    # rotation indicated by the high bit, plus displayed width for slot 0.
+    try:
+        while offset < len(data):
+            flags, x, y = struct.unpack_from(">Bhh", data, offset)
+            offset += 5
+            slot = flags & 127
+            item = [slot, x, y]
+            if flags & 128:
+                item.append(struct.unpack_from(">h", data, offset)[0])
+                offset += 2
+            if slot == 0:
+                width = struct.unpack_from(">H", data, offset)[0]
+                offset += 2
+                if draw or len(item) != 4 or not 1 <= width <= 4096:
+                    raise ValueError("浮窗地形范围无效")
+                item.append(width)
+            if len(draw) >= 40 or any(abs(n) > 8192 for n in item):
+                raise ValueError("浮窗图层坐标无效")
+            draw.append(item)
+            slots.add(slot)
+    except struct.error as exc:
+        raise ValueError("浮窗图层位置不完整") from exc
+    images = {}
+    for pair in put:
+        if (not isinstance(pair, list) or len(pair) != 2 or type(pair[0]) is not int
+                or pair[0] not in slots or pair[0] in images or not isinstance(pair[1], str)):
+            raise ValueError("浮窗图层编号无效")
+        slot = pair[0]
+        raw = base64.b64decode(pair[1], validate=True)
+        if len(raw) < 33 or raw[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+            raise ValueError("浮窗图层需要 PNG")
+        width, height = struct.unpack_from(">II", raw, 16)
+        limit = ((400, 400), (360, 360), (360, 162))[slot] if slot < 3 else (340, 128)
+        if (not 0 < width <= limit[0] or not 0 < height <= limit[1]
+                or (slot == 0 and (width, height) != limit)
+                or (slot >= 3 and width*height > 12000)):
+            raise ValueError("浮窗图层尺寸无效")
+        images[slot] = (raw, width, height)
+    return Scene(draw, images)
+
+
 class Frame(NamedTuple):
-    png: bytes
+    png: bytes | Scene
     position: str
     size: str
     opacity: float
@@ -32,7 +90,7 @@ def parse_frame(line: bytes) -> Frame:
     if len(line) > MAX_LINE:
         raise ValueError("浮窗图片过大")
     data = json.loads(line)
-    if not isinstance(data, dict) or not isinstance(data.get("png"), str):
+    if not isinstance(data, dict) or not isinstance(data.get("png"), (str, dict)):
         raise ValueError("缺少浮窗 PNG")
     position = data.get("position", "right")
     size = data.get("size", "small")
@@ -41,6 +99,8 @@ def parse_frame(line: bytes) -> Frame:
         raise ValueError("浮窗位置或大小无效")
     if type(opacity) not in (int, float) or not 0.5 <= opacity <= 1.0:
         raise ValueError("浮窗透明度必须在 0.5 到 1 之间")
+    if isinstance(data["png"], dict):
+        return Frame(parse_scene(data["png"]), position, size, float(opacity))
     png = base64.b64decode(data["png"], validate=True)
     # Bound decoded dimensions before passing the stream to libpng via Cairo.
     if (len(png) < 33 or png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
@@ -142,6 +202,16 @@ def libraries():
     bind(cairo, "cairo_image_surface_create_from_png_stream", Ptr, PngRead, Ptr)
     bind(cairo, "cairo_xlib_surface_create", Ptr, Ptr, XID, Ptr, Int, Int)
     bind(cairo, "cairo_xlib_surface_set_size", None, Ptr, Int, Int)
+    bind(cairo, "cairo_image_surface_create", Ptr, Int, Int, Int)
+    bind(cairo, "cairo_identity_matrix", None, Ptr)
+    bind(cairo, "cairo_mask_surface", None, Ptr, Ptr, Double, Double)
+    bind(cairo, "cairo_arc", None, Ptr, Double, Double, Double, Double, Double)
+    bind(cairo, "cairo_rectangle", None, Ptr, Double, Double, Double, Double)
+    bind(cairo, "cairo_clip", None, Ptr)
+    bind(cairo, "cairo_save", None, Ptr)
+    bind(cairo, "cairo_restore", None, Ptr)
+    bind(cairo, "cairo_rotate", None, Ptr, Double)
+    bind(cairo, "cairo_set_source_rgb", None, Ptr, Double, Double, Double)
     bind(cairo, "cairo_surface_get_content", Int, Ptr)
     bind(cairo, "cairo_surface_status", Int, Ptr)
     bind(cairo, "cairo_surface_flush", None, Ptr)
@@ -153,6 +223,8 @@ def libraries():
     bind(cairo, "cairo_translate", None, Ptr, Double, Double)
     bind(cairo, "cairo_scale", None, Ptr, Double, Double)
     bind(cairo, "cairo_set_source_surface", None, Ptr, Ptr, Double, Double)
+    bind(cairo, "cairo_get_source", Ptr, Ptr)
+    bind(cairo, "cairo_pattern_set_filter", None, Ptr, Int)
     bind(cairo, "cairo_paint", None, Ptr)
     bind(cairo, "cairo_paint_with_alpha", None, Ptr, Double)
     return x, shape, cairo
@@ -183,6 +255,10 @@ class Overlay:
         self.x, self.shape, self.cairo = libraries()
         self.display = self.window = self.colormap = self.image = self.surface = None
         self.frame = None
+        self.layers = {}
+        self.mask = None
+        self.bounds = None
+        self.backing = IMAGE_SIZE
         self.failed = False
         self.error_handler = XErrorHandler(self._xerror)
         self.previous_handler = self.x.XSetErrorHandler(self.error_handler)
@@ -259,26 +335,116 @@ class Overlay:
                 or self.cairo.cairo_surface_get_content(self.surface) != 0x3000):  # COLOR_ALPHA
             raise RuntimeError("Cairo 无法创建透明浮窗")
 
+    def _decode(self, png):
+        offset = 0
+
+        @PngRead
+        def read_png(_closure, dest, length):
+            nonlocal offset
+            if offset + length > len(png):
+                return 10  # CAIRO_STATUS_READ_ERROR
+            C.memmove(dest, png[offset:offset + length], length)
+            offset += length
+            return 0
+
+        image = self.cairo.cairo_image_surface_create_from_png_stream(read_png, None)
+        if self.cairo.cairo_surface_status(image):
+            self.cairo.cairo_surface_destroy(image)
+            raise ValueError("无法解码浮窗 PNG")
+        return image
+
+    def _circle_mask(self, backing):
+        c = self.cairo
+        width, height = backing
+        # The circle is fixed in screen space. Build a single antialiased
+        # A8 mask per backing size and reuse it as the terrain rotates.
+        # Match Cairo's clip bounds in whole device pixels.
+        left = int(13.5 * width / IMAGE_SIZE[0])
+        top = int(6 * height / IMAGE_SIZE[1])
+        bottom = math.ceil(339 * height / IMAGE_SIZE[1])
+        mask = c.cairo_image_surface_create(2, width - 2 * left, bottom - top)
+        ctx = c.cairo_create(mask)
+        try:
+            c.cairo_translate(ctx, -left, -top)
+            c.cairo_scale(ctx, width / IMAGE_SIZE[0], height / IMAGE_SIZE[1])
+            c.cairo_arc(ctx, 180, 172.5, 166.5, 0, 6.284)
+            c.cairo_clip(ctx)
+            c.cairo_paint(ctx)
+            if c.cairo_status(ctx) or c.cairo_surface_status(mask):
+                c.cairo_surface_destroy(mask)
+                raise RuntimeError("无法创建圆形地图蒙版")
+            return mask, left, top
+        finally:
+            c.cairo_destroy(ctx)
+
+    def _compose(self, scene, scale):
+        c = self.cairo
+        for slot, (raw, width, height) in scene.put.items():
+            new = self._decode(raw)
+            if slot in self.layers:
+                c.cairo_surface_destroy(self.layers[slot][0])
+            self.layers[slot] = (new, width, height)
+        # Compose at the native HUD size. A 1:1 X11 copy avoids resampling
+        # the full backing surface and keeps the upload below a third of a
+        # MiB on the built-in display. Bound memory on external displays.
+        backing = tuple(max(1, round(n * min(1.5, scale))) for n in IMAGE_SIZE)
+        if not self.image or not isinstance(self.frame.png, Scene) or self.backing != backing:
+            if self.image:
+                c.cairo_surface_destroy(self.image)
+            if self.mask:
+                c.cairo_surface_destroy(self.mask[0])
+                self.mask = None
+            self.backing = backing
+            self.image = c.cairo_image_surface_create(0, *backing)  # ARGB32
+        ctx = c.cairo_create(self.image)
+        try:
+            c.cairo_scale(ctx, backing[0]/IMAGE_SIZE[0], backing[1]/IMAGE_SIZE[1])
+            c.cairo_set_operator(ctx, 0)
+            c.cairo_paint(ctx)
+            c.cairo_set_operator(ctx, 2)
+            for item in scene.draw:
+                slot, x, y = item[:3]
+                if slot not in self.layers:
+                    raise ValueError("浮窗需要重新加载图层")
+                image, width, height = self.layers[slot]
+                c.cairo_save(ctx)
+                if slot == 0:
+                    if not self.mask:
+                        self.mask = self._circle_mask(backing)
+                    c.cairo_save(ctx)
+                    c.cairo_identity_matrix(ctx)
+                    c.cairo_set_source_rgb(ctx, 16/255, 34/255, 49/255)
+                    c.cairo_mask_surface(ctx, *self.mask)
+                    c.cairo_restore(ctx)
+                c.cairo_translate(ctx, x, y)
+                if len(item) >= 4:
+                    c.cairo_rotate(ctx, item[3]/1000)
+                if slot == 0:
+                    c.cairo_scale(ctx, item[4]/width, item[4]/height)
+                c.cairo_set_source_surface(ctx, image, -width/2, -height/2)
+                # GOOD can run a convolution for every 1.5x label and rim.
+                # Bilinear keeps the antialiased edges on rotating markers.
+                c.cairo_pattern_set_filter(c.cairo_get_source(ctx), 4)  # CAIRO_FILTER_BILINEAR
+                if slot == 0:
+                    c.cairo_identity_matrix(ctx)
+                    c.cairo_mask_surface(ctx, *self.mask)
+                else:
+                    c.cairo_paint(ctx)
+                c.cairo_restore(ctx)
+            if c.cairo_status(ctx) or c.cairo_surface_status(self.image):
+                raise RuntimeError("浮窗图层合成失败")
+        finally:
+            c.cairo_destroy(ctx)
+
     def update(self, frame: Frame):
-        if not self.frame or frame.png != self.frame.png:
-            offset = 0
-
-            @PngRead
-            def read_png(_closure, dest, length):
-                nonlocal offset
-                if offset + length > len(frame.png):
-                    return 10  # CAIRO_STATUS_READ_ERROR
-                C.memmove(dest, frame.png[offset:offset + length], length)
-                offset += length
-                return 0
-
-            image = self.cairo.cairo_image_surface_create_from_png_stream(read_png, None)
-            if self.cairo.cairo_surface_status(image):
-                self.cairo.cairo_surface_destroy(image)
-                raise ValueError("无法解码浮窗 PNG")
+        if isinstance(frame.png, Scene):
+            self._compose(frame.png, placement(*self.dimensions, frame.position, frame.size)[2])
+        elif not self.frame or frame.png != self.frame.png:
+            image = self._decode(frame.png)
             if self.image:
                 self.cairo.cairo_surface_destroy(self.image)
             self.image = image
+            self.backing = IMAGE_SIZE
         if self.frame is None:
             self.x.XMapRaised(self.display, self.window)
         self.frame = frame
@@ -289,11 +455,21 @@ class Overlay:
         x, y, scale = placement(*self.dimensions, frame.position, frame.size)
         ctx = c.cairo_create(self.surface)
         try:
-            c.cairo_set_operator(ctx, 0)  # CLEAR, including the previous position
-            c.cairo_paint(ctx)
-            c.cairo_set_operator(ctx, 2)  # OVER, premultiplied ARGB
+            # With fixed placement, touch only the HUD rectangle. Clear the
+            # whole transparent plane on startup, a move, or a screen resize.
+            bounds = (self.dimensions, x, y, scale)
+            if bounds == self.bounds:
+                c.cairo_rectangle(ctx, x-2, y-2, IMAGE_SIZE[0]*scale+4, IMAGE_SIZE[1]*scale+4)
+                c.cairo_clip(ctx)
+            self.bounds = bounds
+            if frame.opacity < 1:
+                c.cairo_set_operator(ctx, 0)  # CLEAR, including the previous position
+                c.cairo_paint(ctx)
+                c.cairo_set_operator(ctx, 2)  # OVER, premultiplied ARGB
+            else:
+                c.cairo_set_operator(ctx, 1)  # SOURCE also replaces transparent pixels
             c.cairo_translate(ctx, x, y)
-            c.cairo_scale(ctx, scale, scale)
+            c.cairo_scale(ctx, scale*IMAGE_SIZE[0]/self.backing[0], scale*IMAGE_SIZE[1]/self.backing[1])
             c.cairo_set_source_surface(ctx, self.image, 0, 0)
             c.cairo_paint_with_alpha(ctx, frame.opacity)
             c.cairo_surface_flush(self.surface)
@@ -322,6 +498,12 @@ class Overlay:
                 self._paint()
 
     def close(self):
+        for image, _, _ in self.layers.values():
+            self.cairo.cairo_surface_destroy(image)
+        self.layers.clear()
+        if self.mask:
+            self.cairo.cairo_surface_destroy(self.mask[0])
+            self.mask = None
         if self.image:
             self.cairo.cairo_surface_destroy(self.image)
         if self.surface:
