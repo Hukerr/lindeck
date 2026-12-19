@@ -46,6 +46,7 @@ function harness(initial = {}, plans = [], home) {
           trackers.push(this);
         }
         start(route) { this.route = route; }
+        retarget(route,anchors) { if(!anchors?.length) return false; this.route=route; return true; }
         focus(point,_from,next) { this.focused = point; this.next=next; }
         close() { this.closed = true; }
         recalibrate(crop) { this.crop = crop; }
@@ -372,6 +373,40 @@ test("skipping multiple targets preserves an unvisited teleport once and never r
   h.guide.close();
 });
 
+test("a bookmark on another route keeps live follow and pause only within the current game",async()=>{
+  const plans=capeGuide(), course=plans.at(-1);
+  const h=harness({},plans), g=h.guide;
+  await g.start();
+  g.move(8);
+  g.shiftAction(1);
+  const entry=g.bookmarks[0].mark;
+  g.configure({route:course.sections[0].id});
+  const other=g.bookmarks.find(b=>b.mark.route!==entry.route).mark;
+  g.begin();
+  await flush();
+  g.togglePause();
+  const old=h.trackers.at(-1);
+  g.restoreBookmark(entry);
+  await flush();
+  assert.ok(g.tracking && g.paused && g.canTrack);
+  assert.equal(g.progress.index,8);
+  assert.equal(g.checkpoint.via.mode,"portal");
+  const tracker=h.trackers.at(-1);
+  assert.ok(tracker.permitted());
+  assert.equal(tracker.focused.mode,"portal");
+  assert.equal(tracker,old,"keep the running camera and its current map");
+  await tracker.output({chart:{},fix:{x:1230,y:870,score:.95,margin:.14,span:119},heading:42,status:"ok"});
+  await flush();
+  assert.equal(h.frames.at(-1).draw,"8/42");
+  h.steam.MainRunningApp={appid:808,display_name:"原神"};
+  g.restoreBookmark(other);
+  await flush();
+  assert.ok(!g.tracking && !tracker.permitted());
+  g.restoreBookmark(entry);
+  assert.equal(g.tracking,false,"a saved step cannot authorize a new session");
+  g.close();
+});
+
 test("a deliberate pause survives changing scope as well as closing quick access", async()=>{
   const plans=capeGuide();
   const h=harness({online:false},plans);
@@ -382,10 +417,10 @@ test("a deliberate pause survives changing scope as well as closing quick access
   h.guide.setPanelOpen(true);
   h.guide.configure({route:plans.at(-1).sections[0].id});
   h.guide.setPanelOpen(false);
-  assert.equal(h.trackers.length,2);
-  assert.equal(h.trackers[0].closed,true);
+  assert.equal(h.trackers.length,1);
+  assert.ok(!h.trackers[0].closed);
   assert.equal(h.guide.paused,true);
-  const t=h.trackers[1], {x,y}=t.focused;
+  const t=h.trackers[0], {x,y}=t.focused;
   const sample=async start=>{
     for (let i=0;i<8;i++) {
       h.clock(start+i*400);

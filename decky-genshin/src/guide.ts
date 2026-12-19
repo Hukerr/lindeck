@@ -282,12 +282,11 @@ export class Guide {
     if (index===null) return;
     // Set route + cursor together. A transient focus on the default target
     // would replace the restored via before the second render.
-    if (this.route.id!==route.id) {
-      this.stopTracking();
-      this.settings={...this.settings,route:route.id};
-    }
+    const restart=this.route.id!==route.id ? this.switchTrackingRoute(route) : undefined;
+    this.settings={...this.settings,route:route.id};
     this.progress=resume(route,this.settings.ledger);
     this.move(index);
+    if (restart && this.canTrack) this.setTracking(true,restart.nearby,restart.paused);
   }
   shiftAction(delta:1|-1) {
     if (!this.ready || this.disposed || this.settings.off || !this.guided || this.progress.reviewing) return;
@@ -483,13 +482,10 @@ export class Guide {
       if (!this.lookup.has(change.route)) return;
     }
     const changed = !!change.route && change.route !== this.settings.route;
-    const switchRoute = changed && this.tracking && currentGame().id===this.trackingGame;
-    const wasNearby = this.nearMode;
-    const wasPaused = this.autoPaused;
     const mapChange = change.online!==undefined && change.online!==this.settings.online;
     if (change.pair!==undefined && change.pair!==this.settings.pair) this.keys.reset();
-    if (changed || change.enabled === false || mapChange ||
-        change.binding !== undefined) this.stopTracking();
+    if (change.enabled === false || mapChange || change.binding !== undefined) this.stopTracking();
+    const restart=changed ? this.switchTrackingRoute(this.lookup.get(change.route!)!) : undefined;
     this.settings = { ...this.settings, ...change };
     if (mapChange) {
       this.terrain=undefined;
@@ -512,7 +508,7 @@ export class Guide {
     }
     this.save();
     this.updateGame(true);
-    if (switchRoute && this.canTrack) this.setTracking(true,wasNearby,wasPaused);
+    if (restart && this.canTrack) this.setTracking(true,restart.nearby,restart.paused);
   }
 
   private save() {
@@ -535,15 +531,39 @@ export class Guide {
     if (this.ready && !this.disposed && this.saveError) this.save();
   }
 
-  private stopTracking(reason = "") {
+  private resetLeg() {
     this.book.pause();
-    this.pendingGame = 0;
-    this.pendingNear = this.nearMode = this.autoPaused = false;
     this.lastAuto=undefined;
     this.keys.clear();
     this.nearbyStart.reset();
     this.arrival.reset();
-    this.progress.countdown = undefined;
+    this.progress.countdown=undefined;
+  }
+
+  private switchTrackingRoute(route:Route) {
+    this.resetLeg();
+    if (!this.tracker) return;
+    if (!this.canTrack || currentGame().id!==this.trackingGame) {
+      this.stopTracking();
+      return;
+    }
+    const plan=this.byRoute.get(route.id);
+    if (this.tracker.retarget(route,plan?.anchors)) {
+      this.nearMode=this.nearMode && plan?.kind!=="guided";
+      this.autoPaused=this.autoPaused && (plan?.kind==="guided" || this.settings.auto);
+      return;
+    }
+    // Single-chart walks have no regional search plan. Start their own
+    // chart only after the route and any bookmarked stage are both set.
+    const restart={nearby:this.nearMode,paused:this.autoPaused};
+    this.stopTracking();
+    return restart;
+  }
+
+  private stopTracking(reason = "") {
+    this.resetLeg();
+    this.pendingGame = 0;
+    this.pendingNear = this.nearMode = this.autoPaused = false;
     this.tracker?.close();
     this.tracker = undefined;
     this.timing=undefined;
@@ -658,6 +678,7 @@ export class Guide {
       paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
       buttons:this.settings.buttons && this.keys.verified, unsaved:Boolean(this.saveError),
       cameraStatus:this.cameraStatus, anchors:this.plan?.anchors,
+      manualPreview:this.active && !this.tracking && !this.pendingGame,
       loading:this.terrain?.loading,offline:!this.settings.online,retrying:this.terrain?.retryAt!==undefined };
   }
 

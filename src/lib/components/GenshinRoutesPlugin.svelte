@@ -163,7 +163,7 @@
             <RefreshCw class="h-3.5 w-3.5 animate-spin" />正在安装…
           {:else}
             <Download class="h-3.5 w-3.5" />
-            {["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.7.1"].includes(status?.installed_version ?? "") ? "更新到 0.8.0" : status?.installed_version != null ? "重新安装" : "安装跑图助手"}
+            {["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.8.0"].includes(status?.installed_version ?? "") ? "更新到 0.8.1" : status?.installed_version != null ? "重新安装" : "安装跑图助手"}
           {/if}
         </button>
       {:else}
@@ -215,7 +215,7 @@
       {/if}
       {#if !status.bundled && status.installed_version == null}
         此版本未内置插件包。可在「游戏模式与插件 → 导入本地 .zip」选择
-        <code class="font-mono break-all">LinDeckGenshinRoutes-0.8.0.zip</code>。
+        <code class="font-mono break-all">LinDeckGenshinRoutes-0.8.1.zip</code>。
       {/if}
     </div>
   {/if}
@@ -223,7 +223,7 @@
   {#if confirming}
     <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
       <p class="flex-1 min-w-[200px] leading-relaxed text-ink">
-        将安装跑图助手 0.8.0 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
+        将安装跑图助手 0.8.1 并<strong>重启 Decky</strong>，其他插件会短暂中断。保留已有设置，可能需要管理员授权。
       </p>
       <div class="flex items-center gap-2">
         <button type="button" class="ld-btn-ghost rounded-lg px-3 py-2 cursor-pointer" onclick={() => (confirming = false)}>取消</button>

@@ -157,6 +157,35 @@ test("changing the target never fabricates a fix and teleporting requires two fr
   h.t.close();
 });
 
+test("single-route charts do not switch to an empty regional cache",async()=>{
+  const h=harness();
+  await h.t.start(zone);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  assert.equal(h.t.retarget(zone,anchors),false);
+  h.t.close();
+});
+
+test("changing the active route keeps the current chart and lock while prioritising the next area",async()=>{
+  const h=harness();
+  await h.t.start(zone,0,anchors);
+  await h.next();
+  const chart=h.events.at(-1).chart;
+  const next={start:{x:-1300,y:5},points:[{x:-1340,y:0}]};
+  assert.ok(h.t.retarget(next,anchors));
+  h.t.focus(next.points[0],next.start);
+  h.io.fix={...h.io.fix,x:11};
+  await h.next();
+  assert.equal(h.events.at(-1).chart,chart);
+  assert.ok(h.events.at(-1).fix.x>7);
+  assert.ok(!h.calls.includes("stop_capture"));
+  await h.advance(800);
+  assert.equal(h.areas[1].x,-1280);
+  assert.ok(!h.t.retarget(next,[]));
+  h.t.close();
+  assert.ok(!h.t.retarget(zone,anchors));
+});
+
 test("sparse frames cover both terrain filters and the full heading detector, with fresh repeats only after lock",async()=>{
   const h=harness();
   const indices=vision.sampleIndices();

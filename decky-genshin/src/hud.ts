@@ -51,17 +51,6 @@ export function legFor(route: Route, index: number, from = index - 1, stage = 0)
     y:transfer || clipped ? target.y : (start.y+target.y)/2};
 }
 
-// A remote transfer previews its destination on both the panel and the
-// overlay. Once across the sea a regular atlas walk resumes normal guidance.
-export function transferView(leg:ReturnType<typeof legFor>, fix:Fix|null) {
-  const from=fix ?? leg.start;
-  const distance=Math.hypot(leg.target.x-from.x,leg.target.y-from.y);
-  const {scripted}=leg;
-  const crossing=leg.crossing && (scripted || !fix || distance>240);
-  const transport=scripted && (leg.teleport || crossing);
-  return {crossing,transport,previewTransfer:(transport || crossing) && distance>80};
-}
-
 export async function mapImages(route: Route, index: number, from?: number, online=true, stage=0): Promise<Terrain[]> {
   const leg=legFor(route,index,from,stage);
   // Project each tile once, in world coordinates. Previous tiles can remain
@@ -139,7 +128,7 @@ async function buildCanvas(area: Area, overview:boolean,online:boolean) {
 
 type Cues = {
   paused:boolean; nearby:boolean; recent:number; buttons:boolean; unsaved:boolean;
-  cameraStatus?:string; stage?:CheckpointState; careful?:boolean; auto?:boolean;
+  cameraStatus?:string; manualPreview?:boolean; stage?:CheckpointState; careful?:boolean; auto?:boolean;
   anchors?:readonly Anchor[]; loading?:boolean; offline?:boolean; retrying?:boolean;
 };
 
@@ -249,7 +238,10 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const {start,direction}=leg;
   const fix=live?.fix ?? null;
   const heading=fix && Number.isFinite(live?.heading) ? live!.heading : null;
-  const {crossing,transport,previewTransfer}=transferView(leg,fix);
+  // A transfer changes the instruction and suppresses walking directions.
+  // It must never replace a live camera with the destination preview.
+  const crossing=leg.crossing && (leg.scripted || !fix || Math.hypot(leg.target.x-fix.x,leg.target.y-fix.y)>240);
+  const transport=leg.scripted && (leg.teleport || crossing);
   const mark=stage?.last;
   const back=!transport && stage?.frozen && fix && mark?.x!==undefined && mark.y!==undefined
     ? {...leg.target,x:mark.x,y:mark.y,name:"上次停留处"} : null;
@@ -267,7 +259,7 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
     reward?.no.match(/\d+(?:[–-]\d+)?/)?.[0] ?? String(index+1);
   const chart=live?.chart;
   const terrain=paintCompass(context,{
-    area:leg,fix:previewTransfer ? null : fix,heading,start,target,
+    area:leg,fix,heading,start,target,
     chart:chart && {...chart,image:chart.canvas},tiles,anchors:cues?.anchors ?? [],
     label,link:!transport && !crossing && !finished && !done && !leg.clipped,done,
   },layers);
@@ -291,9 +283,10 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const message=finished ? (collected.length===route.points.length ? "本线已收齐" : "已走完 · 待核 "+visited.length)
     : done ? "已收集" : countdown ? countdown+" 秒后切换" : cue;
   const title=reward ? reward.no.replace(/^箱 /,"宝箱 ").replace(" · 主线核对"," · 主线") : target.name;
-  const directionMode=previewTransfer ? "目的地 · 北向上" : "路线预览 · 北向上";
+  const preview=!searching && cues?.manualPreview ? "定位未开 · 按路线出发" :
+    transport || crossing ? "目的地 · 北向上" : "路线预览 · 北向上";
   const state=cues?.paused ? "切点暂停" : progress.reviewing ? "复核" :
-    !fix || previewTransfer ? directionMode : (heading==null ? "北向上 · " : "")+"约 "+Math.round(distance)+" 格";
+    !fix ? preview : (heading==null ? "北向上 · " : "")+"约 "+Math.round(distance)+" 格";
   const place=pin.chapter?.name.replace(/^岩神瞳 · /,"").split(" · ")[0] ?? pin.anchor?.place ?? route.area;
   const tag=pin.layer ? ["","地下","水下","水下洞穴"][pin.layer]+" · " : "";
   const action=via?.name.replace(/^沉玉谷·/,"").replace("七天神像","神像")

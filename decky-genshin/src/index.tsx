@@ -20,7 +20,7 @@ import harbor from "./harbor.json";
 import treasure from "./treasure.json";
 import oculiOrder from "./oculiOrder.json";
 import oculiTips from "./oculiTips.json";
-import { legFor, transferView } from "./hud";
+import { legFor } from "./hud";
 import { AtlasMap } from "./AtlasMap";
 import atlas from "./atlas.json";
 
@@ -54,14 +54,13 @@ function Panel({ guide }: { guide: Guide }) {
   const script = pin?.script;
   const leg=legFor(route,index,from,reviewing ? script?.via?.length : stage.index);
   const { target, start, teleport } = leg;
-  const {previewTransfer}=transferView(leg,guide.position);
   const manual = !s.auto || (s.careful && (stage.via ? stage.via.manual : script?.manual));
   const reward = script && nextReward(script,stage.index);
   const bookmarks = choose ? guide.bookmarks : [];
   const guides=guide.plans.filter(p=>p.kind==="guided");
   const home=guides.find(p=>p.nation===plan?.nation);
   const nations=[...new Set(guide.plans.map(p=>p.nation))];
-  const headingUp=!previewTransfer && guide.located && guide.heading!=null;
+  const headingUp=guide.located && guide.heading!=null;
   const done = collected.includes(target.id);
   const pending = visited.includes(target.id);
   const visual = guide.tracking;
@@ -212,13 +211,13 @@ function Panel({ guide }: { guide: Guide }) {
           {visual && actions}
           {visual ?
             <div style={{marginTop:5,color:guide.located ? "#95eeda" : "#ffdb95"}}>
-              {guide.located ? (previewTransfer ? "目的地 · 北向上" : headingUp ? "朝前导航" : "北向上")
+              {guide.located ? (headingUp ? "实时跟随 · 朝前" : "实时跟随 · 北向上")
                 : guide.trackingStatus || "正在定位…"}
               {guide.paused ? " · 已暂停切点" : guide.located && !reviewing && !guide.finished &&
                 (manual ? " · 等待确认" : " · 收起侧栏后自动切点")}
             </div> :
             <div style={{marginTop:5}}>{guide.recognized
-              ? "小地图请固定北向上。画面仅在本机识别，断点会保存估算位置。"
+              ? "点「按路线出发」跟随当前位置。游戏小地图请固定北向上。画面仅在本机识别，断点会保存估算位置。"
               : "路线预览 · 进入原神后可开始导航"}</div>}
           {guide.mapStatus==="地形加载失败" && !guide.located &&
             <DialogButton onClick={()=>guide.retryTerrain()}>重新加载地形</DialogButton>}
@@ -373,7 +372,7 @@ function Panel({ guide }: { guide: Guide }) {
     {more && <PanelSection title="指引设置">
       <PanelSectionRow>
         <ToggleField label="游戏内悬浮路线" checked={s.enabled}
-          description={guide.showing ? "悬浮窗已显示，关掉侧栏即可继续跑图。" :
+          description={guide.showing ? (visual ? "收起侧栏后继续跟随当前位置。" : "当前仅显示路线。点「按路线出发」开启实时跟随。") :
             !s.enabled ? "进入原神后显示，白圈为路线起点，金色菱形为目标。" :
             guide.recognized ? "正在准备浮窗" : "等待原神启动。快捷方式改过名可在下方绑定。"}
           onChange={enabled => guide.configure({ enabled })} />

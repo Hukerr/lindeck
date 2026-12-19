@@ -164,13 +164,24 @@ export class Tracking {
 
   async start(route: Route, index = 0, anchors: readonly XY[] = []) {
     if (!this.valid()) return;
-    if (anchors.length && route.points?.[index]) {
-      // Some islands and map edges have no waypoint. Include each distinct
-      // route cell once, without sorting thousands of targets on every leg.
-      this.anchors = [route.start, ...anchors, ...publicCells(route.points)];
+    if (route.points?.[index] && anchors.length) {
+      this.setAnchors(route,anchors);
       this.focus(route.points[index],route.points[index-1] ?? route.start,route.points[index+1]);
     }
     await this.prepare(route,0);
+  }
+
+  // Selecting a different route changes the public search order, not the
+  // player's location. The caller focuses the exact restored action next.
+  retarget(route: Route, anchors: readonly XY[] = []) {
+    if (this.closed || !this.plan.length || !anchors.length) return false;
+    this.setAnchors(route,anchors);
+    return true;
+  }
+
+  private setAnchors(route:Route, anchors: readonly XY[]) {
+    // Some islands and map edges have no waypoint of their own.
+    this.anchors = [route.start, ...anchors, ...publicCells(route.points)];
   }
 
   // Don't start the screen reader until a usable chart has loaded. With no

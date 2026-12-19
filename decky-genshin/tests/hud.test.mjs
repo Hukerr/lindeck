@@ -190,27 +190,76 @@ test("live layers reuse terrain and glyphs across a full turn, replace it on a c
   }
 });
 
-test("a remote portal preview only draws the destination terrain and stops giving turns",()=>{
-  const {hud,labels,rotations,draws}=renderer();
+test("a distant portal follows the player, keeps the exit on the rim and only previews on loss",()=>{
+  const {hud,labels,rotations,draws,requests}=renderer();
   const route=guidedPlan(plans,"蒙德",JSON.parse(readFileSync(new URL("../src/cape.json",import.meta.url),"utf8"))).all;
-  const via=route.points[8].script.via;
-  const target=via[1];
+  const target=route.points[8].script.via[1];
   const tile={x:target.x,y:target.y,span:448,image:{}};
-  const frame={fix:{x:target.x-1500,y:target.y,span:357},heading:90,status:"已定位"};
-  hud.paint(route,{...step,index:8,from:7},[tile],frame,{recent:-1,stage:{index:1,total:2,via:target}});
-  assert.equal(rotations[0],0);
-  assert.equal(draws.at(-1)[0],tile.image);
-  assert.ok(labels.some(([s])=>s==="门"));
-  labels.length=draws.length=rotations.length=0;
+  const fix={x:target.x-1500,y:target.y,span:357};
+  const chart={...fix,span:1024,canvas:{}};
+  const progress={...step,index:8,from:7};
   // A saved spot at the portal entrance must never replace the exit marker.
-  const last={x:frame.fix.x,y:frame.fix.y};
-  hud.paint(route,{...step,index:8,from:7},[tile],frame,{recent:-1,
-    stage:{index:1,total:2,via:target,frozen:true,last}});
+  const cues={recent:-1,stage:{index:1,total:2,via:target,frozen:true,last:fix}};
+  for (const heading of [90,null,270]) {
+    labels.length=draws.length=rotations.length=0;
+    hud.paint(route,progress,[tile],{chart,fix,heading,status:"已定位"},cues);
+    assert.equal(rotations[0],heading===null ? 0 : -heading*Math.PI/180);
+    assert.deepEqual(draws.map(d=>d[0]),[chart.canvas]);
+    assert.ok(labels.some(([s])=>s==="门"));
+    assert.ok(labels.some(([s])=>s.includes("1500 格")));
+    assert.ok(labels.some(([s])=>s.includes("传送门")));
+    assert.ok(!labels.some(([s])=>/断点|已到达附近|目的地|^起$|转|直行/.test(s)));
+  }
+  labels.length=draws.length=rotations.length=0;
+  hud.paint(route,progress,[tile],{chart,fix:null,heading:70,status:"未见角色箭头"},cues);
   assert.equal(rotations[0],0);
-  assert.ok(labels.some(([s])=>s==="门"));
+  assert.deepEqual(draws.map(d=>d[0]),[tile.image]);
   assert.ok(labels.some(([s])=>s==="目的地 · 北向上"));
-  assert.ok(!labels.some(([s])=>s==="断点" || s==="已到达附近"));
-  assert.ok(!labels.some(([s])=>/^起$|转|直行/.test(s)));
+  assert.ok(labels.some(([s])=>s==="未见角色箭头"));
+  assert.equal(requests.length,0);
+});
+
+test("Cape chest 3 moves the actual terrain on walks and turns before a distant warp",()=>{
+  const {hud,document,requests}=renderer();
+  const route=guidedPlan(plans,"蒙德",JSON.parse(readFileSync(new URL("../src/cape.json",import.meta.url),"utf8"))).all;
+  const target=route.points[0].script.via[0];
+  const cues={recent:-1,stage:{index:0,total:1,via:target}};
+  const chart={x:1280,y:640,span:1024,canvas:{}};
+  const tiles=[{x:target.x,y:target.y,span:448,image:{}}];
+  const original=globalThis.document;
+  globalThis.document=document;
+  try {
+    const layers=new Layers();
+    const render=(x,h)=>{
+      const frame={fix:{x,y:399,span:300},heading:h,status:"已定位",chart};
+      const scene=hud.compose(layers,route,step,tiles,frame,cues);
+      const bytes=Buffer.from(scene.draw,"base64");
+      assert.equal(bytes[0],128,"terrain must be drawn");
+      return {x:bytes.readInt16BE(1),y:bytes.readInt16BE(3),rotation:bytes.readInt16BE(5)};
+    };
+    const a=render(1216,0), b=render(1232,0);
+    assert.ok(b.x<a.x && b.y===a.y,"eastward movement must shift the ground west");
+    const angles=new Set();
+    for(let h=0;h<360;h+=6) angles.add(render(1232,h).rotation);
+    assert.equal(angles.size,60);
+    assert.equal(requests.length,0);
+  } finally {
+    if(original)globalThis.document=original;
+    else delete globalThis.document;
+  }
+});
+
+test("manual HUD shows how to start tracking, and does not label a live or lost fix as manual",()=>{
+  const {hud,labels}=renderer();
+  const route=plans[0].all, cues={recent:-1,manualPreview:true};
+  hud.paint(route,step,[],undefined,cues);
+  assert.ok(labels.some(([s])=>s.includes("定位未开")));
+  assert.ok(labels.some(([s])=>s.includes("按路线出发")));
+  for(const fix of [null,{x:0,y:0,span:119}]) {
+    labels.length=0;
+    hud.paint(route,step,[],{fix,heading:null,status:"等待新画面"},cues);
+    assert.ok(!labels.some(([s])=>s.includes("定位未开")));
+  }
 });
 
 test("Cape Oath chest 3 falls back to a different zoom at the same waypoint",async()=>{
