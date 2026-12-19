@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.22",
+    app_version: "0.9.23",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.22";
+  const latest = "0.9.23";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手 v0.7.1 修复地形加载失败`,
-    "- 更新 LinDeck 后，请到「游戏专区 → 原神」点「更新到 0.7.1」。安装会重启 Decky，保留已有进度。",
-    "- 修复部分掌机首次加载地形失败的问题。详细地形缺图时，圆图会尝试其他缩放级别。",
-    "- 网络中断时自动重试三次，恢复联网后也可以点「重新加载地形」。",
+    `### LinDeck v${latest} 原神跑图助手 v0.8.0 支持一键关闭，改进转向与路线指引`,
+    "- 更新 LinDeck 后，请到「游戏专区 → 原神」点「更新到 0.8.0」。安装会重启 Decky，保留已有进度。",
+    "- 侧栏顶部可关闭助手，保留收集记录和断点。加快转向响应，减少重复绘制。",
+    "- 对照影月月的 199 集攻略，修正部分收集终点、传送落点和解谜顺序。",
   ].join("\n");
 
   return {
-    current_version: "0.9.22",
+    current_version: "0.9.23",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
