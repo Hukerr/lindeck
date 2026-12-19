@@ -77,7 +77,7 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件，支持蒙德与璃月的 201 段攻略、朝前导航和断点续跑。LinDeck v0.9.23 内置 0.8.0。进入「游戏专区 → 原神」安装或更新。不跑图时，可在侧栏顶部一键关闭并保留断点。详见[路线覆盖和使用说明](decky-genshin/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件，支持蒙德与璃月的 201 段攻略、朝前导航和断点续跑。LinDeck v0.9.24 内置 0.8.1。进入「游戏专区 → 原神」安装或更新，在游戏里点「按路线出发」开启实时跟随。不跑图时，可在侧栏顶部一键关闭并保留断点。详见[路线覆盖和使用说明](decky-genshin/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -104,7 +104,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.23/LinDeck-0.9.23-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.24/LinDeck-0.9.24-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -113,7 +113,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.23/LinDeck-0.9.23-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.24/LinDeck-0.9.24-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
