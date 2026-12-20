@@ -300,6 +300,27 @@ class MapCacheTests(unittest.IsolatedAsyncioTestCase):
             # Visual registration still requires a complete detailed reference.
             self.assertEqual(await widget.map_tiles(1254, 897.5, 512, True), [])
 
+    async def test_region_hints_are_offline_bounded_and_do_not_accept_partial_or_swapped_tiles(self):
+        widget = await self.plugin()
+        cells = [[0, 0], [1280, 640], [-1920, 0]]
+        with patch.object(main, "_read", side_effect=self.read):
+            self.assertEqual(len(await widget.map_tiles(1280, 640, 1024, True)), 9)
+        with patch.object(main, "_read") as network:
+            reopened = await self.plugin()
+            self.assertEqual(await reopened.cached_regions(cells), [1])
+            self.assertEqual(await reopened.cached_regions(cells*60), [])
+            self.assertEqual(await reopened.cached_regions([[True, 0], None, [1], [42, 0], ["xx", 0]]), [])
+            self.assertEqual(await reopened.cached_regions([[1280, 640], [10**500, 0]]), [0])
+            url = next(main._region(META, 1280, 640, 1024, True))[0]
+            path = self.directory / (main.sha256(url.encode()).hexdigest()+".tile")
+            path.unlink()
+            self.assertEqual(await reopened.cached_regions(cells), [])
+            # An advisory hit can go stale. Actual reads must still verify
+            # the checksum and may never fall through to the network.
+            path.write_bytes(bytes(96))
+            self.assertFalse(await reopened.map_tiles(1280, 640, 1024, True, False))
+            network.assert_not_called()
+
     async def test_private_cache_survives_restart_and_never_requests_when_offline(self):
         widget = await self.plugin()
         with patch.object(main, "_read", side_effect=self.read) as read:

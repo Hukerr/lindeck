@@ -3,7 +3,7 @@ import test from "node:test";
 import {readFileSync} from "node:fs";
 import {buildPlans} from "../src/planner.ts";
 import { calibration, cropWindow, Locator, Lock, bearing, turnCue,
-  locateAmong, publicCells, referenceAreas } from "../src/vision.ts";
+  locateAmong, publicCells, referenceAreas, sampleIndices } from "../src/vision.ts";
 
 // Synthetic terrain only. No user photos, cropped game images or tile data in fixtures.
 function terrain(x,y) {
@@ -84,6 +84,61 @@ test("300-unit outdoor views reject repeated terrain within and across reference
   assert.ok(first && Math.hypot(first.x-212,first.y-233)<6);
   assert.equal(await locateAmong([near,far],frame),null);
   assert.equal(await locateAmong([far,near],frame,first,()=>false,1,true),null);
+});
+
+// Two shorelines with similar colours. Only one has the right bends in
+// the paths and ridges. The fan and pins are drawn only on the minimap.
+function landscape(x,y,coast=false,shift=0) {
+  const sand=coast && x<117+Math.sin(y/31)*17+Math.cos(y/12)*4
+  if(sand)return [55,110,123]
+  const a= Math.sin((x+shift)/13)*Math.cos((y+shift)/19)+.6*Math.cos((2*x+y)/19)
+  const edge=Math.abs(y-163-17*Math.cos(x/19)-x*.07+shift)<3 ? -32 : 0
+  const path=Math.abs(x-149-10*Math.cos(y/11)+.06*y-shift)<4 ? 27:0
+  const h=9*a+path+edge
+  return [116+h,148+h*.9,75+h*.7]
+}
+function occupied(x,y,span,coast=false){
+  const pins=[[36,71],[101,98],[52,114],[121,56],[104,44]]
+  return image(160,(i,j)=>{
+    if(Math.hypot(i-80,j-80)<13)return [0,209,247];
+    for(const [u,v]of pins) {
+      const d=Math.abs(i-u)+Math.abs(j-v);
+      if(d<8)return [255,255,255]
+      if(d<10)return [34,46,54]
+    }
+    const fan=80-j>Math.abs(i-80)*1.1 ? 24:0;
+    return landscape(x+(i-80)*span/320,y+(j-80)*span/320,coast).map((v,k)=>v+fan+2*k)
+  })
+}
+
+test("masked minimap details distinguish a coast and a faint path from similar terrain",async()=>{
+  const keep=sampleIndices();
+  for (const coast of [true,false]) {
+    const map=new Locator(image(512,(x,y)=>landscape(x,y,coast)),512,{x:0,y:0,span:1024},false);
+    const decoy=new Locator(image(512,(x,y)=>landscape(x,y,coast,117)),512,{x:1920,y:0,span:1024},false);
+    for (const span of [300,357]) {
+      let prior;
+      const lock=new Lock();
+      for (let i=0;i<4;i++) {
+        const raw=occupied(145+i,182,span,coast);
+        const sparse=new Uint8ClampedArray(raw.length);
+        for (const p of keep) sparse.set(raw.subarray(p*4,p*4+4),p*4);
+        const fix=await locateAmong([decoy,map],sparse,prior,undefined,1,i===1);
+        assert.ok(fix && Math.hypot(fix.x+222-i*2,fix.y+148)<6,JSON.stringify({coast,span,i,fix}));
+        assert.ok(Math.abs(fix.span-span)<12);
+        assert.equal(!!lock.update(fix,100+i*150),i>0);
+        prior=fix;
+      }
+      assert.equal(await decoy.locate(occupied(145,182,span,coast)),null);
+    }
+  }
+});
+
+test("an icon-covered flat fill or blank patch cannot produce a landmark fix",async()=>{
+  const map=new Locator(atlas,512,{x:0,y:0,span:1024},false);
+  const frame=image(160,(x,y)=>Math.hypot(x-80,y-80)<14 ? [20,195,254] :
+    (x%32<8 && y%41<9) ? [253,254,254] : [100,153,75]);
+  assert.equal(await map.locate(frame),null);
 });
 
 test("two consistent fixes to acquire, no stale directions, reacquire after teleport",()=>{

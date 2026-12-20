@@ -1,5 +1,6 @@
 import { callable } from "@decky/api";
 import { estimateHeading } from "./heading";
+import { reliable } from "./journey";
 import { chartFor, chartForArea, type Chart, type NavigationFrame } from "./hud";
 import { cropWindow, locateAmong, Locator, Lock, publicCells, referenceAreas, sampleIndices, type Fix, type Area, type Calibration, type XY } from "./vision";
 import type { Route } from "./routes";
@@ -9,6 +10,7 @@ type Frame = { ok: false; error: string } | {
 };
 const capture = callable<[ReturnType<typeof cropWindow> & {samples?:string;pace?:"watch"|"turn"}, number?], Frame>("capture_minimap");
 const stop = callable<[], void>("stop_capture");
+const cachedRegions = callable<[[number,number][]],number[]>("cached_regions");
 
 const indices=sampleIndices();
 // Terrain uses 3×3 neighbourhoods at radius >=18 and texture checks
@@ -76,7 +78,9 @@ const OFFLINE_BATCH = 3;
 const FIRST_RETRY_MS = 1200;
 const BURST_MS = 1000/60;
 const TURN_MS = 1000/30;
-const WALK_MS = 1000/24;
+// After a recent loss, let the local worker wake the next request on
+// change. A long-lived map or cutscene still falls back to slow polling.
+const WAKE_MS = 3000;
 const PANEL_MS = 50;
 const recoveryDelay = (attempt: number) => Math.min(30000, FIRST_RETRY_MS * 2 ** Math.min(attempt - 1, 5));
 const transientCapture = /^(?:小地图取帧超时|小地图取帧失败|小地图取帧服务已退出|正在读取上一帧小地图|Gamescope 画面超时|读取 PipeWire 视频源超时)/;
@@ -117,6 +121,8 @@ export class Tracking {
   private lock = new Lock();
   private pixels = new Uint8ClampedArray(160*160*4);
   private repeat?: {token:string; candidate:Fix; heading:number|null};
+  private obscured?: {token:string; visible:boolean};
+  private lastLock = -Infinity;
   private steady = 0;
   private turnUntil = 0;
   private burstUntil = 0;
@@ -131,13 +137,16 @@ export class Tracking {
   private retry = new Map<string, { failures: number; after: number }>();
   private failures = 0;
   private nextRequest = 0;
-  private nextSweep = 0;
+  private cached = new Set<string>();
+  private indexed = false;
+  private checked = new Set<string>();
   private frameErrors = 0;
   private hidden = 0;
   private loading = "";
   private cursor = 0;
   private promoted = false;
   private misses = 0;
+  private unconfirmed = 0;
   private newest?: Reference;
   private width = 1280;
   private height = 800;
@@ -182,6 +191,9 @@ export class Tracking {
   private setAnchors(route:Route, anchors: readonly XY[]) {
     // Some islands and map edges have no waypoint of their own.
     this.anchors = [route.start, ...anchors, ...publicCells(route.points)];
+    this.indexed = false;
+    this.cached.clear();
+    this.checked.clear();
   }
 
   // Don't start the screen reader until a usable chart has loaded. With no
@@ -240,6 +252,26 @@ export class Tracking {
   }
 
   private async loadNext(nearbyOnly: boolean) {
+    // On a visible miss, check the existing disk cache once for this route.
+    // Hints can only schedule an offline read, never add a public centre or
+    // grant network access. An old backend can safely fall back to the sweep.
+    if (!nearbyOnly && this.online && this.active && !this.indexed) {
+      this.indexed = true;
+      const anchors=this.anchors;
+      const cells=this.plan.slice(0,128);
+      try {
+        const ids=await cachedRegions(cells.map(({x,y})=>[x,y]));
+        if (!this.valid() || anchors!==this.anchors) return;
+        for (const i of ids) {
+          if (!Number.isInteger(i) || i<0 || i>=cells.length) continue;
+          const id=key(cells[i]);
+          if (!this.cache.has(id) && !this.retry.has(id)) this.cached.add(id);
+        }
+      } catch { /* normal controlled map requests remain available */ }
+      // The panel may have closed or the minimap may have disappeared.
+      // Let a fresh capture decide whether to read the next chart.
+      return;
+    }
     // A cache miss is cheap, but an entire country should never be read in
     // one tick. Stop on the first success, cancellation or throttled request.
     for (let i=0; i<(this.online ? 1 : OFFLINE_BATCH); i++) {
@@ -251,11 +283,13 @@ export class Tracking {
     if (this.loading || !this.valid()) return;
     // Timers can fire a fraction of a millisecond before the scheduled tick.
     const now = performance.now()+1;
-    if (now < this.nextRequest) return;
+    const local=!nearbyOnly && this.cached.size ? this.plan.find(p=>
+      this.cached.has(key(p)) && !this.cache.has(key(p)) && !this.retry.has(key(p))) : undefined;
+    if (!local && now < this.nextRequest) return;
     // Once locked, skip the regional sweep entirely. Prefer untested
     // charts only at startup, otherwise retry in the selected leg's order.
-    const limit = nearbyOnly || now < this.nextSweep ? this.priority : this.plan.length;
-    let area:Area|undefined;
+    const limit = local ? 0 : nearbyOnly ? this.priority : this.plan.length;
+    let area=local;
     for (let i=0;i<limit;++i) {
       const candidate=this.plan[i], id=key(candidate);
       if (this.cache.has(id)) continue;
@@ -266,17 +300,26 @@ export class Tracking {
     }
     if (!area) return;
     const id = key(area);
+    this.cached.delete(id);
     this.loading = id;
     try {
       // Only centers generated from public route points and waypoints enter
       // this RPC. At most one request can be outstanding across all polls.
-      const chart = await chartForArea(area,false,this.online);
+      const chart = await chartForArea(area,false,this.online && !local);
       if (!this.valid()) return;
-      const ref = reference(chart,this.cache.size < 2 ? 512 : this.plan.length > 40 ? 224 : 256);
-      this.failures = 0;
+      // Give every new chart a full-resolution search. Keep the current
+      // view and the two most recent windows sharp; compact the rest.
+      const ref = reference(chart);
+      const sharp = [...this.cache.values()].filter(r => r!==this.active && r.chart.canvas.width>256);
+      for (const old of sharp.slice(0,-1)) {
+        this.locators.delete(old);
+        this.cache.set(key(old.chart),reference(old.chart,this.plan.length>40 ? 224 : 256));
+      }
+      if (!local) {
+        this.failures = 0;
+        this.nextRequest = performance.now() + (this.online ? 750 : 300);
+      }
       this.retry.delete(id);
-      this.nextRequest = performance.now() + (this.online ? 750 : 300);
-      this.nextSweep = performance.now() + (this.online ? (this.cache.size < 3 ? 1200 : 2400) : 450);
       ++this.revision;
       this.repeat=undefined;
       this.cache.set(id,ref);
@@ -294,7 +337,7 @@ export class Tracking {
         }
       }
     } catch {
-      if (this.closed) return;
+      if (this.closed || local) return;
       const attempt = (this.retry.get(id)?.failures ?? 0)+1;
       const ended = performance.now();
       this.nextRequest = ended + (this.online ? recoveryDelay(++this.failures) : 0);
@@ -332,6 +375,15 @@ export class Tracking {
       return refs.filter(r => distance(r.chart,hint) < r.chart.span/2 - hint.span*.35 + 34)
         .sort((a,b)=>distance(a.chart,hint)-distance(b.chart,hint)).slice(0,3);
     }
+    // During a disk sweep, do not scan the same two failed charts for
+    // every new window. A candidate is never accepted on this pass. Its
+    // next frame competes with the active and adjacent charts as usual.
+    if (this.newest && this.misses>=2 && !this.promoted && !hint &&
+        !this.checked.has(key(this.newest.chart))) {
+      const next=this.newest;
+      this.newest=undefined;
+      return [next];
+    }
     // Sweep cached regions in bounded batches, always testing the latest
     // arrival. The previous chart helps reacquire after a short obstruction.
     const batch = new Set<Reference>();
@@ -352,10 +404,13 @@ export class Tracking {
     this.generation++;
     this.options = options;
     this.repeat=undefined;
+    this.obscured=undefined;
+    this.lastLock=-Infinity;
     this.steady=0;
     this.lastTurn=this.turnUntil=this.burstUntil=0;
     this.lock = new Lock();
-    this.misses = 0;
+    this.misses = this.unconfirmed = 0;
+    this.checked.clear();
     this.hidden = 0;
     this.frameErrors = 0;
     clearTimeout(this.stale);
@@ -380,9 +435,11 @@ export class Tracking {
       const revision=this.revision;
       const prior=!full && this.lock.stable ? this.repeat : undefined;
       this.repeat=undefined;
-      const pace=!prior ? undefined : this.steady>=6 ? "watch" :
+      const blank=!full && !prior ? this.obscured : undefined;
+      this.obscured=undefined;
+      const pace=blank ? "watch" : !prior ? undefined : this.steady>=6 ? "watch" :
         performance.now()<this.burstUntil ? "turn" : undefined;
-      const frame = await capture(full ? area : {...area,samples:prior?.token ?? "",pace},waitMs);
+      const frame = await capture(full ? area : {...area,samples:prior?.token ?? blank?.token ?? "",pace},waitMs);
       if (!this.valid() || generation !== this.generation) return;
       if (!frame.ok) {
         clearTimeout(this.stale);
@@ -405,15 +462,29 @@ export class Tracking {
         await this.output({ chart, fix:null, heading:null, status:"正在调整画幅" });
         return;
       }
+      if (full) {
+        // Manual framing has a separate cadence. An offset player should
+        // neither back off the preview nor trigger a search across regions.
+        interval=125;
+        if (!this.fullFrame()) return;
+        if (!frame.rgb || frame.token) throw Error("缺少校准取景");
+        unpack(frame.rgb,false,this.pixels);
+        clearTimeout(this.stale);
+        this.lock = new Lock();
+        this.lastTurn=this.turnUntil=this.burstUntil=this.steady=0;
+        await this.output({chart,fix:null,heading:null,status:"正在校准"},this.pixels);
+        return;
+      }
       // A repeat acknowledgement still requires a fresh Gamescope sample.
       // Never reuse a fix after a loss, a source change or a cold search.
       const same=prior && frame.token===prior.token && frame.rgb===undefined ? prior : undefined;
-      if (!same && !frame.rgb) throw Error("缺少小地图画面");
+      const stillHidden=blank && frame.token===blank.token && frame.rgb===undefined;
+      if (!same && !stillHidden && !frame.rgb) throw Error("缺少小地图画面");
       const pixels=this.pixels;
-      const unchanged=same || (unpack(frame.rgb!,!!frame.token,pixels,frame.grid,!!prior && !!frame.token)
+      const unchanged=same || (!stillHidden && unpack(frame.rgb!,!!frame.token,pixels,frame.grid,!!prior && !!frame.token)
         ? prior : undefined);
-      const visible = !!same || pointerVisible(pixels);
-      const readable = visible && (!!unchanged || textured(pixels));
+      const visible = stillHidden ? blank.visible : !!same || pointerVisible(pixels);
+      const readable = !stillHidden && visible && (!!unchanged || textured(pixels));
       const heading = same ? same.heading : readable ? estimateHeading(pixels,160)?.degrees ?? null : null;
       const cancelled = () => this.closed || generation !== this.generation || performance.now()-begin > 1500;
       const refs = this.plan.length && readable && !unchanged ? this.regions() : [this.active];
@@ -423,14 +494,24 @@ export class Tracking {
             !!local && !this.lock.stable)
         : await this.locator(this.active).locate(pixels,local,cancelled,this.options.scale/100);
       if (!this.valid() || generation !== this.generation) return;
-      const measured = cancelled() ? null : candidate;
+      // A local candidate can pass the search threshold without passing
+      // the UI's reliability gate. Never cache it as a stationary player.
+      const measured = !cancelled() && reliable(candidate) ? candidate : null;
       const fix = this.lock.update(measured,performance.now());
       this.hidden = readable ? 0 : this.hidden+1;
+      if (fix) this.lastLock=receivedAt;
+      if (!readable && frame.token && receivedAt-this.lastLock<WAKE_MS)
+        this.obscured={token:frame.token,visible};
+      this.unconfirmed = fix || !readable ? 0 : this.unconfirmed+1;
+      // One candidate deserves a prompt second look. Repeated jumps between
+      // lookalikes must not suppress the regional search or the help prompt.
+      const unstable = !!measured && !!local && !fix && this.unconfirmed>=4;
+      const confirming = !!measured && !fix && !unstable;
       this.misses = measured ? 0 : !readable ? 1 : this.misses+1;
       if (fix && frame.token && measured && revision===this.revision) this.repeat={token:frame.token,candidate:measured,heading};
       // Pay for a higher cadence only during a turn. Ignore small heading
       // jitter and treat 359° → 1° as a two-degree change.
-      if(!fix || heading==null || full) this.lastTurn=this.turnUntil=this.burstUntil=0;
+      if(!fix || heading==null) this.lastTurn=this.turnUntil=this.burstUntil=0;
       else if(prior?.heading!=null) {
         const delta=Math.abs((heading-prior.heading+540)%360-180);
         if(delta>3) {
@@ -445,23 +526,39 @@ export class Tracking {
         }
       }
       this.steady=same ? this.steady+1 : 0;
-      if (this.hidden >= 3) interval = 350;
-      else if (this.misses > 12) interval=Math.max(800,2*(performance.now()-begin));
-      else if (!measured) interval=Math.max(this.misses>2 ? 385 : 95,2*(performance.now()-begin));
-      else if (full) interval=125;
+      if (this.obscured) interval=TURN_MS;
+      else if (this.hidden >= 3) interval = 350;
+      else if (unstable) interval=Math.max(125,2*(performance.now()-begin));
+      else if (this.misses > 12 && !this.cached.size)
+        interval=Math.max(this.checked.size>=this.plan.length ? 650 : 410,3*(performance.now()-begin));
+      else if (!measured && this.cached.size) interval=Math.max(TURN_MS,1.4*(performance.now()-begin));
+      else if (!measured) interval=Math.max(this.misses>2 ? 250 : 95,2*(performance.now()-begin));
       else if (this.steady>=6) interval=TURN_MS; // worker coalesces identical frames
       else if (receivedAt<this.burstUntil) interval=BURST_MS;
-      else if (receivedAt<this.turnUntil) interval=TURN_MS;
+      else if (frame.token || receivedAt<this.turnUntil) interval=TURN_MS;
       if (measured && !unchanged) {
         this.active = refs.sort((a,b) => distance(a.chart,measured)-distance(b.chart,measured))[0] ?? this.active;
       }
-      if (readable && !cancelled() && this.plan.length) void this.loadNext(!!measured || this.misses < 2);
+      if (!confirming && readable && !cancelled() && this.plan.length)
+        void this.loadNext(!!fix || this.unconfirmed<2);
       const willRetry = this.failures && [...this.retry.values()].some(r => Number.isFinite(r.after));
-      const search = this.loading ? (this.online ? "正在加载区域地标" : "正在读取离线地图")
-        : willRetry ? "参考图加载失败，稍后重试"
-        : !this.online ? "离线地图未匹配" : "未匹配到地形";
+      if (readable && !unchanged && !cancelled())
+        for (const ref of refs) this.checked.add(key(ref.chart));
+      const checked=!fix && readable ? this.plan.filter(a=>this.checked.has(key(a))).length : 0;
+      const exploring=!fix && readable && checked<this.plan.length && (this.loading || this.plan.some(p=>
+        !this.checked.has(key(p)) && this.retry.get(key(p))?.after!==Infinity));
+      const search = willRetry ? "参考图加载失败，稍后重试"
+        : exploring ? "搜图 "+checked+"/"+this.plan.length
+        : !this.online && checked<this.plan.length ? "离线图不全" : "检查小地图";
+      const help = fix || confirming ? undefined : this.hidden>=3
+        ? (visible ? "回到地面，往能看见道路或河岸的位置走几步。" : "关掉游戏菜单，检查左上角小地图的蓝色箭头是否对准取景中心。")
+        : this.unconfirmed<6 ? undefined
+        : willRetry ? "参考图暂时没加载完，正在重试。请检查网络或切换到已缓存的区域。"
+        : unstable ? "附近有相似地形。保持小地图北向上，走到路口或河岸再试。"
+        : search==="离线图不全" ? "缺少离线底图。开启联网加载米游社底图，再点开始跟跑。"
+        : "确认在所选地区的地面，游戏小地图固定北向上。收起侧栏走几步，仍未定位再校准取景。";
       const status = !visible ? "未见角色箭头" : !readable ? "小地图纹理不足" : !measured ? search
-        : !fix ? "正在确认位置" : heading == null ? "已定位 · 按北向指引"
+        : unstable ? "位置不稳" : !fix ? "正在确认位置" : heading == null ? "已定位 · 按北向指引"
         : "已定位 · 朝向 " + Math.round(heading)%360 + "°";
       clearTimeout(this.stale);
       if (fix) {
@@ -472,8 +569,8 @@ export class Tracking {
           }
         }, 1600);
       }
-      await this.output({ chart:this.active.chart, fix, heading:fix ? heading : null, status },
-        full && !frame.token ? pixels : undefined, full ? undefined : receivedAt);
+      await this.output({ chart:this.active.chart, fix, heading:fix ? heading : null, status, help },
+        undefined,receivedAt);
     } catch {
       if (!this.closed) this.fail("小地图取帧或识别失败，已切回手动路线。");
     } finally {
@@ -483,10 +580,8 @@ export class Tracking {
       if (!this.closed) {
         const wait=Math.max(5,Math.round(interval-(performance.now()-begin)));
         if(receivedAt!==undefined && generation===this.generation && typeof document!=="undefined" && document.hidden && wait<=1000) {
-          // The capture worker limits rapid turns. For ordinary travel, time
-          // the next request from receipt so backend waits never alternate.
-          const walkWait=Math.max(0,Math.round(WALK_MS-(performance.now()-receivedAt)));
-          void this.poll(interval<=TURN_MS ? 0 : interval===PANEL_MS ? walkWait : wait);
+          // The worker enforces both the walking and sharp-turn limits.
+          void this.poll(interval<=TURN_MS ? 0 : wait);
         } else {
           this.timeout = setTimeout(() => void this.poll(),wait);
         }
@@ -500,11 +595,14 @@ export class Tracking {
     clearTimeout(this.timeout);
     clearTimeout(this.stale);
     this.active = undefined;
+    this.obscured=undefined;
     this.newest = undefined;
     this.repeat=undefined;
     this.pixels.fill(0);
     this.cache.clear();
     this.locators.clear();
+    this.cached.clear();
+    this.checked.clear();
     this.retry.clear();
     this.anchors = [];
     this.plan = [];

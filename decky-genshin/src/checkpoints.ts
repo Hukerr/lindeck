@@ -212,7 +212,7 @@ export class Checkpoints {
     return this.transition(route,step,index,now,located(state.last) ? state.last : undefined);
   }
 
-  sample(route: Route, step: Step, fix: Fix | null, now: number, auto = true, careful = true): CheckpointState {
+  sample(route: Route, step: Step, fix: Fix | null, now: number, auto = true, careful = true, fast = false): CheckpointState {
     const state=this.current(route,step);
     const point: ScriptPoint | undefined=route.points[step.index];
     if (!point || step.reviewing || !fix || !validTime(now) || !coord(fix.x) || !coord(fix.y)
@@ -251,9 +251,10 @@ export class Checkpoints {
     }
     if (live.hold && distance(fix,live.hold)>=5) live.hold=undefined;
     // A single high score after a map loading screen is not a checkpoint.
-    if (reading.count<3 || now-reading.since<550) return state;
+    const settle = fast && state.via ? 280 : 550;
+    if (reading.count<3 || now-reading.since<settle) return state;
     live.frozen=false;
-    if (auto && !(careful && state.via?.manual) && !live.hold && reading.inside!==undefined && now-reading.inside>=550) {
+    if (auto && !(careful && state.via?.manual) && !live.hold && reading.inside!==undefined && now-reading.inside>=settle) {
       return this.transition(route,step,state.index+1,now,fix);
     }
     const previous=state.last;

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { readFileSync } from "node:fs";
 import * as vision from "../src/vision.ts";
+import { reliable } from "../src/journey.ts";
 import { buildPlans } from "../src/planner.ts";
 
 // Fake the Decky RPC and timers. No live video device or Steam UI is involved.
@@ -29,6 +30,7 @@ function harness(online=true) {
   let seq=0, now=0;
   const io = {
     capture_minimap: async () => frame(),
+    cached_regions: async () => [],
     stop_capture: async () => {},
     allowed: true,
     heading: { degrees:90 },
@@ -45,6 +47,7 @@ function harness(online=true) {
       if (!io.fix || (hint && Math.abs(io.fix.x-hint.x)>34)) return null;
       return refs.some(ref=>Math.max(Math.abs(io.fix.x-ref.area.x),Math.abs(io.fix.y-ref.area.y))<355) ? io.fix : null;
     }},
+    "./journey": {reliable},
     "./heading": {estimateHeading:()=>io.heading},
     "./hud": {chartFor:async(_route,network)=>{
       requests.push({network,now});return io.load({x:0,y:0,span:512});
@@ -205,13 +208,13 @@ test("sparse frames cover both terrain filters and the full heading detector, wi
   await h.t.start(zone,0,[zone.start]);
   await h.next();
   assert.ok(h.events.at(-1).fix);
-  assert.equal(h.now,50);
-  await h.advance(300);
+  assert.equal(h.now,33);
+  for(let i=0;i<6;++i) await h.next();
   assert.equal(h.scans.length,2);
   assert.deepEqual(requested.slice(0,3),["","",token]);
   assert.equal(h.events.at(-1).heading,90);
   await h.next();
-  assert.equal(h.now,383); // first watch, worker returns early on movement
+  assert.equal(h.now,8*33); // first watch, worker returns early on movement
   assert.ok(h.previews.every(p=>p===undefined));
   h.io.full=true;
   await h.next();
@@ -247,7 +250,7 @@ test("turning in place only rechecks the arrow, but any terrain change forces a 
     assert.equal(h.events.at(-1).heading,90+i*5);
   }
   assert.equal(h.scans.length,2);
-  assert.equal(h.now,50+50+7*33);
+  assert.equal(h.now,9*33);
   mutate(80,99);
   await h.next();
   assert.equal(h.scans.length,3);
@@ -274,14 +277,14 @@ test("fast turns briefly increase cadence, but wraparound, jitter and standing s
   const delay=()=>[...h.timers.values()].find(v=>v.ms!==1600).ms;
   h.io.heading={degrees:1};
   await h.next();
-  assert.equal(delay(),50);
+  assert.equal(delay(),33);
   h.io.heading={degrees:61};
   await h.next();
   assert.equal(delay(),17);
   for(let i=0;i<9;++i) await h.next();
   assert.equal(delay(),33);
   for(let i=0;i<4;++i) await h.next();
-  assert.equal(delay(),50);
+  assert.equal(delay(),33);
   // A 12° jump over a long interval does not justify a 60 Hz burst.
   h.io.heading={degrees:73};
   await h.next();
@@ -293,7 +296,70 @@ test("fast turns briefly increase cadence, but wraparound, jitter and standing s
   assert.equal(delay(),17);
   h.io.heading=null;
   await h.next();
-  assert.equal(delay(),50);
+  assert.equal(delay(),33);
+  h.t.close();
+});
+
+test("walking and fresh candidates use the worker clock, obscured samples wake on change without carrying a fix",async()=>{
+  const h=harness(), calls=[];
+  const answer=(seen,token)=>{
+    const raw=Buffer.from(frame(seen).rgb,"base64");
+    return {...frame(),token:token.repeat(32),
+      rgb:Buffer.concat(Array.from(vision.sampleIndices(),i=>raw.subarray(i*3,i*3+3))).toString("base64")};
+  };
+  const live=answer(true,"a"), menu=answer(false,"b");
+  let next=live;
+  h.io.capture_minimap=async area=>{
+    calls.push(area);
+    return area.samples===next.token ? {...next,rgb:undefined} : next;
+  };
+  const delay=()=>[...h.timers.values()].find(v=>v.ms!==1600).ms;
+  await h.t.start(zone,0,[zone.start]);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  next=menu;
+  await h.next();
+  for (let i=0;i<4;++i){
+    assert.equal(h.events.at(-1).fix,null);
+    assert.equal(h.events.at(-1).heading,null);
+    assert.ok(delay()<=34,delay());
+    await h.next();
+    assert.equal(calls.at(-1).pace,"watch");
+    assert.equal(calls.at(-1).samples,menu.token);
+  }
+  next=live;
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  assert.ok(delay()<=34);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  assert.ok(delay()<=34);
+  assert.equal(h.errors.length,0);
+  next=menu;
+  await h.next();
+  h.elapse(5000);
+  for (let i=0;i<4;i++)await h.next();
+  assert.ok(delay()>=200);
+  assert.equal(calls.at(-1).pace,undefined);
+  h.t.recalibrate(vision.calibration({dx:1}));
+  await h.next();
+  assert.equal(calls.at(-1).samples,"");
+  h.t.close();
+});
+
+test("cache sweep tests fresh cells promptly and validates a hit against multiple regions",async()=>{
+  const h=harness();
+  const pins=Array.from({length:14},(_,i)=>({x:640*(i+1),y:0}));
+  h.io.cached_regions=async refs=>refs.map((_,i)=>i);
+  h.io.fix={...h.io.fix,x:pins.at(-1).x};
+  await h.t.start(zone,0,pins);
+  for(let i=0;i<30 && !h.events.at(-1).fix;i++)await h.next();
+  assert.ok(h.events.at(-1).fix);
+  const scans=h.scans.reduce((n,r)=>n+r.centers.length,0);
+  assert.ok(scans<=25,"visited "+scans+" windows");
+  assert.ok(h.scans.at(-1).confirm && h.scans.at(-1).centers.length>=2);
+  assert.equal(h.requests.filter(r=>r.network).length,1);
+  assert.ok(h.now<900);
   h.t.close();
 });
 
@@ -347,7 +413,7 @@ test("a hidden panel paces motion, idle and occlusion without waiting on throttl
   await give(true);
   await start;
   await give(true);
-  assert.equal(requests.at(-1).wait,42);
+  assert.equal(requests.at(-1).wait,0); // capture.py enforces 30 Hz
   for(let n=0;n<6;++n)await give(true);
   assert.ok(h.events.at(-1).fix);
   assert.equal(requests.at(-1).wait,0);
@@ -394,6 +460,151 @@ test("cold searches progressively cover anchors and an occlusion hides all direc
   assert.equal(h.events.at(-1).fix,null);
   await h.next();
   assert.equal(h.events.at(-1).fix.x,-1297);
+  h.t.close();
+});
+
+test("a cold search can find an already cached distant chart before the next download",async()=>{
+  const h=harness();
+  const pins=Array.from({length:25},(_,i)=>({x:(i+1)*640,y:0}));
+  const far=pins.at(-1);
+  h.io.cached_regions=async centers=>{
+    assert.ok(centers.every(([x,y])=>x%640===0 && y%640===0));
+    return [centers.findIndex(([x])=>x===far.x)];
+  };
+  h.io.fix={...h.io.fix,x:far.x-29};
+  await h.t.start(zone,0,pins);
+  for(let i=0;i<6 && !h.events.at(-1).fix;i++) await h.next();
+  assert.equal(h.events.at(-1).fix?.x,far.x-29);
+  assert.equal(h.calls.filter(s=>s==="cached_regions").length,1);
+  assert.equal(h.requests.filter(r=>r.network).length,1);
+  assert.ok(h.requests.some(r=>!r.network));
+  assert.ok(h.now<750);
+  h.t.close();
+});
+
+test("an invalid cache hint cannot block normal downloads or promote a false fix",async()=>{
+  const h=harness();
+  h.io.fix=null;
+  h.io.cached_regions=async()=>[1,-1,100];
+  const load=h.io.load;
+  h.io.load=async area=>{
+    if (!h.requests.at(-1).network) throw Error("evicted");
+    return load(area);
+  };
+  await h.t.start(zone,0,anchors);
+  await h.advance(2000);
+  assert.ok(h.requests.some(r=>!r.network));
+  assert.ok(h.requests.filter(r=>r.network).length>1);
+  assert.ok(h.events.every(r=>r.fix===null && r.heading===null));
+  assert.equal(h.errors.length,0);
+  h.t.close();
+});
+
+test("calibration refreshes while the marker is outside the centre and doesn't scan unrelated areas",async()=>{
+  const h=harness();
+  h.io.full=true;
+  const original=h.io.fix;
+  h.io.fix=null;
+  h.io.capture_minimap=async()=>frame(false);
+  await h.t.start(zone,0,anchors);
+  for(let n=0;n<6;n++) await h.next();
+  assert.equal(h.now,750);
+  h.io.capture_minimap=async()=>frame();
+  for(let n=0;n<10;n++) await h.next();
+  assert.equal(h.now,2000);
+  assert.equal(h.requests.length,1);
+  assert.equal(h.scans.length,0);
+  assert.ok(h.previews.every(p=>p?.length===160*160*4));
+  assert.ok(h.events.every(e=>e.fix===null));
+  h.io.full=false;
+  h.io.fix=original;
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  h.t.close();
+});
+
+test("search progress, calibration and occlusion are distinct from an actual position",async()=>{
+  const h=harness();
+  const prior=h.io.fix;
+  h.io.fix=null;
+  await h.t.start(zone,0,anchors);
+  assert.match(h.events.at(-1).status,/搜.*1\/4/);
+  await h.advance(4800);
+  assert.ok(h.events.some(e=>e.help?.includes("北向上")));
+  assert.ok(h.events.every(e=>!e.fix && e.heading===null));
+  h.io.capture_minimap=async()=>frame(false);
+  await h.next();
+  assert.match(h.events.at(-1).status,/未见角色箭头/);
+  const count=h.requests.length;
+  for(let i=0;i<5;++i) await h.next();
+  assert.equal(h.requests.length,count);
+  h.io.capture_minimap=async()=>frame();
+  h.io.fix=prior;
+  await h.next();
+  assert.equal(h.events.at(-1).fix,null);
+  await h.next();
+  assert.ok(h.events.at(-1).fix);
+  assert.ok(!h.events.at(-1).help);
+  h.t.close();
+});
+
+test("a weak local resemblance cannot freeze the repeat token or suppress reacquisition",async()=>{
+  for (const rejected of [{score:.62},{margin:.04}]) {
+    const h=harness();
+    const good=h.io.fix;
+    await h.t.start(zone,0,anchors);
+    await h.next();
+    assert.ok(h.events.at(-1).fix);
+    h.io.fix={...good,...rejected};
+    await h.next();
+    assert.equal(h.events.at(-1).fix,null);
+    assert.equal(h.t.repeat,undefined);
+    await h.advance(1800);
+    assert.ok(h.requests.length>1);
+    assert.ok(h.events.at(-1).help?.includes("北向上"));
+    assert.ok(h.events.slice(2).every(e=>!e.fix && e.heading===null));
+    h.io.fix=good;
+    await h.next();
+    assert.equal(h.events.at(-1).fix,null);
+    await h.next();
+    assert.equal(h.events.at(-1).fix?.x,good.x);
+    h.t.close();
+  }
+});
+
+test("first candidate after a long regional search gets a confirmation frame before more downloads",async()=>{
+  const h=harness(), found=h.io.fix;
+  h.io.fix=null;
+  await h.t.start(zone,0,anchors);
+  for(let i=0;i<6;i++) await h.next();
+  assert.ok(h.events.at(-1).help);
+  h.io.fix=found;
+  h.elapse(900);
+  const n=h.requests.length;
+  await h.next();
+  const candidate=h.events.at(-1);
+  assert.equal(candidate.status,"正在确认位置");
+  assert.equal(candidate.fix,null);
+  assert.equal(candidate.help,undefined);
+  assert.equal(h.requests.length,n);
+  await h.next();
+  assert.equal(h.events.at(-1).fix?.x,found.x);
+  h.t.close();
+});
+
+test("alternating strong lookalikes cannot keep a route in confirmation forever",async()=>{
+  const h=harness();
+  await h.t.start(zone,0,anchors);
+  for(let i=0;i<14;i++){
+    h.io.fix={...h.io.fix,x:i%2 ? 7 : 30};
+    await h.next();
+  }
+  assert.ok(h.events.every(e=>!e.fix && e.heading===null));
+  assert.match(h.events.at(-1).status,/搜图|位置不稳/);
+  assert.ok(h.events.at(-1).help);
+  assert.ok(h.requests.length>1);
   h.t.close();
 });
 

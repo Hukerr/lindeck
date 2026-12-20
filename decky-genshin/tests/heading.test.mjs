@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateHeading } from "../src/heading.ts";
+import { estimateHeading, calibrationOffset } from "../src/heading.ts";
 
 // Synthetic polygons only. All dimensions are fractions of the crop.
 function frame(angle, shape = "cyan", size = 160, noise = 0, shift = 0) {
@@ -61,6 +61,25 @@ test("a bright tail still resolves all three corners when cyan channels brighten
 
 test("a longer blue pointer with a rear notch needs no color accent", () => {
   for (const angle of [0, 65, 90, 180, 270, 330]) check(angle, "blue", 160, 10, 0);
+});
+
+test("calibration can find an off-centre player without relaxing live heading rules",()=>{
+  for(const angle of [0,45,90,135,180,225,270,315]){
+    const picture=frame(angle,"cyan",160,0,-24);
+    const offset=calibrationOffset(picture);
+    assert.ok(offset && Math.abs(offset.x+24)<1 && Math.abs(offset.y)<1,JSON.stringify({angle,offset}));
+    assert.equal(estimateHeading(picture,160),null);
+  }
+  for(const shape of ["missing","disk","diamond","symmetric"]) assert.equal(calibrationOffset(frame(0,shape)),null);
+  // A pale blue waypoint with the same geometry must not change a crop.
+  const pale=frame(0,"cyan",160,0,18);
+  for(let j=0;j<pale.length;j+=4) if(pale[j+2]===253) { pale[j]=152; pale[j+1]+=10; }
+  assert.equal(calibrationOffset(pale),null);
+  assert.ok(calibrationOffset(frame(120,"blue",160,0,18)));
+  const pair=frame(0,"cyan",160,0,-24),other=frame(0,"cyan",160,0,24);
+  for(let y=0;y<160;y++)pair.set(other.subarray((y*160+80)*4,(y+1)*160*4),(y*160+80)*4);
+  assert.equal(calibrationOffset(pair),null);
+  assert.equal(calibrationOffset(frame(0,"cyan",160,0,45)),null);
 });
 
 test("missing, transparent, off-center, symmetric and malformed frames are not headings", () => {

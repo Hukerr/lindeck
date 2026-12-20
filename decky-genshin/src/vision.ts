@@ -40,6 +40,14 @@ export function calibration(raw?: Partial<Calibration>): Calibration {
   };
 }
 
+export function alignedCrop(c: Calibration, offset: XY): Calibration | null {
+  const size = (c.layout === "pc" ? 200*800/1080 : 119) * c.scale/100;
+  const dx = Math.round(c.dx + offset.x*size/160);
+  const dy = Math.round(c.dy + offset.y*size/160);
+  if (Math.abs(dx)>45 || Math.abs(dy)>45) return null;
+  return calibration({...c,dx,dy});
+}
+
 // The controller HUD at 1280x800 is centered near (139.5,90.7), diameter 119.
 // Adjustments are expressed in 800p pixels so they scale with an external display.
 export function cropWindow(screenWidth: number, screenHeight: number, c: Calibration) {
@@ -130,7 +138,7 @@ function planes(rgba: Uint8ClampedArray, side: number): Plane {
 
 type Samples = {
   u: number[]; v: number[]; color: number[]; light: number[];
-  weight: number; contrast: number;
+  weight: number;
 };
 
 function grid(spacing: number) {
@@ -159,38 +167,47 @@ export function sampleIndices() {
   return new Uint16Array(indices);
 }
 
-function samples(frame: Uint8ClampedArray, points: typeof coarseGrid): Samples {
+function normalize(values: number[]) {
+  const norm=Math.sqrt(values.reduce((sum,x)=>sum+x*x,0));
+  for (let i=0;i<values.length;i++) values[i]/=norm || 1;
+  return norm;
+}
+
+function samples(frame: Uint8ClampedArray, points: typeof coarseGrid) {
   const u: number[] = [], v: number[] = [], color: number[] = [], light: number[] = [];
   // Evaluate planes() only at queried pixels. Preserve its Float32 rounding
   // and alpha rejection without allocating four full buffers per frame.
   for (const point of points) {
-    let c=0,l=0;
+    let c=0,l=0, brightest=0, darkest=255, saturation=1;
     for (let i=0;i<9;++i) {
       const k=(point.p+neighbours[i])*4;
       if (frame[k+3]<192) { l=NaN; break; }
       const r=frame[k],g=frame[k+1],b=frame[k+2];
+      const hi=Math.max(r,g,b);
+      brightest=Math.max(brightest,hi);
+      darkest=Math.min(darkest,hi);
+      saturation=Math.min(saturation,(hi-Math.min(r,g,b))/(hi || 1));
       c+=Math.fround(b-.58*r-.42*g);
       l+=Math.fround(.3*r+.52*g+.18*b);
     }
     l=Math.fround(l/9);
     c=Math.fround(c/9);
-    if (!(l <= 221 && l >= 17) || c>131) continue;
+    // Discard a whole kernel touching a white pin, dark outline or cyan
+    // marker. Averaging first used to turn these edges into fake terrain.
+    if (!(l>=17) || c>115 || brightest>213 || darkest<32 ||
+        (saturation<.1 && brightest>192)) continue;
     u.push(point.u); v.push(point.v); color.push(c); light.push(l);
   }
-  function normalize(values: number[]) {
-    const mean = values.reduce((a,b) => a+b, 0) / (values.length || 1);
-    let sum = 0;
-    for (let i = 0; i < values.length; ++i) {
-      values[i] -= mean;
-      sum += values[i] * values[i];
-    }
-    const norm = Math.sqrt(sum);
-    for (let i = 0; i < values.length; ++i) values[i] /= norm || 1;
-    return norm / Math.sqrt(values.length || 1);
+  function center(values: number[]) {
+    const mean=values.reduce((a,b)=>a+b,0)/(values.length || 1);
+    for (let i=0;i<values.length;i++) values[i]-=mean;
+    return normalize(values);
   }
-  const c = normalize(color), l = normalize(light);
+  const colorNorm=center(color), lightNorm=center(light);
+  const n=Math.sqrt(u.length || 1);
+  const c=colorNorm/n, l=lightNorm/n;
   const weight = Math.min(0.9, Math.max(0.16, c*c*1.6 / (c*c*1.6 + l*l + 1)));
-  return { u,v,color,light,weight,contrast: Math.max(c,l) };
+  return { u,v,color,light,weight,contrast: Math.max(c,l),colorNorm,lightNorm };
 }
 
 function offsets(s: Samples, width: number, spanPixels: number) {
@@ -254,13 +271,110 @@ function keep(list: Candidate[], x: number, y: number, span: number, value: numb
   if (list.length > 8) list.pop();
 }
 
-type Query = { coarse: Samples; fine: Samples };
+// The minimap shows paths, cliff edges and rivers even when the camera
+// cone and pins change the dominant colour. Compare adjacent, unmasked
+// pixels. On the 5px grid each step is 5/160 of the minimap diameter.
+const stride = 32;
+const cell = (s: Samples, i: number) =>
+  (16 + s.v[i]*stride)*stride + 16 + s.u[i]*stride;
+const localOffsets = [1,-1,stride,-stride,stride+1,stride-1,1-stride,-1-stride];
+const clip = (v:number, limit:number) => Math.max(-limit,Math.min(limit,v));
 
-function query(pixels: Uint8ClampedArray): Query | null {
+function features(s: ReturnType<typeof samples>, cold:boolean) {
+  const grid = new Int16Array(stride*stride).fill(-1);
+  const from:number[]=[], to:number[]=[], dc:number[]=[], dl:number[]=[];
+  const u:number[]=[], v:number[]=[], color:number[]=[], light:number[]=[];
+  for (let i=0; i<s.u.length; ++i) grid[cell(s,i)] = i;
+  for (let i=0; i<s.u.length; ++i) {
+    const p=cell(s,i);
+    let count=0, c=0, l=0;
+    for (const offset of localOffsets) {
+      const edge = offset===1 || offset===stride;
+      if (!cold && !edge) continue;
+      const j=grid[p+offset];
+      if (j<0) continue;
+      // Restore the original channel scale for local differences.
+      const x=(s.color[i]-s.color[j])*s.colorNorm;
+      const y=(s.light[i]-s.light[j])*s.lightNorm;
+      if (edge) {
+        from.push(i); to.push(j);
+        dc.push(clip(x,24)); dl.push(clip(y,24));
+      }
+      c+=x; l+=y; ++count;
+    }
+    if (count>=5) {
+      u.push(s.u[i]); v.push(s.v[i]);
+      color.push(clip(c/count,22)); light.push(clip(l/count,22));
+    }
+  }
+  const edges={from,to,dc,dl};
+  if (u.length<110) return {edges};
+
+  // Remove the local average to retain fine ridges and bends. Use alternate
+  // grid squares for initial peaks, then all surviving squares to verify.
+  function pattern(all:boolean): Samples {
+    const s:Samples={u:[],v:[],color:[],light:[],weight:0};
+    for (let i=0;i<u.length;i++) {
+      if (!all && (u[i]+v[i])*stride%2) continue;
+      s.u.push(u[i]); s.v.push(v[i]);
+      s.color.push(color[i]); s.light.push(light[i]);
+    }
+    const c=normalize(s.color), l=normalize(s.light);
+    s.weight=Math.min(.68,Math.max(.12,c*c/(c*c+l*l+1)));
+    return s;
+  }
+  const coarse=pattern(false);
+  return coarse.u.length>=40 ? {edges, detail:{coarse,fine:pattern(true)}} : {edges};
+}
+
+// A similar coastline in a different bay can win on colour alone. Require
+// the edge directions to agree at the proposed centre and zoom as well.
+function edgeAgreement(ref: Plane, s: Samples, edges: Query["edges"], peak: Candidate, highPass:boolean) {
+  const pos=offsets(s,ref.side,peak.span);
+  const p=peak.y*ref.side+peak.x;
+  const {from,to,dc,dl}=edges;
+  let dot=0, chart=0, frame=0, weight=0;
+  for (let k=0;k<from.length;++k) {
+    const i=p+pos[from[k]], j=p+pos[to[k]];
+    const c=clip(ref.color[i]-ref.color[j],24), l=clip(ref.light[i]-ref.light[j],24);
+    // A sharp overlay border can dominate the high-pass channel. Limit
+    // its influence with a Cauchy weight, keeping the plain check unweighted.
+    const w=highPass ? 784/(784+(c-dc[k])**2+(l-dl[k])**2) : 1;
+    chart+=w*(c*c+l*l);
+    frame+=w*(dc[k]*dc[k]+dl[k]*dl[k]);
+    dot+=w*(c*dc[k]+l*dl[k]);
+    weight+=w;
+  }
+  return weight ? dot/Math.sqrt(Math.max(weight*12,chart)*Math.max(weight*12,frame)) : 0;
+}
+
+function detailPlane(ref: Plane, radius:number): Plane {
+  const side=ref.side;
+  const d=radius*side;
+  function band(src:Float32Array) {
+    const out=new Float32Array(src.length).fill(NaN);
+    for (let y=radius;y<side-radius;y++) {
+      for (let p=y*side+radius;p<(y+1)*side-radius;p++) {
+        const sum=src[p-radius]+src[p+radius]+src[p-d]+src[p+d]+
+          src[p-d-radius]+src[p-d+radius]+src[p+d-radius]+src[p+d+radius];
+        out[p]=clip(src[p]-sum/8,22);
+      }
+    }
+    return out;
+  }
+  return {side,light:band(ref.light),color:band(ref.color)};
+}
+
+type Query = { coarse: Samples; fine: Samples } & ReturnType<typeof features>;
+
+function query(pixels: Uint8ClampedArray, cold:boolean): Query | null {
   if (pixels.length !== 160 * 160 * 4) return null;
   const coarse = samples(pixels, coarseGrid), fine = samples(pixels, fineGrid);
-  if (coarse.u.length < 40 || fine.u.length < 240 || fine.contrast < 9) return null;
-  return { coarse, fine };
+  // Bright icons are excluded before counting the remaining evidence.
+  if (coarse.u.length < 31 || fine.u.length < 185 || fine.contrast < 6) return null;
+  const extra=features(fine,cold);
+  if (extra.edges.from.length<120) return null;
+  return { coarse, fine, ...extra };
 }
 
 // The same terrain is visible in two overlapping windows. Collapse those
@@ -281,13 +395,13 @@ export async function locateAmong(
   cancelled = () => false, cropScale = 1, confirmAcrossRegions = false,
 ): Promise<Fix | null> {
   if (cancelled() || !refs.length) return null;
-  const q = query(pixels);
+  const hint = confirmAcrossRegions && refs.length > 1 ? undefined : previous;
+  const q = query(pixels, !hint || hint.span/cropScale>210);
   if (!q) return null;
   const peaks: Candidate[] = [];
   for (const ref of refs) {
     // A newly loaded chart may overlap the hint and still hold a distant
     // lookalike. Only narrow the search after a multi-window lock is stable.
-    const hint = confirmAcrossRegions && refs.length > 1 ? undefined : previous;
     const matches = await ref.candidates(q, hint, cancelled, cropScale);
     if (cancelled()) return null;
     peaks.push(...matches);
@@ -311,6 +425,7 @@ export class Locator {
   private unit: number;
   private area: Area;
   private city: boolean;
+  private detail?: Plane;
 
   constructor(pixels: Uint8ClampedArray, size: number, area: Area, city: boolean) {
     this.ref = planes(pixels, size);
@@ -329,17 +444,17 @@ export class Locator {
     const ref = this.ref, side = ref.side;
     const scratch=new Float64Array(2);
     function scan(list:Candidate[], y:number, left:number, right:number, step:number,
-      span:number, s:Samples, positions:Int32Array) {
+      span:number, s:Samples, positions:Int32Array, map=ref) {
       let x=left;
       for (; x+step<=right; x+=2*step) {
-        scorePair(ref,y*side+x,step,s,positions,scratch);
+        scorePair(map,y*side+x,step,s,positions,scratch);
         keep(list,x,y,span,scratch[0]);
         keep(list,x+step,y,span,scratch[1]);
       }
       // Score the final unmatched pixel without crossing a border.
-      if (x<=right) keep(list,x,y,span,score(ref,y*side+x,s,positions));
+      if (x<=right) keep(list,x,y,span,score(map,y*side+x,s,positions));
     }
-    const peaks: Candidate[] = [];
+    const peaks: Candidate[] = [], outdoor: Candidate[] = [];
     // A whole-region chest list can cross the city boundary. Kind merely
     // orders the two scales and can never force a zoom or a world position.
     const scales = previous ? [previous.span,previous.span*.975,previous.span*1.025]
@@ -360,9 +475,10 @@ export class Locator {
       const left = Math.max(border, Math.floor(cx-radius));
       const right = Math.min(side-1-border, Math.ceil(cx+radius));
       const bottom = Math.min(side-1-border, Math.ceil(cy+radius));
+      const list=!previous && worldSpan/cropScale>210 ? outdoor : peaks;
       const indices = offsets(coarse, side, span);
       for (let y = Math.max(border, Math.floor(cy-radius)); y <= bottom; y+=step) {
-        scan(peaks,y,left,right,step,span,coarse,indices);
+        scan(list,y,left,right,step,span,coarse,indices);
         if (performance.now()-lastYield > 7) {
           await yieldSearch();
           if (cancelled()) return [];
@@ -389,7 +505,8 @@ export class Locator {
         }
       }
     }
-    for (const peak of peaks) {
+    // Reserve outdoor candidates even if several dense city patches score higher.
+    for (const peak of [...peaks,...outdoor.slice(0,4)]) {
       if (cancelled()) return [];
       const range = Math.max(2, Math.ceil(peak.span / (previous ? 55 : 36)));
       refine(peak, range, Math.max(1, Math.floor(range / 3)), this.unit);
@@ -409,10 +526,57 @@ export class Locator {
         refine(peak, Math.max(2, Math.ceil(peak.span / 42)), 1, this.unit);
       }
     }
-    return results.map(best => ({
-      x: this.area.x + (best.x-side/2)*this.unit, y: this.area.y + (best.y-side/2)*this.unit,
-      span: best.span * this.unit, score: best.score,
-    }));
+    // Broad colour and high-pass matches use the same location and
+    // ambiguity rules. Verify both against the original, unfiltered chart.
+    const candidates:Candidate[]=[];
+    const project=(peak:Candidate, detail:boolean) => {
+      const edges=edgeAgreement(ref,fine,q.edges,peak,detail);
+      const weight=detail ? .45 : .4;
+      const score=weight*peak.score+(1-weight)*edges;
+      if (!Number.isFinite(score)) return;
+      candidates.push({
+        x:this.area.x+(peak.x-side/2)*this.unit, y:this.area.y+(peak.y-side/2)*this.unit,
+        span:peak.span*this.unit, score,
+      });
+    };
+    for (const peak of results) project(peak,false);
+    if (q.detail && !(previous && candidates.some(c=>c.score>=.72))) {
+      // Outdoor fine-grid neighbours are about ten world units apart.
+      // Search this channel on acquisition or a weak local match.
+      const map=this.detail ??= detailPlane(ref,Math.max(1,Math.round(10/this.unit)));
+      const low=q.detail.coarse, high=q.detail.fine;
+      const rough:Candidate[]=[], verified:Candidate[]=[];
+      for (const worldSpan of previous ? [previous.span] : [300*cropScale,357*cropScale]) {
+        const span=worldSpan/this.unit;
+        const step=Math.max(1,Math.round(span/(previous ? 58 : 42)));
+        const border=Math.ceil(span*.38)+1;
+        const indices=offsets(low,side,span);
+        const left=Math.max(border,Math.floor(cx-radius)),right=Math.min(side-border-1,Math.ceil(cx+radius));
+        const bottom=Math.min(side-border-1,Math.ceil(cy+radius));
+        for (let y=Math.max(border,Math.floor(cy-radius));y<=bottom;y+=step) {
+          scan(rough,y,left,right,step,span,low,indices,map);
+          if (performance.now()-lastYield>7) {
+            await yieldSearch();
+            if (cancelled()) return [];
+            lastYield=performance.now();
+          }
+        }
+      }
+      for (const peak of rough.slice(0,previous ? 2 : 4)) {
+        if (cancelled()) return [];
+        for (const scale of [.975,1,1.025]) {
+          const span=peak.span*scale;
+          const indices=offsets(high,side,span);
+          const r=previous ? 2 : Math.max(2,Math.ceil(span/70));
+          const border=Math.ceil(span*.38)+1;
+          const left=Math.max(border,peak.x-r), right=Math.min(side-1-border,peak.x+r);
+          for (let y=Math.max(border,peak.y-r);y<=Math.min(side-1-border,peak.y+r);++y)
+            scan(verified,y,left,right,1,span,high,indices,map);
+        }
+      }
+      for (const peak of verified) project(peak,true);
+    }
+    return candidates;
   }
 }
 

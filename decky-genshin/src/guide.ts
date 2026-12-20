@@ -7,7 +7,8 @@ import { approachAfterSkip, nextReward } from "./courses";
 import { Layers, type Scene } from "./layers";
 import { compose, mapImages, paint, paintPanel, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
-import { calibration, type Calibration } from "./vision";
+import { alignedCrop, calibration, type Calibration, type XY } from "./vision";
+import { calibrationOffset } from "./heading";
 import { BackKeys, type BackPair } from "./backkeys";
 import { Checkpoints, type Checkpoint, type CheckpointData, type Via } from "./checkpoints";
 
@@ -15,7 +16,7 @@ type Position = "left" | "center" | "right";
 type Size = "small" | "large";
 type Settings = {
   route: string; ledger: Ledger; position: Position; size: Size;
-  auto: boolean; careful: boolean; dwell: number; pair: BackPair;
+  auto: boolean; careful: boolean; dwell: number; pair: BackPair; autoReturn: boolean;
   opacity: number; online: boolean; enabled: boolean; off: boolean; buttons: boolean; binding: number;
   crop: Calibration;
   checkpoints?: CheckpointData;
@@ -48,12 +49,12 @@ function validProgress(saved: Saved) {
 
 function restore(saved: Saved, choices: Route[]): Settings {
   return {
-    crop: calibration(saved.crop),
+    crop: calibration(saved.crop), autoReturn: saved.autoReturn !== false,
     route: choices.find(r => r.id === saved.route)?.id ?? choices.find(r=>r.kind==="攻略跟跑")?.id ??
       choices.find(r=>r.kind==="一条龙")?.id ?? choices[0].id,
     pair:saved.pair==="upper" ? "upper" : "lower",
     ledger: migrate(choices, saved.ledger, saved.progress),
-    auto: saved.auto !== false, careful:saved.careful!==false, dwell: [3,5,9].includes(saved.dwell!) ? saved.dwell! : 5,
+    auto: saved.auto !== false, careful:saved.careful!==false, dwell: [1,3,5,9].includes(saved.dwell!) ? saved.dwell! : 1,
     position: saved.position === "left" || saved.position === "center" ? saved.position : "right",
     size: saved.size === "large" ? "large" : "small",
     opacity: [0.65, 0.82, 1].includes(Number(saved.opacity)) ? Number(saved.opacity) : 1,
@@ -193,8 +194,12 @@ export class Guide {
   private nav?: NavigationFrame;
   private trackingGame = 0;
   private cameraStatus = "";
-  calibrationCanvas: HTMLCanvasElement | null = null;
+  private calibrationCanvas: HTMLCanvasElement | null = null;
+  private alignment?: { points: XY[]; frames: number; timer: ReturnType<typeof setTimeout> };
+  alignmentStatus = "";
+  get aligning() { return !!this.alignment; }
   get tracking() { return !!this.tracker; }
+  get starting() { return !!this.pendingGame; }
   get nearby() { return this.nearMode; }
   get paused() { return this.autoPaused; }
   get located() { return reliable(this.nav?.fix); }
@@ -206,6 +211,7 @@ export class Guide {
       !this.progress.countdown ? this.lastAuto.index : -1;
   }
   get trackingStatus() { return this.nav?.status ?? this.cameraStatus; }
+  get trackingHelp() { return this.nav?.help; }
   get canTrack() { return this.active && this.showing && this.recognized; }
   private active = false;
   private disposed = false;
@@ -321,6 +327,7 @@ export class Guide {
   setPanelOpen(visible:boolean) {
     if (this.disposed || visible===this.panelOpen) return;
     this.panelOpen=visible;
+    if (!visible) this.endAlignment();
     if(this.timing) this.timing.receivedAt=undefined;
     if (this.settings.off) {
       if (visible) { this.game=currentGame(); this.notify(); }
@@ -502,6 +509,7 @@ export class Guide {
       this.progress.countdown = undefined;
     }
     if (change.crop) {
+      this.endAlignment();
       this.nav = undefined;
       this.cameraStatus = this.tracking ? "正在校准" : "";
       this.tracker?.recalibrate(change.crop);
@@ -529,6 +537,52 @@ export class Guide {
 
   retrySave() {
     if (this.ready && !this.disposed && this.saveError) this.save();
+  }
+
+  attachCalibration = (canvas: HTMLCanvasElement | null) => {
+    if (this.calibrationCanvas === canvas) return;
+    this.endAlignment();
+    this.calibrationCanvas?.getContext("2d")?.clearRect(0,0,160,160);
+    this.calibrationCanvas = canvas;
+  };
+
+  private endAlignment(message = "") {
+    if (this.alignment) clearTimeout(this.alignment.timer);
+    this.alignment = undefined;
+    this.alignmentStatus = message;
+    if (message) this.notify();
+  }
+
+  alignArrow() {
+    if (!this.panelOpen || !this.calibrationCanvas || !this.tracking || this.alignment) return;
+    this.alignmentStatus = "正在对准，请保持小地图可见…";
+    this.alignment = {points:[], frames:0, timer:setTimeout(() => {
+      this.endAlignment("未找到稳定箭头，请检查画面布局。");
+    },3000)};
+    this.notify();
+  }
+
+  // Require three consecutive full crops. Discard the frame that changed
+  // the crop so its old coordinates cannot advance the guide.
+  private alignFrame(pixels: Uint8ClampedArray) {
+    const check = this.alignment;
+    if (!check) return false;
+    const point = calibrationOffset(pixels);
+    const samples = check.points;
+    if (!point || samples.some(p => Math.hypot(point.x-p.x,point.y-p.y)>2)) samples.length=0;
+    if (point) samples.push(point);
+    if (samples.length===3) {
+      const mean = {x:0,y:0};
+      for (const p of samples) { mean.x+=p.x/3; mean.y+=p.y/3; }
+      const crop=alignedCrop(this.settings.crop,mean);
+      if (!crop) this.endAlignment("偏移超出范围，请先选择画面布局。");
+      else {
+        if (crop.dx!==this.settings.crop.dx || crop.dy!==this.settings.crop.dy) this.configure({crop});
+        this.endAlignment("已对准箭头，收起侧栏后继续跟随。");
+        return true;
+      }
+    } else if (++check.frames>=12) this.endAlignment("未找到稳定箭头，请检查画面布局。");
+    return false;
   }
 
   private resetLeg() {
@@ -572,7 +626,7 @@ export class Guide {
     this.nav = undefined;
     this.trackingGame = 0;
     this.cameraStatus = reason;
-    this.calibrationCanvas?.getContext("2d")?.clearRect(0,0,160,160);
+    this.attachCalibration(null);
   }
 
   // Only an explicit panel action can start visual guidance, even on a previously bound game.
@@ -620,6 +674,7 @@ export class Guide {
             image.data.set(pixels);
             ctx.putImageData(image, 0, 0);
           }
+          if (this.alignFrame(pixels)) return;
         }
         const step = this.progress;
         const target = this.route.points[step.index];
@@ -630,7 +685,7 @@ export class Guide {
         const canAdvance = canGuide && this.settings.auto &&
           !step.collected.includes(target.id) && !step.visited.includes(target.id);
         const nearby=this.nearMode ? this.nearbyStart.sample(this.route,step,canGuide ? nav.fix : null,now) : null;
-        const stage=this.guided ? this.book.sample(this.route,step,canGuide ? this.position : null,now,this.settings.auto,this.settings.careful) : undefined;
+        const stage=this.guided ? this.book.sample(this.route,step,canGuide ? this.position : null,now,this.settings.auto,this.settings.careful,this.settings.dwell===1) : undefined;
         if (stage?.advanced) {
           this.arrival.reset();
           this.planAhead();
@@ -648,7 +703,7 @@ export class Guide {
           const next=this.nav;
           const notice=[step.countdown,stage?.frozen,this.recentIndex,this.keys.verified].join("/");
           if (next.chart && previous && paintedRevision===this.revision && !stage?.changed &&
-              previousNotice===notice && previous.chart===next.chart && previous.status===next.status &&
+              previousNotice===notice && previous.chart===next.chart && previous.status===next.status && previous.help===next.help &&
               previous.heading===next.heading && previous.fix?.x===next.fix?.x &&
               previous.fix?.y===next.fix?.y && previous.fix?.span===next.fix?.span) return;
           paintedRevision=this.revision;
@@ -688,17 +743,12 @@ export class Guide {
       this.publish(undefined,this.timing?.receivedAt);
       return;
     }
-    if(this.panelOpen && !this.panelCanvas && this.nav.chart) {
-      // React's ref will draw the latest sample as soon as it attaches.
-      this.notify();
-      return;
-    }
-    if(this.panelOpen && this.panelCanvas && this.terrain) {
-      paintPanel(this.panelCanvas,this.route,this.progress,this.terrain.pictures,this.nav,this.cues);
+    if(this.panelOpen && this.terrain && (this.panelCanvas || this.nav.chart)) {
+      if (this.panelCanvas) paintPanel(this.panelCanvas,this.route,this.progress,this.terrain.pictures,this.nav,this.cues);
       // Keep side text and controls responsive on loss/recovery, without
       // rebuilding the rest of the panel for every degree of a turn.
-      const signal=this.located ? (this.heading==null ? "north" : "live") : this.nav.status;
-      if(signal!==this.panelSignal || Date.now()-this.panelPaint>=250) {
+      const signal=this.located ? (this.heading==null ? "north" : "live") : this.nav.status+(this.nav.help ?? "");
+      if(signal!==this.panelSignal || Date.now()-this.panelPaint>=(this.panelCanvas ? 250 : 1000)) {
         this.panelPaint=Date.now();
         this.panelSignal=signal;
         this.notify();

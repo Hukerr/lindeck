@@ -31,7 +31,7 @@ export function setMapOnline(online:boolean, release=false) {
   return syncPermission(online,!online && release);
 }
 export type Chart = Area & { canvas: HTMLCanvasElement; city: boolean };
-export type NavigationFrame = { chart: Chart; fix: Fix | null; heading: number | null; status: string };
+export type NavigationFrame = { chart: Chart; fix: Fix | null; heading: number | null; status: string; help?: string };
 
 // The displayed guide never waits for tiles. Draw the same route in the
 // two views via shared drawing routines, so they always show the same step.
@@ -283,10 +283,10 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const message=finished ? (collected.length===route.points.length ? "本线已收齐" : "已走完 · 待核 "+visited.length)
     : done ? "已收集" : countdown ? countdown+" 秒后切换" : cue;
   const title=reward ? reward.no.replace(/^箱 /,"宝箱 ").replace(" · 主线核对"," · 主线") : target.name;
-  const preview=!searching && cues?.manualPreview ? "定位未开 · 按路线出发" :
+  const preview=!searching && cues?.manualPreview ? "定位未开 · 开始跟跑" :
     transport || crossing ? "目的地 · 北向上" : "路线预览 · 北向上";
   const state=cues?.paused ? "切点暂停" : progress.reviewing ? "复核" :
-    !fix ? preview : (heading==null ? "北向上 · " : "")+"约 "+Math.round(distance)+" 格";
+    !fix && live?.help ? "预览 · 侧栏看提示" : !fix ? preview : (heading==null ? "北向上 · " : "")+"约 "+Math.round(distance)+" 格";
   const place=pin.chapter?.name.replace(/^岩神瞳 · /,"").split(" · ")[0] ?? pin.anchor?.place ?? route.area;
   const tag=pin.layer ? ["","地下","水下","水下洞穴"][pin.layer]+" · " : "";
   const action=via?.name.replace(/^沉玉谷·/,"").replace("七天神像","神像")

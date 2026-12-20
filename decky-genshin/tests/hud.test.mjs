@@ -254,7 +254,7 @@ test("manual HUD shows how to start tracking, and does not label a live or lost 
   const route=plans[0].all, cues={recent:-1,manualPreview:true};
   hud.paint(route,step,[],undefined,cues);
   assert.ok(labels.some(([s])=>s.includes("定位未开")));
-  assert.ok(labels.some(([s])=>s.includes("按路线出发")));
+  assert.ok(labels.some(([s])=>s.includes("开始跟跑")));
   for(const fix of [null,{x:0,y:0,span:119}]) {
     labels.length=0;
     hud.paint(route,step,[],{fix,heading:null,status:"等待新画面"},cues);
@@ -371,6 +371,11 @@ test("direction disappears with a lost fix and a long route stays local on scree
   hud.paint(route,step,[],{...frame,fix:null,heading:null});
   assert.ok(!labels.some(([s])=>s.includes("右转")));
   assert.ok(labels.some(([s])=>s==="定位中"));
+  labels.length=0;
+  hud.paint(route,step,[],{...frame,fix:null,heading:null,status:"搜图 4/47",help:"请保持北向上"});
+  assert.ok(labels.some(([s])=>s==="搜图 4/47"));
+  assert.ok(labels.some(([s])=>s==="预览 · 侧栏看提示"));
+  assert.ok(!labels.some(([s])=>s.includes("右转")));
   assert.equal(requests.length,0);
 });
 

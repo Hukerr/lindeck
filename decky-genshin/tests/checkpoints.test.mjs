@@ -27,6 +27,20 @@ function observe(c, s, x, at, y=0, r=route) {
 }
 const reload = c => new Checkpoints(JSON.parse(JSON.stringify(c.data)));
 
+test("fast arrival still needs three uninterrupted samples and respects deliberate actions",()=>{
+  const c=new Checkpoints(), s=step();
+  const read=(t,f=fix(25),r=route,auto=true)=>c.sample(r,s,f,t,auto,true,true);
+  assert.equal(read(0).advanced,false);
+  assert.equal(read(400).advanced,false);
+  assert.equal(read(405,null).advanced,false);
+  for (const t of [500,650,779]) assert.equal(read(t).advanced,false);
+  assert.equal(read(780).advanced,true);
+  const manual=structuredClone(route);
+  manual.points[0].script.via[1].manual=true;
+  for (let t=850;t<=3000;t+=100)assert.equal(read(t,fix(80),manual).advanced,false);
+  for (let t=3100;t<=5000;t+=100)assert.equal(read(t,fix(80),route,false).advanced,false);
+});
+
 test("a round trip returns to the correct occurrence without recording a chest", () => {
   let c=new Checkpoints();
   const log=migrate([route]), s=resume(route,log);

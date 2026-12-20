@@ -64,7 +64,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.8.1"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.8.3"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -369,6 +369,37 @@ class _MapCache:
                                type(reason).__name__ if isinstance(reason, Exception) else type(exc).__name__)
             raise
 
+    def cached_regions(self, cells, maps, memory):
+        """Return tile presence hints only. Normal tile reads still verify every digest."""
+        present = {}
+
+        def available(url):
+            if url in memory:
+                return True
+            if not self.directory:
+                return False
+            if url not in present:
+                name = sha256(url.encode()).hexdigest() + ".tile"
+                try:
+                    with _local_path(self.directory / name, cache=True):
+                        present[url] = True
+                except (ValueError, OSError):
+                    present[url] = False
+            return present[url]
+
+        hits = []
+        for i, point in enumerate(cells):
+            if (not isinstance(point, list) or len(point) != 2 or
+                    not all(type(n) is int and abs(n) <= 30000 and n % 640 == 0 for n in point)):
+                continue
+            try:
+                if any(all(available(url) for url, *_ in _region(meta, *point, 1024, True))
+                       for meta in maps):
+                    hits.append(i)
+            except ValueError:
+                continue
+        return hits
+
     def _lookup(self, name, limit):
         if self.directory:
             try:
@@ -545,6 +576,18 @@ class Plugin:
             cache.epoch += 1
             cache._memory = OrderedDict()
         return cache.set_online(online is True and not self._unloading)
+
+    async def cached_regions(self, cells):
+        # Rank only public 640-grid windows. No image reads, network or game coordinates.
+        if self._unloading or not isinstance(cells, list) or len(cells) > 128:
+            return []
+        cache = self._map_cache
+        epoch = cache.epoch
+        maps = [await cache.geometry(None)]
+        if cache._previous:
+            maps.append(cache._previous)
+        hits = await asyncio.to_thread(cache.cached_regions, cells, maps, set(cache._memory))
+        return hits if not self._unloading and cache.epoch == epoch else []
 
     async def map_tiles(self, x, y, span, detail=False, online=True):
         return await self._tiles(x, y, span, detail, False, online)

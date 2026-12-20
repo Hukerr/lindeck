@@ -7,6 +7,7 @@ import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as journey from "../src/journey.ts";
 import * as backkeys from "../src/backkeys.ts";
+import * as heading from "../src/heading.ts";
 import * as checkpoints from "../src/checkpoints.ts";
 import { buildPlans } from "../src/planner.ts";
 import { approachAfterSkip, guidedPlan, nextReward } from "../src/courses.ts";
@@ -39,6 +40,7 @@ function harness(initial = {}, plans = [], home) {
     "./backkeys": backkeys,
     "./checkpoints": checkpoints,
     "./vision": vision,
+    "./heading": heading,
     "./tracking": {
       Tracking: class {
         constructor(crop, permitted, output, fail, pending,online) {
@@ -70,6 +72,7 @@ function harness(initial = {}, plans = [], home) {
   }};
   let now = 100000;
   vm.runInNewContext(js, {require: id => mods[id], exports, Date:{now:()=>now}, performance:{now:()=>now}, window: {SteamClient: {Input}},
+    setTimeout, clearTimeout,
     setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = undefined; },
   });
   return { guide:new exports.Guide(plans,home), steam, frames, encodes, loads, saved, rpc, trackers, permissions, localReads, positions,
@@ -945,6 +948,73 @@ test("resuming in quick access goes directly to the live canvas and never encode
   g.turnOff();
   g.wake();
   assert.ok(g.preview);
+  g.close();
+});
+
+test("new profiles step quickly, existing dwell and manual choices survive, arrivals stay unconfirmed",async()=>{
+  for(const dwell of [undefined,1,3,5,9]){
+    const h=harness(dwell===undefined ? {} : {dwell,auto:false,autoReturn:false});
+    const g=h.guide;
+    await g.start();
+    assert.equal(g.settings.dwell,dwell ?? 1);
+    assert.equal(g.settings.auto,dwell===undefined);
+    assert.equal(g.settings.autoReturn,dwell===undefined);
+    if(dwell===undefined){
+      g.begin();
+      await flush();
+      const target=g.route.points[0];
+      const value={chart:{},heading:0,status:"ok",fix:{x:target.x,y:target.y,span:119,score:.93,margin:.2}};
+      for(const n of [0,330,660,999,1000]){
+        h.clock(100000+n);
+        await h.trackers[0].output(value);
+        assert.equal(g.progress.index,n<1000?0:1);
+      }
+      assert.deepEqual(g.progress.visited,[target.id]);
+      assert.equal(g.progress.collected.length,0);
+    }
+    g.close();
+  }
+});
+
+test("one-button calibration changes the crop only on stable fresh arrows and cancels on exit",async()=>{
+  const h=await readyWalk(),g=h.guide,t=h.trackers[0];
+  const canvas={getContext:()=>({createImageData:()=>({data:new Uint8ClampedArray(160*160*4)}),
+    putImageData(){},clearRect(){}})};
+  const draw=async (shift)=>{
+    const rgba=new Uint8ClampedArray(160*160*4);
+    for(let y=-5;y<10;y++) for(let x=-8;x<=8;x++){
+      if(Math.abs(x+.5)<(10-y-.5)/Math.sqrt(3))
+        rgba.set([104,x+.5<-(y+.5)*.7 && x+.5>(y+.5)*.7 ? 250 : 223,253,255],4*((80+y+10)*160+80+shift+x));
+    }
+    await t.output({chart:{},fix:null,heading:null,status:"未见角色箭头"},rgba);
+  };
+  g.setPanelOpen(true);
+  g.attachCalibration(canvas);
+  await draw(20);
+  assert.equal(g.settings.crop.dx,0);
+  g.alignArrow();
+  await draw(20); await draw(20);
+  assert.equal(g.settings.crop.dx,0);
+  await draw(-20);
+  await draw(20); await draw(20);
+  assert.equal(g.settings.crop.dx,0);
+  await draw(20);
+  assert.equal(g.settings.crop.dx,15);
+  assert.ok([7,8].includes(g.settings.crop.dy));
+  assert.equal(t.crop.dx,15);
+  assert.match(g.alignmentStatus,/已对准/);
+  g.alignArrow();
+  await draw(10); await draw(10);
+  g.attachCalibration(null);
+  g.attachCalibration(canvas);
+  await draw(10);
+  assert.equal(g.settings.crop.dx,15);
+  g.alignArrow();
+  for(let n=0;n<14;n++)await draw(50);
+  assert.equal(g.settings.crop.dx,15);
+  assert.match(g.alignmentStatus,/未找到/);
+  assert.equal(g.tracking,true);
+  assert.equal(g.progress.index,0);
   g.close();
 });
 

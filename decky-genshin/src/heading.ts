@@ -4,14 +4,16 @@ type Pixel = { x: number; y: number; tint: number };
 type Heading = { degrees: number; confidence: number };
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
-function direction(points: Pixel[], size: number, cyan: boolean): Heading | null {
+type Marker = Heading & { x: number; y: number };
+
+function direction(points: Pixel[], size: number, cyan: boolean, calibrating: boolean): Marker | null {
   const area = points.length;
   if (area < Math.max(18, size * size * 0.0014) || area > size * size * 0.017) return null;
   const cx = points.reduce((s, p) => s + p.x, 0) / area;
   const cy = points.reduce((s, p) => s + p.y, 0) / area;
   const center = (size - 1) / 2;
   const offset = Math.hypot(cx - center, cy - center) / size;
-  if (offset > 0.035) return null;
+  if (offset > (calibrating ? 0.23 : 0.035)) return null;
 
   // The three corners are often almost equidistant. The phase of the third
   // central moment of (north + i*east) gives their common angle modulo 120°.
@@ -64,15 +66,27 @@ function direction(points: Pixel[], size: number, cyan: boolean): Heading | null
   const gap = score(best) - score(next);
   if (gap < 0.23 || (!colored && best.shape < 0.2)) return null;
   const confidence = 0.45 + 0.28 * clamp((triangularity - 0.25) / 0.3)
-    + 0.27 * clamp(gap / (colored ? 0.8 : 0.45)) - 0.13 * offset / 0.035;
-  if (confidence < 0.58) return null;
-  return { degrees: (best.angle * 180 / Math.PI + 360) % 360, confidence };
+    + 0.27 * clamp(gap / (colored ? 0.8 : 0.45)) - (calibrating ? 0 : 0.13 * offset / 0.035);
+  if (confidence < (calibrating ? 0.7 : 0.58)) return null;
+  return { degrees: (best.angle * 180 / Math.PI + 360) % 360, confidence, x:cx-center, y:cy-center };
 }
 
 /** Estimate character heading in degrees clockwise from north, or abstain. */
 export function estimateHeading(rgba: Uint8ClampedArray, size: number): Heading | null {
+  const mark = findMarker(rgba, size, false);
+  return mark && { degrees:mark.degrees, confidence:mark.confidence };
+}
+
+// Only an explicit calibration may look outside the normal centre mask.
+// Return the offset in preview pixels, never a live heading or position.
+export function calibrationOffset(rgba: Uint8ClampedArray) {
+  const mark = findMarker(rgba, 160, true);
+  return mark && { x:mark.x, y:mark.y };
+}
+
+function findMarker(rgba: Uint8ClampedArray, size: number, calibrating: boolean): Marker | null {
   if (!Number.isInteger(size) || size < 48 || rgba.length !== 4 * size * size) return null;
-  const origin = Math.floor(size * 0.36);
+  const origin = Math.floor(size * (calibrating ? 0.18 : 0.36));
   const side = size - origin * 2;
   const mask = new Uint8Array(side * side);
   const queue = new Int32Array(mask.length);
@@ -86,7 +100,7 @@ export function estimateHeading(rgba: Uint8ClampedArray, size: number): Heading 
     if (g >= 169 && g - r >= 71 && b >= 199) mask[j] = 1;
     else if (b - r >= 112 && b - g >= 50 && g >= r - 16) mask[j] = 2;
   }
-  let result: Heading | null = null;
+  let result: Marker | null = null;
   for (let j = 0; j < mask.length; ++j) {
     const kind = mask[j];
     if (!kind) continue;
@@ -112,8 +126,18 @@ export function estimateHeading(rgba: Uint8ClampedArray, size: number): Heading 
       }
     }
     if (edge) continue;
-    const found = direction(points, size, kind === 1);
+    const found = direction(points, size, kind === 1, calibrating);
     if (!found) continue;
+    if (calibrating && kind===1) {
+      // The wider search also sees pale, triangular waypoint highlights.
+      // Require a saturated blue core before allowing a saved offset.
+      let strong=0;
+      for (const p of points) {
+        const k=4*(p.y*size+p.x);
+        if (rgba[k+2]-rgba[k]>=112) ++strong;
+      }
+      if (strong*2<points.length) continue;
+    }
     if (result) return null;
     result = found;
   }
