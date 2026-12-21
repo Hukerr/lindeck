@@ -143,7 +143,8 @@ export class Checkpoints {
     const point: ScriptPoint | undefined = route.points[step.index];
     // A pending marker is reviewed at its reward even outside the review
     // list (e.g. the final skip). Never replay an unfinished warp on confirm.
-    if (!point || step.reviewing || step.visited.includes(point.id)) {
+    // Older callers only supply the cursor when rebuilding a checkpoint.
+    if (!point || step.reviewing || step.visited?.includes(point.id)) {
       const total=point?.script?.via?.length ?? 0;
       return {via:null,index:total,total,frozen:false,advanced:false,changed:false,status:"",rewardOnly:true};
     }
