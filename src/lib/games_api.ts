@@ -1392,7 +1392,9 @@ export async function installCommunityProtonRuntime(params: {
   };
 }
 
-export interface GenshinRoutesStatus {
+export type GenshinPluginKind = "routes" | "video";
+
+export interface GenshinPluginStatus {
   bundled: boolean;
   decky_ready: boolean;
   restart_blocker: string | null;
@@ -1401,14 +1403,16 @@ export interface GenshinRoutesStatus {
   safe_mode: boolean;
 }
 
-export async function inspectGenshinRoutesPlugin(): Promise<GenshinRoutesStatus> {
-  if (isTauriRuntime()) return invoke<GenshinRoutesStatus>("inspect_genshin_routes_plugin");
+export async function inspectGenshinPlugin(kind: GenshinPluginKind): Promise<GenshinPluginStatus> {
+  if (isTauriRuntime()) {
+    return invoke<GenshinPluginStatus>(kind === "video" ? "inspect_genshin_video_plugin" : "inspect_genshin_routes_plugin");
+  }
   return { bundled: false, decky_ready: false, restart_blocker: null, installed_version: null, enabled: false, safe_mode: false };
 }
 
-export async function installGenshinRoutesPlugin(confirmRestart: boolean): Promise<PluginInstallResult> {
+export async function installGenshinPlugin(kind: GenshinPluginKind, confirmRestart: boolean): Promise<PluginInstallResult> {
   if (!isTauriRuntime()) throw new Error("浏览器预览无法安装 Decky 插件。");
-  return invoke<PluginInstallResult>("install_genshin_routes_plugin", { confirmRestart });
+  return invoke<PluginInstallResult>(kind === "video" ? "install_genshin_video_plugin" : "install_genshin_routes_plugin", { confirmRestart });
 }
 
 export async function diagnoseGenshinCrashLogs(appidU32: number): Promise<GameCrashDiagnosis> {

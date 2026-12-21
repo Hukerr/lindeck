@@ -953,7 +953,8 @@
     {/if}
   </div>
 
-  <GenshinRoutesPlugin />
+  <GenshinRoutesPlugin kind="routes" />
+  <GenshinRoutesPlugin kind="video" />
 
   <!-- ==================== Local Proton Editions: Clear 3-Stage Architecture ==================== -->
   {#if activeEdition && activeEdition.supports_proton_install}

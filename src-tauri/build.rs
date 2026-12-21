@@ -3,21 +3,32 @@ use std::path::PathBuf;
 
 fn main() {
     bundle_embedded_i18n_packs();
-    bundle_genshin_routes();
+    bundle_genshin_plugin(
+        "decky-genshin",
+        "LinDeckGenshinRoutes-0.9.0.zip",
+        "lindeck-genshin.zip",
+    );
+    bundle_genshin_plugin(
+        "decky-genshin-video",
+        "LinDeckGenshinVideo-0.1.0.zip",
+        "lindeck-genshin-video.zip",
+    );
     tauri_build::build();
 }
 
 // A source-only desktop build can still import the standalone ZIP later.
-fn bundle_genshin_routes() {
-    let root =
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../decky-genshin");
-    let archive = root.join("out/LinDeckGenshinRoutes-0.9.0.zip");
+fn bundle_genshin_plugin(project: &str, filename: &str, output: &str) {
+    let archive = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("..")
+        .join(project)
+        .join("out")
+        .join(filename);
     println!("cargo:rerun-if-changed={}", archive.display());
     let bytes = match fs::read(&archive) {
         Ok(bytes) => {
             assert!(
                 bytes.starts_with(b"PK\x03\x04") && bytes.len() < 8 * 1024 * 1024,
-                "Invalid route plugin ZIP, rebuild decky-genshin"
+                "Invalid plugin ZIP, rebuild {project}"
             );
             bytes
         }
@@ -25,7 +36,7 @@ fn bundle_genshin_routes() {
         Err(e) => panic!("Could not bundle {}: {e}", archive.display()),
     };
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    fs::write(out.join("lindeck-genshin.zip"), bytes).expect("write route plugin");
+    fs::write(out.join(output), bytes).expect("write Genshin plugin");
 }
 
 /// Deterministically bundle all `../i18n/decky-packs/*.json` files into a single

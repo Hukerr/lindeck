@@ -3005,11 +3005,29 @@ pub async fn diagnose_genshin_crash_logs(appid_u32: u32) -> Result<GameCrashDiag
     .map_err(map_err)?
 }
 
-const GENSHIN_ROUTES_DIR: &str = "LinDeckGenshinRoutes";
-const GENSHIN_ROUTES_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lindeck-genshin.zip"));
+#[derive(Clone, Copy)]
+struct GenshinPlugin {
+    dir: &'static str,
+    label: &'static str,
+    audit: &'static str,
+    zip: &'static [u8],
+}
+
+const GENSHIN_ROUTES: GenshinPlugin = GenshinPlugin {
+    dir: "LinDeckGenshinRoutes",
+    label: "原神跑图助手",
+    audit: "install_genshin_routes",
+    zip: include_bytes!(concat!(env!("OUT_DIR"), "/lindeck-genshin.zip")),
+};
+const GENSHIN_VIDEO: GenshinPlugin = GenshinPlugin {
+    dir: "LinDeckGenshinVideo",
+    label: "原神视频跟跑助手",
+    audit: "install_genshin_video",
+    zip: include_bytes!(concat!(env!("OUT_DIR"), "/lindeck-genshin-video.zip")),
+};
 
 #[derive(Debug, Serialize)]
-pub struct GenshinRoutesStatus {
+pub struct GenshinPluginStatus {
     bundled: bool,
     decky_ready: bool,
     restart_blocker: Option<String>,
@@ -3018,30 +3036,32 @@ pub struct GenshinRoutesStatus {
     safe_mode: bool,
 }
 
-fn genshin_routes_status() -> GenshinRoutesStatus {
-    genshin_routes_status_in(
+fn genshin_plugin_status(plugin: GenshinPlugin) -> GenshinPluginStatus {
+    genshin_plugin_status_in(
+        plugin,
         &crate::core::env::resolve_home_dir().join("homebrew"),
         std::path::Path::new(crate::core::gamemode::DECKY_SYSTEMD_UNIT_PATH),
     )
 }
 
 // Opening the game detail must not scan every plugin or launch system utilities.
-fn genshin_routes_status_in(
+fn genshin_plugin_status_in(
+    plugin: GenshinPlugin,
     homebrew: &std::path::Path,
     unit: &std::path::Path,
-) -> GenshinRoutesStatus {
+) -> GenshinPluginStatus {
     use crate::core::gamemode::{parse_plugin_manifest, DECKY_SAFEMODE_MANIFEST_FILE};
     let mut installed_version = None;
     let mut enabled = false;
     for slot in ["plugins", "plugins_disabled"] {
-        let dir = homebrew.join(slot).join(GENSHIN_ROUTES_DIR);
+        let dir = homebrew.join(slot).join(plugin.dir);
         let path = dir.join("plugin.json");
         if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
             && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 65536)
         {
             installed_version = std::fs::read_to_string(path)
                 .ok()
-                .and_then(|raw| parse_plugin_manifest(GENSHIN_ROUTES_DIR, &raw, None).ok())
+                .and_then(|raw| parse_plugin_manifest(plugin.dir, &raw, None).ok())
                 .map(|manifest| manifest.version);
             if installed_version.is_some() {
                 enabled = slot == "plugins";
@@ -3051,8 +3071,8 @@ fn genshin_routes_status_in(
     }
     let restart_blocker = homebrew.parent()
         .and_then(|home| crate::core::gamemode::decky_restart_blocker(home, unit));
-    GenshinRoutesStatus {
-        bundled: GENSHIN_ROUTES_ZIP.starts_with(b"PK\x03\x04"),
+    GenshinPluginStatus {
+        bundled: plugin.zip.starts_with(b"PK\x03\x04"),
         decky_ready: restart_blocker.is_none()
             && std::fs::symlink_metadata(homebrew.join("services/PluginLoader"))
                 .is_ok_and(|m| m.is_file())
@@ -3068,31 +3088,42 @@ fn genshin_routes_status_in(
 }
 
 #[tauri::command]
-pub async fn inspect_genshin_routes_plugin() -> Result<GenshinRoutesStatus, String> {
-    tauri::async_runtime::spawn_blocking(genshin_routes_status)
+pub async fn inspect_genshin_routes_plugin() -> Result<GenshinPluginStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| genshin_plugin_status(GENSHIN_ROUTES))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn inspect_genshin_video_plugin() -> Result<GenshinPluginStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| genshin_plugin_status(GENSHIN_VIDEO))
         .await
         .map_err(map_err)
 }
 
 /// Only stage the embedded payload. No caller-supplied archive path enters this command.
-fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
+fn install_bundled_genshin_plugin(plugin: GenshinPlugin) -> Result<PluginInstallResult, String> {
     use crate::core::save_archive::{parse_zip_central_directory_with_limit, StagingDirGuard};
     use std::io::Write;
 
     static INSTALL: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-    let _lock = INSTALL.try_lock().ok_or("原神跑图助手正在安装，请稍候")?;
-    let status = genshin_routes_status();
+    let _lock = INSTALL.try_lock().ok_or("正在安装原神插件，请稍候")?;
+    let label = plugin.label;
+    let status = genshin_plugin_status(plugin);
     if !status.bundled {
-        return Err("当前版本未内置跑图助手，请在「游戏模式与插件」导入本地 LinDeckGenshinRoutes-0.9.0.zip。".into());
+        return Err(format!(
+            "当前版本未内置{label}，请在「游戏模式与插件」导入本地 {} 插件压缩包。",
+            plugin.dir
+        ));
     }
     if let Some(reason) = status.restart_blocker {
-        return Err(format!("Decky 暂时无法安全重启，未更改跑图助手。{reason}"));
+        return Err(format!("Decky 暂时无法安全重启，未更改{label}。{reason}"));
     }
     if !status.decky_ready {
         return Err("请先在「游戏模式与插件 → 找回小插头」安装或修复 Decky Loader。".into());
     }
     if status.safe_mode || (status.installed_version.is_some() && !status.enabled) {
-        return Err("请先在「游戏模式与插件」退出安全模式或重新启用已停用的跑图助手。".into());
+        return Err(format!("请先在「游戏模式与插件」退出安全模式或重新启用{label}。"));
     }
 
     let path = std::env::temp_dir().join(format!("lindeck-genshin-{}", uuid::Uuid::new_v4()));
@@ -3107,15 +3138,15 @@ fn install_bundled_genshin_routes() -> Result<PluginInstallResult, String> {
     #[cfg(not(unix))]
     std::fs::create_dir(&path).map_err(map_err)?;
     let staging = StagingDirGuard { path };
-    let zip = staging.path.join("LinDeckGenshinRoutes-0.9.0.zip");
+    let zip = staging.path.join(format!("{}.zip", plugin.dir));
     std::fs::File::create_new(&zip)
-        .and_then(|mut f| f.write_all(GENSHIN_ROUTES_ZIP))
+        .and_then(|mut f| f.write_all(plugin.zip))
         .map_err(map_err)?;
     let mut file = std::fs::File::open(&zip).map_err(map_err)?;
     let (_, entries) = parse_zip_central_directory_with_limit(&mut file, 4096).map_err(map_err)?;
-    let prefix = format!("{GENSHIN_ROUTES_DIR}/");
+    let prefix = format!("{}/", plugin.dir);
     if entries.is_empty() || entries.iter().any(|e| !e.name.starts_with(&prefix)) {
-        return Err("内置跑图助手的插件目录不匹配，已取消安装。".into());
+        return Err(format!("内置{label}的插件目录不匹配，已取消安装。"));
     }
     drop(file);
     core_install_local_plugin_zip(zip.to_str().ok_or("临时目录路径无效")?, false).map_err(map_err)
@@ -3126,17 +3157,33 @@ pub async fn install_genshin_routes_plugin(
     state: State<'_, AppState>,
     confirm_restart: bool,
 ) -> Result<PluginInstallResult, String> {
+    install_genshin_plugin(state, confirm_restart, GENSHIN_ROUTES).await
+}
+
+#[tauri::command]
+pub async fn install_genshin_video_plugin(
+    state: State<'_, AppState>,
+    confirm_restart: bool,
+) -> Result<PluginInstallResult, String> {
+    install_genshin_plugin(state, confirm_restart, GENSHIN_VIDEO).await
+}
+
+async fn install_genshin_plugin(
+    state: State<'_, AppState>,
+    confirm_restart: bool,
+    plugin: GenshinPlugin,
+) -> Result<PluginInstallResult, String> {
     if !confirm_restart {
         return Err("安装助手将重启 Decky，请先确认。".into());
     }
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let result = install_bundled_genshin_routes();
+        let result = install_bundled_genshin_plugin(plugin);
         let (status, detail) = match &result {
             Ok(done) => ("ok", done.message.as_str()),
             Err(error) => ("error", error.as_str()),
         };
-        let _ = db.record_audit("games", "install_genshin_routes", GENSHIN_ROUTES_DIR, detail, 0, status);
+        let _ = db.record_audit("games", plugin.audit, plugin.dir, detail, 0, status);
         result
     })
     .await
@@ -6575,27 +6622,41 @@ mod tests {
 
     #[test]
     fn genshin_routes_detects_missing_loader_and_preserves_disabled_state() {
-        use super::{genshin_routes_status_in, GENSHIN_ROUTES_DIR};
+        use super::{genshin_plugin_status_in, GENSHIN_ROUTES, GENSHIN_VIDEO};
         let temp = crate::core::save_archive::StagingDirGuard::create_in(&std::env::temp_dir()).unwrap();
         let hb = temp.path.join("homebrew");
         let unit = temp.path.join("plugin_loader.service");
         let disabled = hb.join("plugins_disabled");
-        let dir = disabled.join(GENSHIN_ROUTES_DIR);
+        let dir = disabled.join(GENSHIN_ROUTES.dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("plugin.json"),
             r#"{"name":"原神跑图助手","version":"0.2.0","flags":[]}"#,
         ).unwrap();
         std::fs::write(&unit, "[Service]").unwrap();
-        let status = genshin_routes_status_in(&hb, &unit);
+        let status = genshin_plugin_status_in(GENSHIN_ROUTES, &hb, &unit);
         assert!(!status.decky_ready);
         assert_eq!(status.installed_version.as_deref(), Some("0.2.0"));
         assert!(!status.enabled);
+
+        let video = genshin_plugin_status_in(GENSHIN_VIDEO, &hb, &unit);
+        assert_eq!(video.installed_version, None);
+        let video_dir = hb.join("plugins").join(GENSHIN_VIDEO.dir);
+        std::fs::create_dir_all(&video_dir).unwrap();
+        std::fs::write(
+            video_dir.join("plugin.json"),
+            r#"{"name":"原神视频跟跑助手","version":"0.1.0","flags":[]}"#,
+        ).unwrap();
+        let video = genshin_plugin_status_in(GENSHIN_VIDEO, &hb, &unit);
+        assert_eq!(video.installed_version.as_deref(), Some("0.1.0"));
+        assert!(video.enabled && !video.safe_mode);
+
         std::fs::create_dir(hb.join("services")).unwrap();
         std::fs::write(hb.join("services/PluginLoader"), "fixture").unwrap();
         std::fs::write(disabled.join(crate::core::gamemode::DECKY_SAFEMODE_MANIFEST_FILE), "{}").unwrap();
-        let status = genshin_routes_status_in(&hb, &unit);
+        let status = genshin_plugin_status_in(GENSHIN_ROUTES, &hb, &unit);
         assert!(status.safe_mode && !status.enabled);
+        assert!(genshin_plugin_status_in(GENSHIN_VIDEO, &hb, &unit).safe_mode);
         #[cfg(target_os = "linux")]
         assert!(!status.decky_ready && status.restart_blocker.is_some());
         #[cfg(not(target_os = "linux"))]

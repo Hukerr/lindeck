@@ -77,7 +77,8 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.26 内置 0.9.0，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。四个背键可在「设置 → 背键」中单独配置。详见[路线覆盖和使用说明](decky-genshin/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.27 内置 0.9.0，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。四个背键可在「设置 → 背键」中单独配置。详见[路线覆盖和使用说明](decky-genshin/README.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.27 内置 0.1.0。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -104,7 +105,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.26/LinDeck-0.9.26-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.27/LinDeck-0.9.27-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -113,7 +114,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.26/LinDeck-0.9.26-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.27/LinDeck-0.9.27-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -158,8 +159,9 @@ cd src-tauri && cargo test --lib && cd ..
 # 3. 自研游戏模式伴侣插件（LinDeck 助手）构建与校验
 cd decky-companion && pnpm install && pnpm run build && python3 package_plugin.py --verify && cd ..
 
-# 4. 准备原神跑图插件 ZIP，供桌面应用内置安装
+# 4. 分别准备原神跑图和视频跟跑插件 ZIP，供桌面应用内置安装
 cd decky-genshin && pnpm install --frozen-lockfile && pnpm run build && python3 package_plugin.py --verify && cd ..
+cd decky-genshin-video && pnpm install --frozen-lockfile && pnpm run build && python3 package_plugin.py --verify && cd ..
 
 # 5. Linux 本地打包便携 AppImage（需 WebKitGTK / GTK3 开发依赖）
 APPIMAGE_EXTRACT_AND_RUN=1 pnpm tauri build --bundles appimage

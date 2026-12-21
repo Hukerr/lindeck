@@ -1,6 +1,6 @@
 [package]
 name = "lindeck"
-version = "0.9.26"
+version = "0.9.27"
 description = "Lightweight, local-auditable native system control center for SteamOS and desktop Linux"
 authors = ["Hukerr"]
 edition = "2021"

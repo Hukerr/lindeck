@@ -331,6 +331,8 @@ pub fn run() {
             commands::diagnose_genshin_crash_logs,
             commands::inspect_genshin_routes_plugin,
             commands::install_genshin_routes_plugin,
+            commands::inspect_genshin_video_plugin,
+            commands::install_genshin_video_plugin,
             commands::clean_proton_logs,
             commands::apply_game_display_fix,
             commands::register_cloud_web_shortcut,

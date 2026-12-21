@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.26",
+    app_version: "0.9.27",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.26";
+  const latest = "0.9.27";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手 v0.9.0 扩展九区路线，支持四个背键自定义`,
-    "- 更新 LinDeck 后，到「游戏专区 → 原神」点「更新到 0.9.0」。安装会重启 Decky，保留已有进度。",
-    "- 「路线 → 璃月」新增地表全收、神瞳补收和地下矿区等跑法。渊下宫与地下矿区各用独立地图。",
-    "- 「设置 → 背键」可分别指定四个背键的动作。收起侧栏后，默认按 R4 确认、R5 跳过待核。",
+    `### LinDeck v${latest} 新增原神视频跟跑助手 v0.1.0`,
+    "- 在「游戏专区 → 原神」单独安装视频跟跑助手。地图跑图助手保持 v0.9.0，两款插件各自保存进度。",
+    "- 在游戏中按「…」选择 B 站「你的影月月」的攻略，支持 9 个地区、687 个分 P 和 4,840 个点位跳转。",
+    "- 支持扫码登录、实际清晰度显示、倍速、断点续播和可选背键控制。游戏模式浮窗与扫码后高清播放仍待实机验证。",
   ].join("\n");
 
   return {
-    current_version: "0.9.26",
+    current_version: "0.9.27",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
