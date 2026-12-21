@@ -9,8 +9,9 @@ import * as journey from "../src/journey.ts";
 import * as backkeys from "../src/backkeys.ts";
 import * as heading from "../src/heading.ts";
 import * as checkpoints from "../src/checkpoints.ts";
-import { buildPlans } from "../src/planner.ts";
-import { approachAfterSkip, guidedPlan, nextReward } from "../src/courses.ts";
+import { buildPlans, guideSources } from "../src/planner.ts";
+import { approachAfterSkip, guidedPlan, joinLiyue, nextReward, oculusChapters } from "../src/courses.ts";
+import * as liyue from "../src/liyueTour.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
@@ -36,6 +37,7 @@ function harness(initial = {}, plans = [], home) {
     "@decky/ui": { Router: steam },
     "./routes": routes,
     "./courses": {approachAfterSkip, nextReward},
+    "./liyueTour": liyue,
     "./journey": journey,
     "./backkeys": backkeys,
     "./checkpoints": checkpoints,
@@ -243,11 +245,110 @@ test("close preempts a blocked writer and cancels a pending start even after a f
   g.close();
 });
 
+function liyuePlan() {
+  const data=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
+  const sources=guideSources(data("atlas"),["蒙德","璃月"]);
+  const chapters=[...data("treasure"),...data("harbor")].sort((a,b)=>a.page-b.page);
+  const video=guidedPlan(sources,"璃月",[...chapters,...data("liyue"),...oculusChapters(data("oculiOrder"),data("oculiTips"))]);
+  return liyue.liyueWalks(video,joinLiyue(video),sources.find(p=>p.nation==="璃月").all.points);
+}
+
+test("deferring the Pillars preserves all eleven rewards and remembers the intended return after reload",async()=>{
+  const plan=liyuePlan(), {TOUR,PILLARS,CHENYU_ITEMS}=liyue;
+  const tour=plan.variants.find(r=>r.id===TOUR);
+  const first=tour.points.findIndex(p=>p.sectionId===PILLARS);
+  const id=tour.points[first].id;
+  const h=harness({route:TOUR,ledger:{confirmed:[],visited:[],cursor:{[TOUR]:id}}},[plan]);
+  const g=h.guide;
+  await g.start();
+  assert.equal(g.needsStones,true);
+  g.confirmComplete();
+  g.shiftAction(1);
+  g.move("collect");
+  g.move("visit");
+  assert.equal(g.progress.index,first);
+  assert.equal(g.checkpoint.index,0);
+  g.configure({chenyuItems:[CHENYU_ITEMS[0].id]});
+  g.leavePillars(false);
+  assert.equal(g.progress.index,first+11);
+  assert.equal(g.settings.ledger.confirmed.length+g.settings.ledger.visited.length,0);
+  await flush();
+  const r=harness(h.saved.at(-1),[plan]).guide;
+  await r.start();
+  assert.equal(r.progress.index,first+11);
+  assert.deepEqual([...r.settings.chenyuItems],[CHENYU_ITEMS[0].id]);
+  r.returnToPillars();
+  assert.equal(r.progress.index,first);
+  assert.equal(r.needsStones,true);
+  r.configure({pillarsReady:true});
+  r.confirmComplete();
+  assert.equal(r.checkpoint.index,1);
+  r.move("collect");
+  assert.deepEqual([...r.settings.ledger.confirmed],[id]);
+  assert.equal(r.settings.ledger.visited.length,0);
+  g.close();
+  r.close();
+});
+
+test("oculus review shares the ledger but returns to the requested standalone pillar",async()=>{
+  const plan=liyuePlan(), {GEO,PILLARS}=liyue;
+  const eyes=plan.variants.find(r=>r.id===GEO).points.map(p=>p.id);
+  const first=plan.sections.find(r=>r.id===PILLARS).points[0].id;
+  const h=harness({route:PILLARS,ledger:{confirmed:eyes.slice(1),visited:[eyes[0]],cursor:{}}},[plan]);
+  const g=h.guide;
+  await g.start();
+  assert.equal(g.afterPillars,-1);
+  g.leavePillars(true);
+  assert.equal(g.route.id,GEO);
+  assert.equal(g.progress.reviewing,true);
+  g.confirmComplete();
+  assert.equal(g.settings.ledger.confirmed.length,131);
+  assert.equal(g.settings.pillarsReady,false);
+  g.returnToPillars();
+  assert.equal(g.route.id,PILLARS);
+  assert.equal(g.route.points[g.progress.index].id,first);
+  assert.equal(g.needsStones,true);
+  assert.equal(g.settings.pillarsReturn,undefined);
+  g.close();
+});
+
 function capeGuide() {
   const data=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
   const plans=buildPlans(data("atlas"));
   return [...plans,guidedPlan(plans,"蒙德",data("cape"))];
 }
+
+test("a final skipped marker confirms the reward directly and retry restarts its approach",async()=>{
+  const plan=liyuePlan();
+  const {GEO}=liyue;
+  const eyes=plan.variants.find(r=>r.id===GEO);
+  const first=eyes.points[0];
+  const ledger={confirmed:eyes.points.slice(1).map(p=>p.id),visited:[],cursor:{}};
+  const h=harness({route:GEO,ledger},[plan]);
+  const g=h.guide;
+  await g.start();
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  g.move("visit");
+  assert.equal(g.finished,true);
+  assert.equal(g.checkpoint.via,null);
+  assert.equal(g.checkpoint.index,first.script.via.length);
+  assert.equal(g.settings.ledger.reasons[first.id],"skip");
+  g.confirmComplete();
+  assert.ok(g.settings.ledger.confirmed.includes(first.id));
+  assert.equal(g.settings.ledger.reasons,undefined);
+  g.move("undo");
+  g.shiftAction(1);
+  g.move("visit");
+  g.move("review");
+  g.move("retry");
+  assert.equal(g.progress.reviewing,false);
+  assert.equal(g.finished,false);
+  assert.equal(g.settings.ledger.reasons,undefined);
+  assert.equal(g.checkpoint.index,0);
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  assert.equal(g.progress.collected.length,130);
+  g.close();
+});
 
 test("a skipped section opener keeps its teleport but a normal arrival does not repeat it",async()=>{
   const plans=buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
@@ -607,10 +708,10 @@ test("manual actions, back keys, guarded locations and optional automatic visits
   };
   await observe(tracker.focused,100000);
   assert.equal(h.guide.checkpoint.index,0);
-  h.button(33,true); h.button(33,false);
+  h.button(45,true); h.button(45,false);
   assert.equal(h.guide.checkpoint.index,1);
   assert.equal(h.guide.progress.collected.length,0);
-  h.button(32,true); h.button(32,false);
+  h.button(44,true); h.button(44,false);
   assert.equal(h.guide.checkpoint.index,0);
   h.guide.move(6);
   h.guide.configure({auto:true});
@@ -759,9 +860,9 @@ test("default off, explicit binding, offline mode, a held button advances only o
   h.guide.configure({binding:1200});
   await flush();
   assert.equal(h.frames.length,1);
-  h.button(33,true); h.button(33,true); h.button(33,false);
+  h.button(45,true); h.button(45,true); h.button(45,false);
   assert.equal(h.guide.progress.index,1);
-  h.button(32,true); h.button(32,false);
+  h.button(44,true); h.button(44,false);
   assert.equal(h.guide.progress.index,0);
   assert.equal(h.loads.length,0);
   assert.ok(h.localReads.length>0);
@@ -1154,15 +1255,16 @@ test("quick access pauses the countdown, keeps the panel map and clears the dupl
   h.guide.close();
 });
 
-test("short back keys correct the actual previous stop, without changing the new target",async()=>{
+test("explicit correction bindings handle the previous automatic stop",async()=>{
   const h=await readyWalk();
+  h.guide.configure({bindings:{L4:"undoRecent",R4:"confirmRecent",L5:"none",R5:"none"}});
   await h.see(0,9);
   assert.equal(h.guide.recentIndex,0);
-  h.press(33);
+  h.press(45);
   assert.deepEqual(h.guide.progress.collected,[2118]);
   assert.equal(h.guide.progress.index,1);
   await h.see(1,9);
-  h.press(32);
+  h.press(44);
   assert.equal(h.guide.progress.index,1);
   assert.deepEqual(h.guide.progress.visited,[]);
   await h.see(1,12);
@@ -1170,16 +1272,39 @@ test("short back keys correct the actual previous stop, without changing the new
   h.guide.close();
 });
 
-test("long back keys pause and resume, defer without confirmation and ignore stale releases",async()=>{
+test("layered targets require manual confirmation even with a matching horizontal fix",async()=>{
+  const h=await readyWalk();
+  const point=h.guide.route.points[0];
+  const layer=point.layer;
+  point.layer=1;
+  await h.see(0,12);
+  assert.equal(h.guide.progress.index,0);
+  assert.deepEqual(h.guide.progress.visited,[]);
+  if (layer === undefined) delete point.layer;
+  else point.layer=layer;
+  h.guide.close();
+});
+
+test("default confirmation remembers the most recently auto-visited target",async()=>{
+  const h=await readyWalk();
+  await h.see(0,9);
+  assert.equal(h.guide.recentIndex,0);
+  h.press(45);
+  assert.deepEqual(h.guide.progress.collected,[2118]);
+  assert.deepEqual(h.guide.progress.visited,[]);
+  assert.equal(h.guide.progress.index,1);
+  h.guide.close();
+});
+
+test("each assigned back key performs its selected action on release",async()=>{
   const h=await readyWalk();
   await h.see(0,3);
-  h.press(32,780);
+  h.press(32);
   await h.see(0,12);
   assert.equal(h.guide.paused,true);
-  assert.equal(h.guide.progress.index,0);
-  h.press(32,850);
+  h.press(32);
   assert.equal(h.guide.paused,false);
-  h.press(33,900);
+  h.press(33);
   assert.deepEqual(h.guide.progress.visited,[2118]);
   assert.equal(h.guide.progress.index,1);
   h.button(33,true);
@@ -1189,11 +1314,10 @@ test("long back keys pause and resume, defer without confirmation and ignore sta
   h.guide.close();
 });
 
-test("only matching active back keys on one controller can verify and record a pickup",async()=>{
+test("custom back key assignments are independent and reset verification",async()=>{
   const h=await readyWalk();
   assert.ok(h.guide.inputAvailable && !h.guide.keysVerified);
-  h.guide.configure({pair:"upper"});
-  h.press(33);
+  h.guide.configure({bindings:{L4:"none",R4:"collect",L5:"none",R5:"none"}});
   h.button(45,true,0);
   h.button(45,false,1);
   assert.equal(h.guide.keysVerified,false);
@@ -1201,7 +1325,7 @@ test("only matching active back keys on one controller can verify and record a p
   h.button(45,false,0);
   assert.equal(h.guide.keysVerified,true);
   assert.deepEqual(h.guide.progress.collected,[2118]);
-  h.guide.configure({pair:"lower"});
+  h.guide.configure({bindings:{L4:"none",R4:"none",L5:"none",R5:"collect"}});
   assert.equal(h.guide.keysVerified,false);
   h.guide.close();
 });

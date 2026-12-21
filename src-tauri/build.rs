@@ -11,7 +11,7 @@ fn main() {
 fn bundle_genshin_routes() {
     let root =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../decky-genshin");
-    let archive = root.join("out/LinDeckGenshinRoutes-0.8.3.zip");
+    let archive = root.join("out/LinDeckGenshinRoutes-0.9.0.zip");
     println!("cargo:rerun-if-changed={}", archive.display());
     let bytes = match fs::read(&archive) {
         Ok(bytes) => {

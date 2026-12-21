@@ -73,6 +73,14 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 list(main._region(META, *pos))
 
+    def test_map7_uses_its_own_projection_and_tile_namespace(self):
+        tiles = list(main._region(main.ENKANOMIYA_META, 0, 0, 512, overview=True, map_id=7))
+        self.assertTrue(tiles)
+        self.assertTrue(all(url.startswith("https://act-webstatic.mihoyo.com/ys-map-op/map/7/") for url, *_ in tiles))
+        self.assertIn(main.ENKANOMIYA_META[0], tiles[0][0])
+        self.assertEqual(main._cache_directory(7).name, "map-7")
+        self.assertNotEqual(next(main._region(main.ATLAS_META, 0, 0, 512, overview=True))[0], tiles[0][0])
+
     async def test_online_map_without_login_or_custom_url_and_offline_fallback(self):
         widget = main.Plugin()
         widget._maps = asyncio.Semaphore(1)

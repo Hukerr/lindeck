@@ -1,6 +1,17 @@
 # 提瓦特跑图点位索引
 
-数据取自[米游社提瓦特大地图](https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2)，于 2026-12-18 核对。仅包含 `map_id=2` 的公开点位，地图版本为 `bd70cde160dbd523926208d9fa8961a1`。插件可以离线读取点位与名称。在线底图由插件按需加载。
+数据取自[米游社提瓦特大地图](https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2)，于 2026-12-18 核对。下表和 `atlas.json` 统计的是 `map_id=2` 的公开点位，地图版本为 `bd70cde160dbd523926208d9fa8961a1`。插件可以离线读取点位与名称，在线底图由插件按需加载。
+
+渊下宫使用官方 `map_id=7` 的独立地图。当前插件记录的元数据版本为 `2d0a83cf40ca8f5a2ef0b1a5199fc407`，原点为 `[1849,1779]`，画布大小为 `[4096,4096]`。完整参考源位于 `src/enkanomiya.json`，包含 364 个保守筛选点位。攻略跟跑源位于 `src/enkanomiyaGuide.json`，只写入经过地图 7 视频定位的 84 个步骤。其中 340 个是目标，24 个是传送参考。三张地图分别保存瓦片与标记。
+
+## 璃月补充点和地下矿区
+
+- 2026-12-21 核对的 `src/liyueExtras.json` 沿用地图 2 的版本与坐标，补入苍灵鲤 50 个（标签 554）及老石 9 个（标签 184）。老石统一归入层岩巨渊地表。下表保留原始快照，合并后地图 2 为 **9,772 个目标**，其中璃月 1,816 个。自动分段把这两类补充点排在旧分段之后，以保留旧分段 ID。
+- [地下矿区](https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/9)使用独立地图 9，版本 `96733f1194aed673f3cdafee4f56b2d2`，原点 `[2016,1956]`，画布 `[4096,4096]`。`src/chasm.json` 有 15 个传送锚点和 **297 个目标**。地下点位在存档中按 `90_000_000 + 官方 ID` 区分，渊下宫按 `70_000_000 + 官方 ID` 区分。
+- 地下矿区收录 90 个露天宝箱类、96 个解谜类、80 颗流明晶石、3 份流明石原矿和 28 个石堆藏物箱。官方标签 357 同时包含晶石和原矿。按点位说明将 `26455`、`25560`、`25550` 三份原矿另记为内部标签 `-357`。石堆使用标签 359。该图的图层标志均为 0，不能据此推断高度。
+- 三张图共收录 10,409 个目标和 785 个传送参考。它们是筛选后的地图点位，非游戏探索度。各路线的包含和重合关系见[璃月攻略](LIYUE.md)。
+
+## 地图 2 基础快照
 
 | 国家或大区 | 露天宝箱 | 神瞳 | 解谜点 | 旋曜玉帛 | 绯红玉髓 | 一条龙目标 | 传送锚点 | 七天神像 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -16,8 +27,8 @@
 
 ## 范围与限制
 
-- 共 9,713 个目标和 746 个传送参考点。「一条龙」合并表中前五类目标，每个米游社点位 ID 只计一次。露天宝箱沿用官方分类，个别点可能有战斗等条件。解谜点包括仙灵、机关、挑战、地灵龛等，坐标可能指向谜题起点。一处谜题的奖励和宝箱数量会因条件而异。
-- 包含大地图标注的地下和水下点位。渊下宫、层岩巨渊·地下矿区、旧日之海等单独地图，以及活动、任务、副本中未在该图标注的宝箱或神瞳，均不在这份索引内。地图标记不能判断玩家是否已完成收集。
+- 基础快照共 9,713 个目标和 746 个传送参考点。「一条龙」合并表中前五类目标，每个米游社点位 ID 只计一次。露天宝箱沿用官方分类，个别点可能有战斗等条件。解谜点包括仙灵、机关、挑战、地灵龛等，坐标可能指向谜题起点。一处谜题的奖励和宝箱数量会因条件而异。
+- 本文件的表格和 `atlas.json` 只统计地图 2。渊下宫、层岩巨渊·地下矿区、旧日之海等独立地图，以及活动、任务、副本中未在对应地图标注的宝箱或神瞳，不在地图 2 索引内。渊下宫的地图 7 源和攻略跟跑点位见上文。地图标记不能判断玩家是否已完成收集。
 - 国家直接采用每个点的官方 `area_id`。同一国家内按地名搜索框的包含关系、距离和相对中心位置划分 65 个近似区域，供规划时分组。边缘可能与游戏内区域边界不同。传送点短名采用附近地标与相对其中心的方位，供玩家在图上辨认。插件可给同名锚点加序号。
 - `atlas.json` 保留官方点位 ID、平面坐标、图层标志与分类，不包含用户账号、标记进度、图片或截图。[蒙德](MONDSTADT.md)和[璃月](LIYUE.md)的攻略另存分集、操作提示和途经位置。仙灵归座和挑战终点可以独立于起点显示，存档仍用原地图 ID。地图及相关内容归相应权利人所有。
 
@@ -25,7 +36,7 @@
 
 1. [地图元数据](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v3/map/info?map_id=2&app_sn=ys_obc&lang=zh-cn)提供原点、画布范围和版本。
 2. [国家和地图列表](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v1/map/get_area_pageLabel?map_id=2&app_sn=ys_obc&lang=zh-cn)限定国家归属和地图范围。[地名与范围](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v1/map/map_anchor/list?map_id=2&app_sn=ys_obc&lang=zh-cn)用于分片与锚点方位。
-3. [标签树](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v2/map/label/tree?map_id=2&app_sn=ys_obc&lang=zh-cn)给出分类、子类和点数。[点位列表](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v3/map/point/list?map_id=2&app_sn=ys_obc&lang=zh-cn)提供 ID、坐标与标签。只取可显示点位，不请求点位详情。
+3. [标签树](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v2/map/label/tree?map_id=2&app_sn=ys_obc&lang=zh-cn)给出分类、子类和点数。[点位列表](https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v3/map/point/list?map_id=2&app_sn=ys_obc&lang=zh-cn)提供 ID、坐标与标签。基础索引只取可显示点位。璃月新增路线另参考了公开标记的获取说明，尤其是矿区原矿、前置道具和跨图密道。
 
 ### 分类规则
 
@@ -49,3 +60,5 @@ python3 -m unittest discover -s tests -p test_import_atlas.py
 python3 import_atlas.py --check
 python3 import_atlas.py
 ```
+
+单独更新璃月补充文件可运行 `python3 import_liyue.py`。这个命令联网读取两张公开地图，核对基础版本、地下投影和分类数量后写入 `src/liyueExtras.json` 与 `src/chasm.json`。它不会变动原片章节。更新前后还需逐项核对手写路线引用的 ID、锚点和获取条件。

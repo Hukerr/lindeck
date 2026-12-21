@@ -2,6 +2,7 @@ import { useState } from "react";
 import { DialogButton, DropdownItem, Focusable, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import type { Guide } from "./guide";
 import { calibration } from "./vision";
+import { BACK_ACTION_OPTIONS, BACK_BUTTONS, defaultBackBindings, type BackAction, type BackButton } from "./backkeys";
 
 const small = {fontSize:13, lineHeight:"19px", color:"#c6d7e4"};
 const row = {display:"flex", gap:6, width:"100%"};
@@ -64,6 +65,10 @@ export function SettingsPanel({guide, adjust}: {guide:Guide; adjust:()=>void}) {
   const [detail,setDetail]=useState<"浮窗" | "背键" | "更多" | null>(null);
   const visual=guide.tracking;
   const timing=detail==="更多" && visual ? guide.timings : undefined;
+  const setBackAction=(button:BackButton, action:string) => guide.configure({
+    bindings:{...guide.settings.bindings,[button]:action as BackAction},
+  });
+  const resetBackActions=()=>guide.configure({bindings:{...defaultBackBindings}});
   return <>
     <PanelSectionRow>
       <DropdownItem label="到点后" selectedOption={s.auto ? s.dwell : 0}
@@ -72,7 +77,10 @@ export function SettingsPanel({guide, adjust}: {guide:Guide; adjust:()=>void}) {
         onChange={({data})=>guide.configure(data ? {auto:true,dwell:data} : {auto:false})} />
     </PanelSectionRow>
     <PanelSectionRow>
-      <div style={small}>{s.auto ? "自动切点只记为待核，拿到后再确认已收。" : "到点后用侧栏或背键确认。"}</div>
+      <div style={small}>{s.auto ? "自动切点只记为待核，拿到后再确认已收。" : "到点后用侧栏或背键确认。"}
+        {s.auto && (guide.route.mapId===9 || guide.regional?.points[guide.progress.index].script?.field) &&
+          <div>当前路线的地图补充点和地下矿区终点需手动确认，传送步骤可自动推进。</div>}
+      </div>
     </PanelSectionRow>
     {s.auto && guide.guided && <PanelSectionRow>
       <ToggleField label="解谜等我确认" checked={s.careful}
@@ -120,20 +128,26 @@ export function SettingsPanel({guide, adjust}: {guide:Guide; adjust:()=>void}) {
     </>}
     {detail==="背键" && <>
       <PanelSectionRow>
-        <ToggleField label="背键切点" checked={s.buttons} onChange={buttons=>guide.configure({buttons})}
-          description={s.buttons && guide.showing && !guide.inputAvailable ? "Steam 未提供背键事件，请用侧栏。" : "使用未映射的背键。部分 Steam 版本不支持。"} />
+        <ToggleField label="启用背键操作" checked={s.buttons} onChange={buttons=>guide.configure({buttons})}
+          description={s.buttons && guide.showing && !guide.inputAvailable ? "Steam 未提供背键事件，请用侧栏。" : "四个背键分别配置，插件只监听未映射的背键。"} />
       </PanelSectionRow>
-      {s.buttons && <PanelSectionRow>
-        <DropdownItem label="按键" selectedOption={s.pair}
-          rgOptions={[{data:"upper",label:"上排 L4 / R4"},{data:"lower",label:"下排 L5 / R5"}]}
-          description={guide.keysVerified ? "已收到游戏中的背键事件。" : "等待首次按键。"}
-          onChange={({data})=>guide.configure({pair:data})} />
-      </PanelSectionRow>}
+      {s.buttons && <>
+        {BACK_BUTTONS.map(button => <PanelSectionRow key={button.id}>
+          <DropdownItem label={button.label} selectedOption={s.bindings[button.id]}
+            rgOptions={[...BACK_ACTION_OPTIONS]}
+            description={guide.keysVerified ? "已收到游戏中的背键事件。" : "回游戏后松开即执行所选动作。"}
+            onChange={({data})=>setBackAction(button.id,data)} />
+        </PanelSectionRow>)}
+        <PanelSectionRow>
+          <DialogButton onClick={resetBackActions}>恢复默认背键布局</DialogButton>
+        </PanelSectionRow>
+      </>}
       <PanelSectionRow>
         <div style={small}>
-          <div>短按　左键返回，右键确认。</div>
-          <div>长按　左键暂停或继续，右键跳过。</div>
-          <div>自动切点后可按浮窗提示撤回或补记。</div>
+          <div>默认 L4 后退，R4 确认，L5 暂停或继续，R5 跳过待核。</div>
+          <div>有途经步骤时，「确认完成」先推进这一步。其余时候按提示确认刚到过的上一站或当前点。</div>
+          <div>要始终针对当前目标，可选「确认当前点」。四个键都能交换、重复绑定或停用。</div>
+          <div>按下后松开才触发，打开 Steam 侧栏时会忽略背键。</div>
         </div>
       </PanelSectionRow>
     </>}
@@ -143,7 +157,7 @@ export function SettingsPanel({guide, adjust}: {guide:Guide; adjust:()=>void}) {
       </PanelSectionRow>}
       <PanelSectionRow>
         <ToggleField label="联网加载米游社地图" checked={s.online}
-          description="切换会停止定位。关闭后仅使用本机缓存的公开地图，最多 32 MiB。"
+          description="切换会停止定位。关闭后仅使用本机缓存的公开地图，每张地图最多 32 MiB。"
           onChange={online=>guide.configure({online})} />
       </PanelSectionRow>
       {guide.game.id>0 && guide.game.id===s.binding && <PanelSectionRow>

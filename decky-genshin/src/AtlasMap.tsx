@@ -22,7 +22,7 @@ const marks = {
   chest:  { icon:"■", label:"宝箱", color:gold },
   oculus: { icon:"◆", label:"神瞳", color:"#8bafff" },
   puzzle: { icon:"●", label:"解谜", color:"#d4a3ff" },
-  extra:  { icon:"▲", label:"玉帛/玉髓", color:"#ff94b8" },
+  extra:  { icon:"▲", label:"其他收集物", color:"#ff94b8" },
 };
 
 // Progress takes precedence over category colour. Keep the silhouette and
@@ -163,7 +163,7 @@ function paintAtlas(
     }
     return false;
   }
-  const anchorName = mode === "current" ? (view.anchor.kind === "statue" ? "神像" : "锚点") : "起点";
+  const anchorName = view.anchor.kind==="passage" ? "密室" : mode === "current" ? (view.anchor.kind === "statue" ? "神像" : "锚点") : "起点";
   const category = target.point.category;
   const pointName = target.point.script?.no ?? ((mixed ? category === "extra" ? target.point.name : marks[category].label
     : target.i === index ? "当前" : "首站") + " " + (target.i + 1));
@@ -242,12 +242,12 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
   const overlay = useRef<HTMLCanvasElement>(null);
   const [tiles, setTiles] = useState<{ key: string; image: HTMLCanvasElement | null }>();
   const { x, y, span } = view.area;
-  const key = span <= 32768 ? `${online}/${x}/${y}/${span}` : "";
+  const key = span <= 32768 ? `${online}/${route.mapId ?? 2}/${x}/${y}/${span}` : "";
   useEffect(() => {
     if (!key) return;
     let stale = false;
     const timer = setTimeout(() => {
-      void overviewImage({ x, y, span }, online).then(image => {
+      void overviewImage(view.area, online).then(image => {
         if (!stale) setTiles({ key, image });
       }).catch(() => { if (!stale) setTiles({ key, image: null }); });
     }, 100);
@@ -281,7 +281,7 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
     if (i !== index) onSelect(i);
   }
   const mapLabel = image ? (online ? "米游社底图" : "本地底图") : key && tiles?.key !== key ? "加载底图…" : "简图";
-  const anchorTitle = mode === "current" ? "附近" : mode === "part" ? "本段起点" : "起点";
+  const anchorTitle = view.anchor.kind==="passage" ? "跨图" : mode === "current" ? "附近" : mode === "part" ? "本段起点" : "起点";
   const point = view.target.point;
   return <div style={{ width: "100%", minWidth: 0, fontSize: 12, lineHeight: "18px", color: "#d0dce6" }}>
     <Focusable flow-children="row" style={{ display: "flex", gap: 5 }}>
@@ -294,7 +294,7 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       ◆ {anchorTitle} · {view.anchor.name}
     </div>
     <div style={{ display: "flex", alignItems:"center", justifyContent:"space-between", gap:6, margin:"2px 0 5px" }}>
-      <span>{mode === "current" || mode === "origin" ? floors[point.layer]+" · "+point.name :
+      <span>{mode === "current" || mode === "origin" ? (route.mapId===9 ? "地下矿区" : floors[point.layer])+" · "+point.name :
         view.pins.length + " 个目标 · 点选放大"}</span>
       {group.length > 1 ?
         <DialogButton style={{ flexShrink:0, width:"auto", minWidth:0, padding:"5px 8px", fontSize:12 }} onClick={cycle}>
@@ -316,9 +316,9 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       <span style={{ color: orange }}>◎ {view.target.i === index ? "当前" : "首站"}</span>
       {guided ? <span style={{color:gold}}>● 途经</span> : route.kind !== "一条龙" && <span style={{ color: gold }}>● 待找</span>}
       {bookmark && <span style={{color:"#ff98bd"}}>⚑ {mark ? "断点" : "断点在图外"}</span>}
-      <span style={{ color: cyan }}>● 已到</span><span style={{ color: mint }}>● 已收</span>
+      <span style={{ color: cyan }}>● 待核</span><span style={{ color: mint }}>● {point.script?.field==="check" ? "已核" : "已收"}</span>
       {fix && <span style={{ color: mint }}>{me ? (Number.isFinite(heading) ? "▲ 我" : "● 我") : "我在图外"}</span>}
-      {view.pins.some(p => p.point.layer !== 0) && <span>空心为地下或水下</span>}
+      {route.mapId===9 ? <span>上下层会重叠，按文字核对高度</span> : view.pins.some(p => p.point.layer !== 0) && <span>空心为地下或水下</span>}
       {group.length > 1 && <span>{mapLabel}</span>}
     </div>
   </div>;

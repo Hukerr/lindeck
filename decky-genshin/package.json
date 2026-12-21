@@ -1,7 +1,7 @@
 {
   "name": "lindeck-genshin-routes",
-  "version": "0.8.3",
-  "description": "蒙德、璃月攻略连跑，支持本机小地图定位、朝前导航和断点续跑",
+  "version": "0.9.0",
+  "description": "影月月攻略地区跟跑，支持提瓦特、渊下宫与层岩巨渊地下矿区，本机小地图定位、朝前导航和断点续跑",
   "type": "module",
   "license": "MIT",
   "author": "LinDeck",

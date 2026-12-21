@@ -1,4 +1,4 @@
-// Pure planning for the public map_id=2 point snapshot. All coordinates are in
+// Pure planning for independent public map snapshots. All coordinates are in
 // the map's zero-zoom plane: east is +x and south is +y. No network or game I/O.
 import type { Via } from "./checkpoints";
 type Single = "chest" | "oculus" | "puzzle";
@@ -14,22 +14,23 @@ export type MapData = {
 };
 type XY = { x: number; y: number };
 type Pin = XY & { id: number; area: string; layer: number; name: string; tip: string };
-export type Anchor = Pin & { kind: AnchorKind; place: string };
+export type Anchor = Pin & { kind: AnchorKind | "passage"; place: string };
 export type Target = Pin & { category: Category };
 export type Script = {
   no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
+  field?: "collect" | "check"; relatedId?: number;
 };
 export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {
-  id: string; area: string; kind: string; start: Anchor; points: PlannedPoint[];
+  id: string; area: string; kind: string; start: Anchor; points: PlannedPoint[]; mapId?: number;
 };
 export type Plan = {
   id: string; nation: string; kind: PlanKind; label: string;
-  anchors: Anchor[]; all: PlannedRoute; sections: PlannedRoute[];
+  anchors: Anchor[]; all: PlannedRoute; sections: PlannedRoute[]; variants?: PlannedRoute[]; mapId?: number;
 };
 
 const categories = { chest: "宝箱", oculus: "神瞳", puzzle: "解谜", mixed:"一条龙" };
-export const categoryNames = {chest:"宝箱",oculus:"神瞳",puzzle:"解谜",extra:"玉帛及玉髓"};
+export const categoryNames = {chest:"宝箱",oculus:"神瞳",puzzle:"解谜",extra:"其他收集物"};
 const floors = ["", "地下", "水下", "水下洞穴"];
 const directions = ["东", "东南", "南", "西南", "西", "西北", "北", "东北"];
 const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
@@ -200,6 +201,10 @@ const references: [string,string,string[]][] = [
 
 function region(nation:string, pin:Target):Chapter | undefined {
   const {x,y,area}=pin;
+  // Mixed sections use their smallest point ID as their saved identity.
+  // Keep new groups after the existing walks so no old section is re-split.
+  if (nation==="璃月" && pin.category==="extra" && (pin.name==="苍灵鲤" || pin.name==="老石"))
+    return {name:area+" · "+pin.name,order:pin.name==="苍灵鲤" ? 101 : 102};
   if (nation!=="蒙德") return;
   if (area==="风啸山坡") {
     if (x>1560) return {...chapter("马斯克礁",2),order:2.5,
@@ -257,8 +262,8 @@ function fieldNote(pin:Target) {
   return "";
 }
 
-function makePlan(nation: string, kind: keyof typeof categories, pins: Target[], anchors: Anchor[]): Plan {
-  const id = `map2:${nation}:${kind}`;
+function makePlan(nation: string, kind: keyof typeof categories, pins: Target[], anchors: Anchor[], mapId = 2): Plan {
+  const id = `map${mapId}:${nation}:${kind}`;
   const title = kind === "oculus" && pins.every(p => p.name === pins[0].name) ? pins[0].name : categories[kind];
   const groups = new Map<string, PlannedPoint[]>();
   for (const pin of pins.sort(byId)) {
@@ -309,21 +314,22 @@ function makePlan(nation: string, kind: keyof typeof categories, pins: Target[],
     const area = `${label} ${number} · ${start.name}`;
     const sectionId = `${id}:${Math.min(...points.map(p => p.id))}`;
     for (const p of points) p.sectionId = sectionId;
-    sections.push({ id: sectionId, kind: title, area, start, points });
+    sections.push({ id: sectionId, kind: title, area, start, points, mapId });
     allPoints.push(...points);
   }
-  const all = { id, kind: title, area: nation + "全境", start: sections[0].start, points: allPoints };
-  return { id, nation, kind, label: nation + categories[kind] + (kind==="mixed" ? "" : "一览"), anchors, all, sections };
+  const all = { id, kind: title, area: nation + "全境", start: sections[0].start, points: allPoints, mapId };
+  return { id, nation, kind, label: nation + categories[kind] + (kind==="mixed" ? "" : "一览"), anchors, all, sections, mapId };
 }
 
 function groupAtlas(data: MapData, include?: (nation: string) => boolean) {
-  if (data.mapId !== 2) throw Error("路线需要提瓦特 map_id=2 数据");
+  if (data.mapId !== 2 && data.mapId !== 7 && data.mapId !== 9) throw Error("路线地图 ID 不受支持");
+  const mapId = data.mapId;
   const areas = new Map(data.areas.map(row => [row[0], row]));
   const labels = new Map(data.labels.map(row => [row[0], row]));
   const ids = new Set<number>();
-  const groups = new Map<string, { anchors: Anchor[]; targets: Record<Category, Target[]> }>();
+  const groups = new Map<string, { mapId:number; anchors: Anchor[]; targets: Record<Category, Target[]> }>();
   for (const [, nation] of data.areas) {
-    if (!groups.has(nation) && (!include || include(nation))) groups.set(nation, { anchors: [], targets: { chest: [], oculus: [], puzzle: [], extra:[] } });
+    if (!groups.has(nation) && (!include || include(nation))) groups.set(nation, { mapId, anchors: [], targets: { chest: [], oculus: [], puzzle: [], extra:[] } });
   }
   for (const [id, x, y, areaId, labelId, layer, place] of data.points) {
     const area = areas.get(areaId), label = labels.get(labelId);
@@ -353,8 +359,8 @@ function groupAtlas(data: MapData, include?: (nation: string) => boolean) {
 // the landmark names and public IDs without planning any alternative walks.
 export function guideSources(data:MapData, nations:readonly string[]) {
   const groups=groupAtlas(data,nation=>nations.includes(nation));
-  return Array.from(groups,([nation,{anchors,targets}])=>({
-    nation, anchors, kind:"mixed" as const, all:{points:Object.values(targets).flat()},
+  return Array.from(groups,([nation,{mapId,anchors,targets}])=>({
+    nation, mapId, anchors, kind:"mixed" as const, all:{points:Object.values(targets).flat()},
   }));
 }
 
@@ -362,20 +368,20 @@ export function buildPlans(data: MapData, include?: (nation: string, kind: Exclu
   const groups=groupAtlas(data, include ? nation=>
     (["chest","oculus","puzzle","mixed"] as const).some(kind=>include(nation,kind)) : undefined);
   const plans: Plan[] = [];
-  for (const [nation, { anchors, targets }] of groups) {
+  for (const [nation, { anchors, targets, mapId }] of groups) {
     for (const kind of ["chest", "oculus", "puzzle"] as const) {
       if (!targets[kind].length || (include && !include(nation,kind))) continue;
       if (!anchors.length) throw Error(`${nation}没有可用传送锚点`);
-      plans.push(makePlan(nation, kind, targets[kind], anchors));
+      plans.push(makePlan(nation, kind, targets[kind], anchors, mapId));
     }
   }
   // Keep single-type ordering and IDs stable, especially for 0.2/0.3 saves.
-  for (const [nation, {anchors,targets}] of groups) {
+  for (const [nation, {anchors,targets,mapId}] of groups) {
     if (include && !include(nation,"mixed")) continue;
     const all=Object.values(targets).flat();
     if (!all.length) continue;
     if (!anchors.length) throw Error(`${nation}没有可用传送锚点`);
-    plans.push(makePlan(nation,"mixed",all,anchors));
+    plans.push(makePlan(nation,"mixed",all,anchors,mapId));
   }
   return plans;
 }

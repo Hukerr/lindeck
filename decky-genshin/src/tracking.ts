@@ -10,7 +10,7 @@ type Frame = { ok: false; error: string } | {
 };
 const capture = callable<[ReturnType<typeof cropWindow> & {samples?:string;pace?:"watch"|"turn"}, number?], Frame>("capture_minimap");
 const stop = callable<[], void>("stop_capture");
-const cachedRegions = callable<[[number,number][]],number[]>("cached_regions");
+const cachedRegions = callable<[[number,number][], number?],number[]>("cached_regions");
 
 const indices=sampleIndices();
 // Terrain uses 3×3 neighbourhoods at radius >=18 and texture checks
@@ -68,7 +68,7 @@ function pointerVisible(pixels: Uint8ClampedArray) {
 }
 
 type Reference = { chart: Chart };
-const key = (p: XY) => p.x + "/" + p.y;
+const key = (p: XY & { mapId?: number }) => (p.mapId && p.mapId !== 2 ? p.mapId + "/" : "") + p.x + "/" + p.y;
 const distance = (a: XY, b: XY) => Math.max(Math.abs(a.x-b.x), Math.abs(a.y-b.y));
 // Keep small maps for the whole region, but correlation buffers only for
 // one search batch and its neighbour. Rebuild from pixels, never the network.
@@ -156,6 +156,7 @@ export class Tracking {
   private output: (nav: NavigationFrame, pixels?: Uint8ClampedArray, receivedAt?: number) => Promise<void>;
   private fail: (message: string) => void;
   private pending?: (message: string) => void;
+  private mapId = 2;
   private online: boolean;
   private fullFrame: () => boolean;
 
@@ -173,6 +174,7 @@ export class Tracking {
 
   async start(route: Route, index = 0, anchors: readonly XY[] = []) {
     if (!this.valid()) return;
+    this.mapId = route.mapId ?? 2;
     if (route.points?.[index] && anchors.length) {
       this.setAnchors(route,anchors);
       this.focus(route.points[index],route.points[index-1] ?? route.start,route.points[index+1]);
@@ -184,11 +186,16 @@ export class Tracking {
   // player's location. The caller focuses the exact restored action next.
   retarget(route: Route, anchors: readonly XY[] = []) {
     if (this.closed || !this.plan.length || !anchors.length) return false;
+    const mapId = route.mapId ?? 2;
+    // A different official map is a different coordinate system. Do not keep
+    // the old chart or locator alive while a new map is being selected.
+    if (mapId !== this.mapId) return false;
     this.setAnchors(route,anchors);
     return true;
   }
 
   private setAnchors(route:Route, anchors: readonly XY[]) {
+    this.mapId = route.mapId ?? 2;
     // Some islands and map edges have no waypoint of their own.
     this.anchors = [route.start, ...anchors, ...publicCells(route.points)];
     this.indexed = false;
@@ -228,7 +235,8 @@ export class Tracking {
   // move the marker, clear a valid lock, or use the target as a player fix.
   focus(target: XY, previous?: XY, next?: XY) {
     if (this.closed || !this.anchors.length) return;
-    const priority = referenceAreas(target,previous,next ? [next] : []);
+    const priority = referenceAreas(target,previous,next ? [next] : [])
+      .map(area => ({ ...area, mapId: this.mapId }));
     if (!priority.length) return;
     const selected = key(priority[0]);
     if (this.plan.length && selected !== key(this.plan[0])) {
@@ -241,7 +249,10 @@ export class Tracking {
     const seen = new Set(priority.map(key));
     ++this.revision;
     this.repeat=undefined;
-    this.plan = [...priority, ...referenceAreas(target,previous,this.anchors).filter(p => !seen.has(key(p)))];
+    const rest = referenceAreas(target,previous,this.anchors)
+      .map(area => ({ ...area, mapId: this.mapId }))
+      .filter(p => !seen.has(key(p)));
+    this.plan = [...priority, ...rest];
     this.priority = priority.length;
     this.cursor = 0;
     const eligible = new Set(this.plan.map(key));
@@ -260,7 +271,9 @@ export class Tracking {
       const anchors=this.anchors;
       const cells=this.plan.slice(0,128);
       try {
-        const ids=await cachedRegions(cells.map(({x,y})=>[x,y]));
+        const ids=this.mapId === 2
+          ? await cachedRegions(cells.map(({x,y})=>[x,y]))
+          : await cachedRegions(cells.map(({x,y})=>[x,y]),this.mapId);
         if (!this.valid() || anchors!==this.anchors) return;
         for (const i of ids) {
           if (!Number.isInteger(i) || i<0 || i>=cells.length) continue;

@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildPlans, guideSources, plannedLeg } from "../src/planner.ts";
-import { approachAfterSkip, guidedPlan, joinLiyue, oculusChapters, reference } from "../src/courses.ts";
+import { approachAfterSkip, guideTeleport, guidedPlan, joinLiyue, oculusChapters, reference } from "../src/courses.ts";
 import { Checkpoints } from "../src/checkpoints.ts";
+import { CHENYU_ITEMS, GEO, PILLARS, TOUR, VIDEO, liyueWalks } from "../src/liyueTour.ts";
 import { geometry } from "../src/atlasView.ts";
 import { migrate, resume, update } from "../src/journey.ts";
 
@@ -15,12 +16,182 @@ const md=guidedPlan(plans,"蒙德",mon);
 const mainland=[...data("treasure"),...data("harbor")].sort((a,b)=>a.page-b.page);
 const tea=data("liyue");
 const ly=joinLiyue(guidedPlan(plans,"璃月",[...mainland,...tea,...eyes]));
+const natlan=data("natlan");
+const nat=guidedPlan(plans,"纳塔",natlan);
+const inazuma=data("inazuma");
+const inaSources=guideSources(data("atlas"),["稻妻"]);
+const ina=guidedPlan(inaSources,"稻妻",inazuma);
+const sumeru=data("sumeru");
+const sumSources=guideSources(data("atlas"),["须弥"]);
+const sum=guidedPlan(sumSources,"须弥",sumeru);
+const fontaine=data("fontaine");
+const fonSources=guideSources(data("atlas"),["枫丹"]);
+const fon=guidedPlan(fonSources,"枫丹",fontaine);
+const nodkrai=data("nodkrai");
+const nodSources=guideSources(data("atlas"),["挪德卡莱"]);
+const nod=guidedPlan(nodSources,"挪德卡莱",nodkrai);
+const snezhnaya=data("snezhnaya");
+const snezSources=guideSources(data("atlas"),["至冬"]);
+const snez=guidedPlan(snezSources,"至冬",snezhnaya);
+const enkanomiyaGuide=data("enkanomiyaGuide");
+const enSources=guideSources(data("enkanomiya"),["渊下宫"]);
+const enk=guidedPlan(enSources,"渊下宫",enkanomiyaGuide);
+
+
+test("Inazuma preserves video pages, skips only empty unresolved chapters, and keeps map 2 identity",()=>{
+  assert.equal(inazuma.length,140);
+  assert.equal(inazuma.filter(row=>row.stops.length===0).length,9);
+  assert.equal(inazuma.reduce((n,row)=>n+row.stops.length,0),784);
+  assert.equal(inazuma.reduce((n,row)=>n+(row.unresolved?.length ?? 0),0),123);
+  assert.equal(inaSources.length,1);
+  assert.equal(inaSources[0].mapId,2);
+  assert.equal(ina.sections.length,131);
+  assert.ok(ina.sections.every(route=>route.points.length>0 && route.mapId===2));
+  assert.equal(ina.sections.reduce((n,route)=>n+route.points.length,0),784);
+  assert.equal(ina.all.points.length,673);
+  assert.equal(new Set(ina.all.points.map(point=>point.id)).size,673);
+  assert.equal(inazuma.reduce((n,row)=>n+row.stops.filter(stop=>stop.manual).length,0),639);
+  assert.equal(inazuma.reduce((n,row)=>n+row.stops.filter(stop=>stop.repeat).length,0),111);
+  assert.ok(ina.sections.every(route=>route.points.every(point=>point.chapter.bvid && point.script.t>=0)));
+});
+
+test("Sumeru keeps all verified source pages and records incomplete bindings explicitly",()=>{
+  assert.equal(sumeru.length,113);
+  assert.equal(sumeru.filter(row=>row.stops.length===0).length,10);
+  assert.equal(sumeru.reduce((n,row)=>n+row.stops.length,0),634);
+  assert.equal(sumeru.reduce((n,row)=>n+(row.unresolved?.length ?? 0),0),834);
+  assert.equal(sumSources.length,1);
+  assert.equal(sumSources[0].mapId,2);
+  assert.equal(sum.sections.length,103);
+  assert.equal(sum.sections.reduce((n,route)=>n+route.points.length,0),634);
+  assert.equal(sum.all.points.length,594);
+  assert.equal(new Set(sum.all.points.map(point=>point.id)).size,594);
+  assert.equal(sumeru.reduce((n,row)=>n+row.stops.filter(stop=>stop.manual).length,0),265);
+  assert.equal(sumeru.reduce((n,row)=>n+row.stops.filter(stop=>stop.repeat).length,0),40);
+  assert.ok(sum.sections.every(route=>route.mapId===2 && route.points.every(point=>/^BV(?:1jt4y1n7Rd|1JP411E7fV|1mY4y1Z7Ku|1P24y1A7J4)$/.test(point.chapter.bvid))));
+});
+
+test("Fontaine keeps verified video pages and leaves uncertain bindings for manual review",()=>{
+  assert.equal(fontaine.length,99);
+  assert.equal(fontaine.filter(row=>row.stops.length===0).length,12);
+  assert.equal(fontaine.reduce((n,row)=>n+row.stops.length,0),425);
+  assert.equal(fontaine.reduce((n,row)=>n+(row.unresolved?.length ?? 0),0),633);
+  assert.equal(fonSources.length,1);
+  assert.equal(fonSources[0].mapId,2);
+  assert.equal(fon.sections.length,87);
+  assert.equal(fon.sections.reduce((n,route)=>n+route.points.length,0),425);
+  assert.equal(fon.all.points.length,330);
+  assert.equal(new Set(fon.all.points.map(point=>point.id)).size,330);
+  assert.equal(fontaine.reduce((n,row)=>n+row.stops.filter(stop=>stop.manual).length,0),266);
+  assert.equal(fontaine.reduce((n,row)=>n+row.stops.filter(stop=>stop.repeat).length,0),95);
+  assert.ok(fon.sections.every(route=>route.mapId===2 && route.points.every(point=>/^BV(?:1Cm4y1n7VS|16z4y137cn|1ww411x7rm|1qH4y1A74y)$/.test(point.chapter.bvid))));
+});
+
+test("Nodkrai keeps the verified 7.2 video order and isolates unresolved or repeated candidates",()=>{
+  assert.equal(nodkrai.length,16);
+  assert.equal(nodkrai.filter(row=>row.stops.length===0).length,1);
+  assert.equal(nodkrai.reduce((n,row)=>n+row.stops.length,0),102);
+  assert.equal(nodkrai.reduce((n,row)=>n+(row.unresolved?.length ?? 0),0),127);
+  assert.equal(nodSources.length,1);
+  assert.equal(nodSources[0].mapId,2);
+  assert.equal(nod.sections.length,15);
+  assert.equal(nod.sections.reduce((n,route)=>n+route.points.length,0),102);
+  assert.equal(nod.all.points.length,95);
+  assert.equal(new Set(nod.all.points.map(point=>point.id)).size,95);
+  assert.equal(nodkrai.reduce((n,row)=>n+row.stops.filter(stop=>stop.manual).length,0),56);
+  assert.equal(nodkrai.reduce((n,row)=>n+row.stops.filter(stop=>stop.repeat).length,0),7);
+  assert.ok(nod.sections.every(route=>route.mapId===2 && route.points.every(point=>point.chapter.bvid==="BV1qprpBcEZN")));
+});
+
+test("Snezhnaya keeps the verified 7.2 page order and excludes unresolved candidates from navigation",()=>{
+  assert.equal(snezhnaya.length,19);
+  assert.equal(snezhnaya.filter(row=>row.stops.length===0).length,1);
+  assert.equal(snezhnaya.reduce((n,row)=>n+row.stops.length,0),91);
+  assert.equal(snezhnaya.reduce((n,row)=>n+(row.unresolved?.length ?? 0),0),142);
+  assert.equal(snezSources.length,1);
+  assert.equal(snezSources[0].mapId,2);
+  assert.equal(snez.sections.length,18);
+  assert.equal(snez.sections.reduce((n,route)=>n+route.points.length,0),91);
+  assert.equal(snez.all.points.length,72);
+  assert.equal(new Set(snez.all.points.map(point=>point.id)).size,72);
+  assert.equal(snezhnaya.reduce((n,row)=>n+row.stops.filter(stop=>stop.manual).length,0),62);
+  assert.equal(snezhnaya.reduce((n,row)=>n+row.stops.filter(stop=>stop.repeat).length,0),19);
+  assert.ok(snez.sections.every(route=>route.mapId===2 && route.points.every(point=>point.chapter.bvid==="BV1PyxQ6sEbH")));
+});
+
+test("渊下宫 keeps map 7 identity and records duplicated video locations without reusing ledger IDs",()=>{
+  assert.equal(enkanomiyaGuide.length,16);
+  assert.equal(enkanomiyaGuide.filter(row=>row.stops.length===0).length,2);
+  assert.equal(enkanomiyaGuide.reduce((n,row)=>n+row.stops.length,0),84);
+  assert.equal(enkanomiyaGuide.reduce((n,row)=>n+(row.unresolved?.length ?? 0),0),104);
+  assert.equal(enSources.length,1);
+  assert.equal(enSources[0].nation,"渊下宫");
+  assert.equal(enSources[0].mapId,7);
+  assert.equal(enk.mapId,7);
+  assert.equal(enk.sections.length,14);
+  assert.ok(enk.sections.every(route=>route.mapId===7 && route.points.length>0));
+  assert.equal(enk.sections.reduce((n,route)=>n+route.points.length,0),84);
+  assert.equal(enk.all.points.length,81);
+  assert.equal(new Set(enk.all.points.map(point=>point.id)).size,81);
+  assert.ok(enk.all.points.every(point=>point.id>=70_000_000));
+  assert.equal(enkanomiyaGuide.reduce((n,row)=>n+row.stops.filter(stop=>stop.manual).length,0),45);
+  assert.equal(enkanomiyaGuide.reduce((n,row)=>n+row.stops.filter(stop=>stop.repeat).length,0),3);
+  assert.ok(enk.sections.every(route=>route.points.every(point=>point.chapter.bvid==="BV143411e7Wk")));
+});
+
+test("new map-2 guides keep independent numeric checkpoints across reloads",()=>{
+  const first=sum.all.points[0];
+  const second=sum.all.points[1];
+  const legacy=md.all.points[0];
+  const ledger=migrate([md.all,sum.all],{
+    confirmed:[legacy.id,first.id],
+    cursor:{[md.all.id]:legacy.id,[sum.all.id]:first.id},
+  });
+  assert.deepEqual(new Set(ledger.confirmed),new Set([legacy.id,first.id]));
+  const step=resume(sum.all,ledger);
+  assert.equal(step.collected.includes(first.id),true);
+  assert.equal(step.index,1);
+  const advanced=update(sum.all,step,ledger,"collect");
+  assert.equal(advanced.ledger.confirmed.includes(second.id),true);
+  const restored=resume(sum.all,advanced.ledger);
+  assert.equal(restored.collected.includes(second.id),true);
+  assert.equal(legacy.id,md.all.points[0].id);
+  assert.equal(sum.all.mapId,2);
+});
 
 test("direct lookup and the full planner resolve identical guides, including cross-border pins",()=>{
-  const quick=guideSources(data("atlas"),["蒙德","璃月"]);
-  assert.equal(quick.length,2);
+  const quick=guideSources(data("atlas"),["蒙德","璃月","纳塔"]);
+  assert.equal(quick.length,3);
   assert.deepEqual(guidedPlan(quick,"蒙德",mon),md);
   assert.deepEqual(joinLiyue(guidedPlan(quick,"璃月",[...mainland,...tea,...eyes])),ly);
+  assert.deepEqual(guidedPlan(quick,"纳塔",natlan),nat);
+});
+
+test("Natlan keeps the complete 5.0 video order and separates uncertain points for manual confirmation",()=>{
+  assert.equal(nat.sections.length,36);
+  assert.equal(nat.sections.reduce((n,r)=>n+r.points.length,0),517);
+  assert.equal(nat.all.points.length,436);
+  const boxes=nat.sections.flatMap(r=>r.points.filter(p=>p.script.no.startsWith("箱 ")).map(p=>Number(p.script.no.slice(2))));
+  const fire=nat.sections.flatMap(r=>r.points.filter(p=>p.script.no.startsWith("火神瞳 ")).map(p=>Number(p.script.no.slice(4))));
+  assert.deepEqual(boxes.sort((a,b)=>a-b),Array.from({length:409},(_,i)=>i+1));
+  assert.deepEqual(fire.sort((a,b)=>a-b),Array.from({length:108},(_,i)=>i+1));
+  assert.equal(new Set(nat.sections.flatMap(r=>r.points.map(p=>p.id))).size,517-81);
+  for (const route of nat.sections) {
+    const local=new Set();
+    let last=-1;
+    for (const point of route.points) {
+      assert.equal(local.has(point.id),false,route.id+" / "+point.script.no);
+      local.add(point.id);
+      assert.equal(point.chapter.bvid,"BV14Z421L7DN");
+      assert.ok(Number.isSafeInteger(point.chapter.part) && point.chapter.part>=2);
+      assert.ok(Number.isSafeInteger(point.script.t) && point.script.t>=last);
+      last=point.script.t;
+      assert.ok(point.script.tip.length<=52,route.id+" / "+point.script.no);
+      if (point===route.points[0]) assert.equal(point.script.via?.[0]?.mode,"teleport");
+    }
+  }
+  assert.ok(nat.sections.flatMap(r=>r.points).some(p=>p.script.manual));
+  assert.ok(nat.sections.flatMap(r=>r.points).some(p=>!p.script.manual));
 });
 
 test("both walkthroughs retain unique map IDs and time-coded actions in every chapter",()=>{
@@ -71,6 +242,67 @@ test("both walkthroughs retain unique map IDs and time-coded actions in every ch
   assert.equal(md.all.points.filter(p=>p.category==="oculus").length,66);
   assert.deepEqual(eyes.flatMap(s=>s.stops.map(x=>x.no)),Array.from({length:131},(_,i)=>"岩神瞳 "+(i+1)));
   assert.equal(ly.all.points.filter(p=>p.category==="oculus").length,131);
+});
+
+test("Liyue tours retain each original ID and citation and put all oculi before the Pillars",()=>{
+  const quick=guideSources(data("atlas"),["蒙德","璃月"]);
+  const video=guidedPlan(quick,"璃月",[...mainland,...tea,...eyes]);
+  const markers=quick.find(p=>p.nation==="璃月").all.points;
+  const plan=liyueWalks(video,joinLiyue(video),markers);
+  const tour=plan.variants.find(r=>r.id===TOUR);
+  const original=plan.variants.find(r=>r.id===VIDEO);
+  const oculi=plan.variants.find(r=>r.id===GEO);
+  const ids=route=>route.points.map(p=>p.id);
+  assert.deepEqual(plan.all,ly.all);
+  assert.deepEqual(plan.sections,ly.sections);
+  assert.deepEqual(original.points,video.all.points);
+  assert.deepEqual(ids(oculi),eyes.flatMap(row=>row.stops.map(stop=>stop.id)));
+  const discs=Array.from({length:8},(_,i)=>26369+i);
+  assert.equal(tour.points.length,1600);
+  assert.deepEqual(new Set(ids(tour)),new Set([...ids(ly.all),...discs]));
+  for (const id of discs) {
+    const p=tour.points.find(p=>p.id===id), m=markers.find(p=>p.id===id);
+    assert.deepEqual([p.x,p.y,p.layer],[m.x,m.y,m.layer]);
+    assert.equal(p.script.manual,true);
+    assert.equal(p.script.field,"collect");
+    assert.equal(p.script.t,undefined);
+    assert.equal(p.chapter.bvid,undefined);
+  }
+  const pillars=tour.points.findIndex(p=>p.sectionId===PILLARS);
+  assert.equal(tour.points[pillars-1].sectionId,ly.id+":ly-box-88");
+  assert.equal(tour.points[pillars+11].sectionId,ly.id+":ly-box-89");
+  assert.deepEqual(tour.points.slice(pillars,pillars+11).map(p=>p.script.no),
+    Array.from({length:11},(_,i)=>"箱 "+(954+i)));
+  const before=tour.points.slice(0,pillars).filter(p=>p.category==="oculus");
+  assert.equal(before.length,131);
+  assert.equal(before.filter(p=>p.script.joined).length,33);
+  for (const p of before) {
+    const source=oculi.points.find(q=>q.id===p.id);
+    assert.deepEqual([p.script.no,p.script.t,p.chapter.bvid,p.chapter.part],
+      [source.script.no,source.script.t,source.chapter.bvid,source.chapter.part]);
+  }
+  const full=plans.find(p=>p.kind==="mixed" && p.nation==="璃月");
+  assert.deepEqual(liyueWalks(guidedPlan(plans,"璃月",[...mainland,...tea,...eyes]),ly,full.all.points).variants,
+    plan.variants);
+});
+
+test("the shared island flight and stone cranes survive skips without changing standalone chapters",()=>{
+  const video=guidedPlan(plans,"璃月",[...mainland,...tea,...eyes]);
+  const markers=plans.find(p=>p.kind==="mixed" && p.nation==="璃月").all.points;
+  const tour=liyueWalks(video,ly,markers).variants.find(r=>r.id===TOUR);
+  const at=id=>tour.points.findIndex(p=>p.id===id);
+  const island=approachAfterSkip(tour,at(1692),at(6451),new Set([6451]));
+  assert.ok(island.points[at(1692)].script.via.some(v=>v.name==="小岛风车"));
+  assert.deepEqual(tour.points.slice(at(2014),at(2705)+1).map(p=>p.id),[2014,222,219,218,2705]);
+  const crane=video.all.points.find(p=>p.id===222);
+  const detour=approachAfterSkip(tour,at(222),at(23294),new Set([23294,2015,2016,2014]));
+  assert.deepEqual(detour.points[at(222)].script.via.map(v=>v.name),crane.script.via.map(v=>v.name));
+  assert.equal(tour.points[at(222)].script.via.length,0);
+  assert.equal(tour.points[at(2705)].script.via[0].mode,"teleport");
+  for (const item of CHENYU_ITEMS) {
+    assert.ok(at(item.id)>=0);
+    assert.ok(item.needed.every(id=>at(id)>at(item.id)));
+  }
 });
 
 test("Liyue covers each source page and number, including shared rewards and intermediate chests",()=>{
@@ -407,6 +639,17 @@ test("joined walk visits ship and inn once, independent oculus walks retain orig
   const s={...resume(ly.all,ledger),index:pins.findIndex(p=>p.id===152)};
   const updated=update(ly.all,s,ledger,"collect");
   assert.deepEqual(resume(ship,updated.ledger).collected,[152]);
+});
+
+test("the map-2 landing correction preserves the public pin and excludes other maps",()=>{
+  const warp={x:-1860.5,y:1155.5,mode:"teleport",name:"锚点",tip:"传送"};
+  const adjusted=guideTeleport(warp,2);
+  assert.deepEqual([adjusted.x,adjusted.y],[-1870,1129]);
+  assert.deepEqual(adjusted.warpPin,{x:warp.x,y:warp.y});
+  assert.equal(guideTeleport(adjusted,2),adjusted);
+  for (const mapId of [7,9]) assert.equal(guideTeleport(warp,mapId),warp);
+  const walk={...warp,mode:"walk"};
+  assert.equal(guideTeleport(walk,2),walk);
 });
 
 test("repeated teleport arrivals advance at the spawn point without changing public anchors",()=>{

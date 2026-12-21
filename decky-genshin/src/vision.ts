@@ -1,7 +1,7 @@
 // All coordinates are in the official north-up surface map. No screen pixels
 // or estimated player coordinates are needed outside this process.
 export type XY = { x: number; y: number };
-export type Area = XY & { span: number };
+export type Area = XY & { span: number; mapId?: number };
 export type Fix = XY & { span: number; score: number; margin: number };
 
 // Public reference windows overlap by 384 world units. Do not feed a live

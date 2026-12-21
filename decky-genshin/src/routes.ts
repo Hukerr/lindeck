@@ -1,7 +1,7 @@
 // Hand-planned walks and field notes, keyed by public map_id=2 IDs.
 // The regional planner uses the same coordinates (east = +x, south = +y).
 export type Point = { id: number; x: number; y: number; name: string; tip: string };
-export type Route = { id: string; area: string; kind: string; start: Point; points: Point[] };
+export type Route = { id: string; area: string; kind: string; start: Point; points: Point[]; mapId?: number };
 
 const pin = (id: number, x: number, y: number, name: string, tip = ""): Point => ({ id, x, y, name, tip });
 const wind = pin(13, 516.5, 404, "风起地七天神像");

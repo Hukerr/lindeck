@@ -416,15 +416,31 @@ test("offline HUD, overview and search all explicitly request local maps after a
   assert.equal(requests.at(-1).at(-1),true);
 });
 
-test("countdown previews the actual upcoming stop, then explains both back keys",()=>{
+test("overview requests preserve the selected official map",async()=>{
+  const {hud,requests}=renderer(()=>[{x:0,y:0,side:256,webp:"ok"}]);
+  for (const mapId of [7,9]) {
+    await hud.overviewImage({x:0,y:0,span:512,mapId},false);
+    assert.equal(requests.at(-1)[0],"overview_tiles");
+    assert.equal(requests.at(-1).at(-1),mapId);
+  }
+});
+test("countdown previews the actual upcoming stop, then explains the confirmation key",()=>{
   const {hud,labels}=renderer();
   const route=plans[0].all;
   const frame={chart:{x:0,y:0,span:512,canvas:{}},fix:{...route.points[0],span:119},heading:25,status:"已定位"};
   hud.paint(route,{...step,countdown:3,ahead:[3]},[],frame);
   assert.ok(labels.some(([t])=>t==="下一站 · "+route.points[3].name));
   labels.length=0;
-  hud.paint(route,{...step,index:3,visited:[route.points[0].id]},[],frame,{recent:0,buttons:true,nearby:true});
-  assert.ok(labels.some(([t])=>t.includes("左背键撤回") && t.includes("右背键补记")));
+  const next={...step,index:3,visited:[route.points[0].id]};
+  hud.paint(route,next,[],frame,{recent:0,recentKey:"L5",nearby:true});
+  assert.ok(labels.some(([t])=>t==="L5 补记 第 1 点"));
+  const directions=()=>labels.filter(([,x,y])=>x===11 && y>=293).map(([t])=>t).join("");
+  const hint=directions();
+  assert.ok(hint.length>0);
+  labels.length=0;
+  hud.paint(route,next,[],frame,{recent:0,nearby:true});
+  assert.ok(labels.every(([t])=>!t.includes("补记")));
+  assert.equal(directions(),hint);
 });
 
 test("a missing chart cannot present the start dot or a stale bearing as live guidance",()=>{

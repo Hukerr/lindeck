@@ -36,9 +36,10 @@ EXTRA_LABELS = {CRIMSON_AGATE: "绯红玉髓", 356: "旋曜玉帛"}
 MAX_RESPONSE = 64 * 1024 * 1024
 
 
-def fetch(key):
+def fetch(key, map_id=2):
     path, field = ENDPOINTS[key]
-    request = Request(SOURCE + path + QUERY, headers={
+    query = QUERY if map_id == 2 else f"?map_id={int(map_id)}&app_sn=ys_obc&lang=zh-cn"
+    request = Request(SOURCE + path + query, headers={
         "Referer": "https://act.mihoyo.com/",
         "User-Agent": "LinDeckGenshinRoutes/0.2",
         "Accept-Encoding": "gzip",

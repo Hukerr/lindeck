@@ -18,6 +18,7 @@ export type CheckpointData = { latest: Checkpoint[]; history: Checkpoint[] };
 export type CheckpointState = {
   via: Via | null; index: number; total: number;
   frozen: boolean; advanced: boolean; changed: boolean; status: string; last?: Checkpoint;
+  rewardOnly?: boolean;
 };
 
 // Keep the last action for each guided section and both continuous routes.
@@ -140,9 +141,12 @@ export class Checkpoints {
 
   current(route: Route, step: Step): CheckpointState {
     const point: ScriptPoint | undefined = route.points[step.index];
-    if (!point || step.reviewing) return {
-      via:null,index:0,total:0,frozen:false,advanced:false,changed:false,status:"",
-    };
+    // A pending marker is reviewed at its reward even outside the review
+    // list (e.g. the final skip). Never replay an unfinished warp on confirm.
+    if (!point || step.reviewing || step.visited.includes(point.id)) {
+      const total=point?.script?.via?.length ?? 0;
+      return {via:null,index:total,total,frozen:false,advanced:false,changed:false,status:"",rewardOnly:true};
+    }
     const record = this.saved.latest.find(p => p.route === route.id);
     const last = record?.id === point.id ? align(point,record) : undefined;
     const index = last?.via ?? 0;
@@ -173,7 +177,7 @@ export class Checkpoints {
 
   focus(route: Route, step: Step, now: number) {
     const state=this.current(route,step);
-    if (step.reviewing || !route.points[step.index]) { this.pause(); return state; }
+    if (state.rewardOnly) { this.pause(); return state; }
     const point:ScriptPoint=route.points[step.index];
     const live=this.session(route,point,state.index);
     const old=this.saved.latest.find(p => p.route===route.id);
@@ -187,8 +191,9 @@ export class Checkpoints {
   }
 
   resume(route: Route, step: Step) {
-    if (route.points[step.index] && !step.reviewing) {
-      const live=this.session(route,route.points[step.index],this.current(route,step).index);
+    const state=this.current(route,step);
+    if (!state.rewardOnly) {
+      const live=this.session(route,route.points[step.index],state.index);
       live.frozen=false;
       live.reading=undefined;
     }
@@ -208,14 +213,14 @@ export class Checkpoints {
   shift(route: Route, step: Step, delta: 1 | -1, now: number) {
     const state=this.current(route,step);
     const index=state.index+delta;
-    if ((delta!==1 && delta!==-1) || index<0 || index>state.total) return state;
+    if (state.rewardOnly || (delta!==1 && delta!==-1) || index<0 || index>state.total) return state;
     return this.transition(route,step,index,now,located(state.last) ? state.last : undefined);
   }
 
   sample(route: Route, step: Step, fix: Fix | null, now: number, auto = true, careful = true, fast = false): CheckpointState {
     const state=this.current(route,step);
     const point: ScriptPoint | undefined=route.points[step.index];
-    if (!point || step.reviewing || !fix || !validTime(now) || !coord(fix.x) || !coord(fix.y)
+    if (!point || state.rewardOnly || !fix || !validTime(now) || !coord(fix.x) || !coord(fix.y)
       || ![fix.score,fix.margin,fix.span].every(Number.isFinite) || fix.span<=0 || fix.score<.63 || fix.margin<.045) {
       this.pause();
       return state;
@@ -288,6 +293,14 @@ export class Checkpoints {
       history:this.saved.history.filter(p => !sameRecord(p,c)),
     };
     if (this.live?.route===c.route && this.live.id===c.id && this.live.index===c.via) this.live=undefined;
+  }
+
+  // Retry rebuilds the approach from the beginning, including a warp
+  // inherited from another marker. Keep explicit bookmarks and other walks.
+  restartPoint(route: Route, id: number) {
+    const matches=(p: {route:string;id:number})=>p.route===route.id && p.id===id;
+    this.saved={...this.saved,latest:this.saved.latest.filter(p=>!matches(p))};
+    if (this.live && matches(this.live)) this.live=undefined;
   }
 
   clear(route: Route) {

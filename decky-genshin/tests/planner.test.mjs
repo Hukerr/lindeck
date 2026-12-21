@@ -68,6 +68,20 @@ test("invalid map, ID collision and missing anchors are not silently accepted", 
   assert.throws(() => buildPlans({ ...base, points: [[42, NaN, 0, 1, 3, 0]] }));
 });
 
+test("map 7 uses namespaced IDs and a separate route identity", () => {
+  const data = JSON.parse(readFileSync(new URL("../src/enkanomiya.json", import.meta.url), "utf8"));
+  const plans = buildPlans(data);
+  assert.equal(plans.length, 3);
+  assert.ok(plans.every(plan => plan.mapId === 7 && plan.id.startsWith("map7:")));
+  assert.ok(plans.every(plan => plan.all.mapId === 7 && plan.sections.every(route => route.mapId === 7)));
+  const points = plans.flatMap(plan => plan.all.points);
+  assert.equal(points.length, 559);
+  assert.equal(new Set(points.map(point => point.id)).size, 340);
+  assert.ok(points.every(point => point.id >= 70_000_000));
+  assert.equal(plans.find(plan => plan.kind === "chest")?.all.points.length, 108);
+  assert.equal(plans.find(plan => plan.kind === "puzzle")?.all.points.length, 111);
+  assert.equal(plans.find(plan => plan.kind === "mixed")?.all.points.length, 340);
+});
 test("bundled atlas has complete, continuous, non-duplicating nationwide walks", () => {
   const atlas = JSON.parse(readFileSync(process.env.GENSHIN_ATLAS ?? new URL("../src/atlas.json", import.meta.url), "utf8"));
   const plans = buildPlans(atlas);

@@ -29,6 +29,11 @@ except ImportError:  # unit tests outside SteamOS
 ROOT = Path(decky.DECKY_PLUGIN_DIR) if decky else Path(__file__).resolve().parent
 INFO = "https://waf-api-takumi.mihoyo.com/common/map_user/ys_obc/v3/map/info?map_id=2&app_sn=ys_obc&lang=zh-cn"
 TILES = "https://act-webstatic.mihoyo.com/ys-map-op/map/2"
+TILES_BY_MAP = {
+    2: TILES,
+    7: "https://act-webstatic.mihoyo.com/ys-map-op/map/7",
+    9: "https://act-webstatic.mihoyo.com/ys-map-op/map/9",
+}
 POSITIONS = ("right", "center", "left")
 SIZES = ("small", "large")
 PROGRESS_LIMIT = 512 * 1024
@@ -40,6 +45,11 @@ META_TTL = 6 * 60 * 60
 # Same public map snapshot as src/atlas.json. A cold start can fetch its
 # versioned tiles even if only the metadata endpoint is unavailable.
 ATLAS_META = ("bd70cde160dbd523926208d9fa8961a1", 24207, 16411, 36864, 32768)
+# Map 7 metadata was checked against the public v3 map/info response and the
+# downloaded official-tile snapshot. It has its own origin, projection and cache.
+ENKANOMIYA_META = ("2d0a83cf40ca8f5a2ef0b1a5199fc407", 1849, 1779, 4096, 4096)
+CHASM_META = ("96733f1194aed673f3cdafee4f56b2d2", 2016, 1956, 4096, 4096)
+MAP_META = {2: ATLAS_META, 7: ENKANOMIYA_META, 9: CHASM_META}
 MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, RecursionError)
 
 
@@ -64,7 +74,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.8.3"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.9.0"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -80,7 +90,11 @@ def _checked_meta(version, ox, oy, width, height):
     return version, ox, oy, width, height
 
 
-def _geometry():
+def _geometry(map_id=2):
+    if map_id in (7, 9):
+        return MAP_META[map_id]
+    if map_id != 2:
+        raise ValueError("地图 ID 不受支持")
     info = json.loads(_read(INFO, 512 * 1024))["data"]["info"]["detail_v2"]
     ox, oy = info["origin"]
     width, height = info["total_size"]
@@ -98,7 +112,9 @@ def _axis(start, span, extent, side):
     return range(lo, hi)
 
 
-def _region(meta, x, y, span, detail=False, *, overview=False):
+def _region(meta, x, y, span, detail=False, *, overview=False, map_id=2):
+    if map_id not in TILES_BY_MAP:
+        raise ValueError("地图 ID 不受支持")
     if not all(type(n) is int or (type(n) is float and math.isfinite(n)) for n in (x, y, span)):
         raise ValueError("地图坐标无效")
     if not 40 <= span <= (32768 if overview else 1024) or abs(x) > 30000 or abs(y) > 30000:
@@ -114,7 +130,7 @@ def _region(meta, x, y, span, detail=False, *, overview=False):
     suffix = f"N{level}" if level else "P0"
     for tx in _axis(left, span, width, side):
         for ty in _axis(top, span, height, side):
-            yield (f"{TILES}/{version}/{tx}_{ty}_{suffix}.webp",
+            yield (f"{TILES_BY_MAP[map_id]}/{version}/{tx}_{ty}_{suffix}.webp",
                    (tx * side - left) / span, (ty * side - top) / span, side / span)
 
 
@@ -312,11 +328,13 @@ def _save(path: Path, data):
         _replace(target, encoded)
 
 
-def _cache_directory():
+def _cache_directory(map_id=2):
+    if map_id not in MAP_META:
+        return None
     try:
         root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         if root.is_absolute() and ".." not in root.parts:
-            return root / "lindeck-genshin" / "map-2"
+            return root / "lindeck-genshin" / f"map-{map_id}"
     except (OSError, RuntimeError):
         pass
     return None
@@ -325,7 +343,8 @@ def _cache_directory():
 class _MapCache:
     """Only sanitized map metadata and official, versioned WebP tiles enter this cache."""
 
-    def __init__(self, directory=None):
+    def __init__(self, directory=None, map_id=2):
+        self.map_id = map_id
         self.directory = directory
         self._disk_lock = threading.Lock()
         self._load_lock = asyncio.Lock()
@@ -393,7 +412,7 @@ class _MapCache:
                     not all(type(n) is int and abs(n) <= 30000 and n % 640 == 0 for n in point)):
                 continue
             try:
-                if any(all(available(url) for url, *_ in _region(meta, *point, 1024, True))
+                if any(all(available(url) for url, *_ in _region(meta, *point, 1024, True, map_id=self.map_id))
                        for meta in maps):
                     hits.append(i)
             except ValueError:
@@ -477,9 +496,9 @@ class _MapCache:
         if self._allowed(epoch) and time.monotonic() >= self._check_after:
             async with self._meta_lock:
                 if not self._allowed(epoch) or time.monotonic() < self._check_after:
-                    return self._meta or ATLAS_META
+                    return self._meta or MAP_META[self.map_id]
                 try:
-                    meta = await asyncio.to_thread(self._fetch, epoch, _geometry)
+                    meta = await asyncio.to_thread(self._fetch, epoch, _geometry, self.map_id)
                 except MAP_ERRORS:
                     if self._allowed(epoch):
                         self._check_after = time.monotonic() + (30 if self._meta else 2)
@@ -496,7 +515,7 @@ class _MapCache:
                         await asyncio.to_thread(self._store, "geometry", raw)
         # No fabricated refresh timestamp. Offline tile lookups still use
         # only the exact version and the normal cache integrity checks.
-        return self._meta or ATLAS_META
+        return self._meta or MAP_META[self.map_id]
 
     async def _load_tile(self, url, epoch):
         memory = self._memory
@@ -538,11 +557,14 @@ class _MapCache:
 class Plugin:
     def __init__(self):
         self._map_cache = _MapCache()
+        self._map_caches = {i: _MapCache(map_id=i) for i in MAP_META if i != 2}
         self._offline_maps = asyncio.Semaphore(2)
         self._unloading = False
 
     async def _main(self):
         self._map_cache.directory = _cache_directory()
+        for map_id, cache in self._map_caches.items():
+            cache.directory = _cache_directory(map_id)
         self._path = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "progress.json"
         self._lock = asyncio.Lock()
         self._capture_lock = asyncio.Lock()
@@ -569,19 +591,30 @@ class Plugin:
         await asyncio.to_thread(_save, self._path, state)
 
     async def set_map_online(self, online, release=False):
-        cache = self._map_cache
+        caches = [self._map_cache, *self._map_caches.values()]
         if release is True and online is False:
             # Break references to decoded responses, including in-flight
             # offline reads. The on-disk WebP cache remains usable on resume.
-            cache.epoch += 1
-            cache._memory = OrderedDict()
-        return cache.set_online(online is True and not self._unloading)
+            for cache in caches:
+                cache.epoch += 1
+                cache._memory = OrderedDict()
+        for cache in caches:
+            cache.set_online(online is True and not self._unloading)
+        return self._map_cache.online
 
-    async def cached_regions(self, cells):
+    def _cache_for_map(self, map_id):
+        if type(map_id) is not int or map_id not in MAP_META:
+            raise ValueError("地图 ID 不受支持")
+        return self._map_cache if map_id == 2 else self._map_caches[map_id]
+
+    async def cached_regions(self, cells, map_id=2):
         # Rank only public 640-grid windows. No image reads, network or game coordinates.
         if self._unloading or not isinstance(cells, list) or len(cells) > 128:
             return []
-        cache = self._map_cache
+        try:
+            cache = self._cache_for_map(map_id)
+        except ValueError:
+            return []
         epoch = cache.epoch
         maps = [await cache.geometry(None)]
         if cache._previous:
@@ -589,19 +622,22 @@ class Plugin:
         hits = await asyncio.to_thread(cache.cached_regions, cells, maps, set(cache._memory))
         return hits if not self._unloading and cache.epoch == epoch else []
 
-    async def map_tiles(self, x, y, span, detail=False, online=True):
-        return await self._tiles(x, y, span, detail, False, online)
+    async def map_tiles(self, x, y, span, detail=False, online=True, map_id=2):
+        return await self._tiles(x, y, span, detail, False, online, map_id)
 
-    async def overview_tiles(self, x, y, span, online=True):
-        return await self._tiles(x, y, span, True, True, online)
+    async def overview_tiles(self, x, y, span, online=True, map_id=2):
+        return await self._tiles(x, y, span, True, True, online, map_id)
 
-    async def _tiles(self, x, y, span, detail, overview, online):
-        cache = self._map_cache
+    async def _tiles(self, x, y, span, detail, overview, online, map_id=2):
+        try:
+            cache = self._cache_for_map(map_id)
+        except ValueError:
+            return []
         generation = cache.epoch
         epoch = generation if online is True and cache.online else None
 
         async def batch(meta, permission):
-            parts = list(_region(meta, x, y, span, detail, overview=overview))
+            parts = list(_region(meta, x, y, span, detail, overview=overview, map_id=cache.map_id))
             blobs = await asyncio.gather(
                 *(cache.tile(p[0], permission) for p in parts), return_exceptions=True
             )
@@ -790,7 +826,8 @@ class Plugin:
 
     async def _unload(self):
         self._unloading = True
-        self._map_cache.set_online(False)
+        for cache in [self._map_cache, *self._map_caches.values()]:
+            cache.set_online(False)
         self._guard.cancel()
         await asyncio.gather(self._guard, return_exceptions=True)
         await self.hide_overlay()

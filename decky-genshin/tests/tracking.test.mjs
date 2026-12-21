@@ -189,6 +189,18 @@ test("changing the active route keeps the current chart and lock while prioritis
   assert.ok(!h.t.retarget(zone,anchors));
 });
 
+test("a different official map must restart its chart and locator",async()=>{
+  const h=harness();
+  const surface={...zone,mapId:2};
+  const underground={...zone,mapId:7};
+  await h.t.start(surface,0,anchors);
+  await h.next();
+  const chart=h.events.at(-1).chart;
+  assert.equal(h.t.retarget(underground,anchors),false);
+  assert.equal(h.events.at(-1).chart,chart);
+  h.t.close();
+});
+
 test("sparse frames cover both terrain filters and the full heading detector, with fresh repeats only after lock",async()=>{
   const h=harness();
   const indices=vision.sampleIndices();

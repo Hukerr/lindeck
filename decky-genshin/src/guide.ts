@@ -1,24 +1,26 @@
 import { callable } from "@decky/api";
 import { Router } from "@decky/ui";
 import { isGenshin, routes, type Progress, type Route } from "./routes";
-import { Arrival, NearbyStart, correctVisit, migrate, nearestOpen, reliable, resume, upcoming, update, type Change, type Ledger, type Step } from "./journey";
+import { Arrival, NearbyStart, correctVisit, migrate, isReviewNote, nearestOpen, reliable, resume, reviewNotes, upcoming, update, type Change, type Ledger, type ReviewNote, type Step } from "./journey";
 import type { Plan, PlannedRoute } from "./planner";
 import { approachAfterSkip, nextReward } from "./courses";
+import { CHENYU_ITEMS, OFFERINGS, GEO, PILLARS, nextOutsidePillars, skipNote, validPillarsMark, type PillarsMark } from "./liyueTour";
 import { Layers, type Scene } from "./layers";
 import { compose, mapImages, paint, paintPanel, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { alignedCrop, calibration, type Calibration, type XY } from "./vision";
 import { calibrationOffset } from "./heading";
-import { BackKeys, type BackPair } from "./backkeys";
+import { BackKeys, BACK_BUTTONS, defaultBackBindings, normalizeBackBindings, type BackBindings } from "./backkeys";
 import { Checkpoints, type Checkpoint, type CheckpointData, type Via } from "./checkpoints";
 
 type Position = "left" | "center" | "right";
 type Size = "small" | "large";
 type Settings = {
   route: string; ledger: Ledger; position: Position; size: Size;
-  auto: boolean; careful: boolean; dwell: number; pair: BackPair; autoReturn: boolean;
+  auto: boolean; careful: boolean; dwell: number; bindings: BackBindings; bindingVersion: 2; autoReturn: boolean;
   opacity: number; online: boolean; enabled: boolean; off: boolean; buttons: boolean; binding: number;
   crop: Calibration;
+  pillarsReady: boolean; pillarsReturn?: PillarsMark; chenyuItems: number[]; offerings: string[];
   checkpoints?: CheckpointData;
 };
 type Reply = { ok: boolean; error?: string };
@@ -52,8 +54,13 @@ function restore(saved: Saved, choices: Route[]): Settings {
     crop: calibration(saved.crop), autoReturn: saved.autoReturn !== false,
     route: choices.find(r => r.id === saved.route)?.id ?? choices.find(r=>r.kind==="攻略跟跑")?.id ??
       choices.find(r=>r.kind==="一条龙")?.id ?? choices[0].id,
-    pair:saved.pair==="upper" ? "upper" : "lower",
+    // Migrate at load only. A player may explicitly select the old four-key layout.
+    bindings:normalizeBackBindings(saved.bindings ?? defaultBackBindings, saved.bindingVersion===undefined),
+    bindingVersion:2,
     ledger: migrate(choices, saved.ledger, saved.progress),
+    pillarsReady:saved.pillarsReady===true, pillarsReturn:validPillarsMark(saved.pillarsReturn),
+    offerings:OFFERINGS.map(item=>item.key).filter(key=>Array.isArray(saved.offerings) && saved.offerings.includes(key)),
+    chenyuItems:CHENYU_ITEMS.map(item=>item.id).filter(id=>Array.isArray(saved.chenyuItems) && saved.chenyuItems.includes(id)),
     auto: saved.auto !== false, careful:saved.careful!==false, dwell: [1,3,5,9].includes(saved.dwell!) ? saved.dwell! : 1,
     position: saved.position === "left" || saved.position === "center" ? saved.position : "right",
     size: saved.size === "large" ? "large" : "small",
@@ -105,7 +112,7 @@ export class Guide {
   private nearMode = false;
   private pendingNear = false;
   private pendingGame = 0;
-  private lastAuto?: {index:number; until:number};
+  private lastAuto?: {index:number};
   private autoPaused = false;
   private panelOpen = false;
   private lookup = new Map<string,Route>();
@@ -123,10 +130,11 @@ export class Guide {
     this.lookup.clear();
     this.byRoute.clear();
     this.plans = plans;
-    this.choices = plans.flatMap(p => [p.all, ...p.sections] as Route[]).concat(routes);
+    this.choices = plans.flatMap(p => [p.all, ...(p.variants ?? []), ...p.sections] as Route[]).concat(routes);
     for (const route of this.choices) this.lookup.set(route.id,route);
     for (const p of plans) {
       this.byRoute.set(p.id, p);
+      for (const variant of p.variants ?? []) this.byRoute.set(variant.id,p);
       for (const section of p.sections) this.byRoute.set(section.id, p);
       if (p.kind!=="mixed" && p.kind!=="guided") {
         for (const r of routes) if (p.all.points.some(point => point.id === r.points[0].id)) this.byRoute.set(r.id,p);
@@ -206,9 +214,10 @@ export class Guide {
   get position() { return this.located ? this.nav!.fix : null; }
   get heading() { return this.located ? this.nav!.heading : null; }
   get recentIndex() {
-    const now=Date.now();
-    return this.lastAuto && now<=this.lastAuto.until && now>=this.lastAuto.until-8000 &&
-      !this.progress.countdown ? this.lastAuto.index : -1;
+    const index=this.lastAuto?.index ?? -1;
+    return !this.progress.countdown && !this.progress.reviewing &&
+      index >= 0 && !!this.route.points[index] &&
+      this.progress.visited.includes(this.route.points[index].id) ? index : -1;
   }
   get trackingStatus() { return this.nav?.status ?? this.cameraStatus; }
   get trackingHelp() { return this.nav?.help; }
@@ -254,6 +263,54 @@ export class Guide {
   get walks() { return routes.filter(r => this.byRoute.get(r.id) === this.plan); }
   get guided() { return this.plan?.kind==="guided"; }
   get checkpoint() { return this.book.current(this.route,this.progress); }
+  get needsStones() {
+    const step=this.progress;
+    const point=this.regional?.points[step.index];
+    return point?.sectionId===PILLARS && !this.settings.pillarsReady && !step.reviewing &&
+      !step.collected.includes(point.id) && !step.visited.includes(point.id);
+  }
+  get afterPillars() {
+    if (!this.needsStones || !this.regional) return -1;
+    const {visited,collected}=this.progress;
+    return nextOutsidePillars(this.regional,this.progress.index,new Set([...visited,...collected]));
+  }
+  leavePillars(forOculi:boolean) {
+    if (!this.ready || this.disposed || this.settings.off || !this.needsStones) return;
+    const pillarsReturn={route:this.route.id,id:this.route.points[this.progress.index].id};
+    if (forOculi) {
+      if (!this.lookup.has(GEO)) return;
+      this.configure({route:GEO,pillarsReturn});
+      if (this.finished && this.progress.visited.length) this.move("review");
+    } else {
+      const next=this.afterPillars;
+      if (next<0) return;
+      // Move only the cursor. Neither "visited" nor "collected" describes
+      // the eleven rewards when the player never made the trip.
+      this.settings={...this.settings,pillarsReturn};
+      this.move(next);
+    }
+  }
+  get pillarsDestination() {
+    const mark=this.settings.pillarsReturn;
+    if (!mark) return;
+    const route=this.lookup.get(mark.route) as PlannedRoute | undefined;
+    if (!route || !route.points.some(p=>p.id===mark.id && p.sectionId===PILLARS)) return;
+    const {confirmed,visited}=this.settings.ledger;
+    const open=route.points.filter(p=>p.sectionId===PILLARS && !confirmed.includes(p.id));
+    const target=open.find(p=>p.id===mark.id && !visited.includes(p.id)) ??
+      open.find(p=>!visited.includes(p.id)) ?? open[0];
+    return target ? {route:route.id,id:target.id} : undefined;
+  }
+  returnToPillars() {
+    if (!this.ready || this.disposed || this.settings.off) return;
+    const dest=this.pillarsDestination;
+    if (!dest) return;
+    const route=this.lookup.get(dest.route)!;
+    const index=route.points.findIndex(p=>p.id===dest.id);
+    if (index<0) return;
+    this.settings={...this.settings,pillarsReturn:undefined};
+    this.jumpToRoute(route,index);
+  }
   private bookmarkRoute(mark:Checkpoint) {
     const route=this.lookup.get(mark.route);
     if (!route || !mark.viaFrom || this.byRoute.get(mark.route)?.kind!=="guided") return route;
@@ -268,15 +325,24 @@ export class Guide {
   }
 
   get bookmarks() {
+    const pending=new Set(this.settings.ledger.visited);
+    const shown=new Set<string>();
     return this.book.alignedHistory(mark=>{
       const route=this.bookmarkRoute(mark) as PlannedRoute | undefined;
       return route?.points.find(p=>p.id===mark.id);
+    }).filter(({mark})=>{
+      if (!pending.has(mark.id)) return true;
+      const key=mark.route+"/"+mark.id;
+      if (shown.has(key)) return false;
+      shown.add(key);
+      return true;
     }).map(({mark,point})=>{
       const via=point.script?.via?.[mark.via];
       const title=point.chapter?.name ?? point.area;
-      const number=point.script ? nextReward(point.script,mark.via).no : point.name;
-      const action=via?.t!=null ? "开箱" : via?.name ?? "目标";
-      return {mark,label:title+" · "+number+" · "+action};
+      const number=point.script ? (pending.has(mark.id) ? point.script : nextReward(point.script,mark.via)).no : point.name;
+      const action=pending.has(mark.id) ? "待核" : via?.t!=null ? "开箱" : via?.name ?? "目标";
+      const variant=this.byRoute.get(mark.route)?.variants?.find(v=>v.id===mark.route);
+      return {mark,label:(variant ? variant.area+" · " : "")+title+" · "+number+" · "+action};
     });
   }
   restoreBookmark(mark:Checkpoint) {
@@ -285,7 +351,9 @@ export class Guide {
     const route=this.bookmarkRoute(mark);
     if (!route) return;
     const index=this.book.restore(route,mark,Date.now());
-    if (index===null) return;
+    if (index!==null) this.jumpToRoute(route,index);
+  }
+  private jumpToRoute(route:Route,index:number) {
     // Set route + cursor together. A transient focus on the default target
     // would replace the restored via before the second render.
     const restart=this.route.id!==route.id ? this.switchTrackingRoute(route) : undefined;
@@ -295,7 +363,7 @@ export class Guide {
     if (restart && this.canTrack) this.setTracking(true,restart.nearby,restart.paused);
   }
   shiftAction(delta:1|-1) {
-    if (!this.ready || this.disposed || this.settings.off || !this.guided || this.progress.reviewing) return;
+    if (!this.ready || this.disposed || this.settings.off || !this.guided || this.progress.reviewing || this.needsStones) return;
     if (!this.book.shift(this.route,this.progress,delta,Date.now()).advanced) return;
     this.keys.clear();
     this.lastAuto=undefined;
@@ -305,6 +373,21 @@ export class Guide {
     this.save();
     this.redraw();
   }
+  confirmComplete() {
+    if (!this.ready || this.disposed || this.settings.off) return;
+    if (this.needsStones) {
+      if (this.recentIndex>=0) this.correctLast(false);
+      return;
+    }
+    if (this.checkpoint.via) {
+      this.shiftAction(1);
+    } else if (this.recentIndex >= 0) {
+      this.correctLast(false);
+    } else {
+      this.move("collect");
+    }
+  }
+
   get finished() {
     const step = this.progress;
     return !step.reviewing && step.collected.length + step.visited.length === this.route.points.length;
@@ -345,7 +428,7 @@ export class Guide {
     const step=this.progress;
     this.approach=undefined;
     const base=this.regional;
-    if (base && this.guided && !step.reviewing) {
+    if (base && this.guided && !step.reviewing && !step.visited.includes(base.points[step.index].id)) {
       const point=base.points[step.index];
       const last=this.book.data.latest.find(c=>c.route===base.id && c.id===point.id);
       // Distinguish a new jump past checked markers from a normal arrival.
@@ -399,6 +482,7 @@ export class Guide {
         // shared by all countries. Validate it on wake before saving.
         this.settings={...restore(saved,this.choices),ledger:ledger!};
       } else this.settings=this.loadActive(saved);
+      this.keys.setBindings(this.settings.bindings);
       // On upgrade keep the old cursor, but continue through the entire country.
       if (saved.progress && !saved.ledger && this.plan) {
         const oldId = this.settings.ledger.cursor[this.route.id];
@@ -465,6 +549,7 @@ export class Guide {
     if (!this.ready || this.disposed || !this.settings.off) return;
     if (this.makePlans) {
       this.settings=this.loadActive(this.settings);
+      this.keys.setBindings(this.settings.bindings);
       this.planAhead();
     }
     this.settings={...this.settings,off:false};
@@ -490,10 +575,14 @@ export class Guide {
     }
     const changed = !!change.route && change.route !== this.settings.route;
     const mapChange = change.online!==undefined && change.online!==this.settings.online;
-    if (change.pair!==undefined && change.pair!==this.settings.pair) this.keys.reset();
+    const nextBindings = change.bindings ? normalizeBackBindings(change.bindings) : undefined;
+    const bindingsChanged = nextBindings && BACK_BUTTONS.some(button =>
+      nextBindings[button.id] !== this.settings.bindings[button.id]);
+    if (bindingsChanged) this.keys.setBindings(nextBindings!);
     if (change.enabled === false || mapChange || change.binding !== undefined) this.stopTracking();
     const restart=changed ? this.switchTrackingRoute(this.lookup.get(change.route!)!) : undefined;
-    this.settings = { ...this.settings, ...change };
+    this.settings = { ...this.settings, ...change,
+      ...(nextBindings ? {bindings:nextBindings} : {}) };
     if (mapChange) {
       this.terrain=undefined;
       void setMapOnline(this.settings.online);
@@ -503,7 +592,8 @@ export class Guide {
       this.planAhead();
     }
     if (change.auto !== undefined) this.autoPaused=false;
-    if (change.crop || change.auto !== undefined || change.careful!==undefined || change.dwell !== undefined) {
+    if (change.pillarsReady!==undefined) this.keys.clear();
+    if (change.crop || change.auto !== undefined || change.careful!==undefined || change.dwell !== undefined || change.pillarsReady!==undefined) {
       this.book.pause();
       this.arrival.reset();
       this.progress.countdown = undefined;
@@ -596,6 +686,12 @@ export class Guide {
 
   private switchTrackingRoute(route:Route) {
     this.resetLeg();
+    if ((this.route.mapId ?? 2)!==(route.mapId ?? 2)) {
+      // A preview can be open even when the visual tracker has never run.
+      // Only adjacent legs on the same map may reuse the previous tiles.
+      this.terrain=undefined;
+      this.preview="";
+    }
     if (!this.tracker) return;
     if (!this.canTrack || currentGame().id!==this.trackingGame) {
       this.stopTracking();
@@ -681,8 +777,10 @@ export class Guide {
         const now=Date.now();
         const pressing=this.keys.pressing(now);
         const canGuide = !this.finished && !step.reviewing && !this.calibrationCanvas &&
-          !this.autoPaused && !this.panelOpen && !pressing;
-        const canAdvance = canGuide && this.settings.auto &&
+          !this.autoPaused && !this.panelOpen && !pressing && !this.needsStones;
+        // Map 9's markers all carry layer 0, including stacked chambers.
+        const canAdvance = canGuide && this.settings.auto && this.route.mapId!==9 &&
+          !("layer" in target && target.layer) &&
           !step.collected.includes(target.id) && !step.visited.includes(target.id);
         const nearby=this.nearMode ? this.nearbyStart.sample(this.route,step,canGuide ? nav.fix : null,now) : null;
         const stage=this.guided ? this.book.sample(this.route,step,canGuide ? this.position : null,now,this.settings.auto,this.settings.careful,this.settings.dwell===1) : undefined;
@@ -692,8 +790,12 @@ export class Guide {
         }
         if (stage?.changed) this.save();
         const waiting=stage?.via || stage?.frozen || stage?.advanced ||
+          this.regional?.points[step.index].script?.field ||
           (this.settings.careful && this.regional?.points[step.index].script?.manual);
         step.countdown = this.arrival.sample(target, canAdvance && !waiting ? this.position : null, now, this.settings.dwell);
+        // A new arrival or a completed approach replaces the previous leg.
+        // Opening QAM or holding a key cancels the timer, not that change.
+        if (stage?.advanced || step.countdown!==undefined) this.lastAuto=undefined;
         if (nearby!==null) this.move(nearby,true);
         else if (step.countdown === 0) this.move("visit",true);
         else if (stage?.advanced) this.redraw();
@@ -729,9 +831,15 @@ export class Guide {
   }
 
   private get cues() {
-    return { stage:this.guided ? this.checkpoint : undefined, careful:this.settings.careful, auto:this.settings.auto,
-      paused:this.autoPaused, nearby:this.nearMode, recent:this.recentIndex,
-      buttons:this.settings.buttons && this.keys.verified, unsaved:Boolean(this.saveError),
+    const note=this.settings.ledger.reasons?.[this.route.points[this.progress.index].id];
+    const recent=this.recentIndex;
+    const recentKey=recent>=0 && this.settings.buttons && this.inputAvailable
+      ? (BACK_BUTTONS.find(b=>this.settings.bindings[b.id]==="confirm") ??
+         BACK_BUTTONS.find(b=>this.settings.bindings[b.id]==="confirmRecent"))?.id
+      : undefined;
+    return { reviewNote:note && reviewNotes[note], stage:this.guided ? this.checkpoint : undefined, careful:this.settings.careful, auto:this.settings.auto,
+      paused:this.autoPaused, nearby:this.nearMode, recent, recentKey, needsStones:this.needsStones,
+      unsaved:Boolean(this.saveError),
       cameraStatus:this.cameraStatus, anchors:this.plan?.anchors,
       manualPreview:this.active && !this.tracking && !this.pendingGame,
       loading:this.terrain?.loading,offline:!this.settings.online,retrying:this.terrain?.retryAt!==undefined };
@@ -773,15 +881,33 @@ export class Guide {
     this.configure({ledger:result.ledger});
   }
 
+  setReviewNote(id:number,note:ReviewNote) {
+    const ledger=this.settings.ledger;
+    if (!this.ready || this.disposed || this.settings.off || this.route.points[this.progress.index].id!==id ||
+        !ledger.visited.includes(id) || !isReviewNote(note)) return;
+    this.configure({ledger:{...ledger,reasons:{...ledger.reasons,[id]:note}}});
+  }
+
   move(action: Change | number, automatic = false) {
     if (!this.ready || this.disposed || this.settings.off) return;
     this.keys.clear();
     const route = this.route;
     const previous=this.progress.index;
     const unfinished=this.guided && (action==="visit" || action==="next") ? this.checkpoint.via : null;
-    if (action==="reset") this.book.clear(route);
-    const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode);
-    this.lastAuto=action==="visit" && automatic ? {index:previous,until:Date.now()+8000} : undefined;
+    if (this.needsStones && (action==="collect" || action==="visit")) return;
+    if (action==="retry") {
+      const id=route.points[previous].id;
+      if (!this.progress.visited.includes(id)) return;
+      this.book.restartPoint(route,id);
+    }
+    if (action==="reset") {
+      this.book.clear(route);
+      if (this.regional?.points.some(p=>p.sectionId===PILLARS))
+        this.settings={...this.settings,pillarsReady:false,pillarsReturn:undefined};
+    }
+    const note=action==="visit" && !automatic ? skipNote(route.points[previous].id,this.regional?.points[previous]) : undefined;
+    const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode,note);
+    this.lastAuto=action==="visit" && automatic ? {index:previous} : undefined;
     if (action==="collect" || (action==="visit" && !automatic) || action==="retry") this.arrival.hold(this.nav?.fix);
     else if (action !== "visit") this.arrival.reset();
     if (!automatic && action!=="visit" && action!=="collect") this.nearbyStart.pin();
@@ -849,8 +975,8 @@ export class Guide {
       this.input = undefined;
       this.keys.reset();
     } else if (!this.input) {
-      // Steam's public controller UI messages, LBACK and RBACK. No simulated
-      // input and no changes to the game's Steam Input configuration.
+      // Steam exposes all four Deck back buttons through this listener.
+      // It observes input only and never remaps the game's Steam Input layout.
       try {
         this.input = window.SteamClient.Input.RegisterForControllerInputMessages((controller, key, pressed) => {
           if (!this.active || !this.showing || this.disposed || this.panelOpen || !this.settings.buttons ||
@@ -860,19 +986,22 @@ export class Guide {
           }
           const id=this.route.points[this.progress.index].id;
           const action=this.keys.event(controller,key,pressed,{
-            pair:this.settings.pair, game:this.game.id, id, recent:this.recentIndex, now:Date.now(),
+            game:this.game.id, id, recent:this.recentIndex, now:Date.now(),
           });
           switch (action) {
             case "pause": this.togglePause(); break;
             case "visit":
-              if (!this.progress.reviewing && !this.progress.collected.includes(id)) this.move("visit");
+              if (!this.progress.reviewing && !this.progress.collected.includes(id) && !this.progress.visited.includes(id)) this.move("visit");
               break;
             case "undoRecent": this.correctLast(true); break;
             case "confirmRecent": this.correctLast(false); break;
-            case "previous":
-              if (this.checkpoint.index>0) this.shiftAction(-1);
+            case "confirm": this.confirmComplete(); break;
+            case "previous": {
+              const stage=this.checkpoint;
+              if (!stage.rewardOnly && stage.index>0 && !this.needsStones) this.shiftAction(-1);
               else this.move(action);
               break;
+            }
             case "collect":
               if (this.checkpoint.via) this.shiftAction(1);
               else this.move(action);
@@ -985,7 +1114,7 @@ export class Guide {
     ++this.revision;
     const route=this.route, progress=this.progress;
     const script=this.regional?.points[progress.index].script;
-    const stage=progress.reviewing ? script?.via?.length : this.checkpoint.index;
+    const stage=this.checkpoint.index;
     const online=this.settings.online;
     const key=[route.id,progress.index,progress.from,stage,script?.viaFrom,script?.viaStart,online].join("/");
     // Keep a single public leg alive through camera startup, lost frames and

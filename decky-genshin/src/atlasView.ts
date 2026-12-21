@@ -26,6 +26,7 @@ export function geometry(route: PlannedRoute, mode: View, index: number) {
     y: Math.round((top + bottom) / 2),
     span: Math.max(mode === "origin" ? 276 : mode === "current" ? 112 : 80,
       Math.ceil(Math.max(right - left, bottom - top) * 1.28)),
+    mapId: route.mapId ?? 2,
   };
   const project = (point: XY) => ({
     x: 256 + (point.x - area.x) * 512 / area.span,
@@ -62,7 +63,7 @@ export function hit(view: Geometry, tap: XY, width: number, height: number) {
 export function neighbours(route: PlannedRoute, index: number) {
   const target = route.points[index];
   return route.points.flatMap((p, i) =>
-    Math.hypot(p.x - target.x, p.y - target.y) <= 7 ? [i] : []);
+    Math.hypot(p.x - target.x, p.y - target.y) <= (route.mapId === 9 ? 9 : 7) ? [i] : []);
 }
 
 export function player(view: Geometry, fix?: XY | null) {

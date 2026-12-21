@@ -11,8 +11,8 @@ import { turnCue, type Area, type Fix } from "./vision";
 type Tile = { x: number; y: number; side: number; webp: string };
 type Picture = Tile & { image: HTMLImageElement };
 type Terrain = Area & { image: HTMLImageElement };
-const fetchMap = callable<[number, number, number, boolean,boolean], Tile[]>("map_tiles");
-const fetchOverview = callable<[number, number, number, boolean], Tile[]>("overview_tiles");
+const fetchMap = callable<[number, number, number, boolean, boolean, number?], Tile[]>("map_tiles");
+const fetchOverview = callable<[number, number, number, boolean, number?], Tile[]>("overview_tiles");
 const mapPermission = callable<[boolean,boolean?], boolean>("set_map_online");
 let mapEpoch=0;
 let mapReady=Promise.resolve(true);
@@ -65,7 +65,7 @@ export async function mapImages(route: Route, index: number, from?: number, onli
   // is for drawing, never for minimap matching.
   if(leg.span<=256) attempts.push({span:512,detail:false});
   for(const {span,detail} of attempts){
-    const tiles=await images({...leg,span},detail,online).catch(()=>[]);
+    const tiles=await images({...leg,span,mapId:route.mapId ?? 2},detail,online).catch(()=>[]);
     if(epoch!==mapEpoch)return [];
     if(tiles.length)return tiles.map(t=>({
       image:t.image,x:leg.x+(t.x+t.side/2-.5)*span,
@@ -75,7 +75,7 @@ export async function mapImages(route: Route, index: number, from?: number, onli
   return [];
 }
 
-async function images({ x,y,span }: Area, detail: boolean, online:boolean, overview = false): Promise<Picture[]> {
+async function images({ x,y,span,mapId=2 }: Area, detail: boolean, online:boolean, overview = false): Promise<Picture[]> {
   const epoch=mapEpoch;
   if (online && !mapOnline) return [];
   const permission=mapReady;
@@ -87,7 +87,9 @@ async function images({ x,y,span }: Area, detail: boolean, online:boolean, overv
     if (permission===mapReady) syncPermission(mapOnline);
     if (!await mapReady || epoch!==mapEpoch) return [];
   }
-  const tiles = overview ? await fetchOverview(x,y,span,online) : await fetchMap(x,y,span,detail,online);
+  const tiles = overview
+    ? mapId === 2 ? await fetchOverview(x,y,span,online) : await fetchOverview(x,y,span,online,mapId)
+    : mapId === 2 ? await fetchMap(x,y,span,detail,online) : await fetchMap(x,y,span,detail,online,mapId);
   if (epoch!==mapEpoch) return [];
   const pictures=await Promise.all(tiles.map(async tile => {
     const image = new Image();
@@ -105,7 +107,7 @@ export async function chartFor(route: Route, online=true): Promise<Chart> {
   const middle = (a: number[]) => Math.round((Math.max(...a)+Math.min(...a))/2);
   const city = route.kind === "宝箱";
   const span = city ? 512 : 1024;
-  return chartForArea({ x: middle(points.map(p => p.x)), y: middle(points.map(p => p.y)), span }, city,online);
+  return chartForArea({ x: middle(points.map(p => p.x)), y: middle(points.map(p => p.y)), span, mapId: route.mapId ?? 2 }, city,online);
 }
 
 export async function chartForArea(area: Area, city = false, online=true): Promise<Chart> {
@@ -127,8 +129,8 @@ async function buildCanvas(area: Area, overview:boolean,online:boolean) {
 }
 
 type Cues = {
-  paused:boolean; nearby:boolean; recent:number; buttons:boolean; unsaved:boolean;
-  cameraStatus?:string; manualPreview?:boolean; stage?:CheckpointState; careful?:boolean; auto?:boolean;
+  paused:boolean; nearby:boolean; recent:number; recentKey?:string; unsaved:boolean; needsStones?:boolean;
+  cameraStatus?:string; manualPreview?:boolean; reviewNote?:string; stage?:CheckpointState; careful?:boolean; auto?:boolean;
   anchors?:readonly Anchor[]; loading?:boolean; offline?:boolean; retrying?:boolean;
 };
 
@@ -253,8 +255,9 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const finished=!progress.reviewing && completed===route.points.length;
   const done=collected.includes(target.id);
   const via=stage?.via;
-  const reward=pin.script ? nextReward(pin.script,stage?.index ?? 0) : null;
-  const manual=!!pin.script && !back && (cues?.auto===false || ((via ? via.manual : pin.script.manual) && cues?.careful!==false));
+  const reward=pin.script && !progress.reviewing ? nextReward(pin.script,stage?.index ?? 0) : pin.script;
+  const layerManual = !via && (route.mapId===9 || !!pin?.layer);
+  const manual = !back && (stage?.rewardOnly || layerManual || (!via && !!pin.script?.field) || (!!pin.script && (cues?.auto===false || ((via ? via.manual : pin.script.manual) && cues?.careful!==false))));
   const label=back ? "断点" : crossing ? "门" : transport ? "传" : via && via.t==null ? "途经" :
     reward?.no.match(/\d+(?:[–-]\d+)?/)?.[0] ?? String(index+1);
   const chart=live?.chart;
@@ -280,28 +283,33 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
     : crossing ? "先走空中传送门"
     : fix ? turnCue(fix,target,heading)
     : leg.teleport ? "从锚点出发" : direction==="原地" ? "原地查看" : "往"+direction;
-  const message=finished ? (collected.length===route.points.length ? "本线已收齐" : "已走完 · 待核 "+visited.length)
-    : done ? "已收集" : countdown ? countdown+" 秒后切换" : cue;
-  const title=reward ? reward.no.replace(/^箱 /,"宝箱 ").replace(" · 主线核对"," · 主线") : target.name;
+  const checking=pin.script?.field==="check";
+  const message=cues?.needsStones ? "等待核对" : finished ? (collected.length===route.points.length ? (checking ? "本线已核对" : "本线已收齐") : "已走完 · 待核 "+visited.length)
+    : done ? (checking ? "已核对" : "已收集") : countdown ? countdown+" 秒后切换" : cue;
+  const title=pin.script?.field && !via && route.mapId===9 ? pin.name.replace("的宝箱","箱")+" "+(index+1) : reward ? reward.no.replace(/^箱 /,"宝箱 ").replace(" · 主线核对"," · 主线") : target.name;
   const preview=!searching && cues?.manualPreview ? "定位未开 · 开始跟跑" :
     transport || crossing ? "目的地 · 北向上" : "路线预览 · 北向上";
-  const state=cues?.paused ? "切点暂停" : progress.reviewing ? "复核" :
+  const state=progress.reviewing ? (cues?.reviewNote ? "复核 · "+cues.reviewNote : "复核") : cues?.paused ? "切点暂停" :
     !fix && live?.help ? "预览 · 侧栏看提示" : !fix ? preview : (heading==null ? "北向上 · " : "")+"约 "+Math.round(distance)+" 格";
   const place=pin.chapter?.name.replace(/^岩神瞳 · /,"").split(" · ")[0] ?? pin.anchor?.place ?? route.area;
   const tag=pin.layer ? ["","地下","水下","水下洞穴"][pin.layer]+" · " : "";
   const action=via?.name.replace(/^沉玉谷·/,"").replace("七天神像","神像")
     .replace(/([东西南北])侧/,"$1").replace(/^先接近 /,"接近");
-  const detail=back ? back.name : via && action
+  // Keep the next target's directions visible while offering a correction.
+  const last=cues && cues.recent>=0 ? (route as PlannedRoute).points[cues.recent] : null;
+  const correction=last && cues?.recentKey && (!via || cues.needsStones)
+    ? cues.recentKey+" 补记 "+(last.script?.no ?? "第 "+(cues.recent+1)+" 点") : "";
+  const detail=correction || (back ? back.name : via && action
     ? action.length>6 ? action : (stage.index+1)+"/"+stage.total+" "+action
-    : tag+place;
+    : tag+place);
   const showAnchor=leg.teleport && (!fix || distance>140) && !finished;
-  const last=cues && cues.recent>=0 ? route.points[cues.recent] : null;
   const next=countdown && progress.ahead?.length ? legFor(route,progress.ahead[0],index) : null;
   const outgoing=!next ? "" : next.crossing ? "乘风场进入空中传送门" : next.teleport ? "建议传送 · "+next.start.name
     : next.distance<4 ? "同一位置，留意高差" : "往"+next.direction+"约"+next.distance+"格";
   const hint=cues?.unsaved ? "进度保存失败，请检查本机存储。"
-    : last && cues?.buttons ? "刚到过 · "+last.name+"\n左背键撤回  右背键补记"
+    : cues?.needsStones ? "靖世九柱需九颗追叙之石。\n打开侧栏核对、补收或暂缓。"
     : finished ? (visited.length ? "本线待核 "+visited.length+" 个，已确认 "+collected.length+" 个。" : "本条路线的目标均已确认。")
+    : layerManual && !pin.script ? "地下或水下目标等待确认 · 定位仅参考平面位置"
     : back ? "回到上次停留处后继续当前步骤。"
     : transport && fix && distance<7 ? "核对当前位置，已到达可完成这一步。"
     : pin.script ? target.tip
@@ -313,7 +321,7 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const degrees=/^([左右]转) (\d+)°$/.exec(message);
   const units=/^约 (\d+) 格$/.exec(state);
   const arrow=degrees?.[1] ?? (message==="直行" || message==="向后转" ? message : "");
-  const confirm=manual && !finished && !done && !progress.reviewing && !cues?.paused;
+  const confirm=manual && !correction && !cues?.needsStones && !finished && !done && !progress.reviewing && !cues?.paused;
   function card(){
     ctx.beginPath();ctx.roundRect(1,233,238,106,13);
     ctx.fillStyle="#081825f7";ctx.fill();
@@ -325,7 +333,7 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
       ctx.beginPath();ctx.roundRect(169,259,61,18,5);
       ctx.fillStyle="#ffdb7426";ctx.fill();
       text("手动确认",226,273,13,54,gold,700);
-    } else text(detail,229,274,13,106,"#d1e9f6");
+    } else text(detail,229,274,13,106,correction ? gold : "#d1e9f6");
     ctx.fillStyle="#aac8df4d";ctx.fillRect(11,280,218,1);
     ctx.textAlign="left";
     instruction(ctx,hint);
@@ -358,7 +366,7 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   }
   if(layers) {
     if(!terrain) layers.stamp("error"+missing,{x:120,y:185},136,22,c=>{ctx=c;warning();});
-    layers.stamp(JSON.stringify([title,detail,confirm,hint,confirm && via ? [stage.index,stage.total] : null]),{x:120,y:286},240,108,c=>{ctx=c;card();},0,2);
+    layers.stamp(JSON.stringify([title,detail,!!correction,confirm,hint,confirm && via ? [stage.index,stage.total] : null]),{x:120,y:286},240,108,c=>{ctx=c;card();},0,2);
     if(degrees) reading(layers,degrees[1],degrees[2],"°",20,tint);
     else layers.stamp("cue"+tint+message,{x:66,y:249},116,28,c=>{ctx=c;turn();});
     if(units) reading(layers,"约",units[1],"格",13,"#d1e9f6");

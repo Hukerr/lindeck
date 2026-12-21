@@ -1,17 +1,23 @@
 import type { Plan, PlannedPoint, PlannedRoute, Script, Target } from "./planner";
 import type { Via } from "./checkpoints";
 
-export type Stop = Script & { id:number; finish?:{x:number;y:number}; region?:string; repeat?:boolean };
+export type Stop = Script & { id:number; finish?:{x:number;y:number}; region?:string; repeat?:boolean; quality?:number; distance?:number };
 export type ChapterData = {
   id:string; title:string; bvid:string; page:number; anchor:number; region?:string;
-  origin?:{x:number;y:number;name:string}; note?:string; stops:Stop[];
+  origin?:{x:number;y:number;name:string}; note?:string; sourceNote?:string;
+  unresolved?:{no:string;t?:number;reason:string}[]; stops:Stop[];
 };
 type Oculi = Pick<ChapterData,"page"|"anchor"|"origin"|"note"|"title"> & { order:number[][] };
 
 // The old video numbers and the atlas IDs are independent. Only the latter
 // belong in the shared ledger. Each series has its own page and number sequence.
 const series:Record<string,string> = {
-  BV1cE4m197fY:"蒙德", BV1Ah41117hc:"璃月宝箱", BV13A4m1j7d8:"沉玉谷", BV1Df4y1i7jB:"岩神瞳",
+  BV1cE4m197fY:"蒙德", BV1Ah41117hc:"璃月宝箱", BV13A4m1j7d8:"沉玉谷", BV1Df4y1i7jB:"岩神瞳", BV14Z421L7DN:"纳塔5.0",
+  BV1zV411p7Y7:"稻妻2.0宝箱", BV16A411c7Pn:"稻妻2.1宝箱", BV1qU4y1w77W:"稻妻鹤观宝箱",
+  BV143411e7Wk:"渊下宫宝箱", BV1NV411p7wp:"稻妻神瞳",
+  BV1jt4y1n7Rd:"须弥3.0宝箱", BV1JP411E7fV:"须弥3.1宝箱", BV1mY4y1Z7Ku:"须弥3.4宝箱", BV1P24y1A7J4:"须弥3.6宝箱",
+  BV1Cm4y1n7VS:"枫丹4.0宝箱", BV16z4y137cn:"枫丹4.1宝箱", BV1ww411x7rm:"枫丹4.2宝箱", BV1qH4y1A74y:"枫丹4.6宝箱",
+  BV1gNZMYREG8:"纳塔5.5宝箱", BV1qprpBcEZN:"挪德卡莱月四宝箱", BV1PyxQ6sEbH:"至冬7.2宝箱",
 };
 
 export function reference(bvid:string, page:number, seconds?:number) {
@@ -81,12 +87,21 @@ const guideLandings:Record<string,[number,number]> = {
   "-2815.75,855.75":[-2816,836],    // 沉玉谷 P21 7s
 };
 
-function arrival<T extends {x:number;y:number}>(marker:T):T {
+export function guideLanding<T extends {x:number;y:number}>(marker:T, mapId:number):T {
+  if (mapId!==2) return marker;
   const xy=guideLandings[marker.x+","+marker.y];
   return xy ? {...marker,x:xy[0],y:xy[1]} : marker;
 }
 
-type GuideSource = Pick<Plan,"nation"|"kind"|"anchors"> & {all:{points:Target[]}};
+// Match the player at the observed landing. Keep the public waypoint for
+// checkpoint signatures so a corrected offset never invalidates a saved step.
+export function guideTeleport(step:Via, mapId:number):Via {
+  if (step.mode!=="teleport" || step.warpPin) return step;
+  const dest=guideLanding(step,mapId);
+  return dest===step ? step : {...dest,warpPin:{x:step.x,y:step.y}};
+}
+
+type GuideSource = Pick<Plan,"nation"|"kind"|"anchors"|"mapId"> & {all:{points:Target[]}};
 export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterData[]):Plan {
   // P41–42 of the Mondstadt series visit Liyue. Validate each chapter
   // against the map where it takes place, still sharing a single ID ledger.
@@ -94,18 +109,21 @@ export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterD
   const regions=new Map([...names].map(name=>{
     const plan=plans.find(p=>p.nation===name && p.kind==="mixed");
     if (!plan) throw Error("找不到跟跑地区 "+name);
-    return [name,{anchors:plan.anchors,pins:new Map(plan.all.points.map(p=>[p.id,p]))}];
+    return [name,{mapId:plan.mapId ?? 2,anchors:plan.anchors,pins:new Map(plan.all.points.map(p=>[p.id,p]))}];
   }));
   const id="guide:"+nation;
   const seen=new Set<number>();
   const continuous:PlannedPoint[]=[];
-  const sections:PlannedRoute[]=chapters.map((row,order)=>{
+  const sections:PlannedRoute[]=chapters.flatMap((row,order):PlannedRoute[]=>{
+    // A source page can contain only unresolved video numbers. Keep that
+    // evidence in ChapterData, but never install an empty navigable route.
+    if (!row.stops.length) return [];
     const sectionId=id+":"+row.id;
     const region=regions.get(row.region ?? nation)!;
     const {anchors}=region;
     const anchor=requirePoint(anchors.find(p=>p.id===row.anchor),row.anchor);
     const entry=row.origin ? {...anchor,...row.origin,place:row.origin.name,tip:row.note ?? ""} : anchor;
-    const start=arrival(entry);
+    const start=guideLanding(entry,region.mapId);
     const local=new Set<number>();
     const points=row.stops.map((stop,i):PlannedPoint=>{
       // The co-op heart island is indexed in Mondstadt, accessed from Liyue.
@@ -121,11 +139,7 @@ export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterD
         via.unshift({x:entry.x,y:entry.y,mode:"teleport",name:start.name,
           tip:"传送到"+start.name+"，到达后继续。"});
       }
-      for (const [j,step] of via.entries()) {
-        if (step.mode!=="teleport") continue;
-        const dest=arrival(step);
-        if (dest!==step) via[j]={...dest,warpPin:{x:step.x,y:step.y}};
-      }
+      for (const [j,step] of via.entries()) via[j]=guideTeleport(step,region.mapId);
       const manual=stop.manual ?? (stop.t==null || pin.category==="oculus" || pin.category==="puzzle" || !!pin.layer);
       const script:Script={no:stop.no,tip:stop.tip,t:stop.t,via,manual};
       const point={...pin,...stop.finish,tip:stop.tip,anchor:start,sectionId,script,
@@ -135,10 +149,11 @@ export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterD
       if (!stop.repeat) continuous.push(point);
       return point;
     });
-    return {id:sectionId,area:row.title,kind:"攻略跟跑",start,points};
+    return [{id:sectionId,area:row.title,kind:"攻略跟跑",start,points,mapId:region.mapId}];
   });
-  const all={id,kind:"攻略跟跑",area:nation+"攻略连跑",start:sections[0].start,points:continuous};
-  return {id,nation,kind:"guided",label:nation+"攻略跟跑",anchors:[...regions.values()].flatMap(r=>r.anchors),all,sections};
+  if (!sections.length) throw Error("跟跑没有可用章节");
+  const all={id,kind:"攻略跟跑",area:nation+"攻略连跑",start:sections[0].start,points:continuous,mapId:sections[0].mapId};
+  return {id,nation,kind:"guided",label:nation+"攻略跟跑",anchors:[...regions.values()].flatMap(r=>r.anchors),all,sections,mapId:sections[0].mapId};
 }
 
 // A skipped chest can own the warp or first part of an escort for a later

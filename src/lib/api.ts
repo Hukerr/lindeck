@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.25",
+    app_version: "0.9.26",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.25";
+  const latest = "0.9.26";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手 v0.8.3 简化手柄操作，加快定位与切点`,
-    "- 更新 LinDeck 后，请到「游戏专区 → 原神」点「更新到 0.8.3」。安装会重启 Decky，保留已有进度。",
-    "- 侧栏分为「跟跑」「路线」「设置」。游戏小地图固定北向上后，点「开始跟跑」就能回到游戏。",
-    "- 首次定位和遮挡后恢复更快。「设置 → 到点后」可选 1 秒切点。取景偏移时，在校准页点「自动对准」。",
+    `### LinDeck v${latest} 原神跑图助手 v0.9.0 扩展九区路线，支持四个背键自定义`,
+    "- 更新 LinDeck 后，到「游戏专区 → 原神」点「更新到 0.9.0」。安装会重启 Decky，保留已有进度。",
+    "- 「路线 → 璃月」新增地表全收、神瞳补收和地下矿区等跑法。渊下宫与地下矿区各用独立地图。",
+    "- 「设置 → 背键」可分别指定四个背键的动作。收起侧栏后，默认按 R4 确认、R5 跳过待核。",
   ].join("\n");
 
   return {
-    current_version: "0.9.25",
+    current_version: "0.9.26",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

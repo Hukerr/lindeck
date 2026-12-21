@@ -1,7 +1,30 @@
 import type { Point, Progress, Route } from "./routes";
 import type { Fix } from "./vision";
 
-export type Ledger = { confirmed: number[]; visited: number[]; cursor: Record<string, number> };
+export const reviewNotes = {
+  skip:"手动跳过", coop:"双人联机", day:"改日再查", key:"钥匙或道具",
+  quest:"任务前置", path:"密道入口", height:"核对高差", challenge:"挑战重试",
+} as const;
+export type ReviewNote = keyof typeof reviewNotes;
+export function isReviewNote(note:unknown):note is ReviewNote {
+  return typeof note==="string" && Object.prototype.hasOwnProperty.call(reviewNotes,note);
+}
+export type Ledger = {
+  confirmed: number[]; visited: number[]; cursor: Record<string, number>;
+  reasons?: Record<number, ReviewNote>;
+};
+
+// A note only describes an outstanding map ID. Never resurrect it after a
+// retry, correction, shared-route reset or a later automatic visit.
+function pendingNotes(source: Ledger["reasons"], pending: Set<number>) {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return {};
+  const reasons: NonNullable<Ledger["reasons"]> = {};
+  for (const [key, note] of Object.entries(source)) {
+    if (pending.has(Number(key)) && isReviewNote(note))
+      reasons[Number(key)] = note;
+  }
+  return Object.keys(reasons).length ? {reasons} : {};
+}
 export type Step = Progress & {
   visited: number[]; from: number; countdown?: number; reviewing?: boolean;
   returnTo?: number; ahead?: number[];
@@ -30,7 +53,7 @@ export function migrate(all: Route[], saved?: Partial<Ledger>, legacy?: Record<s
   if (Array.isArray(saved?.visited)) {
     for (const id of saved.visited) if (valid.has(id) && !confirmed.has(id)) visited.add(id);
   }
-  return { confirmed: [...confirmed], visited: [...visited], cursor };
+  return { confirmed: [...confirmed], visited: [...visited], cursor, ...pendingNotes(saved?.reasons,visited) };
 }
 
 function nextOpen(route: Route, start: number, skip: Set<number>) {
@@ -117,7 +140,7 @@ export function upcoming(route: Route, step: Step, nearby: boolean, count = 4) {
   return result;
 }
 
-export function update(route: Route, step: Step, log: Ledger, action: Change | number, nearby = false) {
+export function update(route: Route, step: Step, log: Ledger, action: Change | number, nearby = false, note?: ReviewNote) {
   const { points } = route;
   const confirmed = new Set(log.confirmed), visited = new Set(log.visited);
   let { index, reviewing, returnTo } = step;
@@ -162,7 +185,9 @@ export function update(route: Route, step: Step, log: Ledger, action: Change | n
     if (!visited.has(points[index].id)) reviewing=false;
   }
   const resumeAt = reviewing ? returnTo ?? index : index;
-  const ledger = {confirmed:[...confirmed], visited:[...visited], cursor:{...log.cursor, [route.id]:points[resumeAt].id}};
+  const reasons=action==="visit" && note && !log.reasons?.[id] ? {...log.reasons,[id]:note} : log.reasons;
+  const ledger:Ledger = {confirmed:[...confirmed], visited:[...visited], cursor:{...log.cursor, [route.id]:points[resumeAt].id},
+    ...pendingNotes(reasons,visited)};
   const progress = resume(route, ledger, reviewing);
   progress.index = index;
   if (progress.reviewing) progress.returnTo = returnTo;
@@ -176,8 +201,9 @@ export function correctVisit(route:Route, step:Step, log:Ledger, previous:number
   const id=route.points[previous]?.id;
   if (!id || !step.visited.includes(id) || !log.visited.includes(id) || step.reviewing) return;
   const index=undo ? previous : step.index;
+  const visited=log.visited.filter(p=>p!==id);
   const ledger:Ledger={
-    visited:log.visited.filter(p=>p!==id),
+    visited,...pendingNotes(log.reasons,new Set(visited)),
     confirmed:undo ? log.confirmed : [...log.confirmed,id],
     cursor:{...log.cursor,[route.id]:route.points[index].id},
   };
