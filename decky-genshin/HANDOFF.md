@@ -1,10 +1,10 @@
 # 原神跑图助手交接文档
 
-适用于 LinDeck v0.9.26 内置的原神跑图助手 v0.9.0。更新时间为 2026-12-21。
+适用于 LinDeck v0.9.29 内置的原神跑图助手 v0.9.1。更新时间为 2026-12-23。
 
 ## 当前结论
 
-已接入九个地区。地图 2、7、9 分开定位和缓存，四个背键可以自由配置。本版加入璃月地表补漏、层岩巨渊地表及地下、独立核对和待核备注。正式导航菜单按影月月攻略的推进顺序排列如下
+已接入九个地区。地图 2、7、9 分开定位和缓存，四个背键可以自由配置。v0.9.0 加入璃月地表补漏、层岩巨渊地表及地下、独立核对和待核备注。正式导航菜单按影月月攻略的推进顺序排列如下
 
 蒙德 → 璃月 → 稻妻 → 渊下宫 → 须弥 → 枫丹 → 纳塔 → 挪德卡莱 → 至冬
 
@@ -29,7 +29,7 @@
 
 ### 背键自由配置
 
-`decky-genshin/src/backkeys.ts` 现在监听 Steam Deck 的四个背键事件。默认布局如下
+`decky-genshin/src/backkeys.ts` 负责按下、松开和动作匹配。默认布局如下
 
 | 按键 | 默认动作 |
 |---|---|
@@ -38,9 +38,11 @@
 | L5 左下 | 暂停 / 继续切点 |
 | R5 右下 | 跳过，留待复核 |
 
-`decky-genshin/src/Controls.tsx` 的「设置 → 背键」允许分别修改四个键，可以交换动作、重复绑定或选择不使用。配置保存在 Decky 设置目录。默认 L4 退一步或回上一点，R4 执行「确认完成」。R4 先完成途经动作，其次确认刚自动到访的上一站，其他情况确认当前点。`bindingVersion: 2` 只在读取无版本的旧默认配置时迁移 R4，保留用户后来主动选回的「确认当前点」。需要纠错时，可把某个键单独设置为「撤回最近切点」或「补记上一站」。动作在完整松开时触发。侧栏打开、浮窗未显示、插件未开启、游戏不匹配或 Steam 没有投递事件时不会执行动作。插件只监听 `RegisterForControllerInputMessages`，不会修改 Steam Input，也不能从游戏状态判断物品是否真的已经拾取。
+`decky-genshin/src/Controls.tsx` 的「设置 → 背键」允许分别修改四个键，可以交换动作、重复绑定或选择不使用。配置保存在 Decky 设置目录。默认 L4 退一步或回上一点，R4 执行「确认完成」。R4 先完成途经动作，其次确认刚自动到访的上一站，其他情况确认当前点。`bindingVersion: 2` 只在读取无版本的旧默认配置时迁移 R4，保留用户后来主动选回的「确认当前点」。需要纠错时，可把某个键单独设置为「撤回最近切点」或「补记上一站」。动作在松开时触发。侧栏打开、浮窗未显示、插件未开启或游戏不匹配时不会执行。插件无法从游戏状态判断物品是否真的已经拾取。
 
-只想替代侧栏中的「确认完成」时，把 R4 设置为「确认完成」，关闭侧栏后按下并松开 R4 即可。Steam Input 需要把交给插件的背键保留为未分配或无动作。
+v0.9.1 在浮窗启动且至少启用一个背键时，由 `decky-genshin/main.py` 以普通用户权限只读打开 Deck 内置手柄（USB 28de:1205，接口 02）。按 Linux `hid-steam.c` 的 `steam_deck_button_mappings` 解码 64 字节状态报告。仅向前端发送背键状态变化、菜单组合键取消信号和连接状态。关闭背键、隐藏浮窗、看门狗回收或卸载会停止读取。
+
+`decky-genshin/src/backInput.ts` 优先接收 Decky 的 `back_keys` 事件。直读失败时才用 `RegisterForControllerInputMessages`，直读恢复后撤销 Steam 监听。切换输入源会清除按住状态，首次报告只提供基准。两种方式均无法屏蔽 Steam 的游戏动作。四键都给助手用时，在原神布局中关闭整组背部握把即可。需要保留的 Steam 映射在助手中选「不使用」。
 
 ## 源码位置
 
@@ -94,7 +96,7 @@
 - 地图 2 的实机视觉定位
 - 地图 7 渊下宫的实机视觉定位
 - 地图 9 地下矿区的实机视觉定位、跨图密道、传送后重定位和高差提示
-- 手柄焦点、Steam Input 配置和四个背键在真实设备上的事件投递
+- 在原神布局中关闭整组背部握把，确认设置页显示内置手柄直读。收起侧栏后先用 L5 暂停和继续，再检查四个键各自的接收提示和单次执行。另测保留一个游戏绑定、该键在助手中设为「不使用」的情况
 - 休眠唤醒后的恢复
 - 与其他浮窗同时运行
 - 实际游戏画面中的地下层和室内定位
@@ -214,9 +216,9 @@ git diff --check
 
 ## 发布包
 
-`decky-genshin/out/LinDeckGenshinRoutes-0.9.0.zip` 由打包脚本生成。只包含 `plugin.json`、`package.json`、`LICENSE`、`main.py`、`overlay.py`、`capture.py` 和 `dist/index.js`。路线 JSON 由 Rollup 编入前端。
+`decky-genshin/out/LinDeckGenshinRoutes-0.9.1.zip` 由打包脚本生成。只包含 `plugin.json`、`package.json`、`LICENSE`、`main.py`、`overlay.py`、`capture.py` 和 `dist/index.js`。路线 JSON 由 Rollup 编入前端。
 
-发布工作流在 Linux 上构建插件和桌面端，核对 AppImage 中包含本次生成的插件 ZIP 后发布 AppImage 与 `SHA256SUMS.txt`。发布记录和自动检查结果见 [GitHub Actions](https://github.com/Hukerr/lindeck/actions/workflows/ci-release.yml)。升级插件版本时，需同步调整插件的两个清单、请求头、`src-tauri/build.rs`、`src-tauri/src/commands.rs` 和桌面端更新提示。
+发布工作流在 Linux 上构建插件和桌面端，核对 AppImage 中包含本次生成的插件 ZIP 后发布 AppImage 与 `SHA256SUMS.txt`。发布记录和自动检查结果见 [GitHub Actions](https://github.com/Hukerr/lindeck/actions/workflows/ci-release.yml)。升级插件版本时，同步调整插件的两个清单、请求头、`src-tauri/build.rs` 和桌面端使用提示。`src-tauri/src/commands.rs` 从 ZIP 和已安装的清单读取版本。
 
 ## 继续工作的建议顺序
 

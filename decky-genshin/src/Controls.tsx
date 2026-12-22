@@ -129,13 +129,21 @@ export function SettingsPanel({guide, adjust}: {guide:Guide; adjust:()=>void}) {
     {detail==="背键" && <>
       <PanelSectionRow>
         <ToggleField label="启用背键操作" checked={s.buttons} onChange={buttons=>guide.configure({buttons})}
-          description={s.buttons && guide.showing && !guide.inputAvailable ? "Steam 未提供背键事件，请用侧栏。" : "四个背键分别配置，插件只监听未映射的背键。"} />
+          description="直接读取 Deck 内置背键，松开时执行。收起侧栏后生效。" />
       </PanelSectionRow>
       {s.buttons && <>
+        <PanelSectionRow>
+          <div style={small}>
+            <div style={{color:guide.inputAvailable ? "#95eeda" : "#ffdb95"}}>{guide.inputStatus}</div>
+            <div>四键都交给助手时，在原神的手柄布局里关掉「启用背部握把按键」，无需占位键。</div>
+            <div>Steam 已绑定的动作仍会执行。要保留某个游戏按键，请在下方选「不使用」。</div>
+          </div>
+        </PanelSectionRow>
         {BACK_BUTTONS.map(button => <PanelSectionRow key={button.id}>
           <DropdownItem label={button.label} selectedOption={s.bindings[button.id]}
             rgOptions={[...BACK_ACTION_OPTIONS]}
-            description={guide.keysVerified ? "已收到游戏中的背键事件。" : "回游戏后松开即执行所选动作。"}
+            description={s.bindings[button.id]==="none" ? "助手忽略此键。" : guide.verifiedButton(button.id) ?
+              `游戏中已收到 ${button.id} 按下和松开。` : `回游戏后按下并松开 ${button.id}。`}
             onChange={({data})=>setBackAction(button.id,data)} />
         </PanelSectionRow>)}
         <PanelSectionRow>
@@ -147,7 +155,6 @@ export function SettingsPanel({guide, adjust}: {guide:Guide; adjust:()=>void}) {
           <div>默认 L4 后退，R4 确认，L5 暂停或继续，R5 跳过待核。</div>
           <div>有途经步骤时，「确认完成」先推进这一步。其余时候按提示确认刚到过的上一站或当前点。</div>
           <div>要始终针对当前目标，可选「确认当前点」。四个键都能交换、重复绑定或停用。</div>
-          <div>按下后松开才触发，打开 Steam 侧栏时会忽略背键。</div>
         </div>
       </PanelSectionRow>
     </>}

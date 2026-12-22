@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.28",
+    app_version: "0.9.29",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.28";
+  const latest = "0.9.29";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 新增原神视频跟跑助手 v0.1.0`,
-    "- 在「游戏专区 → 原神」单独安装视频跟跑助手。地图跑图助手保持 v0.9.0，两款插件各自保存进度。",
-    "- 在游戏中按「…」选择 B 站「你的影月月」的攻略，支持 9 个地区、687 个分 P 和 4,840 个点位跳转。",
-    "- 支持扫码登录、实际清晰度显示、倍速、断点续播和可选背键控制。游戏模式浮窗与扫码后高清播放仍待实机验证。",
+    `### LinDeck v${latest} 原神跑图助手 v0.9.1 优先读取 Steam Deck 物理背键`,
+    "- 在「游戏专区 → 原神」更新原神跑图助手并确认重启 Decky。已有进度会保留。",
+    "- 开始跟跑后，在「设置 → 背键」启用操作，查看内置手柄连接状态和每个按键的接收记录。",
+    "- 直读连接后，四个键都给助手用时可关闭原神布局里的整组背部握把。保留 Steam 映射的键请在助手中选「不使用」。",
   ].join("\n");
 
   return {
-    current_version: "0.9.28",
+    current_version: "0.9.29",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

@@ -1,6 +1,6 @@
 {
   "name": "lindeck-genshin-routes",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "影月月攻略地区跟跑，支持提瓦特、渊下宫与层岩巨渊地下矿区，本机小地图定位、朝前导航和断点续跑",
   "type": "module",
   "license": "MIT",

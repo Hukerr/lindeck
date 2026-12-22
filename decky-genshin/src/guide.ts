@@ -10,7 +10,8 @@ import { compose, mapImages, paint, paintPanel, setMapOnline, transparentFrame, 
 import { Tracking } from "./tracking";
 import { alignedCrop, calibration, type Calibration, type XY } from "./vision";
 import { calibrationOffset } from "./heading";
-import { BackKeys, BACK_BUTTONS, defaultBackBindings, normalizeBackBindings, type BackBindings } from "./backkeys";
+import { BackKeys, BACK_BUTTONS, defaultBackBindings, normalizeBackBindings, type BackBindings, type BackButton } from "./backkeys";
+import { BackInput } from "./backInput";
 import { Checkpoints, type Checkpoint, type CheckpointData, type Via } from "./checkpoints";
 
 type Position = "left" | "center" | "right";
@@ -23,7 +24,7 @@ type Settings = {
   pillarsReady: boolean; pillarsReturn?: PillarsMark; chenyuItems: number[]; offerings: string[];
   checkpoints?: CheckpointData;
 };
-type Reply = { ok: boolean; error?: string };
+type Reply = { ok: boolean; error?: string; generation?: number };
 type Saved = Partial<Settings> & {progress?: Record<string,Progress>};
 const read = callable<[], Saved>("get_progress");
 const write = callable<[Settings], void>("save_progress");
@@ -68,6 +69,14 @@ function restore(saved: Saved, choices: Route[]): Settings {
     online: saved.online !== false, off: saved.off === true, enabled: saved.off !== true && saved.enabled === true, buttons: saved.buttons === true,
     binding: Number.isSafeInteger(saved.binding) && saved.binding! > 0 ? saved.binding! : 0,
   };
+}
+
+function sideMenuOpen() {
+  // The Decky panel may be unmounted while Steam's main menu or another
+  // quick-access tab is open. Check the active Steam window as well.
+  try {
+    return window.SteamUIStore?.GetFocusedWindowInstance?.()?.MenuStore?.IsAnySideMenuVisible?.() === true;
+  } catch { return false; }
 }
 
 function currentGame() {
@@ -194,8 +203,13 @@ export class Guide {
   saveError = "";
   game = currentGame();
   showing = false;
-  inputAvailable = false;
+  get inputAvailable() { return this.input?.available ?? false; }
+  get inputStatus() {
+    if (!this.showing) return "进入原神并打开浮窗后开始检测。";
+    return this.input?.description ?? "请选择至少一个要使用的背键。";
+  }
   get keysVerified() { return this.keys.verified; }
+  verifiedButton(button: BackButton) { return this.keys.verifiedButton(button); }
   // Capture consent and images are session-only. Stable route bookmarks
   // can contain a local map position, never a frame or a heading.
   private tracker?: Tracking;
@@ -249,7 +263,8 @@ export class Guide {
   };
   private saving = Promise.resolve();
   private tick?: ReturnType<typeof setInterval>;
-  private input?: { unregister(): void };
+  private input?: BackInput;
+  private overlayGeneration?: number;
   private keys = new BackKeys();
   private lastBeat = 0;
   private listeners = new Set<() => void>();
@@ -957,6 +972,7 @@ export class Guide {
         // If CEF slept through the watchdog, repaint once on resume. Avoid a
         // tight restart loop if Gamescope or the RPC server is unavailable.
         this.showing = false;
+        this.updateInput();
         if (this.tracker) this.stopTracking("浮窗连接中断，请重新开启视觉导航。");
         if (!this.reconnecting) {
           this.reconnecting = true;
@@ -969,49 +985,52 @@ export class Guide {
     }
   }
 
-  private updateInput() {
-    if (!this.active || !this.settings.buttons) {
+  private updateInput(restart = false) {
+    const enabled = this.active && this.showing && this.settings.buttons && !this.disposed &&
+      BACK_BUTTONS.some(button => this.settings.bindings[button.id] !== "none");
+    if (restart || !enabled || this.input?.game !== this.game.id) {
       this.input?.unregister();
       this.input = undefined;
       this.keys.reset();
-    } else if (!this.input) {
-      // Steam exposes all four Deck back buttons through this listener.
-      // It observes input only and never remaps the game's Steam Input layout.
-      try {
-        this.input = window.SteamClient.Input.RegisterForControllerInputMessages((controller, key, pressed) => {
-          if (!this.active || !this.showing || this.disposed || this.panelOpen || !this.settings.buttons ||
-              currentGame().id !== this.game.id) {
-            this.keys.clear();
-            return;
-          }
-          const id=this.route.points[this.progress.index].id;
-          const action=this.keys.event(controller,key,pressed,{
-            game:this.game.id, id, recent:this.recentIndex, now:Date.now(),
-          });
-          switch (action) {
-            case "pause": this.togglePause(); break;
-            case "visit":
-              if (!this.progress.reviewing && !this.progress.collected.includes(id) && !this.progress.visited.includes(id)) this.move("visit");
-              break;
-            case "undoRecent": this.correctLast(true); break;
-            case "confirmRecent": this.correctLast(false); break;
-            case "confirm": this.confirmComplete(); break;
-            case "previous": {
-              const stage=this.checkpoint;
-              if (!stage.rewardOnly && stage.index>0 && !this.needsStones) this.shiftAction(-1);
-              else this.move(action);
-              break;
-            }
-            case "collect":
-              if (this.checkpoint.via) this.shiftAction(1);
-              else this.move(action);
-              break;
-          }
-        });
-      } catch { this.input = undefined; }
     }
-    this.inputAvailable = !!this.input;
+    if (enabled && !this.input) {
+      this.input = new BackInput(this.game.id, this.onBackKey, () => this.keys.clear(), () => {
+        this.keys.reset();
+        this.notify();
+      });
+    }
   }
+
+  private onBackKey = (controller: number, key: number, pressed: boolean) => {
+    if (!this.active || !this.showing || this.disposed || this.panelOpen || !this.settings.buttons ||
+        currentGame().id !== this.game.id || sideMenuOpen()) {
+      this.keys.clear();
+      return;
+    }
+    const id=this.route.points[this.progress.index].id;
+    const action=this.keys.event(controller,key,pressed,{
+      game:this.game.id, id, recent:this.recentIndex, now:Date.now(),
+    });
+    switch (action) {
+      case "pause": this.togglePause(); break;
+      case "visit":
+        if (!this.progress.reviewing && !this.progress.collected.includes(id) && !this.progress.visited.includes(id)) this.move("visit");
+        break;
+      case "undoRecent": this.correctLast(true); break;
+      case "confirmRecent": this.correctLast(false); break;
+      case "confirm": this.confirmComplete(); break;
+      case "previous": {
+        const stage=this.checkpoint;
+        if (!stage.rewardOnly && stage.index>0 && !this.needsStones) this.shiftAction(-1);
+        else this.move(action);
+        break;
+      }
+      case "collect":
+        if (this.checkpoint.via) this.shiftAction(1);
+        else this.move(action);
+        break;
+    }
+  };
 
   // At most one RPC in flight and one replaceable pending draw. Compose at
   // send time so discarded frames never mutate the worker's image cache.
@@ -1064,7 +1083,13 @@ export class Guide {
       if(this.disposed || this.revision!==revision) return;
       if(result.ok && sentAt!==undefined) this.timing?.render.add(performance.now()-sentAt);
       this.lastProjection=projection;
+      // After sleep a repaint can recreate the worker before the heartbeat
+      // sees the watchdog cleanup. Its old grip listener is gone as well.
+      const restarted=result.ok && result.generation !== this.overlayGeneration;
+      const wasShowing=this.showing;
+      this.overlayGeneration=result.generation;
       this.showing=result.ok;
+      if (restarted || wasShowing !== this.showing) this.updateInput(restarted);
       if (!result.ok) { ++this.revision; this.stopTracking(); }
       this.lastBeat=Date.now();
       this.error=result.ok ? "" : (result.error || "无法开启游戏浮窗");
@@ -1077,6 +1102,7 @@ export class Guide {
       this.error="无法连接叠加层，请确认 Decky 服务正在运行。";
       this.stopTracking();
       this.showing=false;
+      this.updateInput();
       this.notify();
     });
   }
@@ -1098,6 +1124,7 @@ export class Guide {
       this.error = "地图绘制失败，请使用下方文字指引。";
       if (this.active) this.queued = this.queued.then(() => hide()).catch(() => {});
       this.showing = false;
+      this.updateInput();
       this.notify();
     }
   }
@@ -1147,7 +1174,7 @@ export class Guide {
     this.active = false;
     ++this.revision;
     clearInterval(this.tick);
-    this.input?.unregister();
+    this.updateInput();
     this.listeners.clear();
     void hide().catch(() => {});
   }

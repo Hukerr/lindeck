@@ -1,5 +1,5 @@
-// SteamClient.Input.RegisterForControllerInputMessages delivers controller index,
-// ControllerInputGamepadButton and a pressed flag. No device access or remapping.
+// Steam button codes also identify bindings in old saves. The independent
+// bit values are the four-button mask sent by _deck_grip_mask in main.py.
 export type BackButton = "L4" | "R4" | "L5" | "R5";
 export type BackAction =
   | "none" | "previous" | "collect" | "confirm" | "pause" | "visit"
@@ -9,11 +9,11 @@ export type BackBindings = Record<BackButton, BackAction>;
 type Context = { game: number; id: number; recent: number; now: number };
 type Action = Exclude<BackAction, "none">;
 
-export const BACK_BUTTONS: readonly {id: BackButton; key: number; label: string}[] = [
-  {id:"L4", key:44, label:"左上 L4"},
-  {id:"R4", key:45, label:"右上 R4"},
-  {id:"L5", key:32, label:"左下 L5"},
-  {id:"R5", key:33, label:"右下 R5"},
+export const BACK_BUTTONS: readonly {id: BackButton; key: number; bit: number; label: string}[] = [
+  {id:"L4", key:44, bit:1, label:"左上 L4"},
+  {id:"R4", key:45, bit:2, label:"右上 R4"},
+  {id:"L5", key:32, bit:4, label:"左下 L5"},
+  {id:"R5", key:33, bit:8, label:"右下 R5"},
 ];
 
 export const BACK_ACTION_OPTIONS: readonly {data: BackAction; label: string}[] = [
@@ -58,10 +58,11 @@ export class BackKeys {
   private held = new Map<string, Context>();
   private game = 0;
   private bindings: BackBindings = {...defaultBackBindings};
-  private received = false;
+  private received = new Set<BackButton>();
 
-  // Registration alone says nothing about whether Steam delivers in-game input.
-  get verified() { return this.received; }
+  // Verification belongs to the physical button that completed a stroke.
+  get verified() { return this.received.size > 0; }
+  verifiedButton(button: BackButton) { return this.received.has(button); }
 
   setBindings(bindings: BackBindings) {
     const next = normalizeBackBindings(bindings);
@@ -74,7 +75,7 @@ export class BackKeys {
 
   reset() {
     this.clear();
-    this.received = false;
+    this.received.clear();
     this.game = 0;
   }
 
@@ -112,7 +113,7 @@ export class BackKeys {
     // A release after a target/context change must never operate on the new
     // target. The context captured at press time remains authoritative.
     if (down.recent !== recent) return null;
-    this.received = true;
+    this.received.add(button);
     return binding;
   }
 }

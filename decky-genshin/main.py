@@ -74,7 +74,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.9.0"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.9.1"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -554,8 +554,103 @@ class _MapCache:
         return await asyncio.shield(self._pending[key])
 
 
+def _deck_grip_mask(report: bytes):
+    # Linux hid-steam.c, steam_deck_button_mappings. The low four bits sent to
+    # Decky are L4, R4, L5, R5. Never forward the rest of a controller report.
+    if len(report) != 64 or report[:3] != b"\x01\x00\x09":
+        return None
+    if report[9] & 0x20 or report[14] & 0x04:  # Steam / Quick Access chord
+        return -1
+    return ((report[13] >> 1) & 3) | ((report[9] >> 7) << 2) | ((report[10] & 1) << 3)
+
+
+def _open_deck_grips():
+    # Only the Deck's vendor interface, never the keyboard, mouse or another
+    # gamepad. A read-only hidraw fd shares reports with Steam Input.
+    for node in Path("/sys/class/hidraw").glob("hidraw[0-9]*"):
+        try:
+            device = (node / "device").resolve(strict=True)
+            info = (device / "uevent").read_bytes().upper().splitlines()
+            if b"HID_ID=0003:000028DE:00001205" not in info:
+                continue
+            if (device.parent / "bInterfaceNumber").read_bytes().strip() != b"02":
+                continue
+        except OSError:
+            continue
+        return os.open(Path("/dev") / node.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    raise FileNotFoundError("Steam Deck controller")
+
+
+async def _read_deck_grips(fd, session):
+    loop = asyncio.get_running_loop()
+    changes = asyncio.Queue(maxsize=32)
+    previous = None
+    last_report = loop.time()
+
+    def ready():
+        nonlocal previous, last_report
+        try:
+            data = os.read(fd, 65)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        if not data or changes.full():
+            # Discard an interrupted or backed-up sequence, including any
+            # pending release. A fresh connection must establish a baseline.
+            loop.remove_reader(fd)
+            while not changes.empty():
+                changes.get_nowait()
+            changes.put_nowait(None)
+            return
+        mask = _deck_grip_mask(data)
+        if mask is not None:
+            last_report = loop.time()
+            if mask != previous:
+                previous = mask
+                changes.put_nowait((mask, int(time.time() * 1000)))
+
+    loop.add_reader(fd, ready)
+    try:
+        while True:
+            try:
+                change = await asyncio.wait_for(changes.get(), 2)
+            except asyncio.TimeoutError:
+                if loop.time() - last_report < 2:
+                    continue
+                return
+            if change is None:
+                return
+            await decky.emit("back_keys", session, *change)
+    finally:
+        loop.remove_reader(fd)
+
+
+async def _watch_deck_grips(session):
+    while True:
+        try:
+            fd = _open_deck_grips()
+            try:
+                await _read_deck_grips(fd, session)
+            finally:
+                os.close(fd)
+            status = "disconnected"
+        except PermissionError:
+            status = "denied"
+        except FileNotFoundError:
+            status = "missing"
+        except OSError:
+            status = "disconnected"
+        await decky.emit("back_keys", session, status, int(time.time() * 1000))
+        # Suspend, disconnect and a delayed udev permission grant can all
+        # leave a valid session without a device. Retry without a busy loop.
+        await asyncio.sleep(6)
+
+
 class Plugin:
     def __init__(self):
+        self._grip_task = None
+        self._grip_session = None
         self._map_cache = _MapCache()
         self._map_caches = {i: _MapCache(map_id=i) for i in MAP_META if i != 2}
         self._offline_maps = asyncio.Semaphore(2)
@@ -574,6 +669,7 @@ class Plugin:
         self._visible = False
         self._hiding = 0
         self._overlay_epoch = 0
+        self._overlay_generation = 0
         self._unloading = False
         self._maps = asyncio.Semaphore(2)
         self._child = None
@@ -733,8 +829,29 @@ class Plugin:
                     await self.stop_capture()
                 return {"ok": False, "error": str(exc) or "小地图取帧超时，请重试"}
 
+    def _stop_grips(self):
+        if self._grip_task:
+            self._grip_task.cancel()
+            self._grip_task = self._grip_session = None
+
+    async def set_back_keys(self, session, enabled):
+        if type(session) is not int or session <= 0 or type(enabled) is not bool:
+            return False
+        if not enabled:
+            if self._grip_session == session:
+                self._stop_grips()
+            return True
+        if (not self._overlay_active() or not sys.platform.startswith("linux") or
+                os.geteuid() == 0 or not callable(getattr(decky, "emit", None))):
+            return False
+        self._stop_grips()
+        self._grip_session = session
+        self._grip_task = asyncio.create_task(_watch_deck_grips(session))
+        return True
+
     async def _stop(self):
         self._visible = False
+        self._stop_grips()
         self._watching.clear()
         child, self._child = self._child, None
         await asyncio.gather(self.stop_capture(), _close_worker(child, 1.0))
@@ -797,6 +914,7 @@ class Plugin:
                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.DEVNULL, env=env,
                     ), 2.0)
+                    self._overlay_generation += 1
                     self._check_overlay_epoch(epoch)
                 self._child.stdin.write(frame)
                 await asyncio.wait_for(self._child.stdin.drain(), 3)
@@ -814,7 +932,7 @@ class Plugin:
                 self._visible = True
                 self._watching.set()
                 self._last_seen = asyncio.get_running_loop().time()
-                return {"ok": True}
+                return {"ok": True, "generation": self._overlay_generation}
             except asyncio.CancelledError:
                 # A pipe may contain a stale reply after cancellation. Never
                 # reuse it as an acknowledgement for the next frame.

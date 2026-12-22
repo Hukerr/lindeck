@@ -15,25 +15,34 @@ import * as liyue from "../src/liyueTour.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
-const source = readFileSync(new URL("../src/guide.ts", import.meta.url), "utf8");
-const js = ts.transpileModule(source, {compilerOptions: {
-  target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
-}}).outputText;
+function compile(file) {
+  return ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+  }}).outputText;
+}
+const js = compile("../src/guide.ts");
+const backInput = compile("../src/backInput.ts");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function harness(initial = {}, plans = [], home) {
   const steam = { MainRunningApp: { appid: 801, display_name: "原神 (国服官服)" } };
   const frames = [], loads = [], saved = [], trackers = [], permissions = [], localReads = [], positions=[], encodes=[];
   let tick, input;
+  const events = new Map(), watches = [];
   const rpc = {
+    set_back_keys: async (session,enabled) => { watches.push([session,enabled]); return false; },
     get_progress: async () => initial,
     save_progress: async state => { saved.push(state); },
     hide_overlay: async () => { frames.push("hidden"); },
-    show_overlay: async (png,position) => { frames.push(png); positions.push(position); return {ok: true}; },
+    show_overlay: async (png,position) => { frames.push(png); positions.push(position); return {ok: true, generation:1}; },
     heartbeat: async () => true,
   };
   const mods = {
-    "@decky/api": { callable: name => (...args) => rpc[name](...args) },
+    "@decky/api": {
+      callable: name => (...args) => rpc[name](...args),
+      addEventListener: (name,fn) => events.set(name,fn),
+      removeEventListener: (name,fn) => { if (events.get(name) === fn) events.delete(name); },
+    },
     "@decky/ui": { Router: steam },
     "./routes": routes,
     "./courses": {approachAfterSkip, nextReward},
@@ -73,11 +82,16 @@ function harness(initial = {}, plans = [], home) {
     return { unregister() { input = undefined; } };
   }};
   let now = 100000;
-  vm.runInNewContext(js, {require: id => mods[id], exports, Date:{now:()=>now}, performance:{now:()=>now}, window: {SteamClient: {Input}},
-    setTimeout, clearTimeout,
+  const window = {SteamClient: {Input}};
+  const environment = {require: id => mods[id], Date:{now:()=>now}, window, setTimeout, clearTimeout};
+  mods["./backInput"] = {};
+  vm.runInNewContext(backInput, {...environment, exports:mods["./backInput"]});
+  vm.runInNewContext(js, {...environment, exports, performance:{now:()=>now},
     setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = undefined; },
   });
   return { guide:new exports.Guide(plans,home), steam, frames, encodes, loads, saved, rpc, trackers, permissions, localReads, positions,
+    window, watches, events, steamInput: () => input,
+    grip: (mask,at=now,session=watches.at(-1)?.[0]) => events.get("back_keys")?.(session,mask,at),
     clock: t => { now = t; },
     tick: () => tick?.(), button: (key,down,controller=0) => input?.(controller,key,down) };
 }
@@ -1294,6 +1308,122 @@ test("default confirmation remembers the most recently auto-visited target",asyn
   assert.deepEqual(h.guide.progress.visited,[]);
   assert.equal(h.guide.progress.index,1);
   h.guide.close();
+});
+
+async function withGrips() {
+  const h=harness({online:false,buttons:true,auto:true});
+  h.rpc.set_back_keys=async (session,enabled)=>{h.watches.push([session,enabled]);return true;};
+  await h.guide.start();
+  h.guide.begin();
+  await flush();
+  assert.equal(h.watches.length,1);
+  assert.ok(h.watches[0][1]);
+  assert.equal(h.steamInput(),undefined);
+  return h;
+}
+
+test("all four physical grips work without a Steam mapping and verify only completed presses",async()=>{
+  const h=await withGrips(), g=h.guide;
+  h.grip(2); h.grip(0); // already held on entry
+  assert.match(g.inputStatus,/直接读取/);
+  assert.ok(g.inputAvailable && !g.keysVerified);
+  h.grip(4); h.grip(4);
+  assert.equal(g.paused,false);
+  h.grip(0);
+  assert.ok(g.paused && g.verifiedButton("L5") && !g.verifiedButton("R4"));
+  h.grip(4); h.grip(0);
+  assert.equal(g.paused,false);
+  h.grip(2); h.grip(2); h.grip(0); h.grip(0);
+  assert.deepEqual(g.progress.collected,[2118]);
+  assert.equal(g.progress.index,1);
+  h.grip(1); h.grip(0);
+  assert.equal(g.progress.index,0);
+  g.move("next");
+  h.grip(8); h.grip(0);
+  assert.ok(g.verifiedButton("R5") && g.verifiedButton("L4") && g.verifiedButton("R4"));
+  assert.equal(g.progress.visited.length,1);
+  assert.equal(h.watches.length,1);
+  g.close();
+  assert.deepEqual(h.watches.at(-1),[h.watches[0][0],false]);
+  assert.equal(h.events.size,0);
+});
+
+test("Steam fallback and direct reports cannot combine strokes or double-advance after reconnection",async()=>{
+  const h=await withGrips(), g=h.guide;
+  h.grip("denied");
+  assert.match(g.inputStatus,/无权.*Steam/);
+  const old=h.steamInput();
+  h.button(45,true);
+  h.grip(2); h.grip(0);
+  assert.equal(h.steamInput(),undefined);
+  old(0,45,true); old(0,45,false);
+  assert.equal(g.progress.index,0);
+  h.grip(2); h.grip("disconnected"); h.button(45,false);
+  assert.equal(g.progress.index,0);
+  h.button(45,true); h.button(45,false);
+  assert.equal(g.progress.index,1);
+  h.grip(0);
+  assert.ok(!g.keysVerified && !h.steamInput());
+  h.grip(2); h.grip(0);
+  assert.equal(g.progress.index,2);
+  g.close();
+});
+
+test("menus, Steam chords, delayed events and a game switch cancel pending physical releases",async()=>{
+  const h=await withGrips(), g=h.guide;
+  h.grip(0);
+  h.grip(2); h.grip(-1); h.grip(2); h.grip(0);
+  h.grip(2); g.setPanelOpen(true); g.setPanelOpen(false); h.grip(0);
+  h.window.SteamUIStore={GetFocusedWindowInstance:()=>({MenuStore:{IsAnySideMenuVisible:()=>true}})};
+  h.grip(2); h.grip(0);
+  delete h.window.SteamUIStore;
+  h.grip(2,80000); h.grip(0);
+  h.grip(2); h.grip(0,80000);
+  h.grip(2); h.steam.MainRunningApp=undefined; h.grip(0);
+  assert.ok(!g.keysVerified && !g.progress.collected.length);
+  h.tick();
+  assert.equal(h.events.size,0);
+  assert.ok(!g.inputAvailable);
+  g.close();
+});
+
+test("a repaint before the wake heartbeat reattaches grips only once to the new overlay",async()=>{
+  const h=await withGrips(), g=h.guide;
+  const first=h.watches[0][0];
+  h.grip(0); h.grip(2);
+  h.rpc.show_overlay=async()=>({ok:true,generation:2});
+  g.configure({size:"large"});
+  await flush();
+  assert.equal(h.watches.length,3);
+  assert.deepEqual(h.watches[1],[first,false]);
+  assert.notEqual(h.watches[2][0],first);
+  h.grip(0);
+  assert.equal(g.progress.index,0);
+  h.grip(2); h.grip(0);
+  await flush();
+  assert.equal(g.progress.index,1);
+  assert.equal(h.watches.length,3);
+  g.close();
+});
+
+test("disabled bindings, stale listener callbacks and old sessions cannot act after re-enabling grips",async()=>{
+  const h=await withGrips(), g=h.guide;
+  const old=h.events.get("back_keys"), first=h.watches[0][0];
+  h.grip(0); h.grip(2);
+  g.configure({bindings:{L4:"none",L5:"none",R4:"none",R5:"none"}});
+  assert.equal(h.events.size,0);
+  assert.deepEqual(h.watches.at(-1),[first,false]);
+  g.configure({bindings:{L4:"collect",L5:"none",R4:"none",R5:"none"}});
+  assert.notEqual(h.watches.at(-1)[0],first);
+  h.grip(0); h.grip(2); h.grip(0);
+  old(first,1,100000); old(first,0,100000);
+  h.grip(1,100000,first); h.grip(0,100000,first);
+  assert.equal(g.progress.index,0);
+  h.grip(1); h.grip(0);
+  assert.equal(g.progress.index,1);
+  g.configure({buttons:false});
+  assert.ok(!g.keysVerified && !g.inputAvailable && !h.events.size);
+  g.close();
 });
 
 test("each assigned back key performs its selected action on release",async()=>{

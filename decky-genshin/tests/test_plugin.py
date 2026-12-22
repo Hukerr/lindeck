@@ -589,6 +589,19 @@ class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):
     async def show(self):
         self.assertTrue((await self.plugin.show_overlay(ENCODED, "right", "small", 1))["ok"])
 
+    async def test_overlay_generation_changes_only_when_the_worker_is_recreated(self):
+        self.spawn.side_effect = [self.overlay, worker({"ok": True})]
+
+        async def draw():
+            result = await self.plugin.show_overlay(ENCODED, "right", "small", 1)
+            self.assertTrue(result["ok"])
+            return result["generation"]
+
+        first = await draw()
+        self.assertEqual(await draw(), first)
+        await self.plugin._stop()  # watchdog cleanup while the frontend sleeps
+        self.assertNotEqual(await draw(), first)
+
     async def test_overlay_scene_is_delivered_without_new_worker_and_bounded(self):
         await self.show()
         pose = {"draw": "AwABAAM="}
