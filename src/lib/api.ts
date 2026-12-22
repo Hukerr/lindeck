@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.27",
+    app_version: "0.9.28",
   };
 }
 
@@ -1239,7 +1239,7 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.27";
+  const latest = "0.9.28";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
@@ -1253,7 +1253,7 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckReport 
   ].join("\n");
 
   return {
-    current_version: "0.9.27",
+    current_version: "0.9.28",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,
@@ -1341,15 +1341,17 @@ export async function applyUpdate(params: {
 }): Promise<ApplyUpdateResult> {
   if (isTauriRuntime()) return invoke("apply_update", params);
   await new Promise((r) => setTimeout(r, 500));
+  const sourceLabel = params.source === "gitcode-direct" ? "GitCode 国内直链"
+    : params.source === "gitcode" ? "GitCode 国内源" : "GitHub 国际源";
   const res: ApplyUpdateResult = {
     replaced_in_place: true,
     will_restart: params.restartNow,
     target_path: "/home/deck/Applications/LinDeck.AppImage",
     new_version: params.newVersion,
-    source_used: params.source === "gitcode" ? "GitCode 国内源" : "GitHub 国际源",
+    source_used: sourceLabel,
     sha256_hex: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     size_bytes: 82_100_000,
-    message: `预览模式：已通过 ${params.source === "gitcode" ? "GitCode 国内源" : "GitHub 国际源"} 完成 SHA-256 与 ELF 校验`,
+    message: `预览模式：已通过 ${sourceLabel} 完成 SHA-256 与 ELF 校验`,
   };
   pushMockAudit("update", "self_update_replace", `v${res.new_version} (${res.source_used})`, res.message);
   return res;

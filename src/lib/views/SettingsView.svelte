@@ -6,6 +6,7 @@
     CheckCircle2,
     ChevronDown,
     ChevronUp,
+    Clock3,
     Database,
     Download,
     FileText,
@@ -32,7 +33,7 @@
     removeLindeckDesktopShortcut,
     saveSettings,
   } from "../api";
-  import { formatBytes } from "../format";
+  import { formatBytes, formatTimeShort } from "../format";
   import { themeStore, type ReadingScale } from "../theme.svelte";
   import { toast } from "../toast.svelte";
   import type {
@@ -172,7 +173,7 @@
 
   async function handleSourcePref(pref: UpdateSourcePref) {
     await applySettings({ update_source_pref: pref }, true);
-    toast.info("已更新选源策略，正在重新测速探测...");
+    toast.info("已更新选源策略，正在检查更新…");
     await onCheckUpdate(true);
   }
 
@@ -437,7 +438,7 @@
         <div class="min-w-0">
           <h2 class="ld-section-title">智能双源校验自更新</h2>
           <p class="text-xs text-ink-muted mt-0.5">
-            当前 <code class="font-mono text-ink font-semibold">v{appVersion}</code> · 并行测速 GitCode 国内源与 GitHub，SHA-256 + ELF 校验
+            当前 <code class="font-mono text-ink font-semibold">v{appVersion}</code> · GitCode 与 GitHub 双源更新，SHA-256 + ELF 校验
           </p>
         </div>
       </div>
@@ -450,7 +451,7 @@
           class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-60 whitespace-nowrap"
         >
           <RefreshCw class="h-3.5 w-3.5 {checkingUpdate ? 'animate-spin' : ''}" />
-          {checkingUpdate ? "双源测速中..." : "检查更新"}
+          {checkingUpdate ? "检查中…" : "检查更新"}
         </button>
 
         {#if updateReport?.has_update && updateReport.appimage_url && updateReport.checksum_url}
@@ -492,11 +493,12 @@
     {#if updateReport}
       <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {#each updateReport.probes as probe (probe.source)}
-          {@const isSelected = updateReport.selected_source === probe.source}
+          {@const direct = updateReport.selected_source === "gitcode-direct"}
+          {@const isSelected = updateReport.selected_source === probe.source || (direct && probe.source === "gitcode")}
           <div
             class="ld-sub-tile p-3 space-y-1.5 {isSelected ? 'border-accent ring-1 ring-accent/35' : ''}"
           >
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">
                 {#if probe.source === "gitcode"}
                   <Radio class="h-3.5 w-3.5 text-ok shrink-0" />
@@ -504,15 +506,21 @@
                   <Globe class="h-3.5 w-3.5 text-accent shrink-0" />
                 {/if}
                 <span class="text-xs font-semibold text-ink truncate">{probe.label}</span>
-                {#if isSelected}
+                {#if isSelected || direct}
                   <span class="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent shrink-0">
-                    当前选用
+                    {direct ? (isSelected ? "优先直链" : "版本来源") : "当前选用"}
                   </span>
                 {/if}
               </div>
 
               <div class="flex items-center gap-1.5 shrink-0 font-mono text-xs tabular-nums">
-                {#if probe.ok}
+                {#if probe.retry_at}
+                  <Clock3 class="h-3.5 w-3.5 text-ink-muted" />
+                  <span class="text-ink-muted">限流 429</span>
+                {:else if probe.ok && probe.cached_at}
+                  <Clock3 class="h-3.5 w-3.5 text-ink-muted" />
+                  <span class="text-ink-muted">缓存 {formatTimeShort(probe.cached_at).slice(-8)}</span>
+                {:else if probe.ok}
                   <CheckCircle2 class="h-3.5 w-3.5 text-ok" />
                   <span class="text-ok">{probe.latency_ms} ms</span>
                 {:else}
@@ -523,10 +531,12 @@
             </div>
 
             <div class="text-xs text-ink-muted">
-              {#if probe.ok}
+              {#if probe.retry_at}
+                版本查询暂停至 {formatTimeShort(probe.retry_at)}。{direct && isSelected ? "仍可尝试国内直链下载。" : ""}
+              {:else if probe.ok}
                 <span>
                   最新版本 <strong class="font-mono text-ink">v{probe.version}</strong>
-                  · {probe.appimage_url ? "含 AppImage 与 SHA256 校验" : "缺少 Release 附件"}
+                  · {probe.appimage_url && probe.checksum_url ? "含 AppImage 与 SHA-256 校验" : "缺少 Release 附件"}
                 </span>
               {:else}
                 <span class="text-ink-subtle break-all">{probe.error || "连接超时或无发行版"}</span>
@@ -579,7 +589,7 @@
       {/if}
     {:else}
       <div class="ld-sub-tile px-3 py-2.5 text-xs text-ink-subtle">
-        点击右上角「检查更新」，将并行探测 GitCode（<code class="font-mono">--noproxy '*'</code> 国内直连）与 GitHub 响应速度并自动选择更快的源。
+        点击「检查更新」可查询 GitCode 和 GitHub。公开版本信息缓存 2 分钟，GitCode 查询限流时可通过 GitHub 确认版本。
       </div>
     {/if}
 

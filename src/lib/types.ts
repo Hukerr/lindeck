@@ -419,6 +419,9 @@ export interface SourceProbeResult {
   appimage_name: string | null;
   appimage_url: string | null;
   checksum_url: string | null;
+  appimage_sha256?: string | null;
+  cached_at?: string | null;
+  retry_at?: string | null;
   error: string | null;
 }
 
@@ -430,7 +433,7 @@ export interface UpdateCheckReport {
   checked_at: string;
   overlay: ProxyOverlayStatus;
   source_pref: UpdateSourcePref | string;
-  selected_source: "gitcode" | "github" | string | null;
+  selected_source: "gitcode" | "gitcode-direct" | "github" | string | null;
   selected_label: string | null;
   decision_reason: string;
   release_notes: string;

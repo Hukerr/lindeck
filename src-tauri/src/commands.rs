@@ -263,7 +263,7 @@ use crate::core::system_ops::{
 };
 use crate::core::updater::{
     check_updates_dual_source, download_and_apply_update, should_auto_check, ApplyUpdateResult,
-    UpdateCheckReport,
+    UpdateCheckReport, UpdateProbeCache,
 };
 use chrono::{Duration, Utc};
 use serde::Serialize;
@@ -1283,6 +1283,9 @@ pub async fn check_for_updates(
 ) -> Result<Option<UpdateCheckReport>, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
+        // Coalesce concurrent foreground and startup checks without holding SQLite open.
+        static CHECK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        let _check = CHECK.lock();
         let mut prefs = db.get_update_prefs_state().map_err(map_err)?;
         let now = Utc::now();
         if !force && !should_auto_check(&prefs, now) {
@@ -1290,13 +1293,16 @@ pub async fn check_for_updates(
         }
 
         let settings = db.get_settings().map_err(map_err)?;
+        let mut cache = db.get_kv::<UpdateProbeCache>(UpdateProbeCache::KEY).unwrap_or_default();
         let report = check_updates_dual_source(
             env!("CARGO_PKG_VERSION"),
             &settings.update_source_pref,
             &settings.gitcode_repo,
             &settings.gitcode_token,
             &prefs,
+            &mut cache,
         );
+        let _ = db.set_kv(UpdateProbeCache::KEY, &cache);
 
         prefs.last_checked_at = Some(now.to_rfc3339());
         let _ = db.save_update_prefs_state(&prefs);
@@ -1353,6 +1359,7 @@ pub async fn apply_update(
 
     let result = tauri::async_runtime::spawn_blocking(move || {
         let settings = db.get_settings().map_err(map_err)?;
+        let cache = db.get_kv::<UpdateProbeCache>(UpdateProbeCache::KEY).unwrap_or_default();
         let res = download_and_apply_update(
             &source,
             &new_version,
@@ -1360,6 +1367,7 @@ pub async fn apply_update(
             &appimage_url,
             &checksum_url,
             &settings.gitcode_token,
+            cache.github_release(),
         );
         match &res {
             Ok(done) => {

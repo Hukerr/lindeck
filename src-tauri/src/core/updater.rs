@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use crate::core::env::resolve_data_dir;
 use crate::core::error::{CoreError, CoreResult};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::core::host_cmd::{host_command, run_command_with_timeout};
 use crate::core::network::{collect_proxy_overlay_status, ProxyOverlayStatus};
 use chrono::{DateTime, Duration, Utc};
@@ -14,13 +14,20 @@ use std::path::Path;
 use std::path::PathBuf;
 use subtle::ConstantTimeEq;
 
+mod cache;
+mod direct;
+#[cfg(test)]
+mod rate_limit_tests;
+pub(crate) use cache::UpdateProbeCache;
+use direct::{DirectRelease, DIRECT_SOURCE};
+
 pub const GITHUB_OWNER_REPO: &str = "Hukerr/lindeck";
 pub const DEFAULT_GITCODE_OWNER_REPO: &str = "alltogether/lindeck";
 
 /// Minimum realistic size for a Tauri WebKitGTK AppImage in production (5 MiB).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 const MIN_APPIMAGE_BYTES: u64 = 5 * 1024 * 1024;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 const UPDATER_USER_AGENT: &str = "LinDeck/0.8";
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
@@ -62,6 +69,9 @@ pub struct SourceProbeResult {
     pub appimage_name: Option<String>,
     pub appimage_url: Option<String>,
     pub checksum_url: Option<String>,
+    pub appimage_sha256: Option<String>,
+    pub retry_at: Option<DateTime<Utc>>,
+    pub cached_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
 }
 
@@ -80,6 +90,9 @@ impl Default for SourceProbeResult {
             appimage_name: None,
             appimage_url: None,
             checksum_url: None,
+            appimage_sha256: None,
+            retry_at: None,
+            cached_at: None,
             error: None,
         }
     }
@@ -399,6 +412,18 @@ fn parse_release_value(
     out.release_notes = release_notes;
     out.published_at = published_at;
     out.html_url = html_url;
+    // Only trust the digest attached to the selected asset, never a sibling asset.
+    if source == UpdateSourceKind::GitHub {
+        if let (Some(assets), Some(url)) = (val["assets"].as_array(), &appimage_url) {
+            out.appimage_sha256 = assets
+                .iter()
+                .find(|a| a["browser_download_url"].as_str() == Some(url.as_str()))
+                .and_then(|a| a["digest"].as_str())
+                .and_then(|digest| digest.strip_prefix("sha256:"))
+                .and_then(decode_hex_32)
+                .map(|bytes| encode_hex(&bytes));
+        }
+    }
     out.appimage_name = appimage_name;
     out.appimage_url = appimage_url;
     out.checksum_url = checksum_url;
@@ -620,10 +645,12 @@ pub fn select_best_source(
             ),
         ),
         (false, true) => {
-            let gc_note = if gitcode.ok && gitcode.appimage_url.is_none() {
+            let gc_note = if gitcode.retry_at.is_some() {
+                "GitCode 版本查询受限（429）"
+            } else if gitcode.ok && gitcode.appimage_url.is_none() {
                 "GitCode 仓库暂无 AppImage Release 附件"
             } else {
-                "GitCode 源未就绪（私有库未配置令牌或未发版）"
+                "GitCode 暂不可用或发行包不完整"
             };
             (
                 Some(&github),
@@ -847,28 +874,28 @@ pub fn parse_http_redirect_header(headers: &str) -> (u16, Option<String>) {
 }
 
 /// Probe both GitCode (CN direct `--noproxy '*'`) and GitHub (system proxy/TUN) in parallel.
-pub fn check_updates_dual_source(
+pub(crate) fn check_updates_dual_source(
     current_version: &str,
     source_pref: &str,
     gitcode_repo_raw: &str,
     gitcode_token: &str,
     prefs_state: &UpdatePrefsState,
+    cache: &mut UpdateProbeCache,
 ) -> UpdateCheckReport {
     let overlay = collect_proxy_overlay_status();
     let gitcode_repo = sanitize_owner_repo(gitcode_repo_raw, DEFAULT_GITCODE_OWNER_REPO);
     let now = Utc::now();
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     {
-        let (gc_probe, gh_probe) = std::thread::scope(|s| {
-            let gc_h = s.spawn(|| probe_gitcode_linux(&gitcode_repo, gitcode_token));
-            let gh_h = s.spawn(probe_github_linux);
-            (
-                gc_h.join().unwrap_or_default(),
-                gh_h.join().unwrap_or_default(),
-            )
-        });
-        select_best_source(
+        let (gc_probe, gh_probe) = cache.probe_both(
+            &gitcode_repo,
+            !gitcode_token.trim().is_empty(),
+            now,
+            || probe_gitcode_linux(&gitcode_repo, gitcode_token),
+            probe_github_linux,
+        );
+        let mut report = select_best_source(
             current_version,
             source_pref,
             overlay,
@@ -876,12 +903,14 @@ pub fn check_updates_dual_source(
             gh_probe,
             prefs_state,
             now,
-        )
+        );
+        direct::prefer_mirror(&mut report, &gitcode_repo);
+        report
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", test)))]
     {
-        let _ = (gitcode_repo, gitcode_token);
+        let _ = (gitcode_repo, gitcode_token, cache);
         let gc = SourceProbeResult {
             source: "gitcode".into(),
             label: "GitCode 国内源".into(),
@@ -961,6 +990,7 @@ pub fn format_probe_http_failure(
             401 => "未授权（私有库需配置访问令牌）",
             403 => "访问受限或触发速率限制",
             404 => "暂无已发布 Release 或仓库不可见",
+            429 => "版本查询过于频繁，稍后重试",
             _ => "",
         };
         match (api_msg, err_txt.is_empty()) {
@@ -982,8 +1012,53 @@ pub fn format_probe_http_failure(
     }
 }
 
-#[cfg(target_os = "linux")]
+/// curl --include may prepend e.g. a proxy CONNECT or a 1xx response. Only
+/// the final response can set Retry-After. GitCode also sends JSON error_code.
+#[cfg(any(target_os = "linux", test))]
+fn probe_body(
+    mut raw: &str,
+    status: Option<u16>,
+    now: DateTime<Utc>,
+) -> (&str, Option<DateTime<Utc>>) {
+    let mut retry_after = None;
+    while raw.starts_with("HTTP/") {
+        let Some((headers, body)) = raw
+            .split_once("\r\n\r\n")
+            .or_else(|| raw.split_once("\n\n"))
+        else {
+            break;
+        };
+        retry_after = headers.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case("Retry-After").then(|| value.trim())
+        });
+        raw = body;
+    }
+    let limited = status == Some(429)
+        || (raw.contains("\"error_code\"")
+            && serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .is_some_and(|v| v["error_code"] == 429 || v["error_code"] == "429"));
+    if !limited {
+        return (raw, None);
+    }
+    let secs = retry_after
+        .and_then(|value| {
+            value.parse::<i64>().ok().or_else(|| {
+                DateTime::parse_from_rfc2822(value)
+                    .ok()
+                    .map(|dt| dt.timestamp() - now.timestamp())
+            })
+        })
+        .unwrap_or(15 * 60)
+        .clamp(1, 24 * 60 * 60);
+    (raw, Some(now + Duration::seconds(secs)))
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
 struct RawProbeResponse {
+    retry_at: Option<DateTime<Utc>>,
     ok: bool,
     http_code: Option<u16>,
     body: String,
@@ -993,7 +1068,7 @@ struct RawProbeResponse {
     spawn_error: Option<String>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn fetch_probe_response_linux(
     url: &str,
     accept_header: &str,
@@ -1015,6 +1090,7 @@ fn fetch_probe_response_linux(
             "=https",
             "--tlsv1.2",
             "--http1.1",
+            "--include",
             "-w",
             "\n%{http_code}",
             "-H",
@@ -1045,6 +1121,7 @@ fn fetch_probe_response_linux(
         Ok(res) => res,
         Err(e) => {
             return RawProbeResponse {
+                retry_at: None,
                 ok: false,
                 http_code: None,
                 body: String::new(),
@@ -1070,10 +1147,14 @@ fn fetch_probe_response_linux(
 
     let raw_stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let (body_slice, http_code) = split_curl_body_and_http_code(&raw_stdout);
-    let ok = out.status.success() && matches!(http_code, Some(200..=299) | None);
+    let (body, http_code) = split_curl_body_and_http_code(&raw_stdout);
+    let (body_slice, retry_at) = probe_body(body, http_code, Utc::now());
+    let ok = out.status.success()
+        && matches!(http_code, Some(200..=299) | None)
+        && retry_at.is_none();
 
     RawProbeResponse {
+        retry_at,
         ok,
         http_code,
         body: body_slice.to_string(),
@@ -1084,9 +1165,11 @@ fn fetch_probe_response_linux(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn raw_probe_error(source: UpdateSourceKind, resp: &RawProbeResponse) -> SourceProbeResult {
-    let err = if let Some(se) = &resp.spawn_error {
+    let err = if resp.retry_at.is_some() {
+        "版本查询已限流（429）".to_string()
+    } else if let Some(se) = &resp.spawn_error {
         se.clone()
     } else {
         format_probe_http_failure(resp.http_code, &resp.body, &resp.stderr, resp.exit_code)
@@ -1096,12 +1179,13 @@ fn raw_probe_error(source: UpdateSourceKind, resp: &RawProbeResponse) -> SourceP
         label: source.display_name().into(),
         ok: false,
         latency_ms: resp.latency_ms,
+        retry_at: resp.retry_at,
         error: Some(err),
         ..Default::default()
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn run_probe_curl_linux(
     source: UpdateSourceKind,
     latest_url: &str,
@@ -1110,45 +1194,46 @@ fn run_probe_curl_linux(
     noproxy_all: bool,
     bearer_token: Option<&str>,
 ) -> SourceProbeResult {
-    let latest_resp =
-        fetch_probe_response_linux(latest_url, accept_header, noproxy_all, bearer_token);
-
-    let fallback_needed = if latest_resp.ok {
-        let parsed = parse_release_json(source, &latest_resp.body, latest_resp.latency_ms);
-        if is_valid_appimage_release(&parsed) {
-            return parsed;
-        }
-        true
-    } else {
-        // Fall back to /releases?per_page=10 when /releases/latest returns 404 (no stable latest pointer).
-        // Skip extra round-trip for auth/rate-limit/network failures.
-        latest_resp.http_code == Some(404)
-    };
-
-    if fallback_needed && validate_update_url(releases_list_url, source).is_ok() {
-        let list_resp = fetch_probe_response_linux(
-            releases_list_url,
-            accept_header,
-            noproxy_all,
-            bearer_token,
-        );
-        if list_resp.ok {
-            let fallback_parsed =
-                parse_releases_list_json(source, &list_resp.body, list_resp.latency_ms);
-            if is_valid_appimage_release(&fallback_parsed) || latest_resp.ok {
-                return fallback_parsed;
-            }
-        }
-    }
-
-    if latest_resp.ok {
-        parse_release_json(source, &latest_resp.body, latest_resp.latency_ms)
-    } else {
-        raw_probe_error(source, &latest_resp)
-    }
+    probe_releases(source, latest_url, releases_list_url, |url| {
+        fetch_probe_response_linux(url, accept_header, noproxy_all, bearer_token)
+    })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
+fn probe_releases(
+    source: UpdateSourceKind,
+    latest_url: &str,
+    releases_list_url: &str,
+    fetch: impl Fn(&str) -> RawProbeResponse,
+) -> SourceProbeResult {
+    let latest = fetch(latest_url);
+    let result = if latest.ok {
+        parse_release_json(source, &latest.body, latest.latency_ms)
+    } else {
+        raw_probe_error(source, &latest)
+    };
+    // Never follow a 429 with another request to the same API.
+    if latest.retry_at.is_some()
+        || is_valid_appimage_release(&result)
+        || (!latest.ok && latest.http_code != Some(404))
+        || validate_update_url(releases_list_url, source).is_err()
+    {
+        return result;
+    }
+    let list = fetch(releases_list_url);
+    if list.retry_at.is_some() {
+        return raw_probe_error(source, &list);
+    }
+    if list.ok {
+        let parsed = parse_releases_list_json(source, &list.body, list.latency_ms);
+        if latest.ok || is_valid_appimage_release(&parsed) {
+            return parsed;
+        }
+    }
+    result
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
     let latest_url = format!(
         "https://api.gitcode.com/api/v5/repos/{}/releases/latest",
@@ -1179,7 +1264,7 @@ fn probe_gitcode_linux(owner_repo: &str, token: &str) -> SourceProbeResult {
     )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn probe_github_linux() -> SourceProbeResult {
     let latest_url = format!(
         "https://api.github.com/repos/{}/releases/latest",
@@ -1211,7 +1296,7 @@ fn probe_github_linux() -> SourceProbeResult {
 
 /// Download a file over HTTPS-443 validating EVERY redirect hop against the source host allowlist.
 /// Strips Authorization header immediately upon any cross-host redirect.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn download_with_hop_validation(
     initial_url: &str,
     source: UpdateSourceKind,
@@ -1325,9 +1410,10 @@ pub fn download_and_apply_update(
     appimage_url: &str,
     checksum_url: &str,
     gitcode_token: &str,
+    github_release: Option<&SourceProbeResult>,
 ) -> CoreResult<ApplyUpdateResult> {
     let source = match source_str {
-        "gitcode" => UpdateSourceKind::GitCode,
+        DIRECT_SOURCE | "gitcode" => UpdateSourceKind::GitCode,
         "github" => UpdateSourceKind::GitHub,
         _ => {
             return Err(CoreError::InvalidInput(format!(
@@ -1337,8 +1423,13 @@ pub fn download_and_apply_update(
         }
     };
 
-    validate_update_url(appimage_url, source)?;
-    validate_update_url(checksum_url, source)?;
+    let direct = if source_str == DIRECT_SOURCE {
+        Some(DirectRelease::validate(new_version, appimage_name, appimage_url, checksum_url)?)
+    } else {
+        validate_update_url(appimage_url, source)?;
+        validate_update_url(checksum_url, source)?;
+        None
+    };
 
     #[cfg(target_os = "linux")]
     {
@@ -1362,34 +1453,21 @@ pub fn download_and_apply_update(
             .filter(|s| s.ends_with(".AppImage"))
             .ok_or_else(|| CoreError::InvalidInput("Invalid AppImage filename".into()))?;
 
-        let sums_path = updates_dir.join("SHA256SUMS.txt");
         let staged_path = updates_dir.join(format!("{}.part", safe_leaf));
-
-        download_with_hop_validation(checksum_url, source, &sums_path, gitcode_token, 20)?;
-        let sums_content = std::fs::read_to_string(&sums_path)?;
-        let expected_digest = parse_sha256sums_for_file(&sums_content, safe_leaf).ok_or_else(|| {
-            CoreError::SecurityViolation(format!(
-                "SHA256SUMS.txt does not contain checksum for {}",
-                safe_leaf
-            ))
-        })?;
-
-        if let Err(e) =
-            download_with_hop_validation(appimage_url, source, &staged_path, gitcode_token, 300)
-        {
-            let _ = std::fs::remove_file(&staged_path);
-            let _ = std::fs::remove_file(staged_path.with_extension("hdr"));
-            return Err(e);
-        }
-
-        let (sha256_hex, size_bytes) =
-            match verify_staged_appimage(&staged_path, &expected_digest, MIN_APPIMAGE_BYTES) {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ = std::fs::remove_file(&staged_path);
-                    return Err(e);
-                }
-            };
+        // A private mirror token must never accompany a request derived from GitHub.
+        let token = if direct.is_some() { "" } else { gitcode_token };
+        let download = direct::Download {
+            source,
+            filename: safe_leaf,
+            url: appimage_url,
+            checksum: checksum_url,
+            direct,
+        };
+        let (source, sha256_hex, size_bytes) = download.stage_verified(
+            &staged_path,
+            github_release,
+            |url, src, path, seconds| download_with_hop_validation(url, src, path, token, seconds),
+        )?;
 
         let mut perms = std::fs::metadata(&staged_path)?.permissions();
         perms.set_mode(0o755);
@@ -1469,7 +1547,7 @@ pub fn download_and_apply_update(
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (new_version, appimage_name, gitcode_token);
+        let _ = (direct, gitcode_token, github_release);
         Err(CoreError::UnsupportedPlatform(
             "AppImage self-update is only supported on Linux".into(),
         ))

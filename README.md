@@ -77,8 +77,8 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.27 内置 0.9.0，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。四个背键可在「设置 → 背键」中单独配置。详见[路线覆盖和使用说明](decky-genshin/README.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.27 内置 0.1.0。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.28 内置 0.9.0，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。四个背键可在「设置 → 背键」中单独配置。详见[路线覆盖和使用说明](decky-genshin/README.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.28 内置 0.1.0。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -105,7 +105,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.27/LinDeck-0.9.27-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.28/LinDeck-0.9.28-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -114,7 +114,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.27/LinDeck-0.9.27-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.28/LinDeck-0.9.28-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -123,7 +123,11 @@ chmod +x LinDeck.AppImage
 1. 在 Steam Deck 桌面模式打开 [GitCode 最新版](https://gitcode.com/alltogether/lindeck/releases/latest) 或 [GitHub Releases](https://github.com/Hukerr/lindeck/releases/latest)，下载对应版本的 `LinDeck-版本号-x86_64.AppImage`。
 2. 在 Dolphin 文件管理器右键文件 → **属性 (Properties)** → **权限 (Permissions)** → 勾选 **可执行 (Is executable)**，双击启动。
 
-> **首次启动后无需再次手动下载**：在 **偏好设置** 点击 **「创建桌面与开始菜单图标」** 即可像原生应用一样从桌面双击打开；后续版本只需点击左下角 **「检查更新」**，LinDeck 将自动并行测速择优（GitCode / GitHub）、校验常量时间 SHA-256 与 ELF64 魔数后原子替换并平滑重启。
+> 首次启动后，在 **偏好设置** 点击 **「创建桌面与开始菜单图标」** 即可从桌面启动。后续点击左下角 **「检查更新」**，LinDeck 会检查 GitCode 与 GitHub 的发行版本，校验 SHA-256 和 ELF 文件头后原子替换 AppImage 并重启。
+
+公开版本信息在本机缓存 2 分钟。遇到 `429` 时，LinDeck 会暂停查询受限的接口，按服务器的 `Retry-After` 等待（最长 24 小时），未指定时等待 15 分钟。等待期间仍可检查另一个源。
+
+默认 GitCode 仓库查询限流时，LinDeck 会用 GitHub 确认版本和 SHA-256，优先下载同版本的 GitCode 直链。若镜像尚未同步、下载失败或校验不符，会从 GitHub 重新下载并用同一份 SHA-256 校验。选择「优先 GitHub 国际」或使用自定义仓库时，LinDeck 不会推测国内直链。
 
 ---
 
@@ -139,7 +143,7 @@ LinDeck 在架构层面强制执行以下可验证的工程不变量（均由 CI
   - Tier-1 插件免密（可选）仅暴露固定受限子命令，且拒绝覆盖 `PluginLoader` 本体；
   - Tier-2 Decky Loader 恢复脚本永不写入 Polkit 规则，必须在 root 提权侧二次复验 `ELF64 x86_64` 与 SHA-256；
   - 游戏模式伴侣插件 `LinDeck 助手` 中的 `mod_worker.py` 强制降权至普通用户 UID/GID（硬性拒绝以 `UID 0` 执行），确保桌面端与游戏模式共享模组目录永不产生 `root:root` 权限锁死。
-- **全量校验自更新**：仅信任 HTTPS-443 官方域名白名单并执行逐跳重定向域名校验，采用 `subtle` 常量时间比对 `SHA256SUMS.txt`，校验通过后原子替换 `$APPIMAGE` 并自动保活桌面快捷方式。
+- **全量校验自更新**：仅信任 HTTPS-443 官方域名白名单并执行逐跳重定向域名校验，采用 `subtle` 常量时间比对来自 `SHA256SUMS.txt` 或 GitHub 官方发布信息的 SHA-256，校验通过后原子替换 `$APPIMAGE` 并自动保活桌面快捷方式。
 
 ---
 

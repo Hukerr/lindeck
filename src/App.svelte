@@ -51,7 +51,7 @@
 
   let activeTab = $state<NavTab>("overview");
   let mainScrollEl = $state<HTMLElement | null>(null);
-  let appVersion = $state("0.9.27");
+  let appVersion = $state("0.9.28");
 
   $effect(() => {
     // Always reset main viewport scroll to top when switching top-level tabs
@@ -374,7 +374,7 @@
         <span class="inline-flex items-center gap-1.5 truncate">
           {#if checkingUpdate}
             <RefreshCw class="h-3.5 w-3.5 text-accent animate-spin shrink-0" />
-            <span>双源测速中...</span>
+            <span>检查更新中…</span>
           {:else if updateReport?.has_update}
             <ArrowUpCircle class="h-3.5 w-3.5 text-ok shrink-0" />
             <span class="text-ok font-semibold">发现 v{updateReport.latest_version}</span>
