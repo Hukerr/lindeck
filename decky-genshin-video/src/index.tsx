@@ -1,4 +1,4 @@
-import { Component, useSyncExternalStore, type ReactNode } from "react";
+import { Component, type ReactNode } from "react";
 import { callable, definePlugin, routerHook } from "@decky/api";
 import { findModuleExport, Router, staticClasses } from "@decky/ui";
 import { FaFilm } from "react-icons/fa";
@@ -6,11 +6,9 @@ import catalog from "./catalog.json";
 import { VideoGuide, type Host } from "./guide.ts";
 import { type Save, type Series } from "./model.ts";
 import { Panel } from "./Panel";
+import { menuOpen, openSteamLoginPage, openSteamViews, overlayName, requestVideoComposition, runningGame } from "./steam.ts";
 
-const overlayName = "LinDeckGenshinVideoOverlay";
-
-// Steam exposes the notification composition hook through its UI modules. Only
-// request composition while a video is visible. The game retains input focus.
+// Legacy clients exposed the notification hook through their UI modules.
 function compositionHook(): ((mode: number) => void) | undefined {
   try {
     return findModuleExport(fn => {
@@ -31,35 +29,27 @@ class OverlayBoundary extends Component<{ guide: VideoGuide; children: ReactNode
 
 export default definePlugin(() => {
   const useComposition = compositionHook();
-  const host: Host = {
-    read: callable<[], unknown>("get_video_state"),
-    write: callable<[Save], void>("save_video_state"),
-    game() {
-      try {
-        const app = Router.MainRunningApp;
-        return { id: app?.appid ?? 0, name: app?.display_name ?? "" };
-      } catch { return { id: 0, name: "" }; }
-    },
-    menuOpen() {
-      try { return !!Router.WindowStore?.GamepadUIMainWindowInstance?.MenuStore?.IsAnySideMenuVisible?.(); }
-      catch { return false; }
-    },
-    openView() {
-      if (!useComposition) throw Error("Missing Steam composition hook");
-      return Router.WindowStore.GamepadUIMainWindowInstance.CreateBrowserView(overlayName, { bOnlyAllowTrustedPopups: true });
-    },
-    listen(handler) { return window.SteamClient.Input.RegisterForControllerInputMessages(handler); },
-  };
-  const guide = new VideoGuide(catalog as Series[], host);
   function Composition() {
     useComposition!(1);
     return null;
   }
-  function Overlay() {
-    const shown = useSyncExternalStore(guide.subscribe, () => guide.signingIn || (!!guide.current && !guide.hidden));
-    return shown ? <OverlayBoundary guide={guide}><Composition /></OverlayBoundary> : null;
-  }
-  routerHook.addGlobalComponent(overlayName, Overlay);
+  const host: Host = {
+    read: callable<[], unknown>("get_video_state"),
+    write: callable<[Save], void>("save_video_state"),
+    game: () => runningGame(Router),
+    menuOpen: () => menuOpen(Router),
+    openViews: preferred => openSteamViews(Router, preferred),
+    openLoginPage: () => openSteamLoginPage(Router),
+    requestComposition() {
+      const release = requestVideoComposition(Router);
+      if (release || !useComposition) return release;
+      routerHook.addGlobalComponent(overlayName, () =>
+        <OverlayBoundary guide={guide}><Composition /></OverlayBoundary>);
+      return () => routerHook.removeGlobalComponent(overlayName);
+    },
+    listen(handler) { return window.SteamClient.Input.RegisterForControllerInputMessages(handler); },
+  };
+  const guide = new VideoGuide(catalog as Series[], host);
   void guide.start();
   return {
     name: "原神视频跟跑助手",
@@ -68,7 +58,6 @@ export default definePlugin(() => {
     content: <Panel guide={guide} />,
     onDismount() {
       guide.close();
-      routerHook.removeGlobalComponent(overlayName);
     },
   };
 });

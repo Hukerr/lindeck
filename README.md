@@ -67,6 +67,21 @@
 
 如果跑图助手已显示版本号，但重启时报 `Unsafe ~/homebrew/services directory ownership or permissions`，插件文件可能已经写入。在「游戏专区 → 原神」检查 Decky 修复方案。主程序通过校验时可离线修复服务目录，再到游戏模式确认助手是否出现。不要递归放宽整个 `homebrew` 的权限。
 
+### 掌机触屏键盘
+
+在桌面模式打开「软件专区 → 输入法与键盘 → 掌机触屏键盘」。点 **打开键盘** 即可使用 26 键全键盘，再点想输入文字的地方。输入全拼 `nihao` 或简拼 `nh` 都能选「你好」，混拼 `nihaosj` 可选「你好世界」。无需手机或联网，也无需替换系统输入法。
+
+- 空格选首词，左右滑动候选栏翻页，点 **更多** 展开。带 **≈** 的是纠错建议，例如 `nihoa` 会提示「你好」。想保留刚打的字母，可以点 **原文**。
+- 双指交替打字时，先按下的字母会排在前面。滑动空格或点方向键可在拼音中移动光标，改好后再选词。长按退格连续删除，删完拼音就会停下。点 **英** 切换英文。
+- 点 **整句** 可以先在键盘中改字，点 **上屏** 发送整句。不能自动粘贴时，点 **复制**，再到应用内粘贴。
+- 检测到目标窗口或授权变化时，键盘会暂停上屏，保留尚未发出的文字。点 **查看草稿** 核对内容，重新选中输入框，再点 **上屏**。同一应用里的不同输入框和部分原生 Wayland 窗口可能无法区分，切换前建议先用 **整句**。
+- 点 **上移** 避开输入框。点 **收起** 后从屏幕右侧或 LinDeck 托盘菜单唤回。退出 LinDeck 会关闭键盘。
+- **文字通过系统剪贴板上屏，会替换剪贴板内容，系统可能保留复制历史。请勿输入密码、验证码等敏感信息。**
+
+浮窗需要 Linux 桌面、Python 3、GTK 3 和 X11 或 XWayland。X11 应用通过 XTest 模拟粘贴。原生 Wayland 应用可在打开键盘前勾选本次键盘控制授权，允许桌面通过系统门户发送按键，需要 KDE Klipper 支持。授权不含屏幕和指针，关闭键盘后结束。拒绝授权仍可使用整句复制。游戏模式继续使用 Steam + X。
+
+离线词库基于 [Android PinyinIME](https://android.googlesource.com/platform/packages/inputmethods/PinyinIME/+/49aebad1c1cfbbcaa9288ffed5161e79e57c3679/jni/data/)，保留 [Apache 2.0 许可](src/lib/pinyin.NOTICE.txt)。`scripts/build_touch_pinyin.py` 将原始读音、词频和 `scripts/touch_phrases.txt` 的补充词编成索引。日常构建直接使用仓库内的 `pinyin.gz`。选词偏好与最近的接续词只在本次键盘进程中保留，关闭后清空。
+
 ### 桌面模式 Steam + X 提示加入预览通道
 
 在「桌面输入法 Fcitx5」或「软键盘与游戏模式」点击 **检查 Steam 软键盘**。桌面雾凇拼音与 Steam 自带简体中文布局使用不同的输入接口。[Steam 的同类问题记录](https://github.com/ValveSoftware/steam-for-linux/issues/13350)显示，IBus 或其 `pinyin` 引擎不可用时也会出现这条提示。先保留当前稳定通道。
@@ -77,8 +92,8 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.30 内置 0.9.1，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。在「设置 → 背键」可单独配置四个背键，查看内置手柄连接状态和按键接收记录。详见[路线覆盖和使用说明](decky-genshin/README.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.30 内置 0.1.0。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件。LinDeck v0.9.31 内置 0.9.5，请到「游戏专区 → 原神」安装或更新。九个地区均支持断点续跑。首次跑稻妻可选「从离岛开始 · 六岛连跑」，进入渊下宫后另选对应地图。璃月、稻妻和渊下宫旧版连跑可用「智能换线」在副本中继续，保留原存档。详见[路线覆盖和使用说明](decky-genshin/README.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.31 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -97,6 +112,12 @@
 
 发现新版时，先退出客户端，再点击 **升级至…**。LinDeck 会校验或下载官方安装包，在原 Proton 容器中打开安装向导。请选择原安装目录，完成后点击 **重新检测版本**。若版本未变，请确认向导已完成，并在「设置与排障」中检查主程序路径。升级不涉及网页独立窗口。
 
+如果桌面模式出现两排窗口按钮，或任务栏遮住弹幕发送框，打开 **设置与排障 → Windows 官方客户端 → 窗口与缩放**，点击 **应用掌机推荐**。从系统托盘完全退出哔哩哔哩，再通过 LinDeck 或它创建的桌面快捷方式启动。
+
+- 掌机推荐会隐藏系统标题栏、保留客户端自己的窗口按钮，并让桌面按当前屏幕的可用区域最大化主窗口。两项可分别开关。
+- 推荐缩放为 **90%**，也可选 **80%**、**100%** 或 **跟随系统**。**恢复默认** 会取消两项窗口调整和强制缩放，保留其他设置。已有用户升级后默认保持原样。
+- 窗口调整需要 X11 或 XWayland、Python 3 和 libX11。若无法识别主窗口，LinDeck 会跳过调整并照常启动客户端。设置不影响 KDE 全局配置、网页独立窗口和其他程序。
+
 ### 游戏专区 & 双通道网络诊断
 - **合规游戏专区（首期：《原神》国服官服首选）**：针对全新 SteamOS 未装浏览器导致跳转 Discover 的痛点，内置**免浏览器官方 CDN 直连下载器**（逐跳校验 HTTPS-443 白名单、断点续传、PE 文件头校验），自动检测 140 GB 空间并预警 `compatdata` 误删陷阱；无损读写二进制 `shortcuts.vdf` 与 `config.vdf`（写入前自动 `.lindeck.bak` 备份），一键绑定原生 Proton / GE-Proton、TF 卡挂载权限与 Steam Input 手柄模式，支持安装器到游戏本体两阶段无损切换目标，同时涵盖《云·原神》与通用 Windows `.exe` 一键导入。
 - **双通道隔离网络诊断**：国内直连（`--noproxy '*'` 仅查国内白名单）与海外/代理出口严格隔离探测，绝不跨区回退；提供免 root 连续 Ping SVG 抖动图、逐跳 TTL 路由追踪、4 流零写盘 HTTPS 测速、`nmcli` 网卡/DNS 与 `ss` 监听端口视图。
@@ -111,7 +132,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.30/LinDeck-0.9.30-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.31/LinDeck-0.9.31-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -120,7 +141,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.30/LinDeck-0.9.30-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.31/LinDeck-0.9.31-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

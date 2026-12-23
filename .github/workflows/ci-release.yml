@@ -60,6 +60,7 @@ jobs:
             wget \
             file \
             libxdo-dev \
+            libxtst6 xvfb xauth dbus-daemon python3-gi \
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
@@ -120,7 +121,13 @@ jobs:
       - name: Run Python CI/sync unit tests
         run: |
           python3 -m py_compile scripts/sync_proton_runtimes.py scripts/sync_decky_plugins.py scripts/sync_emulator_runtimes.py scripts/sync_epic_runtime.py scripts/sync_rime_ice.py scripts/sync_gitcode_release.py scripts/extract_changelog.py scripts/sync_native_ports.py
-          python3 -m unittest scripts/test_sync_proton_runtimes.py scripts/test_sync_decky_plugins.py scripts/test_sync_emulator_runtimes.py scripts/test_sync_epic_runtime.py scripts/test_sync_rime_ice.py scripts/test_sync_native_ports.py -v
+          python3 -m unittest scripts/test_bilibili_window.py scripts/test_sync_proton_runtimes.py scripts/test_sync_decky_plugins.py scripts/test_sync_emulator_runtimes.py scripts/test_sync_epic_runtime.py scripts/test_sync_rime_ice.py scripts/test_sync_native_ports.py -v
+
+      - name: Test touch keyboard in an isolated display and session bus
+        run: |
+          python3 -B -m unittest scripts/test_touch_keyboard.py
+          python3 -B scripts/test_touch_desktop.py
+          /usr/bin/python3 -B scripts/test_touch_portal.py
 
       - name: Run Rust unit tests (Linux)
         working-directory: src-tauri

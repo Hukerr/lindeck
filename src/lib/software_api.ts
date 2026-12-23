@@ -80,10 +80,23 @@ export interface SoftwareStorageSummary {
   total_bytes: number;
 }
 
+export interface WindowsDisplaySettings {
+  hide_title_bar: boolean;
+  fit_work_area: boolean;
+  scale_percent: 80 | 90 | 100 | null;
+}
+
+export const DEFAULT_WINDOWS_DISPLAY: WindowsDisplaySettings = {
+  hide_title_bar: false,
+  fit_work_area: false,
+  scale_percent: null,
+};
+
 export interface SoftwareProfile {
   app_id: string;
   default_mode: "windows" | "webapp" | string;
   proton_tool_id: string | null;
+  windows_display: WindowsDisplaySettings;
   render_mode: RenderMode;
   enable_in_process_gpu: boolean;
   enable_proton_log: boolean;
@@ -195,6 +208,7 @@ export interface SoftwareProfileUpdateReq {
   app_id: string;
   default_mode?: "windows" | "webapp" | null;
   proton_tool_id?: string | null;
+  windows_display?: WindowsDisplaySettings;
   render_mode?: RenderMode | null;
   enable_in_process_gpu?: boolean | null;
   enable_proton_log?: boolean | null;
@@ -333,6 +347,7 @@ let mockBiliProfile: SoftwareProfile = {
   app_id: "bilibili",
   default_mode: "windows",
   proton_tool_id: "proton_9",
+  windows_display: { ...DEFAULT_WINDOWS_DISPLAY },
   render_mode: "auto",
   enable_in_process_gpu: false,
   enable_proton_log: false,
@@ -463,6 +478,7 @@ function makeEmptyRoadmapApp(spec: {
       app_id: spec.id,
       default_mode: "webapp",
       proton_tool_id: null,
+      windows_display: { ...DEFAULT_WINDOWS_DISPLAY },
       render_mode: "auto",
       enable_in_process_gpu: false,
       enable_proton_log: false,
@@ -795,6 +811,9 @@ export async function updateSoftwareProfile(
     mockBiliWindows.selected_proton_name = tool?.display_name ?? toolId;
     mockBiliWindows.matched_runtime_name = mockMatchedRuntimeForProton(toolId);
     mockBiliWindows.matched_runtime_installed = true;
+  }
+  if (req.windows_display) {
+    mockBiliProfile.windows_display = { ...req.windows_display };
   }
   if (req.render_mode) {
     mockBiliProfile.render_mode = req.render_mode;

@@ -8,7 +8,7 @@ export type Via = XY & { name: string; tip: string; warpPin?: XY; t?: number; ma
 type ScriptPoint = Point & {
   anchor?: XY;
   sectionId?: string;
-  script?: { no: string; t?: number; tip: string; via?: readonly Via[]; viaFrom?: number; viaStart?: number };
+  script?: { no: string; t?: number; tip: string; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string };
 };
 
 export type Checkpoint = {
@@ -63,7 +63,12 @@ function clean(source: unknown, perRoute: boolean) {
 // reordered chapter must not reinterpret the old via index as a different task.
 function revision(point: ScriptPoint) {
   if (!point.script) return undefined;
-  const text = JSON.stringify([point.x, point.y, point.script.no,
+  // A normal step inside an Inazuma cave has no local via. Its entrance
+  // may still have moved since the last version. An inherited approach
+  // already includes the full waypoint geometry in its own signature.
+  const {no,entrance,via}=point.script;
+  const label=entrance && !via?.length ? [no,entrance] : no;
+  const text = JSON.stringify([point.x, point.y, label,
     point.script.via?.map(p => {
       // Save the identity of the waypoint, independent of its observed spawn offset.
       const pin=p.mode==="teleport" && p.warpPin ? p.warpPin : p;
@@ -74,11 +79,16 @@ function revision(point: ScriptPoint) {
   return (hash >>> 0).toString(16).padStart(8,"0");
 }
 
+export function matchesApproach(point:ScriptPoint, c:Checkpoint) {
+  return point.id===c.id && revision(point)===c.signature &&
+    point.script?.viaFrom===c.viaFrom && point.script?.viaStart===c.viaStart &&
+    c.via <= (point.script?.via?.length ?? 0);
+}
+
 function align(point: ScriptPoint, c: Checkpoint) {
+  if (matchesApproach(point,c)) return c;
   const signature = revision(point);
   const {viaFrom,viaStart}=point.script ?? {};
-  if (signature === c.signature && viaFrom===c.viaFrom && viaStart===c.viaStart &&
-      c.via <= (point.script?.via?.length ?? 0)) return c;
   return { route:c.route, id:point.id, via:0, at:c.at, signature, viaFrom, viaStart };
 }
 

@@ -5,12 +5,12 @@ fn main() {
     bundle_embedded_i18n_packs();
     bundle_genshin_plugin(
         "decky-genshin",
-        "LinDeckGenshinRoutes-0.9.1.zip",
+        "LinDeckGenshinRoutes-0.9.5.zip",
         "lindeck-genshin.zip",
     );
     bundle_genshin_plugin(
         "decky-genshin-video",
-        "LinDeckGenshinVideo-0.1.0.zip",
+        "LinDeckGenshinVideo-0.1.1.zip",
         "lindeck-genshin-video.zip",
     );
     tauri_build::build();

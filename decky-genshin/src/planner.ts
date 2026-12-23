@@ -18,7 +18,7 @@ export type Anchor = Pin & { kind: AnchorKind | "passage"; place: string };
 export type Target = Pin & { category: Category };
 export type Script = {
   no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
-  field?: "collect" | "check"; relatedId?: number;
+  field?: "collect" | "check"; relatedId?: number; entrance?: string;
 };
 export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {

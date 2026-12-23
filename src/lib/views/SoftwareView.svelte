@@ -36,6 +36,7 @@
     X,
   } from "lucide-svelte";
   import bilibiliCard from "../../assets/software/bilibili-card.svg";
+  import BilibiliDisplay from "../components/BilibiliDisplay.svelte";
   import InputMethodSection from "../components/InputMethodSection.svelte";
   import { formatBytes, formatTimeShort } from "../format";
   import {
@@ -867,7 +868,7 @@
       <div class="min-w-0">
         <h1 class="ld-page-title">软件专区</h1>
         <p class="ld-page-desc">
-          常用桌面软件独立目录托管 · 中文输入法（Fcitx5 雾凇拼音）与手机扫码打字
+          管理桌面软件、掌机触屏键盘、中文输入法和手机扫码打字
         </p>
       </div>
 
@@ -1169,7 +1170,7 @@
                   <button
                     type="button"
                     onclick={() => handleLaunchWindows(app)}
-                    disabled={busyLaunchWindows || busyLaunchInstaller}
+                    disabled={busyLaunchWindows || busyLaunchInstaller || busyProfileKey !== null}
                     class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
                   >
                     <Play class="h-3.5 w-3.5 text-accent" />
@@ -1527,7 +1528,7 @@
             </span>
           </div>
           <p class="text-sm leading-relaxed text-ink-muted mt-1 truncate">
-            {app.windows.running_now ? "上次探测到该容器有进程运行" : "官方直链下载 · Proton 与字体 · 4 档渲染排障"}
+            {app.windows.running_now ? "上次探测到该容器有进程运行" : "窗口与缩放 · 版本更新 · 渲染排障"}
           </p>
         </button>
 
@@ -1593,6 +1594,21 @@
            ==================================================================== -->
       {#if detailTab === "windows"}
         <div class="space-y-3.5 min-w-0">
+          {#if app.windows.installed}
+            <BilibiliDisplay
+              settings={app.profile.windows_display}
+              running={app.windows.running_now}
+              disabled={busyProfileKey !== null || busyLaunchInstaller || busyLaunchWindows ||
+                busyDownload || busyRescan || busyDangerAction !== null || busyShortcutKey !== null}
+              onChange={(windows_display) => patchProfile(
+                app.id,
+                { windows_display },
+                "windows_display",
+                "显示设置已保存，下次启动哔哩哔哩时生效",
+              )}
+            />
+          {/if}
+
           <!-- Step 1: Official Direct Download -->
           <div class="ld-sub-tile p-4 space-y-3 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2061,7 +2077,7 @@
                 <button
                   type="button"
                   onclick={() => handleLaunchWindows(app)}
-                  disabled={!app.windows.installed || busyLaunchWindows || busyLaunchInstaller}
+                  disabled={!app.windows.installed || busyLaunchWindows || busyLaunchInstaller || busyProfileKey !== null}
                   class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Play class="h-3.5 w-3.5" />

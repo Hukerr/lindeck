@@ -8,6 +8,7 @@ import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as compass from "../src/compass.ts";
 import {Layers} from "../src/layers.ts";
+import { maps as inazumaMaps } from "./inazuma.mjs";
 import { guidedPlan, nextReward } from "../src/courses.ts";
 
 const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
@@ -345,6 +346,30 @@ test("turn, distance and manual action stay readable together with a three-line 
   assert.equal(lines.length,3);
   assert.equal(lines.map(([s])=>s).join(""),pin.script.tip);
   assert.ok(lines.every(([s,,y])=>y<=335 && !/^[，。！？、」）]/.test(s)));
+});
+
+test("Inazuma entry actions, seal phases and rewards fit in the overlay and require separate confirmation",()=>{
+  const {hud,labels}=renderer();
+  const [surface,depths]=inazumaMaps();
+  let targets=0;
+  for (const route of [surface.main,surface.route("crates"),depths.main,depths.route("seals")]) {
+    for (const [index,pin] of route.points.entries()) {
+      const steps=pin.script.via;
+      for (let i=0;i<=steps.length;i++) {
+        const via=steps[i];
+        labels.length=0;
+        hud.paint(route,{...step,index,from:index-1},[],undefined,{
+          recent:-1,auto:true,stage:{total:steps.length,index:i,via},
+        });
+        const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+        assert.equal(lines.map(([s])=>s).join(""),via?.tip ?? pin.tip,String(pin.id));
+        assert.ok(lines.length<=3 && lines.every(([,,y])=>y<=335));
+        if (!via || via.manual) assert.ok(labels.some(([s])=>s==="手动确认"),String(pin.id));
+        if (!via) targets++;
+      }
+    }
+  }
+  assert.equal(targets,1534);
 });
 
 test("all overview walks render a bounded north-up first leg, even offline",async()=>{

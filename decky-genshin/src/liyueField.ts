@@ -1,6 +1,7 @@
 import type { MapData, Plan } from "./planner";
 import { fieldBuilder, type FieldSource, type FieldStage } from "./fieldWalk";
-import { COMPLETE, LIYUE, TOUR } from "./liyueTour";
+import { ADDED, COMPLETE, LIYUE, TOUR } from "./liyueTour";
+import { approachAfterSkip } from "./courses";
 import { stoneStages, surfaceStages } from "./chasmSurface";
 import extras from "./liyueExtras.json";
 
@@ -274,5 +275,18 @@ export function addFieldWalks(plan: Plan, source: FieldSource): Plan {
     return true;
   });
   const combined = {...tour, id:COMPLETE, area:"璃月地表全收",points:[...tour.points,...unique]};
-  return {...plan,variants:[...plan.variants!,combined,...surface,linked]};
+  // Keep directions needed by the extra rewards, not the surrounding old
+  // chests. An extra-only walk has its own cursor, never synthetic visits.
+  const previous = new Set(plan.all.points.map(p => p.id));
+  const added = combined.points.flatMap((point, i) => {
+    if (previous.has(point.id)) return [];
+    let first = i;
+    while (first > 0 && combined.points[first - 1].sectionId === point.sectionId &&
+           previous.has(combined.points[first - 1].id)) first--;
+    const stop = approachAfterSkip(combined, i, first, previous).points[i];
+    if (stop === point || !stop.script) return [point];
+    return [{...stop, script:{...stop.script, viaFrom:undefined}}];
+  });
+  const additions = {...combined, id:ADDED, area:"璃月仅跑新增", points:added, start:added[0].anchor};
+  return {...plan,variants:[...plan.variants!,combined,...surface,linked,additions]};
 }

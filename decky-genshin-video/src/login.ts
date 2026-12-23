@@ -1,4 +1,4 @@
-import type { View } from "./player.ts";
+import { releaseFocus, type View } from "./player.ts";
 
 // The QR code, consent and sign-in all stay inside Bilibili's own page. The
 // redirect is a cue to return to the player, never proof of authentication.
@@ -28,7 +28,7 @@ export class Login {
     browser.on("finished-request", this.finished);
     browser.on("load-error", this.failed);
     this.place();
-    browser.SetFocus(false);
+    releaseFocus(browser);
     browser.SetVisible(true);
     this.refresh();
   }
@@ -38,7 +38,7 @@ export class Login {
   };
 
   private failed = (code: number, url: string) => {
-    if (this.view && code !== -3 && url.startsWith("https://passport.bilibili.com/")) this.onError();
+    if (this.view && code !== -3 && url?.startsWith("https://passport.bilibili.com/")) this.onError();
   };
 
   place() {
@@ -64,7 +64,7 @@ export class Login {
       browser.SetVisible(false);
       return view;
     } catch {
-      view.Destroy();
+      try { view.Destroy(); } catch { /* The Steam window was already closed. */ }
       return undefined;
     }
   }

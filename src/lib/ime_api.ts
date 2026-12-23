@@ -266,6 +266,22 @@ function buildMockOverview(): ImeHubOverview {
 
 // ==================== Public IPC API ====================
 
+export interface TouchKeyboardStatus {
+  running: boolean;
+  wayland: boolean;
+  unavailable: string | null;
+}
+
+export async function touchKeyboard(
+  action: "status" | "show" | "stop",
+  authorize = false,
+): Promise<TouchKeyboardStatus> {
+  if (!isTauriRuntime()) {
+    return { running: false, wayland: false, unavailable: "请在 Linux 桌面版 LinDeck 打开浮窗，浏览器预览仅支持试打框。" };
+  }
+  return invoke("touch_keyboard", { action, authorize });
+}
+
 export async function inspectImeHub(): Promise<ImeHubOverview> {
   if (!isTauriRuntime()) return buildMockOverview();
   return invoke<ImeHubOverview>("inspect_ime_hub");

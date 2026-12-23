@@ -1,6 +1,6 @@
 {
   "name": "lindeck-genshin-video",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "原神视频跟跑助手，按地区、分 P 或点位在游戏里播放「你的影月月」的 B 站攻略。",
   "type": "module",
   "license": "MIT",

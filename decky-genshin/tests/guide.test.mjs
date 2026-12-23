@@ -6,12 +6,17 @@ import ts from "typescript";
 import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as journey from "../src/journey.ts";
+import * as smartRoute from "../src/smartRoute.ts";
+import * as inazumaProgress from "../src/inazumaProgress.ts";
+import { maps as inazumaMaps } from "./inazuma.mjs";
 import * as backkeys from "../src/backkeys.ts";
 import * as heading from "../src/heading.ts";
 import * as checkpoints from "../src/checkpoints.ts";
 import { buildPlans, guideSources } from "../src/planner.ts";
 import { approachAfterSkip, guidedPlan, joinLiyue, nextReward, oculusChapters } from "../src/courses.ts";
 import * as liyue from "../src/liyueTour.ts";
+import * as courses from "../src/courses.ts";
+import * as chasm from "../src/chasmSurface.ts";
 
 // Exercise the controller with fake Steam input, tiles, time and Decky RPC.
 // Nothing here can talk to an X display or launch a real plugin.
@@ -24,14 +29,19 @@ const js = compile("../src/guide.ts");
 const backInput = compile("../src/backInput.ts");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(initial = {}, plans = [], home) {
+function harness(initial = {}, plans = [], home, smart=null) {
   const steam = { MainRunningApp: { appid: 801, display_name: "原神 (国服官服)" } };
   const frames = [], loads = [], saved = [], trackers = [], permissions = [], localReads = [], positions=[], encodes=[];
   let tick, input;
   const events = new Map(), watches = [];
   const rpc = {
+    get_smart_progress: async () => structuredClone(smart),
+    save_smart_progress: async (copy,expected) => {
+      assert.equal(expected,smart?.active ?? null);
+      smart=structuredClone(copy);
+    },
     set_back_keys: async (session,enabled) => { watches.push([session,enabled]); return false; },
-    get_progress: async () => initial,
+    get_progress: async () => saved.at(-1) ?? initial,
     save_progress: async state => { saved.push(state); },
     hide_overlay: async () => { frames.push("hidden"); },
     show_overlay: async (png,position) => { frames.push(png); positions.push(position); return {ok: true, generation:1}; },
@@ -48,6 +58,8 @@ function harness(initial = {}, plans = [], home) {
     "./courses": {approachAfterSkip, nextReward},
     "./liyueTour": liyue,
     "./journey": journey,
+    "./smartRoute": smartRoute,
+    "./inazumaProgress": inazumaProgress,
     "./backkeys": backkeys,
     "./checkpoints": checkpoints,
     "./vision": vision,
@@ -259,13 +271,726 @@ test("close preempts a blocked writer and cancels a pending start even after a f
   g.close();
 });
 
+const dataFile=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
+const fields={"./courses":courses,"./chasmSurface":chasm,"./liyueTour":liyue,
+  "./liyueExtras.json":{default:dataFile("liyueExtras")}};
+for (const name of ["fieldWalk","liyueField"]) {
+  const exports=fields["./"+name]={};
+  vm.runInNewContext(compile("../src/"+name+".ts"),{exports,require:id=>fields[id]});
+}
+
 function liyuePlan() {
-  const data=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
-  const sources=guideSources(data("atlas"),["蒙德","璃月"]);
+  const data=dataFile;
+  const {withLiyueExtras,addFieldWalks}=fields["./liyueField"];
+  const sources=guideSources(withLiyueExtras(data("atlas")),["蒙德","璃月"]);
   const chapters=[...data("treasure"),...data("harbor")].sort((a,b)=>a.page-b.page);
   const video=guidedPlan(sources,"璃月",[...chapters,...data("liyue"),...oculusChapters(data("oculiOrder"),data("oculiTips"))]);
-  return liyue.liyueWalks(video,joinLiyue(video),sources.find(p=>p.nation==="璃月").all.points);
+  const source=sources.find(p=>p.nation==="璃月");
+  return addFieldWalks(liyue.liyueWalks(video,joinLiyue(video),source.all.points),source);
 }
+
+function oldWalk(plan, n=55) {
+  const {id,points}=plan.all;
+  return {route:id,ledger:{confirmed:points.slice(0,n).map(p=>p.id),visited:[],cursor:{[id]:points[n]?.id}},
+    position:"left",chenyuItems:[liyue.CHENYU_ITEMS[0].id]};
+}
+
+test("a first run starts at Ritou without offering migration or changing the Liyue cursor",async()=>{
+  const ly=liyuePlan(), initial=oldWalk(ly);
+  const [{plan,main,route},{plan:deep}]=inazumaMaps();
+  const h=harness(initial,[ly,plan,deep]),g=h.guide;
+  await g.start();
+  assert.equal(g.smartPreview(plan.id),undefined);
+  assert.equal(await g.switchSave("continue",plan.id),false);
+  assert.equal(h.saved.length,0);
+  assert.equal(g.progress.index,55);
+  g.configure({route:main.id});
+  assert.equal(g.route.points[g.progress.index].id,12843);
+  assert.match(g.checkpoint.via.name,/离岛.*七天神像/);
+  g.confirmComplete();
+  assert.equal(g.progress.collected.length,0);
+  assert.equal(g.checkpoint.via,null);
+  g.confirmComplete();
+  assert.equal(g.progress.index,1);
+  g.configure({route:route("oculi").id});
+  assert.equal(g.progress.index,1);
+  assert.deepEqual([...g.progress.collected],[12843]);
+  g.configure({route:route("remarkable").id});
+  const first=g.route.points[0].id;
+  g.move("visit");
+  assert.equal(g.settings.ledger.reasons[first],"day");
+  g.configure({route:deep.id+":keys",inazumaDone:["lens","cycle"]});
+  assert.equal(g.route.mapId,7);
+  assert.equal(g.progress.collected.length,0);
+  await g.saving;
+  assert.equal(await h.rpc.get_smart_progress(),null);
+  const saved=structuredClone(h.saved.at(-1));
+  g.close();
+  const other=harness(saved,[ly,plan,deep]).guide;
+  await other.start();
+  assert.equal(other.route.mapId,7);
+  assert.deepEqual([...other.settings.inazumaDone],["lens","cycle"]);
+  other.configure({route:ly.id});
+  assert.equal(other.progress.index,55);
+  assert.equal(other.progress.collected.length,55);
+  other.configure({route:main.id});
+  assert.equal(other.progress.index,1);
+  assert.deepEqual([...other.progress.visited],[first]);
+  other.move("review");
+  assert.equal(other.route.points[other.progress.index].id,first);
+  other.confirmComplete();
+  assert.equal(other.progress.index,1);
+  assert.equal(other.settings.ledger.reasons?.[first],undefined);
+  other.close();
+});
+
+test("mid-stage jumps and unfinished cave approaches restore the entrance after skips and reload",async()=>{
+  const [{plan,main}]=inazumaMaps();
+  const h=harness({route:main.id},[plan]),g=h.guide;
+  await g.start();
+  const start=main.points.findIndex(p=>p.chapter.name==="绀田村 · 井下");
+  const second=main.points[start+1];
+  g.move(start+1);
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  g.confirmComplete();
+  assert.equal(g.checkpoint.via.name,"洞口");
+  g.move("visit");
+  assert.equal(g.progress.index,start+2);
+  assert.equal(g.checkpoint.via.name,"洞口");
+  assert.equal(g.progress.collected.length,0);
+  await g.saving;
+  const next=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+  g.close();
+  await next.start();
+  assert.deepEqual([...next.progress.visited],[second.id]);
+  assert.equal(next.checkpoint.via.name,"洞口");
+  next.confirmComplete();
+  assert.equal(next.checkpoint.via,null);
+  next.confirmComplete();
+  assert.equal(next.progress.index,start+3);
+  assert.equal(next.checkpoint.via,null);
+  next.move("review");
+  next.move("retry");
+  assert.equal(next.progress.index,start+1);
+  assert.equal(next.checkpoint.via.mode,"teleport");
+  next.close();
+});
+
+test("0.9.3 well cursors keep the original target and rebuild the entrance after reordering",async()=>{
+  const [{plan,main}]=inazumaMaps();
+  // Signatures from 0.9.3. The old first target 12322 moved behind 14025.
+  for (const old of [{id:12322,signature:"a03d9607"},{id:14025,signature:"bb71e8ff",viaFrom:12322},
+      {id:13793,signature:"1844c8e5",viaFrom:12322}]) {
+    const mark={...old,route:main.id,at:1000,via:1};
+    const ledger={confirmed:[12843],visited:[],cursor:{[main.id]:mark.id}};
+    const h=harness({route:main.id,ledger,checkpoints:{latest:[mark],history:[mark]}},[plan]),g=h.guide;
+    await g.start();
+    assert.equal(g.inazumaStop.id,mark.id);
+    assert.equal(g.checkpoint.via?.mode,"teleport",String(mark.id));
+    assert.equal(h.saved.length,0);
+    const bookmark=g.bookmarks.find(b=>b.mark.id===mark.id);
+    assert.ok(bookmark);
+    g.move(0);
+    g.restoreBookmark(bookmark.mark);
+    assert.equal(g.inazumaStop.id,mark.id);
+    assert.equal(g.checkpoint.via?.mode,"teleport");
+    g.confirmComplete();
+    assert.equal(g.checkpoint.via?.name,"洞口");
+    await g.saving;
+    const next=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+    g.close();
+    await next.start();
+    assert.equal(next.inazumaStop.id,mark.id);
+    assert.equal(next.checkpoint.via?.name,"洞口");
+    assert.deepEqual([...next.settings.ledger.confirmed],[12843]);
+    assert.deepEqual([...next.settings.ledger.visited],[]);
+    next.close();
+  }
+});
+
+test("old interior stops pick up changed cave, boat and note approaches exactly once",async()=>{
+  const [{main,plan}]=inazumaMaps();
+  // 0.9.3 signatures saved by *walking* from the prior stop. No viaFrom.
+  for (const [id,signature,first] of [[13802,"659d4e7d","浪船锚点"],[13844,"a5bf291e","洞口"],
+      [16388,"58603a49","盗宝团笔记"],[16136,"f8fd6495","洞口"],[16801,"74f29d0d","洞口"]]) {
+    const mark={route:main.id,id,via:0,at:5000,signature};
+    const ledger={confirmed:[12843],visited:[],cursor:{[main.id]:id}};
+    const h=harness({route:main.id,ledger,checkpoints:{latest:[mark],history:[mark]}},[plan]),g=h.guide;
+    await g.start();
+    assert.equal(g.inazumaStop.id,id);
+    assert.equal(g.checkpoint.via?.mode,"teleport");
+    assert.equal(h.saved.length,0);
+    g.confirmComplete();
+    assert.equal(g.checkpoint.via?.name,first);
+    while (g.checkpoint.via) g.confirmComplete();
+    await g.saving;
+    const next=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+    g.close();
+    await next.start();
+    assert.equal(next.inazumaStop.id,id);
+    assert.equal(next.checkpoint.via,null);
+    assert.deepEqual([...next.progress.collected],[12843]);
+    next.close();
+  }
+});
+
+test("a key detour restores the borrowed six-island approach across restart and returns via the cave",async()=>{
+  const [{main,plan,route}]=inazumaMaps();
+  const tsurumi=route("island:鹤观");
+  const ledger={confirmed:[12843],visited:[19248,19249],cursor:{[main.id]:14025,[tsurumi.id]:19257},
+    reasons:{19248:"quest",19249:"day"}};
+  const h=harness({route:main.id,ledger},[plan]),g=h.guide;
+  await g.start();
+  g.confirmComplete();
+  assert.equal(g.checkpoint.via.name,"洞口");
+  const well=structuredClone(g.checkpoint.last);
+  g.configure({route:tsurumi.id});
+  while(g.checkpoint.via) g.confirmComplete();
+  assert.equal(g.inazumaStop.id,19257);
+  g.leaveInazuma(19248);
+  g.leaveInazuma(19248,19249);
+  assert.deepEqual([...g.settings.ledger.visited],[19248,19249]);
+  assert.equal(g.inazumaStop.id,19257);
+  g.leaveInazuma(19248,19248);
+  assert.equal(g.route.id,main.id);
+  assert.equal(g.inazumaStop.id,19248);
+  assert.equal(g.settings.ledger.reasons[19248],undefined);
+  assert.equal(g.settings.ledger.reasons[19249],"day");
+  await g.saving;
+  const r=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+  g.close();
+  await r.start();
+  assert.equal(r.inazumaStop.id,19248);
+  while(r.checkpoint.via) r.confirmComplete();
+  r.confirmComplete();
+  r.returnToInazuma(r.inazumaDestinations[0].mark);
+  assert.equal(r.inazumaStop.id,19257);
+  assert.equal(r.checkpoint.via?.mode,"teleport");
+  r.confirmComplete();
+  assert.equal(r.checkpoint.via.name,"洞口");
+  assert.equal(r.settings.inazumaTrip,undefined);
+  r.configure({route:main.id});
+  assert.equal(r.inazumaStop.id,14025);
+  assert.deepEqual(structuredClone(r.checkpoint.last),well);
+  assert.equal(r.checkpoint.via.name,"洞口");
+  assert.deepEqual([...r.progress.collected],[12843,19248]);
+  assert.deepEqual([...r.progress.visited],[19249]);
+  r.close();
+});
+
+test("borrowing the seals walk keeps its own cursor on a manual switch or a normal return",async()=>{
+  const [surface,{main,plan,route}]=inazumaMaps();
+  const seals=route("seals");
+  for(const action of ["return","change","reset"]) {
+    const ledger={confirmed:[],visited:[70022266],cursor:{[seals.id]:70022267,[main.id]:70022760}};
+    const h=harness({route:seals.id,ledger},[surface.plan,plan]),g=h.guide;
+    await g.start();
+    g.confirmComplete();
+    g.configure({route:main.id});
+    g.leaveInazuma(70022266,70022266);
+    assert.equal(g.inazumaStop.id,70022266);
+    if(action==="return") g.returnToInazuma(g.inazumaDestinations[0].mark);
+    else {
+      if (action==="reset") g.move("reset");
+      g.configure({route:surface.main.id});
+    }
+    assert.equal(g.settings.inazumaTrip,undefined);
+    g.configure({route:seals.id});
+    assert.equal(g.inazumaStop.id,action==="reset" ? seals.points[0].id : 70022267);
+    assert.equal(g.checkpoint.index,action==="reset" ? 0 : 1);
+    assert.equal(g.progress.collected.length,0);
+    g.close();
+  }
+});
+
+test("Una sends the player to the first unfinished Kito meeting with a separate opt-in for pending",async()=>{
+  const [{plan,main}]=inazumaMaps();
+  const chain=[19405,19411,19407,19406,19409];
+  for(const [i,id] of chain.entries()) {
+    const ledger={confirmed:chain.slice(0,i),visited:i===2 ? [id] : [],cursor:{[main.id]:19410}};
+    const h=harness({route:main.id,ledger},[plan]),g=h.guide;
+    await g.start();
+    assert.equal(g.inazumaSource(19409,true).target,id);
+    if(i===2) {
+      g.leaveInazuma(19409);
+      assert.equal(g.inazumaStop.id,19410);
+    }
+    g.leaveInazuma(19409,i===2 ? id : undefined);
+    assert.equal(g.inazumaStop.id,id);
+    assert.equal(g.inazumaDestinations[0].point.id,19410);
+    assert.deepEqual([...g.progress.collected],chain.slice(0,i));
+    g.close();
+  }
+});
+
+test("deferred sections survive restart and map changes without marking any of their targets",async()=>{
+  const [surface,deep]=inazumaMaps(), plans=[surface.plan,deep.plan];
+  const {main}=surface;
+  const well=main.points.findIndex(p=>p.id===14025);
+  const first=main.points.findIndex((p,i)=>i>well && p.sectionId!==main.points[well].sectionId);
+  const initial={route:main.id,ledger:{confirmed:[12843,main.points[first].id],visited:[13793],
+    cursor:{[main.id]:14025},reasons:{13793:"quest"}}};
+  const h=harness(initial,plans),g=h.guide;
+  await g.start();
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  g.confirmComplete();
+  assert.equal(g.checkpoint.via.name,"洞口");
+  assert.equal(g.nextInazumaSection.index,first+1);
+  g.leaveInazuma();
+  assert.equal(g.progress.index,first+1);
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  assert.deepEqual([...g.settings.ledger.confirmed],initial.ledger.confirmed);
+  assert.deepEqual([...g.settings.ledger.visited],[13793]);
+  const mark=g.inazumaDestinations[0].mark;
+  assert.equal(mark.id,14025);
+  g.leaveInazuma();
+  assert.equal(g.inazumaDestinations.length,2);
+  g.configure({route:deep.main.id});
+  g.returnToInazuma(mark);
+  assert.equal(g.route.id,deep.main.id);
+  assert.equal(g.inazumaDestinations.length,0);
+  await g.saving;
+  const next=harness(structuredClone(h.saved.at(-1)),plans).guide;
+  g.close();
+  await next.start();
+  next.configure({route:main.id});
+  assert.equal(next.inazumaDestinations.length,2);
+  next.returnToInazuma(mark);
+  assert.equal(next.progress.index,well);
+  assert.equal(next.checkpoint.via.mode,"teleport");
+  next.confirmComplete();
+  assert.equal(next.checkpoint.via.name,"洞口");
+  assert.equal(next.settings.ledger.reasons[13793],"quest");
+  next.move("review");
+  assert.equal(next.nextInazumaSection,undefined);
+  assert.equal(next.inazumaDestinations.length,0);
+  next.leaveInazuma();
+  assert.equal(next.progress.reviewing,true);
+  next.move("review");
+  next.move("reset");
+  assert.equal(next.inazumaDestinations.length,0);
+  next.close();
+});
+
+test("a missing furnace key can be located from the island walk and checked independently of its chest",async()=>{
+  const [{plan,main,route}]=inazumaMaps();
+  const walk=route("island:神无冢");
+  const h=harness({route:walk.id,ledger:{cursor:{[walk.id]:13760},confirmed:[13755],visited:[12227]}},[plan]);
+  const g=h.guide;
+  await g.start();
+  assert.equal(g.inazumaStop.id,13760);
+  for (const id of [13755,12227,12843,70022251,NaN]) {
+    assert.equal(g.inazumaSource(id),undefined);
+    g.leaveInazuma(id);
+  }
+  assert.equal(h.saved.length,0);
+  assert.equal(g.inazumaDestinations.length,0);
+  g.leaveInazuma(13690);
+  assert.equal(g.route.id,main.id);
+  assert.equal(g.inazumaStop.id,13690);
+  assert.equal(g.inazumaDestinations[0].point.id,13760);
+  g.configure({inazumaItems:[13690]});
+  assert.deepEqual([...g.settings.ledger.confirmed],[13755]);
+  assert.deepEqual([...g.settings.ledger.visited],[12227]);
+  await g.saving;
+  const r=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+  g.close();
+  await r.start();
+  assert.deepEqual([...r.settings.inazumaItems],[13690]);
+  while (r.checkpoint.via) r.confirmComplete();
+  r.confirmComplete();
+  assert.ok(r.settings.ledger.confirmed.includes(13690));
+  const saved=r.inazumaDestinations[0].mark;
+  r.returnToInazuma({...saved,id:12923});
+  assert.equal(r.route.id,main.id);
+  r.returnToInazuma(saved);
+  assert.equal(r.route.id,walk.id);
+  assert.equal(r.inazumaStop.id,13760);
+  assert.equal(r.settings.inazumaReturns.length,0);
+  assert.ok(!r.settings.ledger.confirmed.includes(13760));
+  assert.ok(!r.settings.ledger.visited.includes(13760));
+  assert.equal(r.inazumaSource(13690),undefined);
+  r.move("visit");
+  assert.equal(r.settings.ledger.reasons[13760],"key");
+  assert.equal(r.inazumaStop.id,12923);
+  r.close();
+});
+
+test("seals, sigils and associated chests stay independent, including on a smart copy",async()=>{
+  const [,deep]=inazumaMaps(), {main,plan,route}=deep;
+  const initial={route:plan.id,ledger:{confirmed:[],visited:[],cursor:{}}};
+  const original=structuredClone(initial);
+  const state={route:main.id,ledger:{confirmed:[],visited:[],cursor:{[main.id]:70022760}}};
+  const h=harness(initial,[plan],undefined,{version:1,source:plan.id,active:true,anchor:null,state});
+  const g=h.guide;
+  await g.start();
+  assert.equal(g.inazumaStop.id,70022760);
+  assert.equal(g.inazumaSource(70022251),undefined);
+  g.leaveInazuma(70022286);
+  assert.equal(g.route.id,route("seals").id);
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  for (const id of [70022286,70022266,70022277]) {
+    assert.equal(g.inazumaStop.id,id);
+    while (g.checkpoint.via) g.confirmComplete();
+    g.confirmComplete();
+  }
+  await g.saving;
+  const saved=await h.rpc.get_smart_progress();
+  assert.equal(h.saved.length,0);
+  assert.equal(saved.state.inazumaReturns[0].id,70022760);
+  assert.deepEqual(saved.state.ledger.confirmed,[70022286,70022266,70022277]);
+  assert.deepEqual(saved.state.ledger.visited,[]);
+  const next=harness(initial,[plan],undefined,saved),r=next.guide;
+  g.close();
+  await r.start();
+  r.returnToInazuma(r.inazumaDestinations[0].mark);
+  assert.equal(r.route.id,main.id);
+  assert.equal(r.inazumaStop.id,70022760);
+  assert.equal(r.progress.collected.length,0);
+  assert.equal(r.inazumaSource(70022286),undefined);
+  r.configure({route:route("keys").id});
+  assert.equal(r.progress.collected.length,0);
+  assert.ok(await r.switchSave());
+  assert.equal(next.saved.length,0);
+  assert.deepEqual(initial,original);
+  assert.equal(r.settings.inazumaReturns.length,0);
+  r.close();
+});
+
+test("a checked or pending dig skips the notebook on entry, reload and bookmark but an explicit retry restores it",async()=>{
+  const [{plan,main}]=inazumaMaps();
+  for (const route of [main,plan.variants.find(v=>v.id.includes(":island:") && v.points.some(p=>p.id===16413))]) {
+    for (const pending of [false,true]) {
+      const ledger={confirmed:pending ? [] : [16388],visited:pending ? [16388] : [],cursor:{[route.id]:16413}};
+      const h=harness({route:route.id,ledger},[plan]),g=h.guide;
+      await g.start();
+      assert.equal(g.checkpoint.via?.mode,"teleport");
+      g.confirmComplete();
+      assert.equal(g.checkpoint.via,null);
+      await g.saving;
+      const next=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+      g.close();
+      await next.start();
+      assert.equal(next.inazumaStop.id,16413);
+      assert.equal(next.checkpoint.via,null);
+      const bookmark=next.bookmarks.find(b=>b.mark.id===16413 && b.mark.via===1);
+      assert.ok(bookmark);
+      next.move(0);
+      next.restoreBookmark(bookmark.mark);
+      assert.equal(next.inazumaStop.id,16413);
+      assert.equal(next.checkpoint.via,null);
+      if (pending) {
+        next.move("review");
+        next.move("retry");
+        assert.equal(next.inazumaStop.id,16388);
+        next.confirmComplete();
+        assert.equal(next.checkpoint.via?.name,"盗宝团笔记");
+      }
+      assert.equal(route.points.find(p=>p.id===16413).script.via.length,2);
+      next.close();
+    }
+  }
+});
+
+test("the note on the first visit to Rinzou's cave cannot collect the return chest",async()=>{
+  const [{plan,main}]=inazumaMaps();
+  const h=harness({route:main.id},[plan]),g=h.guide;
+  await g.start();
+  const dig=main.points.findIndex(p=>p.id===16388);
+  g.move(dig);
+  g.confirmComplete();
+  assert.equal(g.checkpoint.via.name,"盗宝团笔记");
+  g.confirmComplete();
+  assert.equal(g.progress.index,dig);
+  assert.equal(g.checkpoint.via,null);
+  g.confirmComplete();
+  assert.deepEqual([...g.settings.ledger.confirmed],[16388]);
+  assert.equal(g.progress.index,dig+1);
+  assert.equal(g.checkpoint.via,null);
+  g.move(0);
+  g.move(dig+1);
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  g.confirmComplete();
+  assert.equal(g.checkpoint.via,null);
+  g.move(main.points.findIndex(p=>p.id===17535));
+  assert.equal(g.inazumaSource(17537).route.id,main.id);
+  g.leaveInazuma(17537);
+  assert.equal(g.inazumaStop.id,17537);
+  assert.equal(g.inazumaDestinations[0].point.id,17535);
+  assert.deepEqual([...g.settings.ledger.confirmed],[16388]);
+  g.close();
+});
+
+test("Inazuma and Enkanomiya migrate only on request and keep the source even when the active map changes",async()=>{
+  const maps=inazumaMaps(),plans=maps.map(m=>m.plan);
+  for (const [i,{plan,main}] of maps.entries()) {
+    const initial=oldWalk(plan,12), other=maps[1-i];
+    initial.inazumaDone=["permit","feather"];
+    const h=harness(initial,plans),g=h.guide;
+    await g.start();
+    const target=initial.ledger.cursor[plan.id];
+    const preview=g.smartPreview(plan.id);
+    assert.equal(preview.added,i ? 259 : 335);
+    assert.equal(preview.next.id,target);
+    assert.equal(preview.match.newStop,main.points.findIndex(p=>p.id===target)+1);
+    assert.equal(h.saved.length,0);
+    assert.equal(await g.switchSave("continue",plan.id),true);
+    assert.equal(g.route.id,main.id);
+    assert.equal(g.route.points[g.progress.index].id,target);
+    g.configure({route:other.main.id,inazumaDone:["permit","feather","storm"]});
+    await g.saving;
+    const copy=await h.rpc.get_smart_progress();
+    assert.equal(copy.source,plan.id);
+    assert.equal(h.saved.length,0);
+    g.close();
+    const r=harness(initial,plans,undefined,copy),p=r.guide;
+    await p.start();
+    assert.equal(p.route.id,other.main.id);
+    assert.equal(p.smartPreview(other.plan.id),undefined);
+    assert.equal(p.smartPreview().anchor,target);
+    p.followCopy(false);
+    assert.equal(p.route.id,main.id);
+    assert.equal(await p.switchSave(),true);
+    assert.equal(p.route.id,plan.id);
+    assert.deepEqual([...p.settings.inazumaDone],["permit","feather"]);
+    assert.equal(await p.switchSave("added",other.plan.id),false);
+    assert.equal(await p.switchSave(undefined,other.plan.id),false);
+    assert.equal(r.saved.length,0);
+    p.close();
+    for (const mode of ["fill","added"]) {
+      const q=harness(initial,plans),a=q.guide;
+      await a.start();
+      assert.ok(await a.switchSave(mode,plan.id));
+      assert.equal(a.route.id,mode==="added" ? plan.id+":added" : main.id);
+      assert.equal(a.route.points[a.progress.index].id,mode==="added" ? maps[i].route("added").points[0].id : preview.first.id);
+      assert.equal(q.saved.length,0);
+      a.close();
+    }
+  }
+});
+
+test("a 0.9.2 Liyue copy without a source cannot be replaced by either new region",async()=>{
+  const ly=liyuePlan(), initial=oldWalk(ly);
+  const maps=inazumaMaps(),plans=[ly,...maps.map(r=>r.plan)];
+  const legacy={version:1,anchor:3941,active:true,state:{...initial,route:liyue.COMPLETE}};
+  const h=harness(initial,plans,undefined,legacy),g=h.guide;
+  await g.start();
+  assert.equal(g.copySource,ly.id);
+  g.configure({route:maps[0].main.id});
+  g.move("visit");
+  await g.saving;
+  assert.equal(g.smartPreview().anchor,3941);
+  assert.equal(g.smartPreview(maps[0].plan.id),undefined);
+  assert.ok(await g.switchSave());
+  assert.equal(g.route.id,ly.id);
+  assert.equal(g.progress.index,55);
+  assert.equal(g.settings.ledger.visited.length,0);
+  assert.equal(await g.switchSave("continue",maps[1].plan.id),false);
+  assert.ok(await g.switchSave());
+  assert.equal(g.route.id,maps[0].main.id);
+  assert.deepEqual([...g.progress.visited],[12843]);
+  assert.equal(h.saved.length,0);
+  g.close();
+});
+
+test("smart preview matches the 56th old reward by ID without recording a checkpoint or writing either save",async()=>{
+  const plan=liyuePlan(), initial=oldWalk(plan), {LIYUE,COMPLETE}=liyue;
+  const h=harness(initial,[plan]), g=h.guide;
+  await g.start();
+  const before=structuredClone(g.book.data);
+  const p=g.smartPreview();
+  assert.equal(p.collected,55);
+  assert.equal(p.added,174);
+  assert.equal(p.addedOpen,174);
+  assert.equal(p.anchor,3941);
+  assert.deepEqual(p.match,{oldStop:56,newStop:57});
+  assert.equal(p.next.script.no,"箱 56");
+  assert.deepEqual(p.earlier.map(p=>p.id),[135]);
+  assert.equal(p.earlier[0].script.no,"岩神瞳 51");
+  assert.equal(g.route.id,LIYUE);
+  assert.equal(g.progress.index,55);
+  assert.deepEqual(structuredClone(g.book.data),before);
+  assert.equal(await h.rpc.get_smart_progress(),null);
+  assert.equal(await g.switchSave("continue"),true);
+  assert.equal(g.route.id,COMPLETE);
+  assert.equal(g.progress.index,56);
+  assert.equal(g.route.points[g.progress.index].id,3941);
+  assert.equal(g.settings.ledger.cursor[LIYUE],3941);
+  assert.equal(g.settings.chenyuItems[0],initial.chenyuItems[0]);
+  assert.equal(await g.switchSave("fill"),false);
+  g.move("visit");
+  g.configure({position:"right"});
+  await g.saving;
+  const copy=await h.rpc.get_smart_progress();
+  assert.equal(copy.anchor,3941);
+  assert.deepEqual(copy.state.ledger.visited,[3941]);
+  assert.equal(copy.state.ledger.reasons[3941],"skip");
+  assert.equal(copy.state.position,"right");
+  assert.equal(h.saved.length,0);
+  assert.deepEqual(initial,oldWalk(plan));
+  g.close();
+
+  // A reload must choose the last active slot, including independent settings.
+  const r=harness(initial,[plan],undefined,copy), other=r.guide;
+  await other.start();
+  assert.equal(other.inCopy,true);
+  assert.equal(other.progress.index,57);
+  assert.equal(other.smartPreview().pending,1);
+  assert.equal(other.smartPreview().earlier.length,1);
+  assert.equal(await other.switchSave(),true);
+  assert.equal(other.inCopy,false);
+  assert.equal(other.route.id,LIYUE);
+  assert.equal(other.progress.index,55);
+  assert.equal(other.progress.visited.length,0);
+  assert.equal(other.settings.position,"left");
+  assert.equal(r.saved.length,0);
+  assert.equal((await r.rpc.get_smart_progress()).active,false);
+  other.move("collect");
+  await other.saving;
+  assert.equal(r.saved.length,1);
+  assert.ok(r.saved[0].ledger.confirmed.includes(3941));
+  assert.equal(await other.switchSave(),true);
+  assert.deepEqual([...other.progress.visited],[3941]);
+  assert.equal(other.progress.index,57);
+  assert.equal(other.settings.position,"right");
+  assert.equal(r.saved.length,1);
+  other.close();
+});
+
+test("filling earlier points rejoins the old target, even when an old reward is still pending",async()=>{
+  const plan=liyuePlan(), initial=oldWalk(plan);
+  const [pending]=initial.ledger.confirmed.splice(15,1);
+  initial.ledger.visited=[pending];
+  initial.ledger.reasons={[pending]:"coop"};
+  const h=harness(initial,[plan]),g=h.guide;
+  await g.start();
+  const p=g.smartPreview();
+  assert.equal(p.pending,1);
+  assert.equal(p.collected,54);
+  assert.equal(p.earlier.length,1);
+  assert.ok(await g.switchSave("fill"));
+  assert.equal(g.progress.index,1);
+  assert.equal(g.route.points[g.progress.index].id,135);
+  g.move("collect");
+  assert.equal(g.progress.index,56);
+  assert.equal(g.smartPreview().earlier.length,0);
+  assert.equal(g.settings.ledger.reasons[pending],"coop");
+  assert.ok(await g.switchSave());
+  assert.equal(g.progress.index,55);
+  assert.equal(g.progress.collected.length,54);
+  assert.equal(h.saved.length,0);
+  g.close();
+});
+
+test("added-only follows the true set difference and never marks excluded rewards as visited",async()=>{
+  const plan=liyuePlan(), {ADDED,COMPLETE}=liyue;
+  const full=plan.variants.find(r=>r.id===COMPLETE);
+  const added=plan.variants.find(r=>r.id===ADDED);
+  const previous=new Set(plan.all.points.map(p=>p.id));
+  assert.equal(previous.size,1592);
+  assert.equal(full.points.length,1766);
+  assert.equal(new Set(added.points.map(p=>p.id)).size,174);
+  assert.deepEqual([...added.points].map(p=>p.id),[...full.points].filter(p=>!previous.has(p.id)).map(p=>p.id));
+  assert.equal(added.points[0].script.via[0].mode,"teleport");
+  const initial=oldWalk(plan);
+  initial.ledger.visited=[added.points[0].id];
+  const h=harness(initial,[plan]),g=h.guide;
+  await g.start();
+  assert.equal(g.smartPreview().addedOpen,173);
+  assert.ok(await g.switchSave("added"));
+  assert.equal(g.route.id,ADDED);
+  assert.equal(g.progress.index,1);
+  assert.deepEqual([...g.settings.ledger.visited],initial.ledger.visited);
+  assert.deepEqual([...g.settings.ledger.confirmed],initial.ledger.confirmed);
+  g.move("collect");
+  g.followCopy(false);
+  assert.equal(g.route.id,COMPLETE);
+  assert.equal(g.progress.index,56);
+  g.followCopy(true);
+  assert.equal(g.progress.index,1);
+  assert.equal(g.smartPreview().addedOpen,172);
+  await g.saving;
+  assert.equal(h.saved.length,0);
+  g.close();
+});
+
+test("switching waits for the last old write, keeps the matching action and refuses duplicate clicks",async()=>{
+  const plan=liyuePlan(), h=harness(oldWalk(plan,51),[plan]),g=h.guide;
+  await g.start();
+  let finish;
+  h.rpc.save_progress=state=>new Promise(resolve=>{finish=()=>{h.saved.push(state); resolve();};});
+  g.shiftAction(1);
+  assert.equal(g.checkpoint.index,1);
+  const opening=g.switchSave("continue");
+  assert.equal(await g.switchSave("added"),false);
+  g.move("visit");
+  await flush();
+  assert.equal(await h.rpc.get_smart_progress(),null);
+  finish();
+  assert.ok(await opening);
+  assert.equal(g.checkpoint.index,1);
+  assert.equal(g.route.points[g.progress.index].id,2614);
+  g.move("visit");
+  assert.ok(await g.switchSave());
+  assert.equal(g.progress.index,51);
+  assert.equal(g.checkpoint.index,1);
+  assert.deepEqual([...g.settings.ledger.visited],[]);
+  assert.equal(h.saved.length,1);
+  g.close();
+});
+
+test("a failed copy, save or return never falls back to writing the original",async()=>{
+  const plan=liyuePlan(), h=harness(oldWalk(plan),[plan]), g=h.guide;
+  await g.start();
+  const write=h.rpc.save_smart_progress, read=h.rpc.get_progress;
+  const fail=async()=>{throw Error("disk full");};
+  h.rpc.save_smart_progress=fail;
+  assert.equal(await g.switchSave("continue"),false);
+  assert.equal(g.hasCopy,false);
+  assert.equal(g.route.id,liyue.LIYUE);
+  assert.match(g.switchError,/未完成/);
+  h.rpc.save_smart_progress=write;
+  assert.ok(await g.switchSave("continue"));
+  h.rpc.save_smart_progress=fail;
+  g.move("visit");
+  assert.equal(await g.switchSave(),false);
+  assert.ok(g.saveError);
+  assert.ok(g.inCopy);
+  h.rpc.save_smart_progress=write;
+  g.retrySave();
+  await g.saving;
+  h.rpc.get_progress=fail;
+  assert.equal(await g.switchSave(),false);
+  assert.ok(g.inCopy);
+  assert.equal((await h.rpc.get_smart_progress()).active,true);
+  h.rpc.get_progress=async()=>({});
+  assert.equal(await g.switchSave(),false);
+  assert.ok(g.inCopy);
+  h.rpc.get_progress=read;
+  assert.ok(await g.switchSave());
+  assert.equal(g.progress.index,55);
+  assert.equal(h.saved.length,0);
+  g.close();
+});
+
+test("smart comparison rejects a different map or missing anchor and retains the finished old run",async()=>{
+  const plan=liyuePlan(), full=plan.variants.find(r=>r.id===liyue.COMPLETE);
+  const initial=oldWalk(plan,plan.all.points.length);
+  assert.equal(smartRoute.compareWalks(plan.all,{...full,mapId:9},initial.ledger,null),undefined);
+  assert.equal(smartRoute.compareWalks(plan.all,full,initial.ledger,-1),undefined);
+  const h=harness(initial,[plan]),g=h.guide;
+  await g.start();
+  const p=g.smartPreview();
+  assert.equal(p.anchor,null);
+  assert.equal(p.addedOpen,174);
+  assert.ok(await g.switchSave("continue"));
+  assert.equal(g.progress.collected.length,1592);
+  assert.equal(g.route.points[g.progress.index].id,p.first.id);
+  assert.ok(await g.switchSave());
+  assert.ok(g.finished);
+  assert.equal(h.saved.length,0);
+  g.close();
+});
 
 test("deferring the Pillars preserves all eleven rewards and remembers the intended return after reload",async()=>{
   const plan=liyuePlan(), {TOUR,PILLARS,CHENYU_ITEMS}=liyue;

@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.30",
+    app_version: "0.9.31",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.30";
+  const latest = "0.9.31";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 软件专区支持升级哔哩哔哩 Windows 官方客户端`,
-    "- 到「软件专区 → 桌面软件 → 哔哩哔哩」点击「检查更新」，比较当前版本和官网版本。检查不会下载安装包。",
-    "- 发现新版后，退出客户端并点击「升级至…」。请在官方向导中选择原安装目录，完成后点击「重新检测版本」。",
-    "- 当前版本取自主程序，清理安装包缓存后仍可检查。若版本未识别，请到「设置与排障」检查主程序路径并重新扫描。",
+    `### LinDeck v${latest} 掌机触屏键盘与原神助手更新`,
+    "- 在「软件专区 → 输入法与键盘」打开 26 键离线拼音键盘。上屏使用系统剪贴板，请勿输入密码或验证码。",
+    "- 在「游戏专区 → 原神」分别更新跑图助手 0.9.5 和视频跟跑助手 0.1.1。新增稻妻六岛、渊下宫和智能换线，改善 Steam 扫码登录兼容性。",
+    "- 哔哩哔哩 Windows 官方客户端可在「窗口与缩放」应用掌机推荐，完全退出后重新启动生效。",
   ].join("\n");
 
   return {
-    current_version: "0.9.30",
+    current_version: "0.9.31",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

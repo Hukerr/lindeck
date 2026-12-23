@@ -4,7 +4,9 @@ import { isGenshin, routes, type Progress, type Route } from "./routes";
 import { Arrival, NearbyStart, correctVisit, migrate, isReviewNote, nearestOpen, reliable, resume, reviewNotes, upcoming, update, type Change, type Ledger, type ReviewNote, type Step } from "./journey";
 import type { Plan, PlannedRoute } from "./planner";
 import { approachAfterSkip, nextReward } from "./courses";
-import { CHENYU_ITEMS, OFFERINGS, GEO, PILLARS, nextOutsidePillars, skipNote, validPillarsMark, type PillarsMark } from "./liyueTour";
+import { CHENYU_ITEMS, LIYUE, OFFERINGS, GEO, PILLARS, nextOutsidePillars, skipNote, validPillarsMark, type PillarsMark } from "./liyueTour";
+import { inazumaReview, isInazumaField, kitoMeetings, savedPrerequisites, savedReturns, savedSupplies, sealGroups, supplies, type InazumaMark } from "./inazumaProgress";
+import { compareWalks, supportsSwitch, type SwitchMode } from "./smartRoute";
 import { Layers, type Scene } from "./layers";
 import { compose, mapImages, paint, paintPanel, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
@@ -12,22 +14,67 @@ import { alignedCrop, calibration, type Calibration, type XY } from "./vision";
 import { calibrationOffset } from "./heading";
 import { BackKeys, BACK_BUTTONS, defaultBackBindings, normalizeBackBindings, type BackBindings, type BackButton } from "./backkeys";
 import { BackInput } from "./backInput";
-import { Checkpoints, type Checkpoint, type CheckpointData, type Via } from "./checkpoints";
+import { Checkpoints, matchesApproach, type Checkpoint, type CheckpointData, type Via } from "./checkpoints";
 
 type Position = "left" | "center" | "right";
 type Size = "small" | "large";
+// When an island or specialty route borrows the main walk to locate a
+// prerequisite, only the active excursion gets a new cursor. Put back
+// the borrowed route's own cursor and action when the player leaves it.
+type Excursion = {route:string; cursor?:number; latest?:Checkpoint};
+
+function restoreExcursion(value:Excursion|undefined,route:Route) {
+  if (!value || value.route!==route.id ||
+      !/^guide:(稻妻:complete|渊下宫:(complete|seals))$/.test(route.id)) return;
+  const cursor=value.cursor;
+  if (cursor!==undefined && !route.points.some(p=>p.id===cursor)) return;
+  const last=new Checkpoints({latest:[value.latest]}).data.latest[0];
+  const latest=last?.route===route.id && route.points.some(p=>p.id===last.id) ? last : undefined;
+  return {route:route.id,cursor,latest};
+}
+
+function endExcursion(settings:Settings,book:CheckpointData) {
+  const trip=settings.inazumaTrip;
+  if (!trip) return {ledger:settings.ledger,checkpoints:book};
+  const cursor={...settings.ledger.cursor};
+  if (trip.cursor===undefined) delete cursor[trip.route];
+  else cursor[trip.route]=trip.cursor;
+  const latest=book.latest.filter(c=>c.route!==trip.route);
+  if (trip.latest) latest.unshift(trip.latest);
+  return {ledger:{...settings.ledger,cursor},checkpoints:{latest,history:book.history}};
+}
+
+// The first target can own an instruction solely for a later reward
+// (e.g. Rinzou's notebook). Apply the same rule as inherited approaches
+// without changing the shared route, even for a bookmark or a restart.
+function localApproach(route:PlannedRoute,index:number,confirmed:number[],visited:number[]) {
+  const point=route.points[index], script=point.script;
+  if (!script?.via?.length || !isInazumaField(point)) return route;
+  const via=script.via.filter(v=>!v.neededFor ||
+    v.neededFor.some(id=>id===point.id || (!confirmed.includes(id) && !visited.includes(id))));
+  if (via.length===script.via.length) return route;
+  const points=route.points.slice();
+  points[index]={...point,script:{...script,via}};
+  return {...route,points};
+}
+
 type Settings = {
   route: string; ledger: Ledger; position: Position; size: Size;
   auto: boolean; careful: boolean; dwell: number; bindings: BackBindings; bindingVersion: 2; autoReturn: boolean;
   opacity: number; online: boolean; enabled: boolean; off: boolean; buttons: boolean; binding: number;
   crop: Calibration;
   pillarsReady: boolean; pillarsReturn?: PillarsMark; chenyuItems: number[]; offerings: string[];
+  inazumaDone: string[]; inazumaItems: number[]; inazumaReturns: InazumaMark[];
+  inazumaTrip?: Excursion;
   checkpoints?: CheckpointData;
 };
 type Reply = { ok: boolean; error?: string; generation?: number };
 type Saved = Partial<Settings> & {progress?: Record<string,Progress>};
 const read = callable<[], Saved>("get_progress");
 const write = callable<[Settings], void>("save_progress");
+type SmartSave = { version:1; source?:string; active:boolean; anchor:number | null; state:Settings };
+const readSmart = callable<[], SmartSave | null>("get_smart_progress");
+const writeSmart = callable<[SmartSave, boolean | null], void>("save_smart_progress");
 const hide = callable<[], void>("hide_overlay");
 const heartbeat = callable<[], boolean>("heartbeat");
 const terrainDelays = [3000,9000,24000];
@@ -51,15 +98,18 @@ function validProgress(saved: Saved) {
 }
 
 function restore(saved: Saved, choices: Route[]): Settings {
+  const route=choices.find(r => r.id === saved.route) ?? choices.find(r=>r.kind==="攻略跟跑") ??
+    choices.find(r=>r.kind==="一条龙") ?? choices[0];
   return {
     crop: calibration(saved.crop), autoReturn: saved.autoReturn !== false,
-    route: choices.find(r => r.id === saved.route)?.id ?? choices.find(r=>r.kind==="攻略跟跑")?.id ??
-      choices.find(r=>r.kind==="一条龙")?.id ?? choices[0].id,
+    route:route.id, inazumaTrip:restoreExcursion(saved.inazumaTrip,route),
     // Migrate at load only. A player may explicitly select the old four-key layout.
     bindings:normalizeBackBindings(saved.bindings ?? defaultBackBindings, saved.bindingVersion===undefined),
     bindingVersion:2,
     ledger: migrate(choices, saved.ledger, saved.progress),
     pillarsReady:saved.pillarsReady===true, pillarsReturn:validPillarsMark(saved.pillarsReturn),
+    inazumaDone:savedPrerequisites(saved.inazumaDone),
+    inazumaItems:savedSupplies(saved.inazumaItems), inazumaReturns:savedReturns(saved.inazumaReturns),
     offerings:OFFERINGS.map(item=>item.key).filter(key=>Array.isArray(saved.offerings) && saved.offerings.includes(key)),
     chenyuItems:CHENYU_ITEMS.map(item=>item.id).filter(id=>Array.isArray(saved.chenyuItems) && saved.chenyuItems.includes(id)),
     auto: saved.auto !== false, careful:saved.careful!==false, dwell: [1,3,5,9].includes(saved.dwell!) ? saved.dwell! : 1,
@@ -262,6 +312,14 @@ export class Guide {
     }
   };
   private saving = Promise.resolve();
+  private smart: SmartSave | null = null;
+  switching = false;
+  switchError = "";
+  get inCopy() { return this.smart?.active === true; }
+  get hasCopy() { return this.smart !== null; }
+  // The first format only supported Liyue. The active route can belong to
+  // a completely different region by the time the copy is opened again.
+  get copySource() { return this.smart?.source ?? LIYUE; }
   private tick?: ReturnType<typeof setInterval>;
   private input?: BackInput;
   private overlayGeneration?: number;
@@ -326,17 +384,100 @@ export class Guide {
     this.settings={...this.settings,pillarsReturn:undefined};
     this.jumpToRoute(route,index);
   }
+  get inazumaStop() {
+    const point=this.regional?.points[this.progress.index];
+    return point && isInazumaField(point) ? point : undefined;
+  }
+  get nextInazumaSection() {
+    const point=this.inazumaStop;
+    if (!point || this.progress.reviewing || this.finished) return;
+    const {collected,visited,index}=this.progress;
+    const seen=new Set([...collected,...visited]);
+    if (seen.has(point.id)) return;
+    const points=this.regional!.points;
+    for (let i=index+1;i<points.length;i++) {
+      if (points[i].sectionId!==point.sectionId && !seen.has(points[i].id))
+        return {index:i,name:points[i].chapter!.name};
+    }
+    return undefined;
+  }
+  // A diversion is always explicit, within this map, and only to an
+  // outstanding prerequisite for the current stop. Do not consume a pending
+  // observation or change a confirmed item merely to show its location.
+  inazumaSource(id:number,includePending=false) {
+    const point=this.inazumaStop,plan=this.plan;
+    if (!point || !plan || this.progress.reviewing || this.finished) return;
+    const {confirmed,visited}=this.settings.ledger;
+    if (visited.includes(point.id) || confirmed.includes(point.id) || confirmed.includes(id)) return;
+    const seal=sealGroups.find(g=>g.reward===point.id);
+    const isSeal=seal && (seal.day.includes(id) || seal.night.includes(id));
+    if (!isSeal && !supplies.some(g=>g.uses.includes(point.id) && g.items.some(([key])=>key===id))) return;
+    const route=plan.variants?.find(r=>r.id===plan.id+(isSeal ? ":seals" : ":complete"));
+    if (!route) return;
+    const meeting=id===19409 ? kitoMeetings.findIndex(n=>!confirmed.includes(n)) : -1;
+    const target=meeting>=0 ? kitoMeetings[meeting] : id;
+    const pending=visited.includes(target);
+    if (pending && !includePending) return;
+    const index=route.points.findIndex(p=>p.id===target);
+    return index>=0 ? {route,index,target,pending,meeting} : undefined;
+  }
+  leaveInazuma(source?:number,retryId?:number) {
+    if (!this.ready || this.disposed || this.switching || this.settings.off) return;
+    const point=this.inazumaStop;
+    const dest=source===undefined ? this.nextInazumaSection : this.inazumaSource(source,retryId!==undefined);
+    if (!point || !dest) return;
+    // An explicit retry button names precisely one pending marker. Ignore
+    // clicks that no longer match the current gate or the note shown.
+    if (retryId!==undefined && (!("route" in dest) || !dest.pending || retryId!==dest.target)) return;
+    const mark={route:this.route.id,id:point.id};
+    const rest=this.settings.inazumaReturns.filter(m=>m.id!==mark.id);
+    this.settings={...this.settings,inazumaReturns:savedReturns([mark,...rest])};
+    if ("route" in dest) this.jumpToRoute(dest.route,dest.index,dest.pending ? "retry" : "excursion");
+    else this.move(dest.index);
+  }
+  get inazumaDestinations() {
+    const plan=this.plan;
+    if (!plan || !this.inazumaStop || this.progress.reviewing || !this.settings.inazumaReturns.length) return [];
+    const {confirmed,visited}=this.settings.ledger;
+    const seen=new Set([...confirmed,...visited]);
+    return this.settings.inazumaReturns.flatMap(mark=>{
+      const route=plan.variants?.find(r=>r.id===mark.route);
+      if (!route) return [];
+      const index=route.points.findIndex(p=>p.id===mark.id);
+      const point=route.points[index];
+      if (!point || !isInazumaField(point) || seen.has(point.id) ||
+          (route.id===this.route.id && index===this.progress.index)) return [];
+      return [{mark,route,index,point}];
+    });
+  }
+  returnToInazuma(mark:InazumaMark) {
+    if (!this.ready || this.disposed || this.switching || this.settings.off) return;
+    const dest=this.inazumaDestinations.find(d=>d.mark.route===mark.route && d.mark.id===mark.id);
+    if (!dest) return;
+    this.settings={...this.settings,inazumaReturns:this.settings.inazumaReturns.filter(m=>m!==dest.mark)};
+    this.jumpToRoute(dest.route,dest.index,"return");
+  }
   private bookmarkRoute(mark:Checkpoint) {
     const route=this.lookup.get(mark.route);
-    if (!route || !mark.viaFrom || this.byRoute.get(mark.route)?.kind!=="guided") return route;
+    if (!route || this.byRoute.get(mark.route)?.kind!=="guided") return route;
     const index=route.points.findIndex(p=>p.id===mark.id);
-    const first=route.points.findIndex(p=>p.id===mark.viaFrom);
-    if (index<0 || first<0) return route;
+    if (index<0) return route;
     const {confirmed,visited}=this.settings.ledger;
+    const base=localApproach(route as PlannedRoute,index,confirmed,visited);
+    const point=base.points[index];
+    const field=isInazumaField(point);
+    if (!mark.viaFrom && (!field || matchesApproach(point,mark))) return base;
     const checked=new Set([...confirmed,...visited]);
     // Returning to an earlier bookmark can revisit a now-confirmed reward.
     checked.delete(mark.id);
-    return approachAfterSkip(route as PlannedRoute,index,first,checked,mark.viaStart);
+    const first=mark.viaFrom ? base.points.findIndex(p=>p.id===mark.viaFrom) : -1;
+    const previous=approachAfterSkip(base,index,first,checked,mark.viaStart);
+    if (!field || matchesApproach(previous.points[index],mark)) return previous;
+    // A reordered cave can move its old entrance behind the saved target.
+    // Keep the target ID and rebuild from today's first stop in this section.
+    let start=index;
+    while (start>0 && base.points[start-1].sectionId===point.sectionId) start--;
+    return approachAfterSkip(base,index,start,checked);
   }
 
   get bookmarks() {
@@ -361,24 +502,35 @@ export class Guide {
     });
   }
   restoreBookmark(mark:Checkpoint) {
-    if (!this.ready || this.disposed || this.settings.off) return;
+    if (!this.ready || this.disposed || this.switching || this.settings.off) return;
     if (!this.lookup.has(mark.route)) this.expandPlans();
     const route=this.bookmarkRoute(mark);
     if (!route) return;
     const index=this.book.restore(route,mark,Date.now());
     if (index!==null) this.jumpToRoute(route,index);
   }
-  private jumpToRoute(route:Route,index:number) {
+  private jumpToRoute(route:Route,index:number,trip?:"excursion"|"retry"|"return") {
     // Set route + cursor together. A transient focus on the default target
     // would replace the restored via before the second render.
     const restart=this.route.id!==route.id ? this.switchTrackingRoute(route) : undefined;
+    if ((trip==="excursion" || trip==="retry") && route.id!==this.route.id) {
+      const cursor=this.settings.ledger.cursor[route.id];
+      const latest=this.book.data.latest.find(mark=>mark.route===route.id);
+      this.settings={...this.settings,inazumaTrip:{route:route.id,cursor,latest}};
+    }
+    // On a return the player is at the prerequisite, not inside the cave
+    // where they last stopped. Explicit history bookmarks keep their stage.
+    if (trip) this.book.restartPoint(route,route.points[index].id);
     this.settings={...this.settings,route:route.id};
     this.progress=resume(route,this.settings.ledger);
-    this.move(index);
+    if (trip==="retry") {
+      this.progress.index=index;
+      this.move("retry");
+    } else this.move(index);
     if (restart && this.canTrack) this.setTracking(true,restart.nearby,restart.paused);
   }
   shiftAction(delta:1|-1) {
-    if (!this.ready || this.disposed || this.settings.off || !this.guided || this.progress.reviewing || this.needsStones) return;
+    if (!this.ready || this.disposed || this.switching || this.settings.off || !this.guided || this.progress.reviewing || this.needsStones) return;
     if (!this.book.shift(this.route,this.progress,delta,Date.now()).advanced) return;
     this.keys.clear();
     this.lastAuto=undefined;
@@ -448,12 +600,15 @@ export class Guide {
       const last=this.book.data.latest.find(c=>c.route===base.id && c.id===point.id);
       // Distinguish a new jump past checked markers from a normal arrival.
       // On reload the previous index is gone, so use the saved map ID.
-      if (last?.viaFrom) this.approach=this.bookmarkRoute(last) as PlannedRoute;
+      if (last && (last.viaFrom || isInazumaField(point))) this.approach=this.bookmarkRoute(last) as PlannedRoute;
       else if (!last && step.index>0 && (unfinished || step.from!==step.index-1)) {
         const checked=new Set([...step.collected,...step.visited]);
         let first=step.index, viaStart=0;
+        // A fresh jump (including a smart switch into the middle of a cave)
+        // needs its entrance even when earlier markers are still open.
+        const entering=step.from<0 && isInazumaField(point);
         while (first>0 && first-1!==step.from && base.points[first-1].sectionId===point.sectionId &&
-               checked.has(base.points[first-1].id)) first--;
+               (entering || checked.has(base.points[first-1].id))) first--;
         // A skipped action may already be inherited from a previous skip.
         // It still references the original Via, even after several skips.
         if (unfinished && step.from>=0 && step.from<step.index) {
@@ -464,6 +619,7 @@ export class Guide {
         }
         if (first<step.index && !checked.has(point.id)) this.approach=approachAfterSkip(base,step.index,first,checked,viaStart);
       }
+      if (!this.approach) this.approach=localApproach(base,step.index,step.collected,step.visited);
     }
     const route=this.route;
     step.ahead=upcoming(route,step,this.nearMode);
@@ -478,37 +634,132 @@ export class Guide {
     return !!this.game.id && (isGenshin(this.game.name) || this.settings.binding === this.game.id);
   }
 
+  // Reading a preview must never focus a route or record a checkpoint.
+  smartPreview(source=this.copySource) {
+    if (!supportsSwitch(source) || (this.hasCopy && this.copySource!==source)) return;
+    const old=this.lookup.get(source) as PlannedRoute | undefined;
+    const full=this.lookup.get(source+":complete") as PlannedRoute | undefined;
+    if (!old || !full || !this.ready || this.settings.off) return;
+    const log=this.settings.ledger;
+    const step=resume(old,log);
+    const seen=step.collected.length+step.visited.length;
+    if (!this.inCopy && !seen && !log.cursor[source]) return;
+    const anchor=this.smart?.active ? this.smart.anchor :
+      seen===old.points.length ? null : old.points[step.index].id;
+    return compareWalks(old,full,log,anchor);
+  }
+
+  private createCopy(mode:SwitchMode,source:string): SmartSave | undefined {
+    const plan=this.smartPreview(source);
+    if (!plan?.next) return;
+    const complete=source+":complete";
+    const route=mode==="added" ? source+":added" : complete;
+    const walk=this.lookup.get(route);
+    if (!walk) return;
+    const {ledger,checkpoints}=endExcursion(this.settings,this.book.data);
+    const target=mode==="added" ? walk.points[resume(walk,ledger).index] :
+      mode==="fill" ? plan.first : plan.next;
+    if (!target || (mode==="added" && !plan.addedOpen)) return;
+    const cursor={...ledger.cursor,[complete]:plan.next.id,[route]:target.id};
+    const stage=checkpoints.latest.find(c=>c.route===source && c.id===target.id);
+    // Checkpoints.current also checks the new action signature. Never carry
+    // an approach inherited from a different sequence of skipped stops.
+    const carry=stage && !stage.viaFrom && !checkpoints.latest.some(c=>c.route===route && c.id===target.id);
+    const state={...this.settings,route,inazumaTrip:undefined,ledger:{...ledger,cursor},
+      checkpoints:carry ? {...checkpoints,latest:[{...stage,route},...checkpoints.latest]} : checkpoints};
+    return {version:1, source, active:true, anchor:plan.anchor, state};
+  }
+
+  // Choose the starting point once. Existing copies can only be resumed.
+  // The original file is read again on return and never saved by this action.
+  async switchSave(mode?:SwitchMode,source=this.copySource) {
+    if (!this.ready || this.disposed || this.switching || this.settings.off ||
+        (this.hasCopy ? mode!==undefined || source!==this.copySource : mode===undefined)) return false;
+    this.switchError="";
+    this.switching=true;
+    this.keys.clear();
+    this.notify();
+    try {
+      await this.saving;
+      if (this.disposed || this.saveError) return false;
+      const current=this.smart;
+      const copy=current ? {...current,active:!current.active,
+        state:current.active ? {...this.settings,checkpoints:this.book.data} : current.state} :
+        this.createCopy(mode!,source);
+      if (!copy) return false;
+      const saved:Saved=copy.active ? copy.state : await read();
+      if (this.disposed || !validProgress(saved) || (!saved.ledger && !saved.progress))
+        throw Error("无法读取跟跑进度");
+      await writeSmart(copy,current?.active ?? null);
+      if (this.disposed) return false;
+      this.smart=copy;
+      this.stopTracking();
+      this.terrain=undefined;
+      this.preview="";
+      this.applySave(saved);
+      void setMapOnline(!this.settings.off && this.settings.online);
+      this.updateGame(true);
+      return true;
+    } catch {
+      this.switchError="换线未完成，请检查存档和可用空间后重试。";
+      return false;
+    } finally {
+      this.switching=false;
+      this.notify();
+    }
+  }
+
+  // Normal ordered traversal wraps at the end. The earlier points stay
+  // open, so a player can also return for them before finishing the walk.
+  followCopy(fill:boolean) {
+    if (!this.inCopy || this.switching || this.disposed) return;
+    const plan=this.smartPreview();
+    const next=fill ? plan?.earlier[0] : plan?.next;
+    const route=this.lookup.get(this.copySource+":complete");
+    if (route && next) this.jumpToRoute(route,route.points.indexOf(next));
+  }
+
+  private applySave(saved:Saved) {
+    this.approach=undefined;
+    if (!validProgress(saved)) throw Error("进度记录格式异常");
+    this.book = new Checkpoints(saved.checkpoints);
+    // Filter only a modern, already migrated save. A missing/renamed
+    // route and older saves must take the full migration path.
+    const ledger=saved.ledger;
+    const only=this.makePlans && saved.off===true && typeof saved.route==="string" &&
+      ledger?.confirmed && ledger.visited && ledger.cursor ? saved.route : undefined;
+    if (only && this.makePlans) this.installPlans(this.makePlans(only));
+    if (only && this.lookup.has(only)) {
+      // The resume card may read a single route, but its saved ledger is
+      // shared by all countries. Validate it on wake before saving.
+      this.settings={...restore(saved,this.choices),ledger:ledger!};
+    } else this.settings=this.loadActive(saved);
+    this.keys.setBindings(this.settings.bindings);
+    // On upgrade keep the old cursor, but continue through the entire country.
+    if (saved.progress && !saved.ledger && this.plan) {
+      const oldId = this.settings.ledger.cursor[this.route.id];
+      if (oldId && this.plan.all.points.some(p => p.id === oldId)) {
+        this.settings.ledger.cursor[this.plan.id] = oldId;
+      }
+      this.settings.route = this.plan.id;
+    }
+    this.progress = resume(this.route,this.settings.ledger);
+    this.planAhead();
+    if (this.settings.off) this.releasePlans();
+  }
+
   async start() {
     if (this.ready || this.disposed || this.reading) return;
     this.reading=true;
     try {
-      const saved = await read();
+      const [original, smart] = await Promise.all([read(), readSmart()]);
       if (this.disposed) return;
-      if (!validProgress(saved)) throw Error("进度记录格式异常");
-      this.book = new Checkpoints(saved.checkpoints);
-      // Filter only a modern, already migrated save. A missing/renamed
-      // route and older saves must take the full migration path.
-      const ledger=saved.ledger;
-      const only=this.makePlans && saved.off===true && typeof saved.route==="string" &&
-        ledger?.confirmed && ledger.visited && ledger.cursor ? saved.route : undefined;
-      if (only && this.makePlans) this.installPlans(this.makePlans(only));
-      if (only && this.lookup.has(only)) {
-        // The resume card may read a single route, but its saved ledger is
-        // shared by all countries. Validate it on wake before saving.
-        this.settings={...restore(saved,this.choices),ledger:ledger!};
-      } else this.settings=this.loadActive(saved);
-      this.keys.setBindings(this.settings.bindings);
-      // On upgrade keep the old cursor, but continue through the entire country.
-      if (saved.progress && !saved.ledger && this.plan) {
-        const oldId = this.settings.ledger.cursor[this.route.id];
-        if (oldId && this.plan.all.points.some(p => p.id === oldId)) {
-          this.settings.ledger.cursor[this.plan.id] = oldId;
-        }
-        this.settings.route = this.plan.id;
-      }
-      this.progress = resume(this.route,this.settings.ledger);
-      this.planAhead();
-      if (this.settings.off) this.releasePlans();
+      if (smart !== null && (smart.version !== 1 || typeof smart.active !== "boolean" ||
+          (smart.source!==undefined && !supportsSwitch(smart.source)) ||
+          !(smart.anchor === null || Number.isSafeInteger(smart.anchor)) ||
+          !validProgress(smart.state) || !smart.state.ledger)) throw Error("智能换线副本格式异常");
+      this.smart = smart;
+      this.applySave(smart?.active ? smart.state : original);
       this.saveError = "";
       await setMapOnline(!this.settings.off && this.settings.online);
     } catch {
@@ -536,7 +787,7 @@ export class Guide {
   // Closing the assistant is different from hiding QAM or pausing auto-advance.
   // Keep progress and preferences, but leave no session, tile retry or game poll.
   turnOff() {
-    if (!this.ready || this.disposed || this.settings.off) return;
+    if (!this.ready || this.disposed || this.switching || this.settings.off) return;
     clearInterval(this.tick);
     this.tick=undefined;
     this.settings={...this.settings,off:true,enabled:false};
@@ -583,7 +834,7 @@ export class Guide {
   private notify() { for (const listener of this.listeners) listener(); }
 
   configure(change: Partial<Settings>) {
-    if (!this.ready || this.disposed || this.settings.off) return;
+    if (!this.ready || this.disposed || this.switching || this.settings.off) return;
     if (change.route && !this.lookup.has(change.route)) {
       this.expandPlans();
       if (!this.lookup.has(change.route)) return;
@@ -625,8 +876,10 @@ export class Guide {
   }
 
   private save() {
+    // Capture the destination when queuing the write, not when the RPC runs.
     const snapshot = {...this.settings,checkpoints:this.book.data};
-    this.saving = this.saving.then(() => write(snapshot)).then(
+    const copy = this.smart?.active ? {...this.smart,state:snapshot} : null;
+    this.saving = this.saving.then(() => copy ? writeSmart(copy,true) : write(snapshot)).then(
       () => this.writeStatus(""),
       () => this.writeStatus("本次进度未写入，请检查插件设置目录。"),
     );
@@ -700,6 +953,11 @@ export class Guide {
   }
 
   private switchTrackingRoute(route:Route) {
+    if (this.settings.inazumaTrip) {
+      const {ledger,checkpoints}=endExcursion(this.settings,this.book.data);
+      this.settings={...this.settings,ledger,inazumaTrip:undefined};
+      this.book=new Checkpoints(checkpoints);
+    }
     this.resetLeg();
     if ((this.route.mapId ?? 2)!==(route.mapId ?? 2)) {
       // A preview can be open even when the visual tracker has never run.
@@ -792,7 +1050,7 @@ export class Guide {
         const now=Date.now();
         const pressing=this.keys.pressing(now);
         const canGuide = !this.finished && !step.reviewing && !this.calibrationCanvas &&
-          !this.autoPaused && !this.panelOpen && !pressing && !this.needsStones;
+          !this.switching && !this.autoPaused && !this.panelOpen && !pressing && !this.needsStones;
         // Map 9's markers all carry layer 0, including stacked chambers.
         const canAdvance = canGuide && this.settings.auto && this.route.mapId!==9 &&
           !("layer" in target && target.layer) &&
@@ -904,7 +1162,7 @@ export class Guide {
   }
 
   move(action: Change | number, automatic = false) {
-    if (!this.ready || this.disposed || this.settings.off) return;
+    if (!this.ready || this.disposed || this.switching || this.settings.off) return;
     this.keys.clear();
     const route = this.route;
     const previous=this.progress.index;
@@ -917,11 +1175,17 @@ export class Guide {
     }
     if (action==="reset") {
       this.book.clear(route);
+      if (this.settings.inazumaTrip) this.settings={...this.settings,inazumaTrip:undefined};
       if (this.regional?.points.some(p=>p.sectionId===PILLARS))
         this.settings={...this.settings,pillarsReady:false,pillarsReturn:undefined};
     }
-    const note=action==="visit" && !automatic ? skipNote(route.points[previous].id,this.regional?.points[previous]) : undefined;
+    const point=this.regional?.points[previous];
+    const note=action==="visit" && !automatic ? inazumaReview(point) ?? skipNote(route.points[previous].id,point) : undefined;
     const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode,note);
+    if (this.settings.inazumaReturns.length && (action==="reset" || action==="visit" || action==="collect")) {
+      const touched=action==="reset" ? new Set(route.points.map(p=>p.id)) : new Set([route.points[previous].id]);
+      this.settings={...this.settings,inazumaReturns:this.settings.inazumaReturns.filter(m=>!touched.has(m.id))};
+    }
     this.lastAuto=action==="visit" && automatic ? {index:previous} : undefined;
     if (action==="collect" || (action==="visit" && !automatic) || action==="retry") this.arrival.hold(this.nav?.fix);
     else if (action !== "visit") this.arrival.reset();
@@ -1002,7 +1266,7 @@ export class Guide {
   }
 
   private onBackKey = (controller: number, key: number, pressed: boolean) => {
-    if (!this.active || !this.showing || this.disposed || this.panelOpen || !this.settings.buttons ||
+    if (!this.active || !this.showing || this.disposed || this.switching || this.panelOpen || !this.settings.buttons ||
         currentGame().id !== this.game.id || sideMenuOpen()) {
       this.keys.clear();
       return;

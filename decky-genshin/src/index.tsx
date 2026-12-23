@@ -23,6 +23,7 @@ import oculiOrder from "./oculiOrder.json";
 import oculiTips from "./oculiTips.json";
 import natlan from "./natlan.json";
 import inazuma from "./inazuma.json";
+import { addInazumaWalks } from "./inazumaWalk";
 import sumeru from "./sumeru.json";
 import fontaine from "./fontaine.json";
 import nodkrai from "./nodkrai.json";
@@ -34,6 +35,9 @@ import enkanomiyaGuide from "./enkanomiyaGuide.json";
 import { legFor } from "./hud";
 import { AtlasMap } from "./AtlasMap";
 import { LIYUE, liyueWalks } from "./liyueTour";
+import { SmartRoutes } from "./SmartRoutes";
+import { supportsSwitch } from "./smartRoute";
+import { InazumaModes, InazumaNext, InazumaNotice, InazumaDefer } from "./InazumaPanel";
 import { addFieldWalks, withLiyueExtras } from "./liyueField";
 import { LiyueModes, LiyueNotice } from "./LiyuePanel";
 import atlas from "./atlas.json";
@@ -50,7 +54,10 @@ function Panel({ guide }: { guide: Guide }) {
   const [page, setPage] = useState<"跟跑" | "路线" | "设置">("跟跑");
   const choose=page==="路线";
   const [other,setOther]=useState(false);
-  const [liyueOpen,setLiyueOpen]=useState(false);
+  const [menu,setMenu]=useState("");
+  const menuPlan=guide.plans.find(p=>p.id===menu);
+  const showModes=(id:string)=>setMenu(id===MINE || id.startsWith("map9:") ? LIYUE : supportsSwitch(id) ? id : "");
+  const [smartOpen,setSmartOpen]=useState(false);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [adjust, setAdjust] = useState(false);
@@ -58,7 +65,8 @@ function Panel({ guide }: { guide: Guide }) {
     setAdjust(false);
     setConfirm(false);
     setOther(false);
-    setLiyueOpen(next==="路线" && (guide.plan?.id===LIYUE || guide.route.mapId===9));
+    setSmartOpen(false);
+    showModes(next==="路线" ? guide.plan?.id ?? "" : "");
     setAtlasOpen(false);
     setPage(next);
   };
@@ -139,8 +147,8 @@ function Panel({ guide }: { guide: Guide }) {
     if (!plan || !choose || !other) return [];
     const skipped = new Set([...s.ledger.confirmed,...s.ledger.visited]);
     return [
-      { data:plan.id, label:(plan.id===LIYUE ? "旧版连跑 · " : plan.kind==="guided" ? "攻略连跑 · " : "全境连跑 · ") + plan.all.points.length + " 点" },
-      ...(plan.variants ?? []).map(v=>({data:v.id,label:v.area+" · "+v.points.length+" 点"})),
+      { data:plan.id, label:(supportsSwitch(plan.id) ? "旧版连跑 · " : plan.kind==="guided" ? "攻略连跑 · " : "全境连跑 · ") + plan.all.points.length + " 点" },
+      ...(plan.variants ?? []).filter(v=>v.id!==plan.id+":added" || (guide.inCopy && guide.copySource===plan.id)).map(v=>({data:v.id,label:v.area+" · "+v.points.length+" 点"})),
       ...guide.walks.map(r => ({data:r.id,label:"精选 · "+r.area})),
       ...plan.sections.map((r,i) => {
         const left=r.points.filter(p=>!skipped.has(p.id)).length;
@@ -150,7 +158,7 @@ function Panel({ guide }: { guide: Guide }) {
         return {data:r.id,label:(left ? i+1 : "✓") + "  " + prefix + r.area + " · " + (left ? "余 "+left : "已到齐")};
       }),
     ];
-  },[guide,plan,s.ledger,choose,other]);
+  },[guide,plan,s.ledger,choose,other,guide.inCopy]);
   const jump = useMemo(() => {
     if (!choose) return [];
     const candidates = region && continuous
@@ -169,7 +177,8 @@ function Panel({ guide }: { guide: Guide }) {
       <DialogButton onClick={() => void guide.start()}>重试读取</DialogButton>
     </PanelSectionRow>}
   </PanelSection>;
-  if (s.off) return <PanelSection title="跑图助手已关闭">
+  if (guide.switching) return <PanelSection title="正在切换跟跑存档…" />;
+  if (s.off) return <PanelSection title={guide.inCopy ? "跑图助手已关闭 · 换线副本" : "跑图助手已关闭"}>
     <PanelSectionRow>
       <div style={{...small,width:"100%",fontSize:14,lineHeight:"22px"}}>
         <div style={{color:"#a5f6df",fontSize:16,fontWeight:600}}>{pin?.chapter?.name ?? route.area} · {reward?.no ?? target.name}</div>
@@ -196,6 +205,7 @@ function Panel({ guide }: { guide: Guide }) {
     : guide.trackingStatus || "正在定位…" : guide.starting ? "定位准备中" : "路线预览";
   const title=script ? pin?.chapter?.name ?? route.area : route.id===plan?.id ? plan.label : route.area;
   const progress=<div style={{width:"100%",...small}}>
+    {guide.inCopy && <div style={{color:"#9feddf",marginBottom:4}}>换线副本 · 原存档保留</div>}
     <div style={{...row,justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
       <span style={{color:"#f3f7fd",fontSize:15,fontWeight:600}}>{title}</span>
       <span style={{flexShrink:0,color:"#9feddf",fontVariantNumeric:"tabular-nums"}}>{index+1} / {route.points.length}</span>
@@ -207,7 +217,7 @@ function Panel({ guide }: { guide: Guide }) {
     <div style={{...row,justifyContent:"space-between",marginTop:4}}>
       <span style={{color:"#8ee8d7"}}>{checking ? "已核" : "已收"} {collected.length}</span>
       <span style={{color:visited.length ? "#ffda90" : undefined}}>待核 {visited.length}</span>
-      <span>{variant?.area ?? (plan?.nation ?? "")+(script ? (continuous ? plan?.id===LIYUE ? " · 旧版连跑" : " · 攻略连跑" : " · 单段") : "")}</span>
+      <span>{variant?.area ?? (plan?.nation ?? "")+(script ? (continuous ? plan && supportsSwitch(plan.id) ? " · 旧版连跑" : " · 攻略连跑" : " · 单段") : "")}</span>
     </div>
   </div>;
   const warnings=<>
@@ -226,11 +236,12 @@ function Panel({ guide }: { guide: Guide }) {
     if (!visual) guide.begin();
   };
   const dismiss=()=>{
-    if (confirm) setConfirm(false);
+    if (smartOpen) setSmartOpen(false);
+    else if (confirm) setConfirm(false);
     else if (calibrating) setAdjust(false);
     else if (atlasOpen) setAtlasOpen(false);
     else if (other) setOther(false);
-    else if (liyueOpen) setLiyueOpen(false);
+    else if (menu) setMenu("");
     else open("跟跑");
   };
   if (page!=="跟跑" || calibrating) return (
@@ -243,18 +254,28 @@ function Panel({ guide }: { guide: Guide }) {
         {tabs}
         {warnings}
         {calibrating ? <CalibrationPanel guide={guide} done={()=>setAdjust(false)} /> :
+          smartOpen ? <SmartRoutes guide={guide} source={guide.hasCopy ? guide.copySource : menu} done={()=>open("跟跑")} cancel={()=>setSmartOpen(false)}/> :
           choose ? <>
+            {guide.hasCopy && <PanelSectionRow>
+              <DialogButton onClick={()=>setSmartOpen(true)}>
+                {guide.inCopy ? "智能换线 · 补收或切回原档" : "智能换线 · 继续副本"}
+              </DialogButton>
+            </PanelSectionRow>}
             {Array.from({length:Math.ceil(guides.length/3)},(_,i)=>
               <PanelSectionRow key={i}>
                 <Focusable flow-children="row" style={{...row,width:"100%"}}>
                   {guides.slice(3*i,3*i+3).map(p=><DialogButton key={p.id}
                     style={p.id===plan?.id || (p.id===LIYUE && route.mapId===9) ? primary : half}
-                    onClick={()=>p.id===LIYUE ? setLiyueOpen(!liyueOpen) : select(p.id)}>
-                    {p.nation}{p.id===LIYUE ? (liyueOpen ? " ▴" : " ▾") : ""}
+                    onClick={()=>supportsSwitch(p.id) ? setMenu(menu===p.id ? "" : p.id) : select(p.id)}>
+                    {p.nation}{supportsSwitch(p.id) ? (menu===p.id ? " ▴" : " ▾") : ""}
                   </DialogButton>)}
                 </Focusable>
               </PanelSectionRow>)}
-            {liyueOpen && <LiyueModes guide={guide} select={select} />}
+            {menu===LIYUE && !guide.hasCopy && <PanelSectionRow>
+              <DialogButton style={primary} onClick={()=>setSmartOpen(true)}>智能换线 · 预览旧版进度</DialogButton>
+            </PanelSectionRow>}
+            {menu===LIYUE && <LiyueModes guide={guide} select={select} />}
+            {menuPlan && menu!==LIYUE && <InazumaModes key={menu} plan={menuPlan} guide={guide} select={select} preview={()=>setSmartOpen(true)} />}
             <PanelSectionRow>{progress}</PanelSectionRow>
             {bookmarks.length>0 && <PanelSectionRow>
               <DropdownItem label="最近断点" layout="below" selectedOption={-1}
@@ -301,7 +322,7 @@ function Panel({ guide }: { guide: Guide }) {
                   onChange={({data})=>{
                     const next=guide.plans.find(p=>p.nation===data && p.kind==="guided") ??
                       guide.plans.find(p=>p.nation===data && p.kind==="mixed");
-                    if(next){setConfirm(false);setAtlasOpen(false);setLiyueOpen(next.id===LIYUE || next.mapId===9);guide.configure({route:next.id});}
+                    if(next){setConfirm(false);setAtlasOpen(false);showModes(next.id);guide.configure({route:next.id});}
                   }} />
               </PanelSectionRow>
               <PanelSectionRow>
@@ -311,7 +332,7 @@ function Panel({ guide }: { guide: Guide }) {
                       Number(b.kind==="mixed")-Number(a.kind==="mixed")).map(p=>({
                         label:p.label+" · "+p.all.points.length, data:p.id
                       }))}
-                  onChange={({data})=>{setConfirm(false);setAtlasOpen(false);setLiyueOpen(data===LIYUE || data===MINE || data.startsWith("map9:"));guide.configure({route:data});}} />
+                  onChange={({data})=>{setConfirm(false);setAtlasOpen(false);showModes(data);guide.configure({route:data});}} />
               </PanelSectionRow>
               <PanelSectionRow>
                 <DropdownItem label="选择单段或连跑" layout="below" selectedOption={route.id}
@@ -321,7 +342,7 @@ function Panel({ guide }: { guide: Guide }) {
                 <div style={small}>
                   {tour && <div style={{color:"#91ecdb"}}>{tour.totals}</div>}
                   {plan.mapId===9 ? "米游社地下矿区地图。各层平面重叠，请按提示核对高度。" :
-                    plan.id===LIYUE ? "原片单段保留分集和编号。补充路线按地图标记与地标编排。" :
+                    supportsSwitch(plan.id) ? "原片单段保留分集和编号。补充路线按地图标记与地标编排。" :
                     home ? "影月月攻略按视频顺序走，其他路线按地标和距离规划。" : "按地标和距离规划。"}
                 </div>
               </PanelSectionRow>
@@ -379,6 +400,7 @@ function Panel({ guide }: { guide: Guide }) {
       </PanelSectionRow>}
       {warnings}
       <LiyueNotice guide={guide}/>
+      <InazumaNext guide={guide}/>
       <PanelSectionRow>
         <div style={{width:"100%",...small}}>
           {progress}
@@ -430,6 +452,7 @@ function Panel({ guide }: { guide: Guide }) {
           </div>}
         </div>
       </PanelSectionRow>}
+      {guide.inazumaStop && <InazumaNotice guide={guide}/>}
       {recentIndex>=0 && <PanelSectionRow>
         <div style={{width:"100%"}}>
           <div style={{...small,color:"#ffde91",marginBottom:5}}>刚到过 {recentLabel} · {route.points[recentIndex].name}</div>
@@ -483,6 +506,7 @@ function Panel({ guide }: { guide: Guide }) {
           <DialogButton style={half} disabled={!guide.progress.ahead?.length} onClick={() => guide.move("next")}>下一点</DialogButton>
         </Focusable>
       </PanelSectionRow>
+      {guide.inazumaStop && <InazumaDefer guide={guide}/>}
       {!pending && !done && !reviewing && !needStones && <PanelSectionRow>
         <DialogButton onClick={() => guide.move("visit")}>先跳过，留待复核</DialogButton>
       </PanelSectionRow>}
@@ -532,10 +556,12 @@ function createPlans(only?: string) {
     result.push(minePlan(plans.find(p=>p.mapId===9 && p.kind==="mixed")!));
   }
   if (!only || (guided && (!key[1] || key[1]==="稻妻"))) {
-    result.push(guidedPlan(plans,"稻妻",inazuma as ChapterData[]));
+    result.push(addInazumaWalks(guidedPlan(plans,"稻妻",inazuma as ChapterData[]),
+      plans.find(p=>p.nation==="稻妻" && p.kind==="mixed")!));
   }
   if (!only || (guided && (!key[1] || key[1]==="渊下宫"))) {
-    result.push(guidedPlan(plans,"渊下宫",enkanomiyaGuide as ChapterData[]));
+    result.push(addInazumaWalks(guidedPlan(plans,"渊下宫",enkanomiyaGuide as ChapterData[]),
+      plans.find(p=>p.mapId===7 && p.kind==="mixed")!));
   }
   if (!only || (guided && (!key[1] || key[1]==="须弥"))) {
     result.push(guidedPlan(plans,"须弥",sumeru as ChapterData[]));

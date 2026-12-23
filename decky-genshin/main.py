@@ -74,7 +74,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.9.1"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.9.5"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -326,6 +326,47 @@ def _save(path: Path, data):
         raise ValueError("进度数据无效或超过 512 KiB")
     with _local_path(path, create=True) as target:
         _replace(target, encoded)
+
+
+def _check_smart(data):
+    if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
+            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫")
+            or type(data.get("active")) is not bool or "anchor" not in data
+            or not (data["anchor"] is None or type(data["anchor"]) is int)
+            or not isinstance(data.get("state"), dict)):
+        raise ValueError("智能换线副本格式异常")
+    ledger = data["state"].get("ledger")
+    if (not isinstance(ledger, dict) or not isinstance(ledger.get("cursor"), dict)
+            or not isinstance(ledger.get("confirmed"), list) or not isinstance(ledger.get("visited"), list)):
+        raise ValueError("智能换线记录不完整")
+    return data
+
+
+def _read_smart(path):
+    try:
+        return _check_smart(_load(path))
+    except FileNotFoundError:
+        return None
+
+
+def _save_original(path, smart_path, state):
+    # Also reject delayed calls from a previous plugin instance after reload.
+    copy = _read_smart(smart_path)
+    if copy and copy["active"]:
+        raise ValueError("使用智能换线时原存档只读")
+    _save(path, state)
+
+
+def _write_smart(path, data, expected):
+    # None creates a separate slot. A repeated click or stale client must
+    # never reinitialize an existing run from the old route.
+    _check_smart(data)
+    current = _read_smart(path)
+    if (current is None and expected is not None) or (
+            current is not None and (current["active"] is not expected or
+                                     current.get("source", "guide:璃月") != data.get("source", "guide:璃月"))):
+        raise ValueError("智能换线存档已变化，请重新加载")
+    _save(path, data)
 
 
 def _cache_directory(map_id=2):
@@ -661,6 +702,8 @@ class Plugin:
         for map_id, cache in self._map_caches.items():
             cache.directory = _cache_directory(map_id)
         self._path = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "progress.json"
+        self._smart_path = self._path.with_name("progress-smart.json")
+        self._progress_lock = asyncio.Lock()
         self._lock = asyncio.Lock()
         self._capture_lock = asyncio.Lock()
         self._capture = None
@@ -684,7 +727,16 @@ class Plugin:
             return {}
 
     async def save_progress(self, state):
-        await asyncio.to_thread(_save, self._path, state)
+        async with self._progress_lock:
+            await asyncio.to_thread(_save_original, self._path, self._smart_path, state)
+
+    async def get_smart_progress(self):
+        async with self._progress_lock:
+            return await asyncio.to_thread(_read_smart, self._smart_path)
+
+    async def save_smart_progress(self, data, expected):
+        async with self._progress_lock:
+            await asyncio.to_thread(_write_smart, self._smart_path, data, expected)
 
     async def set_map_online(self, online, release=False):
         caches = [self._map_cache, *self._map_caches.values()]

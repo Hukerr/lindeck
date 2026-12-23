@@ -66,6 +66,8 @@ function SignIn({ guide }: Props) {
       <DialogButton style={btn} onClick={() => guide.refreshLogin()}>刷新二维码</DialogButton>
       <DialogButton style={btn} onClick={() => guide.stop()}>取消登录</DialogButton>
     </Row>
+    <Note>如果看不到二维码，可换用 Steam 网页。扫码后返回这里，重新播放确认登录状态。</Note>
+    <Row><DialogButton style={btn} onClick={() => guide.openLoginPage()}>用 Steam 网页登录</DialogButton></Row>
     <Note>官方页面来自 passport.bilibili.com。请只扫描自己的设备。登录会话由 Steam 浏览器管理，插件不读取账号、密码或 Cookie。</Note>
   </>;
 }
@@ -81,6 +83,9 @@ function Account({ guide }: Props) {
       </div>
       {!signed && <DialogButton style={btn} onClick={() => guide.beginLogin()}>扫码登录</DialogButton>}
     </Row>
+    {guide.offerLoginPage && <Row>
+      <DialogButton style={primary} onClick={() => guide.openLoginPage()}>用 Steam 网页登录</DialogButton>
+    </Row>}
     {guide.loginHint && <Note>{guide.loginHint}</Note>}
     {active && guide.access === "guest" && <Note>可先试看。登录后按视频和账号权限选择高清档位。</Note>}
     <PanelSectionRow><DropdownItem label="清晰度" selectedOption={guide.settings.quality} rgOptions={options(qualities)}
@@ -96,6 +101,7 @@ function Playback({ guide, play, browse }: Props & { play: Play; browse: () => v
   return <>
     <Summary guide={guide} episode={episode} />
     {guide.current ? <>
+      {guide.panelOnly && <Note warning>当前 Steam 无法在游戏中保持浮窗。请保持侧栏打开，收起后视频将关闭。</Note>}
       {guide.phase === "unavailable" && <Note warning>Steam 未返回播放状态。可尝试触屏操作或重新加载。自动续播和背键控制暂不可用。</Note>}
       {guide.phase === "loading" && <Note>正在打开 B 站播放器。若长时间无画面，请检查网络、播放权限或客户端解码支持。</Note>}
       {guide.controllable && !guide.hidden && <Row>
@@ -227,7 +233,7 @@ export function Panel({ guide }: Props) {
   const play: Play = (episode, from) => {
     if (guide.play(episode, from)) {
       setTab("播放");
-      Navigation.CloseSideMenus?.();
+      if (!guide.panelOnly) Navigation.CloseSideMenus?.();
     }
   };
   if (guide.signingIn) return <PanelSection><SignIn guide={guide} /></PanelSection>;

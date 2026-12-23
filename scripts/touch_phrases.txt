@@ -1,0 +1,225 @@
+你好 48 ni hao
+你好世界 39 ni hao shi jie
+你好啊 39 ni hao a
+你好吗 39 ni hao ma
+我爱你 39 wo ai ni
+没问题 39 mei wen ti
+等一下 39 deng yi xia
+谢谢你 39 xie xie ni
+辛苦了 39 xin ku le
+不好意思 39 bu hao yi si
+大家好 39 da jia hao
+早上好 39 zao shang hao
+晚上好 39 wan shang hao
+晚安 39 wan an
+下次见 39 xia ci jian
+知道了 39 zhi dao le
+怎么样 39 zen me yang
+在吗 39 zai ma
+在干嘛 39 zai gan ma
+哈哈哈 39 ha ha ha
+真不错 39 zhen bu cuo
+太棒了 39 tai bang le
+好耶 39 hao ye
+加油 39 jia you
+再见 39 zai jian
+手机 39 shou ji
+平板 39 ping ban
+掌机 39 zhang ji
+触屏 39 chu ping
+键盘 39 jian pan
+输入法 39 shu ru fa
+切换 39 qie huan
+拼音 39 pin yin
+简体中文 39 jian ti zhong wen
+测试 39 ce shi
+哔哩哔哩 39 bi li bi li
+哔哩 39 bi li
+弹幕 39 dan mu
+发弹幕 39 fa dan mu
+看视频 39 kan shi pin
+我爱 39 wo ai
+谢谢 39 xie xie
+真棒 39 zhen bang
+点赞 39 dian zan
+投币 39 tou bi
+三连 39 san lian
+一键三连 39 yi jian san lian
+收藏 39 shou cang
+关注 39 guan zhu
+直播 39 zhi bo
+视频 39 shi pin
+高清 39 gao qing
+蓝牙 39 lan ya
+扫码 39 sao ma
+登录 39 deng lu
+下载 39 xia zai
+链接 39 lian jie
+搜索 39 sou suo
+更新 39 geng xin
+微信 39 wei xin
+支付宝 39 zhi fu bao
+网易云 39 wang yi yun
+原神 39 yuan shen
+璃月 39 li yue
+稻妻 39 dao qi
+跑图 39 pao tu
+攻略 39 gong lve
+攻略 39 gong lue
+联机 39 lian ji
+手柄 39 shou bing
+游戏 39 you xi
+玩游戏 39 wan you xi
+游戏模式 39 you xi mo shi
+桌面模式 39 zhuo mian mo shi
+朋友圈 40 peng you quan
+连接 39 lian jie
+重试 39 chong shi
+重新连接 39 chong xin lian jie
+网络连接 40 wang luo lian jie
+连接失败 40 lian jie shi bai
+输入 38 shu ru
+中文 41 zhong wen
+中文拼音 39 zhong wen pin yin
+今天天气 38 jin tian tian qi
+输入框 39 shu ru kuang
+使用说明 37 shi yong shuo ming
+装好了 39 zhuang hao le
+怎么用 40 zen me yong
+搜一下 39 sou yi xia
+好用 39 hao yong
+不好用 39 bu hao yong
+触摸板 39 chu mo ban
+掌机模式 39 zhang ji mo shi
+键位 39 jian wei
+背键 39 bei jian
+摇杆 39 yao gan
+手感 39 shou gan
+屏幕 39 ping mu
+全屏 39 quan ping
+窗口 38 chuang kou
+分辨率 39 fen bian lv
+兼容性 39 jian rong xing
+安装包 39 an zhuang bao
+软件专区 39 ruan jian zhuan qu
+应用商店 39 ying yong shang dian
+离线 39 li xian
+在线 39 zai xian
+快捷键 39 kuai jie jian
+快捷方式 39 kuai jie fang shi
+整句 33 zheng ju
+整句输入 39 zheng ju shu ru
+退出 37 tui chu
+退出游戏 40 tui chu you xi
+打开游戏 40 da kai you xi
+开始游戏 40 kai shi you xi
+存档 39 cun dang
+云存档 39 yun cun dang
+同步 39 tong bu
+下载速度 39 xia zai su du
+下载完成 39 xia zai wan cheng
+网速 39 wang su
+登录成功 39 deng lu cheng gong
+扫码登录 40 sao ma deng lu
+账号 35 zhang hao
+登录账号 39 deng lu zhang hao
+好友 40 hao you
+加好友 40 jia hao you
+消息 39 xiao xi
+组队 39 zu dui
+匹配 39 pi pei
+联机游戏 39 lian ji you xi
+开黑 39 kai hei
+队友 39 dui you
+一起玩 40 yi qi wan
+来一把 40 lai yi ba
+再来一把 40 zai lai yi ba
+等等我 39 deng deng wo
+马上来 39 ma shang lai
+马上到 39 ma shang dao
+我来了 39 wo lai le
+我到了 39 wo dao le
+我也是 40 wo ye shi
+好的 43 hao de
+可以的 41 ke yi de
+没事 42 mei shi
+真的 42 zhen de
+真的吗 40 zhen de ma
+谢谢大家 40 xie xie da jia
+不客气 41 bu ke qi
+没关系 41 mei guan xi
+收到 40 shou dao
+拜拜 40 bai bai
+晚点 38 wan dian
+玩得开心 40 wan de kai xin
+快进 39 kuai jin
+快退 39 kuai tui
+暂停 39 zan ting
+倍速 39 bei su
+字幕 33 zi mu
+打开字幕 39 da kai zi mu
+一键 37 yi jian
+一键安装 39 yi jian an zhuang
+已投币 40 yi tou bi
+前方高能 40 qian fang gao neng
+下次一定 40 xia ci yi ding
+太好看了 40 tai hao kan le
+好看 40 hao kan
+弹幕护体 39 dan mu hu ti
+看直播 39 kan zhi bo
+直播间 39 zhi bo jian
+番剧 39 fan ju
+播放列表 39 bo fang lie biao
+音乐 40 yin yue
+听音乐 40 ting yin yue
+网易云音乐 40 wang yi yun yin yue
+分享 39 fen xiang
+评论区 39 ping lun qu
+新版本 39 xin ban ben
+更新日志 39 geng xin ri zhi
+修复 39 xiu fu
+优化 39 you hua
+加载 39 jia zai
+卡顿 39 ka dun
+掉帧 39 diao zhen
+帧率 39 zhen lv
+闪退 39 shan tui
+崩溃 39 beng kui
+黑屏 39 hei ping
+控制器 39 kong zhi qi
+按键 33 an jian
+按键设置 39 an jian she zhi
+剪贴板 39 jian tie ban
+触摸屏 39 chu mo ping
+全键盘 39 quan jian pan
+切换输入法 39 qie huan shu ru fa
+全拼 39 quan pin
+简拼 39 jian pin
+掌上 37 zhang shang
+宝箱 39 bao xiang
+神瞳 39 shen tong
+须弥 39 xu mi
+枫丹 39 feng dan
+纳塔 39 na ta
+蒙德 39 meng de
+鸣潮 39 ming chao
+星穹铁道 39 xing qiong tie dao
+绝区零 39 jue qu ling
+艾尔登法环 39 ai er deng fa huan
+黑神话 39 hei shen hua
+怪物猎人 39 guai wu lie ren
+荒野大镖客 39 huang ye da biao ke
+赛博朋克 39 sai bo peng ke
+上班 39 shang ban
+下班 39 xia ban
+明天见 40 ming tian jian
+明天 40 ming tian
+晚饭 39 wan fan
+一起 41 yi qi
+能不能 39 neng bu neng
+在不在 39 zai bu zai
+有时间 39 you shi jian
+有空 39 you kong
+做什么 39 zuo shen me
+干什么 40 gan shen me
+现在 41 xian zai

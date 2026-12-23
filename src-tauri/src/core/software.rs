@@ -1,4 +1,4 @@
-//! Pure-Rust Software Hub ("软件专区") & Bilibili Dual-Mode Engine.
+//! Software Hub ("软件专区") & Bilibili Dual-Mode Engine.
 //!
 //! Architecture & Compliance:
 //! - Strictly official upstream installers and browser WebApps only (starting with Bilibili
@@ -202,12 +202,60 @@ pub struct SoftwareStorageSummary {
     pub total_bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowsDisplaySettings {
+    pub hide_title_bar: bool,
+    pub fit_work_area: bool,
+    /// None leaves Chromium's normal DPI detection intact, even on an external display.
+    pub scale_percent: Option<u8>,
+}
+
+impl WindowsDisplaySettings {
+    fn scale_flag(self) -> CoreResult<Option<&'static str>> {
+        match self.scale_percent {
+            None => Ok(None),
+            Some(80) => Ok(Some("--force-device-scale-factor=0.8")),
+            Some(90) => Ok(Some("--force-device-scale-factor=0.9")),
+            Some(100) => Ok(Some("--force-device-scale-factor=1")),
+            Some(_) => Err(CoreError::InvalidInput(
+                "界面缩放仅支持跟随系统、80%、90% 或 100%".into(),
+            )),
+        }
+    }
+
+    // Run once per desktop launch. The EWMH window manager knows the current
+    // monitor's work area (including panels), even after a dock/monitor change.
+    fn append_window_setup(self, script: &mut String) {
+        if !self.hide_title_bar && !self.fit_work_area {
+            return;
+        }
+        script.push_str(
+            r#"if [[ -n "${DISPLAY:-}" && "${XDG_CURRENT_DESKTOP:-}" != *gamescope* ]] && command -v python3 >/dev/null; then
+    export LINDECK_BILI_LAUNCH="$$-$RANDOM-$RANDOM"
+"#,
+        );
+        script.push_str(&format!(
+            "    python3 -I -S - {} {} >/dev/null 2>&1 <<'LINDECK_BILI_WINDOW' &\n",
+            u8::from(self.hide_title_bar),
+            u8::from(self.fit_work_area)
+        ));
+        script.push_str(
+            include_str!("software/window.py")
+                .replace("\r\n", "\n")
+                .trim_end(),
+        );
+        script.push_str("\nLINDECK_BILI_WINDOW\nfi\n");
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoftwareProfile {
     pub app_id: String,
     pub default_mode: String,
     pub proton_tool_id: Option<String>,
+    pub windows_display: WindowsDisplaySettings,
     pub render_mode: RenderMode,
     pub enable_in_process_gpu: bool,
     pub enable_proton_log: bool,
@@ -229,6 +277,7 @@ impl Default for SoftwareProfile {
             app_id: String::new(),
             default_mode: "windows".into(),
             proton_tool_id: None,
+            windows_display: WindowsDisplaySettings::default(),
             render_mode: RenderMode::Auto,
             enable_in_process_gpu: false,
             enable_proton_log: false,
@@ -358,6 +407,7 @@ pub struct SoftwareProfileUpdateReq {
     pub app_id: String,
     pub default_mode: Option<String>,
     pub proton_tool_id: Option<String>,
+    pub windows_display: Option<WindowsDisplaySettings>,
     pub render_mode: Option<RenderMode>,
     pub enable_in_process_gpu: Option<bool>,
     pub enable_proton_log: Option<bool>,
@@ -3517,6 +3567,7 @@ pub struct WindowsWrapperSpec {
     pub runtime_entry_point: Option<PathBuf>,
     pub target_exe_path: PathBuf,
     pub logs_dir: PathBuf,
+    pub windows_display: WindowsDisplaySettings,
     pub render_mode: RenderMode,
     pub enable_in_process_gpu: bool,
     pub enable_proton_log: bool,
@@ -3538,6 +3589,7 @@ pub fn generate_windows_wrapper_script(spec: &WindowsWrapperSpec) -> CoreResult<
         "# Managed by LinDeck Software Hub (standalone wrapper, safe to invoke from Desktop)\n",
     );
     script.push_str("set -euo pipefail\n");
+    spec.windows_display.append_window_setup(&mut script);
     script.push_str(&format!("export STEAM_COMPAT_DATA_PATH={}\n", q_compat));
     script.push_str(&format!(
         "export STEAM_COMPAT_CLIENT_INSTALL_PATH={}\n",
@@ -3567,7 +3619,8 @@ pub fn generate_windows_wrapper_script(spec: &WindowsWrapperSpec) -> CoreResult<
         script.push_str(&format!("export LC_CTYPE={}\n", q_locale));
     }
 
-    let flags = build_windows_render_flags(spec.render_mode, spec.enable_in_process_gpu);
+    let mut flags = build_windows_render_flags(spec.render_mode, spec.enable_in_process_gpu);
+    flags.extend(spec.windows_display.scale_flag()?);
     let mut quoted_flags = String::new();
     for flag in flags {
         quoted_flags.push(' ');
@@ -4361,6 +4414,7 @@ fn ensure_windows_wrapper_written(
         runtime_entry_point: env.runtime.entry_point.clone(),
         target_exe_path: target_exe.to_path_buf(),
         logs_dir,
+        windows_display: profile.windows_display,
         render_mode: profile.render_mode,
         enable_in_process_gpu: profile.enable_in_process_gpu,
         enable_proton_log: profile.enable_proton_log,
@@ -5551,6 +5605,7 @@ pub fn update_software_profile_with_roots(
 
     let _operation = SoftwareOperation::begin(app_dir.clone())?;
     let refresh_windows = req.proton_tool_id.is_some()
+        || req.windows_display.is_some()
         || req.render_mode.is_some()
         || req.enable_in_process_gpu.is_some()
         || req.enable_proton_log.is_some()
@@ -5577,6 +5632,10 @@ pub fn update_software_profile_with_roots(
             }
             let trimmed = proton_id.trim();
             p.proton_tool_id = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        }
+        if let Some(display) = req.windows_display {
+            display.scale_flag()?;
+            p.windows_display = display;
         }
         if let Some(rm) = req.render_mode {
             p.render_mode = rm;
@@ -7313,6 +7372,7 @@ mod tests {
                 "/home/deck/.local/share/lindeck/software/bilibili/prefix/pfx/drive_c/Program Files/bilibili/Bilibili.exe",
             ),
             logs_dir: PathBuf::from("/home/deck/.local/share/lindeck/software/bilibili/logs"),
+            windows_display: WindowsDisplaySettings::default(),
             render_mode: mode,
             enable_in_process_gpu: false,
             enable_proton_log: false,
@@ -7336,6 +7396,36 @@ mod tests {
         assert!(!auto_sh.contains("--in-process-gpu"));
         assert!(!auto_sh.contains("PROTON_USE_WINED3D"));
         assert!(!auto_sh.contains("PROTON_LOG"));
+
+        for (hide, fit, scale, factor, args) in [
+            (true, false, Some(80), Some("0.8"), Some("1 0")),
+            (false, true, None, None, Some("0 1")),
+            (false, false, Some(100), Some("1"), None),
+            (true, true, Some(90), Some("0.9"), Some("1 1")),
+        ] {
+            let mut spec = base_spec(RenderMode::Auto);
+            spec.windows_display = WindowsDisplaySettings {
+                hide_title_bar: hide,
+                fit_work_area: fit,
+                scale_percent: scale,
+            };
+            let script = generate_windows_wrapper_script(&spec).unwrap();
+            assert_eq!(
+                script.contains("force-device-scale-factor"),
+                factor.is_some()
+            );
+            if let Some(factor) = factor {
+                assert!(
+                    script.ends_with(&format!("'--force-device-scale-factor={factor}' \"$@\"\n"))
+                );
+            }
+            assert_eq!(script.contains("LINDECK_BILI_LAUNCH"), args.is_some());
+            if let Some(args) = args {
+                assert!(script.contains(&format!("python3 -I -S - {args} ")));
+                assert!(script.contains("\nLINDECK_BILI_WINDOW\nfi\n"));
+                assert!(!script.contains('\r'));
+            }
+        }
         assert!(auto_sh.contains("--verb=waitforexitandrun -- '/home/deck/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton' waitforexitandrun"));
 
         // 2. DisableVideoDecode
@@ -7360,6 +7450,102 @@ mod tests {
         assert!(wined3d_sh.contains("'--in-process-gpu'"));
         assert!(!wined3d_sh.contains("--no-sandbox"));
         assert!(!wined3d_sh.contains("XMODIFIERS"));
+    }
+
+    #[test]
+    fn windows_display_settings_refresh_and_restore_existing_shortcuts() {
+        let home = make_temp_dir("windows_display");
+        let data = home.join(".local/share/lindeck");
+        let db = Database::open(&data.join("lindeck.db")).unwrap();
+        let steamapps = home.join(".local/share/Steam/steamapps");
+        let proton = steamapps.join("common/Proton 9/proton");
+        std::fs::create_dir_all(proton.parent().unwrap()).unwrap();
+        std::fs::write(&proton, b"#!/bin/sh\n").unwrap();
+        std::fs::write(
+            steamapps.join("appmanifest_2805730.acf"),
+            "\"AppState\"\n{\n\"appid\" \"2805730\"\n\"name\" \"Proton 9\"\n\"installdir\" \"Proton 9\"\n}\n",
+        )
+        .unwrap();
+        let app = software_app_dir_with_data(&data, BILIBILI_APP_ID);
+        let exe = software_prefix_dir(&app).join("pfx/drive_c/Program Files/bilibili/哔哩哔哩.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, build_synthetic_pe(1024, 128)).unwrap();
+        let update = |display| {
+            update_software_profile_with_roots(
+                &db,
+                SoftwareProfileUpdateReq {
+                    app_id: BILIBILI_APP_ID.into(),
+                    windows_display: Some(display),
+                    ..Default::default()
+                },
+                &home,
+                &data,
+            )
+        };
+        mutate_profile_for_app(&db, BILIBILI_APP_ID, |p| {
+            p.detected_exe_path = Some(exe.to_string_lossy().into_owned());
+            p.proton_tool_id = Some("proton_9".into());
+            p.render_mode = RenderMode::DisableGpu;
+            p.default_mode = "webapp".into();
+            p.webapp_experimental_vaapi = true;
+            Ok(())
+        })
+        .unwrap();
+        let shortcut = sync_software_shortcut_with_roots(
+            &db,
+            BILIBILI_APP_ID,
+            "windows",
+            true,
+            &home,
+            &data,
+            None,
+            None,
+            &home.join("flatpak"),
+            false,
+            false,
+        )
+        .unwrap();
+        let desktop = std::fs::read_to_string(&shortcut.desktop_path).unwrap();
+        assert!(desktop.contains("launch-windows.sh"));
+        let script = || std::fs::read_to_string(software_wrapper_path(&app)).unwrap();
+        let original = script();
+        assert!(!original.contains("LINDECK_BILI_LAUNCH"));
+        assert!(!original.contains("force-device-scale-factor"));
+        let handheld = WindowsDisplaySettings {
+            hide_title_bar: true,
+            fit_work_area: true,
+            scale_percent: Some(90),
+        };
+        update(handheld).unwrap();
+        let saved = script();
+        assert!(saved.contains("python3 -I -S - 1 1"));
+        assert!(saved.contains("'--disable-gpu' '--force-device-scale-factor=0.9' \"$@\""));
+        assert!(!saved.contains('\r'));
+        assert!(!saved.contains("--no-sandbox"));
+        assert!(update(WindowsDisplaySettings {
+            scale_percent: Some(81),
+            ..handheld
+        })
+        .is_err());
+        assert_eq!(script(), saved);
+        assert_eq!(
+            load_profile_for_app(&db, BILIBILI_APP_ID)
+                .unwrap()
+                .windows_display,
+            handheld
+        );
+
+        let reset = update(WindowsDisplaySettings::default()).unwrap();
+        assert_eq!(script(), original);
+        assert_eq!(reset.default_mode, "webapp");
+        assert!(reset.webapp_experimental_vaapi);
+        assert_eq!(reset.render_mode, RenderMode::DisableGpu);
+        assert_eq!(
+            std::fs::read_to_string(&shortcut.desktop_path).unwrap(),
+            desktop
+        );
+        drop(db);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -7838,6 +8024,7 @@ mod tests {
             serde_json::from_str(r#"{"app_id":"bilibili"}"#).expect("partial profile");
         assert_eq!(partial.default_mode, "windows");
         assert_eq!(partial.render_mode, RenderMode::Auto);
+        assert_eq!(partial.windows_display, WindowsDisplaySettings::default());
         assert!(!partial.enable_in_process_gpu);
         assert!(!partial.enable_proton_log);
         assert!(partial.enable_fcitx_xim);

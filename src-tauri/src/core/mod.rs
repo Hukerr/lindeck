@@ -34,4 +34,5 @@ pub mod steam;
 pub mod steam_keyboard;
 pub mod steam_vdf;
 pub mod system_ops;
+pub mod touch_keyboard;
 pub mod updater;

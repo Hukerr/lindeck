@@ -5,8 +5,20 @@ export type Phase = "loading" | "playing" | "paused" | "buffering" | "ended" | "
 export type Access = "guest" | "signed" | "unknown";
 export type Report = { phase: Phase; time?: number; muted?: boolean; height?: number; access?: Access };
 export type Command = "poll" | "toggle" | "back" | "ahead" | "pause" | "play";
-export type View = ReturnType<typeof Router.WindowStore.GamepadUIMainWindowInstance.CreateBrowserView>;
+type SteamView = ReturnType<typeof Router.WindowStore.GamepadUIMainWindowInstance.CreateBrowserView>;
+export type View = Pick<SteamView, "GetBrowser" | "LoadURL" | "Destroy"> & { readonly Title?: string };
 type Popup = ReturnType<View["GetBrowser"]>;
+
+// Some Steam clients expose focus/activation methods but reject their use
+// on a non-interactive popup. The page can still be shown and controlled.
+export function releaseFocus(popup?: Popup) {
+  try { popup?.SetFocus?.(false); } catch { /* The side menu owns focus. */ }
+}
+
+function activate(popup: Popup) {
+  try { popup.NotifyUserActivation?.(); } catch { /* User can start playback manually. */ }
+}
+
 type Params = {
   bvid: string; cid: number; duration: number; seq: number; command: Command; volume: number; speed: number;
   quality: Settings["quality"];
@@ -132,7 +144,7 @@ export class Player {
     popup.on("focus-changed", this.onFocus);
     this.lastReply = this.lastFrame = Date.now();
     this.place(settings, panel, true);
-    popup.NotifyUserActivation?.();
+    activate(popup);
     view.LoadURL(playerURL(this.episode, from, paused));
   }
 
@@ -149,13 +161,13 @@ export class Player {
   };
 
   private onError = (code: number, url: string) => {
-    if (this.view && code !== -3 && url.startsWith("https://player.bilibili.com/player.html")) {
+    if (this.view && code !== -3 && url?.startsWith("https://player.bilibili.com/player.html")) {
       this.notify({ phase: "failed" });
     }
   };
 
   private onFocus = (focused: boolean) => {
-    if (focused) this.browser?.SetFocus(false);
+    if (focused) releaseFocus(this.browser);
   };
 
   place(settings: Settings, panel: boolean, visible: boolean) {
@@ -168,7 +180,7 @@ export class Player {
     }
     if (visible !== this.visible) {
       popup.SetVisible(visible);
-      popup.SetFocus(false);
+      releaseFocus(popup);
       this.visible = visible;
     }
   }
@@ -176,11 +188,11 @@ export class Player {
   send(command: Command, settings: Settings) {
     if (!this.browser || !this.view) return;
     if (command === "poll") {
-      this.onTitle(this.view.Title);
+      if (this.view.Title) this.onTitle(this.view.Title);
       if (!this.browser) return;
       if (Date.now() - this.lastReply > 15000) this.notify({ phase: "unavailable" });
     } else if (command === "toggle" || command === "play") {
-      this.browser.NotifyUserActivation?.();
+      activate(this.browser);
     }
     const action = this.startPaused && command === "poll" ? "pause" : command;
     this.browser.LoadURL(controlURL(this.episode, ++this.sent, action, settings));

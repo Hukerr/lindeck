@@ -8,6 +8,7 @@ export const VIDEO = LIYUE + ":video";
 export const GEO = LIYUE + ":oculi";
 export const PILLARS = LIYUE + ":ly-box-77";
 export const COMPLETE = LIYUE + ":complete";
+export const ADDED = LIYUE + ":added";
 
 // Suggest a condition to check, never claim to know what is in the player's bag.
 const amber = new Set([26629,2744,43488,2754,2756,26628,26627,2746,26626,26625]);

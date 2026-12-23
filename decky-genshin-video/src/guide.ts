@@ -10,7 +10,9 @@ export interface Host {
   write(state: Save): Promise<void>;
   game(): Game;
   menuOpen(): boolean;
-  openView(): View;
+  openViews(preferred?: View): Iterable<View>;
+  openLoginPage(): boolean;
+  requestComposition(): (() => void) | undefined;
   listen(handler: Handler): Subscription;
 }
 
@@ -34,6 +36,9 @@ export class VideoGuide {
   private idleView?: View;
   private interrupted?: { episode: Episode; time: number; paused: boolean };
   private loginOpened = 0;
+  private releaseComposition?: () => void;
+  panelOnly = false;
+  offerLoginPage = false;
   loginHint = "";
   access: Access = "unknown";
   height = 0;
@@ -151,6 +156,7 @@ export class VideoGuide {
   setPanel(open: boolean) {
     this.panel = open;
     if (!open && (this.login || this.idleView)) this.stop();
+    if (!open && this.panelOnly) this.stop("当前 Steam 只能在侧栏打开时显示视频，收起后已停止播放。");
     this.held.clear();
     this.updateTimer();
     this.tick(false);
@@ -189,12 +195,24 @@ export class VideoGuide {
     if (changed) this.notify();
   }
 
+  private updateComposition() {
+    if (!this.current || this.hidden) {
+      try { this.releaseComposition?.(); } catch { /* Window already closed. */ }
+      this.releaseComposition = undefined;
+    } else if (!this.releaseComposition) {
+      try { this.releaseComposition = this.host.requestComposition(); }
+      catch { /* Keep playback available while the side menu is open. */ }
+    }
+    this.panelOnly = !!this.current && !this.hidden && !this.releaseComposition;
+  }
+
   private place() {
     try {
       this.login?.place();
       this.player?.place(this.settings, this.panel || this.host.menuOpen(), !this.hidden);
     } catch {
-      this.stop("Steam 无法显示视频浮窗，请更新客户端后重试。");
+      if (this.login) this.loginFailed("Steam 无法显示扫码窗口，可改用 Steam 网页登录。");
+      else this.stop("Steam 无法显示视频浮窗，请更新客户端后重试。");
     }
   }
 
@@ -211,17 +229,46 @@ export class VideoGuide {
     this.interrupted = resume;
     this.activeId = this.game.id;
     this.loginOpened = Date.now();
-    const login = this.login = new Login(
-      () => { if (this.login === login) this.finishLogin(); },
-      () => { if (this.login === login) this.stop("无法加载 B 站官方登录页，请检查网络后重试。"); },
-    );
-    try {
-      login.open(this.host.openView());
-    } catch {
-      this.stop("无法打开 Steam 浏览器，请在游戏模式检查客户端版本。");
+    let attempted = false;
+    for (const view of this.host.openViews()) {
+      attempted = true;
+      const login = this.login = new Login(
+        () => { if (this.login === login) this.finishLogin(); },
+        () => { if (this.login === login) this.loginFailed("无法加载 B 站官方登录页，请检查网络或改用 Steam 网页。"); },
+      );
+      try {
+        login.open(view);
+      } catch {
+        if (this.login !== login) return;
+        this.login = undefined;
+        try { login.close(); } catch { /* A stale window can reject cleanup too. */ }
+        continue;
+      }
+      this.notify();
       return;
     }
+    this.loginFailed(attempted ? "扫码窗口初始化失败，可改用 Steam 网页登录。" : "Steam 无法创建扫码窗口，可改用 Steam 网页登录。");
+  }
+
+  private loginFailed(message: string) {
+    this.release();
+    this.error = message;
+    this.offerLoginPage = true;
     this.notify();
+  }
+
+  openLoginPage() {
+    if (!this.panel || this.disposed || (!this.login && !this.offerLoginPage)) return;
+    this.release();
+    this.error = "";
+    this.loginHint = "请重新播放以确认登录状态。Steam 网页与播放器可能不共享登录状态。";
+    try {
+      if (this.host.openLoginPage()) {
+        this.notify();
+        return;
+      }
+    } catch { /* No other browser can reliably share the Steam session. */ }
+    this.loginFailed("Steam 网页也无法打开。请在游戏模式重启 Steam 和 Decky 后重试。");
   }
 
   refreshLogin() {
@@ -229,7 +276,7 @@ export class VideoGuide {
     try {
       this.loginOpened = Date.now();
       this.login.refresh();
-    } catch { this.stop("登录页刷新失败，请重新打开。"); }
+    } catch { this.loginFailed("登录页刷新失败，请重新打开或改用 Steam 网页。"); }
   }
 
   finishLogin() {
@@ -272,16 +319,30 @@ export class VideoGuide {
     this.activeId = this.game.id;
     this.time = seconds(episode.part, from);
     this.phase = "loading";
-    const player = this.player = new Player(episode, report => {
-      if (this.player === player && !this.disposed) this.onReport(report);
-    });
-    try {
-      player.open(view ?? this.host.openView(), this.time, this.settings, this.panel, paused);
-    } catch {
+    for (const candidate of this.host.openViews(view)) {
+      const player = this.player = new Player(episode, report => {
+        if (this.player === player && !this.disposed) this.onReport(report);
+      });
+      try {
+        player.open(candidate, this.time, this.settings, this.panel, paused);
+      } catch {
+        if (this.player !== player) return false;
+        this.player = undefined;
+        try { player.close(); } catch { /* Continue with a fresh browser. */ }
+        continue;
+      }
+      if (this.player !== player) return false;
+      break;
+    }
+    if (!this.player) {
       this.stop("无法创建 Steam 视频浮窗。请在游戏模式下重试并检查客户端版本。");
       return false;
     }
-    if (player !== this.player) return false;
+    this.updateComposition();
+    if (this.panelOnly && !this.panel) {
+      this.stop("当前 Steam 只能在侧栏打开时显示视频。");
+      return false;
+    }
     this.updateTimer();
     this.updateInput();
     this.notify();
@@ -338,6 +399,11 @@ export class VideoGuide {
         this.send("pause");
         this.save();
       }
+      this.updateComposition();
+      if (this.panelOnly && !this.panel) {
+        this.stop("Steam 未能恢复视频浮窗，请打开侧栏重新播放。");
+        return;
+      }
       this.place();
       if (!this.hidden && this.resumeOnShow) this.send("play");
       this.notify();
@@ -375,6 +441,8 @@ export class VideoGuide {
   private release() {
     if (this.current) this.save();
     this.current = undefined;
+    this.updateComposition();
+    this.offerLoginPage = false;
     const player = this.player;
     const login = this.login;
     const idleView = this.idleView;

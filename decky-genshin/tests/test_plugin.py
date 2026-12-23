@@ -168,6 +168,111 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await plugin.get_progress(), state)
             await plugin._unload()
 
+    async def test_smart_copy_survives_restart_without_rewriting_original(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(main, "decky", Mock(DECKY_PLUGIN_SETTINGS_DIR=folder)):
+            original = Path(folder) / "progress.json"
+            baseline = b'{ "route": "legacy", "progress": {"legacy": {"index": 55}} }\n'
+            original.write_bytes(baseline)
+            path = Path(folder) / "progress-smart.json"
+            ledger = {"confirmed": [2614], "visited": [3703], "cursor": {"guide:璃月": 3941}}
+            copy = {"version": 1, "active": True, "anchor": 3941, "state": {"ledger": ledger}}
+            plugin = main.Plugin()
+            await plugin._main()
+            try:
+                self.assertIsNone(await plugin.get_smart_progress())
+                self.assertFalse(path.exists())
+                await plugin.save_smart_progress(copy, None)
+                ledger["confirmed"].append(3941)
+                await plugin.save_smart_progress(copy, True)
+                with self.assertRaises(ValueError):
+                    await plugin.save_smart_progress(copy, None)
+                with self.assertRaises(ValueError):
+                    await plugin.save_progress({"route": "stale"})
+                self.assertEqual(json.loads(path.read_bytes()), copy)
+                self.assertEqual(original.read_bytes(), baseline)
+            finally:
+                await plugin._unload()
+
+            plugin = main.Plugin()
+            await plugin._main()
+            try:
+                with self.assertRaises(ValueError):
+                    await plugin.save_progress({})
+                self.assertEqual(await plugin.get_smart_progress(), copy)
+                self.assertEqual(await plugin.get_progress(), json.loads(baseline))
+                await plugin.save_smart_progress(dict(copy, active=False), True)
+                self.assertEqual(original.read_bytes(), baseline)
+                with self.assertRaises(ValueError):
+                    await plugin.save_smart_progress(copy, True)
+                await plugin.save_progress({"route": "old", "ledger": ledger})
+                self.assertEqual((await plugin.get_progress())["route"], "old")
+                await plugin.save_smart_progress(copy, False)
+                self.assertEqual(await plugin.get_smart_progress(), copy)
+                self.assertEqual((await plugin.get_progress())["route"], "old")
+            finally:
+                await plugin._unload()
+
+    def test_smart_source_is_fixed_across_map_changes_and_legacy_saves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "progress-smart.json"
+            ledger = {"confirmed": [12843], "visited": [], "cursor": {}}
+            state = {"route": "guide:渊下宫:complete", "ledger": ledger}
+            data = {"version": 1, "active": True, "state": state, "anchor": 12843, "source": "guide:稻妻"}
+            main._write_smart(path, data, None)
+            before = path.read_bytes()
+            for source in ("guide:渊下宫", "guide:璃月", "guide:稻妻:complete", "unknown", None):
+                with self.assertRaises(ValueError):
+                    main._write_smart(path, dict(data, source=source), True)
+            legacy = dict(data)
+            del legacy["source"]
+            with self.assertRaises(ValueError):
+                main._write_smart(path, legacy, True)
+            self.assertEqual(path.read_bytes(), before)
+            main._save(path, legacy)
+            with self.assertRaises(ValueError):
+                main._write_smart(path, data, True)
+            main._write_smart(path, dict(legacy, source="guide:璃月"), True)
+            self.assertEqual(main._read_smart(path)["source"], "guide:璃月")
+
+    async def test_smart_failure_or_stale_client_cannot_clobber_either_save(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(main, "decky", Mock(DECKY_PLUGIN_SETTINGS_DIR=folder)):
+            original = Path(folder) / "progress.json"
+            baseline = b'{"progress":{"legacy":{"index":55}}}'
+            original.write_bytes(baseline)
+            path = Path(folder) / "progress-smart.json"
+            copy = {"version": 1, "active": True, "anchor": None,
+                    "state": {"ledger": {"confirmed": [1], "visited": [], "cursor": {}}}}
+            plugin = main.Plugin()
+            await plugin._main()
+            try:
+                for invalid in (dict(copy, active=1), dict(copy, version=2), dict(copy, state={}),
+                                dict(copy, anchor="invalid"), dict(copy, extra="x" * main.PROGRESS_LIMIT)):
+                    with self.assertRaises(ValueError):
+                        await plugin.save_smart_progress(invalid, None)
+                self.assertFalse(path.exists())
+                self.assertIsNone(await plugin.get_smart_progress())
+                # An older instance still has the pre-switch snapshot.
+                main._save(path, copy)
+                with self.assertRaises(ValueError):
+                    await plugin.save_progress({})
+                snapshot = path.read_bytes()
+                with patch.object(main.os, "fsync", side_effect=OSError("disk full")):
+                    with self.assertRaises(OSError):
+                        await plugin.save_smart_progress(dict(copy, active=False), True)
+                self.assertEqual(path.read_bytes(), snapshot)
+                self.assertEqual(set(Path(folder).iterdir()), {original, path})
+                path.write_bytes(b"{")
+                with self.assertRaises(ValueError):
+                    await plugin.save_smart_progress(copy, None)
+                self.assertEqual(path.read_bytes(), b"{")
+                path.unlink()
+                path.hardlink_to(original)
+                with self.assertRaises(ValueError):
+                    await plugin.save_smart_progress(copy, None)
+                self.assertEqual(original.read_bytes(), baseline)
+            finally:
+                await plugin._unload()
+
     def test_progress_size_is_measured_in_utf8_bytes_and_oversized_state_survives(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "child" / "progress.json"

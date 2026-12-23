@@ -22,10 +22,13 @@ fn setup_tray(app: &tauri::App, is_gamescope: bool) -> bool {
     let Ok(show_item) = MenuItem::with_id(app, "show", "显示 LinDeck", true, None::<&str>) else {
         return false;
     };
+    let Ok(keyboard_item) = MenuItem::with_id(app, "keyboard", "打开触屏键盘", true, None::<&str>) else {
+        return false;
+    };
     let Ok(quit_item) = MenuItem::with_id(app, "quit", "退出 LinDeck", true, None::<&str>) else {
         return false;
     };
-    let Ok(menu) = Menu::with_items(app, &[&show_item, &quit_item]) else {
+    let Ok(menu) = Menu::with_items(app, &[&show_item, &keyboard_item, &quit_item]) else {
         return false;
     };
 
@@ -40,6 +43,19 @@ fn setup_tray(app: &tauri::App, is_gamescope: bool) -> bool {
                     let _ = win.unminimize();
                     let _ = win.set_focus();
                 }
+            }
+            "keyboard" => {
+                let handle = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    use crate::core::touch_keyboard::{control, Action};
+                    if let Err(err) = control(Action::Show, false) {
+                        eprintln!("触屏键盘未能打开，{err}");
+                        if let Some(win) = handle.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                        }
+                    }
+                });
             }
             "quit" => {
                 if let Some(st) = app.try_state::<AppState>() {
@@ -446,6 +462,7 @@ pub fn run() {
             commands::pick_epic_install_dir,
             commands::open_epic_folder,
             commands::inspect_ime_hub,
+            commands::touch_keyboard,
             commands::inspect_steam_keyboard,
             commands::configure_steam_keyboard,
             commands::start_ime_setup,
@@ -486,6 +503,7 @@ pub fn run() {
             inhibit_on_exit.release();
             let _ = lan_drop_on_exit.stop();
             let _ = remote_input_on_exit.stop();
+            let _ = core::touch_keyboard::control(core::touch_keyboard::Action::Stop, false);
         }
     });
 }

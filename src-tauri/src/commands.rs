@@ -6240,6 +6240,18 @@ pub async fn inspect_ime_hub(state: State<'_, AppState>) -> Result<ImeHubOvervie
 }
 
 #[tauri::command]
+pub async fn touch_keyboard(
+    action: crate::core::touch_keyboard::Action,
+    authorize: bool,
+) -> Result<crate::core::touch_keyboard::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::touch_keyboard::control(action, authorize)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn inspect_steam_keyboard(
     state: State<'_, AppState>,
 ) -> Result<crate::core::steam_keyboard::SteamKeyboardReport, String> {

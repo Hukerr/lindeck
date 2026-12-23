@@ -21,11 +21,14 @@ async function harness(initial = null, write) {
     write: write ?? (async value => context.saves.push(structuredClone(value))),
     game: () => context.game,
     menuOpen: () => context.menu,
+    requestComposition() { return () => {}; },
+    openLoginPage() { return false; },
     listen(handler) {
       context.input = handler;
       return { unregister() { context.input = undefined; } };
     },
-    openView() {
+    *openViews(preferred) {
+      if (preferred) yield preferred;
       const events = new Map();
       const commands = [];
       const view = {
@@ -47,7 +50,7 @@ async function harness(initial = null, write) {
         report(value) { events.get("set-title")(`LDGV:${this.query.get("cid")}:${commands.length}:${value}`); },
       };
       context.views.push(view);
-      return view;
+      yield view;
     },
   };
   const guide = new VideoGuide([series], host);

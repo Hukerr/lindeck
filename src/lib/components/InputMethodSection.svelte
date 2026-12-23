@@ -59,6 +59,7 @@
   } from "../ime_api";
   import { portal } from "../portal";
   import { toast } from "../toast.svelte";
+  import TouchKeyboard from "./TouchKeyboard.svelte";
 
   let {
     onNavigateGameMode,
@@ -115,8 +116,7 @@
   let imeComposingText = $state<string>("");
   let imeCommitCount = $state<number>(0);
 
-  // Focused 3-tab view switcher so every IME workflow fits cleanly inside 1280x800
-  let imeSubTab = $state<"phone" | "fcitx5" | "gamemode">("phone");
+  let imeSubTab = $state<"touch" | "phone" | "fcitx5" | "gamemode">("touch");
 
   // Collapsible panels & Restore modal
   let showAppGuide = $state<boolean>(false);
@@ -791,6 +791,18 @@
       <button
         type="button"
         role="tab"
+        aria-selected={imeSubTab === "touch"}
+        onclick={() => { keyboardConfirm = null; imeSubTab = "touch"; }}
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors {imeSubTab === 'touch'
+          ? 'ld-seg-active text-ink'
+          : 'text-ink-muted hover:text-ink'}"
+      >
+        <Keyboard class="h-3.5 w-3.5 {imeSubTab === 'touch' ? 'text-accent' : ''}" />
+        <span>掌机触屏键盘</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
         aria-selected={imeSubTab === "phone"}
         onclick={showPhoneClipboard}
         class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors {imeSubTab === 'phone'
@@ -836,7 +848,7 @@
 
     <div class="flex flex-wrap items-center gap-2 shrink-0">
       {#if hub}
-        <span class="text-xs font-mono text-ink-muted hidden sm:inline">
+        <span class="text-xs font-mono text-ink-muted hidden xl:inline">
           {hub.is_wayland ? "Wayland" : hub.session_type.toUpperCase()} · 桌面 Fcitx5 {hub.fcitx5_state_label}
         </span>
       {/if}
@@ -852,7 +864,9 @@
     </div>
   </div>
 
-  {#if loading && !hub}
+  {#if imeSubTab === "touch"}
+    <TouchKeyboard />
+  {:else if loading && !hub}
     <div class="ld-glass-card p-6 text-sm text-ink-muted flex items-center gap-2.5">
       <RefreshCw class="h-4 w-4 animate-spin text-accent" />
       <span>正在探测输入法、剪贴板与局域网打字通道…</span>
