@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.29",
+    app_version: "0.9.30",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.29";
+  const latest = "0.9.30";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手 v0.9.1 优先读取 Steam Deck 物理背键`,
-    "- 在「游戏专区 → 原神」更新原神跑图助手并确认重启 Decky。已有进度会保留。",
-    "- 开始跟跑后，在「设置 → 背键」启用操作，查看内置手柄连接状态和每个按键的接收记录。",
-    "- 直读连接后，四个键都给助手用时可关闭原神布局里的整组背部握把。保留 Steam 映射的键请在助手中选「不使用」。",
+    `### LinDeck v${latest} 软件专区支持升级哔哩哔哩 Windows 官方客户端`,
+    "- 到「软件专区 → 桌面软件 → 哔哩哔哩」点击「检查更新」，比较当前版本和官网版本。检查不会下载安装包。",
+    "- 发现新版后，退出客户端并点击「升级至…」。请在官方向导中选择原安装目录，完成后点击「重新检测版本」。",
+    "- 当前版本取自主程序，清理安装包缓存后仍可检查。若版本未识别，请到「设置与排障」检查主程序路径并重新扫描。",
   ].join("\n");
 
   return {
-    current_version: "0.9.29",
+    current_version: "0.9.30",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

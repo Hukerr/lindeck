@@ -77,8 +77,8 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.29 内置 0.9.1，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。在「设置 → 背键」可单独配置四个背键，查看内置手柄连接状态和按键接收记录。详见[路线覆盖和使用说明](decky-genshin/README.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.29 内置 0.1.0。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件，支持九个地区的攻略跟跑、朝前导航和断点续跑。LinDeck v0.9.30 内置 0.9.1，请到「游戏专区 → 原神」安装或更新。在「路线 → 璃月」选择地表全收、神瞳补收或地下矿区等跑法。渊下宫和地下矿区分别使用独立地图。在「设置 → 背键」可单独配置四个背键，查看内置手柄连接状态和按键接收记录。详见[路线覆盖和使用说明](decky-genshin/README.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.30 内置 0.1.0。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -90,6 +90,12 @@
 - **自动识游戏与免解压探测**：内置 **46 款 Steam Deck 热门游戏画像**（UE4/5、RE Engine、Unity/BepInEx、Creation、SMAPI、LSPK 等）及未知游戏动态引擎识别，自动扫描 `~/Downloads` 候选模组包并智能剥离多层套娃目录。
 - **零额外空间与不可变原版备份**：同盘优先采用硬链接部署（零额外体积），覆盖冲突支持优先级排序，所有被替换的原版文件自动落盘至不可变备份区，停用或卸载即毫秒级无损还原。
 - **Proxy DLL 启动项助手**：自动识别 `dinput8` / `winhttp` / `version` / `dwmapi` 钩子库，一键生成 `WINEDLLOVERRIDES` 并只读核验 Steam `localconfig.vdf` 生效状态。
+
+### 软件专区 · 哔哩哔哩 Windows 官方客户端
+
+在「软件专区 → 桌面软件 → 哔哩哔哩」的 **Windows 官方客户端** 卡片上点击 **检查更新**。当前版本取自主程序，清理安装包缓存后仍可检查。检查只查询官方版本，不会下载安装包。
+
+发现新版时，先退出客户端，再点击 **升级至…**。LinDeck 会校验或下载官方安装包，在原 Proton 容器中打开安装向导。请选择原安装目录，完成后点击 **重新检测版本**。若版本未变，请确认向导已完成，并在「设置与排障」中检查主程序路径。升级不涉及网页独立窗口。
 
 ### 游戏专区 & 双通道网络诊断
 - **合规游戏专区（首期：《原神》国服官服首选）**：针对全新 SteamOS 未装浏览器导致跳转 Discover 的痛点，内置**免浏览器官方 CDN 直连下载器**（逐跳校验 HTTPS-443 白名单、断点续传、PE 文件头校验），自动检测 140 GB 空间并预警 `compatdata` 误删陷阱；无损读写二进制 `shortcuts.vdf` 与 `config.vdf`（写入前自动 `.lindeck.bak` 备份），一键绑定原生 Proton / GE-Proton、TF 卡挂载权限与 Steam Input 手柄模式，支持安装器到游戏本体两阶段无损切换目标，同时涵盖《云·原神》与通用 Windows `.exe` 一键导入。
@@ -105,7 +111,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.29/LinDeck-0.9.29-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.30/LinDeck-0.9.30-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -114,7 +120,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.29/LinDeck-0.9.29-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.30/LinDeck-0.9.30-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

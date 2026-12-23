@@ -41,7 +41,9 @@
   import {
     applySoftwareCjkFonts,
     backupSoftwarePrefix,
+    checkSoftwareUpdate,
     clearSoftwareCache,
+    compareClientVersions,
     downloadSoftwareInstaller,
     getSoftwareDownloadProgress,
     inspectSoftwareHub,
@@ -139,6 +141,10 @@
   let busyProfileKey = $state<string | null>(null);
   let busyCjkFonts = $state<boolean>(false);
   let busyLaunchInstaller = $state<boolean>(false);
+  let checkingUpdate = $state(false);
+  let latestVersion = $state<string | null>(null);
+  let updateError = $state<string | null>(null);
+  let upgradePending = $state(false);
   let busyRescan = $state<boolean>(false);
   let busyPickExe = $state<boolean>(false);
   let busyLaunchWindows = $state<boolean>(false);
@@ -244,8 +250,16 @@
     loading = true;
     try {
       const data = await inspectSoftwareHub();
-      if (destroyed || seq !== hubReqSeq) return;
+      if (destroyed || seq !== hubReqSeq) return false;
       hub = data;
+      const client = data.apps.find((app) => !app.roadmap_only)?.windows;
+      if (!client?.installed) {
+        latestVersion = updateError = null;
+        upgradePending = false;
+      } else if ((compareClientVersions(client.installed_version, latestVersion) ?? -1) >= 0) {
+        upgradePending = false;
+        updateError = null;
+      }
       if (showToast) {
         const protonCount = data.proton_tools.filter((p) => p.installed).length;
         const browserCount = data.browsers.filter((b) => b.installed).length;
@@ -253,9 +267,11 @@
           `软件专区环境已刷新（${protonCount} 个 Proton · ${browserCount} 个可用浏览器）`,
         );
       }
+      return true;
     } catch (e) {
-      if (destroyed || seq !== hubReqSeq) return;
+      if (destroyed || seq !== hubReqSeq) return false;
       toast.error(`探测软件专区环境失败：${String(e)}`);
+      return false;
     } finally {
       if (!destroyed && seq === hubReqSeq) {
         loading = false;
@@ -415,8 +431,36 @@
     }, 500);
   }
 
-  async function handleDownloadInstaller(app: SoftwareAppOverview, forceRedownload = false) {
-    if (busyDownload || destroyed) return;
+  async function handleCheckUpdate(app: SoftwareAppOverview) {
+    if (checkingUpdate || busyDownload || busyLaunchInstaller || destroyed) return;
+    checkingUpdate = true;
+    latestVersion = updateError = null;
+    try {
+      const [latest, refreshed] = await Promise.all([checkSoftwareUpdate(app.id), refreshHub()]);
+      if (!refreshed) {
+        if (!destroyed) updateError = "未能确认本机客户端版本，请重新检查更新";
+        return;
+      }
+      if (!destroyed && primaryApp?.id === app.id && primaryApp.windows.installed) {
+        latestVersion = latest;
+      }
+    } catch (e) {
+      if (!destroyed) updateError = e instanceof Error ? e.message : String(e);
+    } finally {
+      checkingUpdate = false;
+    }
+  }
+
+  async function handleDownloadInstaller(
+    app: SoftwareAppOverview,
+    forceRedownload = false,
+    updateTarget: string | null = null,
+  ) {
+    if (busyDownload || busyLaunchInstaller || checkingUpdate || destroyed) return;
+    if (updateTarget) {
+      updateError = null;
+      upgradePending = false;
+    }
     stopDownloadPoller();
     const token = ++downloadRunToken;
     busyDownload = true;
@@ -424,9 +468,9 @@
       active: true,
       app_id: app.id,
       stage: "checking_version",
-      version: app.windows.installer_version,
+      version: updateTarget,
       downloaded_bytes: 0,
-      total_bytes: app.windows.installer_size_bytes || 0,
+      total_bytes: 0,
       percent: 4,
       message: "正在向 api.bilibili.com 查询官方最新安装包版本…",
     };
@@ -434,7 +478,7 @@
     startDownloadPoller(token, false);
 
     try {
-      const res = await downloadSoftwareInstaller(app.id, forceRedownload);
+      const res = await downloadSoftwareInstaller(app.id, forceRedownload, updateTarget);
       if (destroyed || token !== downloadRunToken) return;
       downloadProgress = {
         active: false,
@@ -446,8 +490,12 @@
         percent: 100,
         message: res.message,
       };
-      toast.ok(res.message);
-      await refreshHub(false);
+      if (updateTarget) {
+        if (res.version !== updateTarget) throw new Error("安装包版本已变化，请重新检查更新");
+      } else {
+        toast.ok(res.message);
+        await refreshHub(false);
+      }
     } catch (e) {
       if (destroyed || token !== downloadRunToken) return;
       downloadProgress = {
@@ -460,8 +508,10 @@
         percent: downloadProgress?.percent ?? 0,
         message: String(e),
       };
+      if (updateTarget) updateError = e instanceof Error ? e.message : String(e);
       toast.error(`下载官方安装包失败：${String(e)}`);
       await refreshHub(false);
+      return;
     } finally {
       if (token === downloadRunToken) {
         stopDownloadPoller();
@@ -469,6 +519,10 @@
           busyDownload = false;
         }
       }
+    }
+    // Never auto-launch from a resumed download or after leaving the software view.
+    if (updateTarget && !destroyed && token === downloadRunToken) {
+      await handleLaunchInstaller(app, updateTarget);
     }
   }
 
@@ -486,17 +540,24 @@
     }
   }
 
-  async function handleLaunchInstaller(app: SoftwareAppOverview) {
-    if (busyLaunchInstaller || busyLaunchWindows || busyDownload) return;
+  async function handleLaunchInstaller(app: SoftwareAppOverview, updateTarget: string | null = null) {
+    if (busyLaunchInstaller || busyDownload) return;
+    if (busyLaunchWindows) {
+      if (updateTarget) updateError = "客户端正在启动，请先退出客户端再升级。";
+      return;
+    }
     busyLaunchInstaller = true;
     windowsLaunchAlert = null;
     try {
-      const res = await launchSoftwareInstaller(app.id);
+      const res = await launchSoftwareInstaller(app.id, updateTarget);
+      if (destroyed) return;
+      upgradePending = Boolean(updateTarget);
       toast.ok(res.message);
       await refreshHub(false);
     } catch (e) {
       const message = `启动官方安装器失败：${String(e)}`;
-      windowsLaunchAlert = { appId: app.id, message, suggestWebapp: true };
+      if (updateTarget) updateError = message;
+      else windowsLaunchAlert = { appId: app.id, message, suggestWebapp: true };
       toast.error(message);
       await refreshHub(false);
     } finally {
@@ -509,8 +570,17 @@
     busyRescan = true;
     try {
       const res = await rescanSoftwareWindowsExe(app.id);
-      await refreshHub(false);
-      if (Array.isArray(res)) {
+      const wasUpgrading = upgradePending;
+      if (!(await refreshHub(false))) return;
+      if (wasUpgrading) {
+        upgradePending = false;
+        const local = primaryApp?.windows.installed_version ?? null;
+        if ((compareClientVersions(local, latestVersion) ?? -1) >= 0) {
+          toast.ok(`已检测到哔哩哔哩 ${local}`);
+        } else {
+          toast.warn("尚未检测到目标版本，请确认升级向导已完成后重试");
+        }
+      } else if (Array.isArray(res)) {
         if (res.length > 0) {
           toast.ok(`扫描完成：发现 ${res.length} 个候选主程序`);
         } else {
@@ -724,6 +794,70 @@
   }
 </script>
 
+{#snippet clientUpdate(app: SoftwareAppOverview)}
+  {#if app.windows.installed}
+    {@const current = app.windows.installed_version}
+    {@const order = compareClientVersions(current, latestVersion)}
+    {@const canUpgrade = order !== null && order < 0 && !updateError}
+    {@const busy = checkingUpdate || busyDownload || busyLaunchInstaller || busyLaunchWindows || busyRescan || busyDangerAction !== null}
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+      <div class="min-w-0 space-y-1 text-xs text-ink-muted" aria-live="polite">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>当前版本 <strong class="text-ink tabular-nums">{current ?? "未识别"}</strong></span>
+          {#if latestVersion}
+            <span>官方版本 <strong class="text-ink tabular-nums">{latestVersion}</strong></span>
+          {/if}
+          {#if busyDownload}
+            <span class="text-accent">正在准备安装包 {downloadProgress?.percent.toFixed(0) ?? 0}%</span>
+          {:else if busyLaunchInstaller}
+            <span class="text-accent">正在启动官方向导…</span>
+          {:else if upgradePending}
+            <span class="text-accent">请在原目录完成升级，然后重新检测版本。</span>
+          {:else if canUpgrade}
+            <span class="text-accent font-medium">有新版本</span>
+          {:else if order === 0}
+            <span class="text-ok">已是最新版本</span>
+          {:else if order !== null && order > 0}
+            <span class="text-ok">当前版本高于官网版本</span>
+          {/if}
+        </div>
+        {#if updateError}
+          <p class="text-warn break-words">{updateError}</p>
+        {:else if !current}
+          <p>请在「设置与排障」重新扫描主程序，或下载官方安装包手动安装。</p>
+        {:else if canUpgrade && !busy && !upgradePending}
+          <p>{app.windows.running_now
+            ? "请先退出客户端和安装程序，然后重新检查更新。"
+            : "将校验官方安装包，在原 Proton 容器中启动升级向导。请选择原安装目录。"}</p>
+        {/if}
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        {#if upgradePending}
+          <button type="button" disabled={busy} onclick={() => handleRescanExe(app)}
+            class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50">
+            <Search class="h-3.5 w-3.5" />
+            {busyRescan ? "检测中…" : "重新检测版本"}
+          </button>
+        {:else}
+          <button type="button" disabled={busy} onclick={() => handleCheckUpdate(app)}
+            class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50">
+            <RefreshCw class="h-3.5 w-3.5 text-accent {checkingUpdate ? 'animate-spin' : ''}" />
+            {checkingUpdate ? "检查中…" : "检查更新"}
+          </button>
+          {#if canUpgrade && latestVersion}
+            <button type="button" disabled={busy || app.windows.running_now}
+              onclick={() => handleDownloadInstaller(app, false, latestVersion)}
+              class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50">
+              <Download class="h-3.5 w-3.5" />
+              升级至 {latestVersion}
+            </button>
+          {/if}
+        {/if}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="space-y-4 min-w-0">
   {#if selectedApp === null}
     <!-- ======================================================================
@@ -887,7 +1021,7 @@
                 class="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/65 backdrop-blur-md px-2.5 py-0.5 text-xs font-medium text-white"
               >
                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
-                <span>{app.windows.installer_version ?? "官方最新"} · 双轨隔离</span>
+                <span>官方客户端 · 双轨隔离</span>
               </span>
               {#if app.profile.playback_verified}
                 <span
@@ -1020,7 +1154,6 @@
                   </div>
                   <p class="text-xs text-ink-muted leading-relaxed font-mono">
                     {[
-                      app.windows.installer_version,
                       app.windows.selected_proton_name,
                       app.windows.matched_runtime_name ? shortRuntimeTag(app.windows.matched_runtime_name) : null,
                       app.windows.fonts_configured ? "中文字体已配" : null,
@@ -1078,6 +1211,8 @@
                 </button>
               </div>
             </div>
+
+            {@render clientUpdate(app)}
 
             <!-- Inline Launch Fallback Alert -> One-Click WebApp Open -->
             {#if windowsLaunchAlert && windowsLaunchAlert.appId === app.id}
@@ -1480,6 +1615,8 @@
               </span>
             </div>
 
+            {@render clientUpdate(app)}
+
             <p class="text-sm text-ink-muted leading-relaxed">
               从哔哩哔哩官方 CDN 下载，检查安装包格式并记录 SHA-256。复用和启动前会对照这份本地记录检查文件是否发生变化。
             </p>
@@ -1489,7 +1626,7 @@
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold text-ink">
-                      版本：{app.windows.installer_version ?? "未知"}
+                      缓存安装包版本：{app.windows.installer_version ?? "未知"}
                     </span>
                     <span class="font-mono text-xs text-ink-muted tabular-nums">
                       体积：{formatBytes(app.windows.installer_size_bytes)}
@@ -1563,7 +1700,7 @@
               <button
                 type="button"
                 onclick={() => handleDownloadInstaller(app, false)}
-                disabled={busyDownload}
+                disabled={busyDownload || busyLaunchInstaller || checkingUpdate}
                 class="{app.windows.installer_downloaded ? 'ld-btn-ghost' : 'ld-btn-pri'} inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-60"
               >
                 <Download class="h-3.5 w-3.5 {busyDownload ? 'animate-bounce' : ''}" />
@@ -1571,7 +1708,7 @@
                   {busyDownload
                     ? "正在下载官方安装器…"
                     : app.windows.installer_downloaded
-                      ? "检查官方更新 / 校验本地包"
+                      ? "下载或校验官方安装包"
                       : "下载哔哩哔哩官方安装包"}
                 </span>
               </button>
@@ -1580,7 +1717,7 @@
                 <button
                   type="button"
                   onclick={() => handleDownloadInstaller(app, true)}
-                  disabled={busyDownload}
+                  disabled={busyDownload || busyLaunchInstaller || checkingUpdate}
                   class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw class="h-3.5 w-3.5 text-accent" />
@@ -1747,7 +1884,9 @@
             </div>
 
             <p class="text-sm text-ink-muted leading-relaxed">
-              在独立 Proton 容器中运行官方安装向导完成安装（使用默认路径即可）；安装完成后点击「重新自动扫描 Bilibili.exe」即可自动绑定主程序。
+              {app.windows.installed
+                ? "如需手动安装，请先退出客户端，并在向导中选择原安装目录。完成后重新扫描主程序。"
+                : "请在独立 Proton 容器中完成官方安装向导，使用默认路径即可。安装完成后重新扫描主程序。"}
             </p>
 
             {#if app.windows.exe_path}
@@ -1766,11 +1905,13 @@
               <button
                 type="button"
                 onclick={() => handleLaunchInstaller(app)}
-                disabled={!app.windows.installer_downloaded || busyLaunchInstaller || busyLaunchWindows || busyDownload}
+                disabled={!app.windows.installer_downloaded || busyLaunchInstaller || busyLaunchWindows || busyDownload || (compareClientVersions(app.windows.installed_version, app.windows.installer_version) ?? 0) > 0}
                 class="{!app.windows.installed && app.windows.installer_downloaded ? 'ld-btn-pri' : 'ld-btn-ghost'} inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 <Play class="h-3.5 w-3.5" />
-                <span>{busyLaunchInstaller ? "正在拉起安装器…" : "启动官方安装器"}</span>
+                <span>{busyLaunchInstaller ? "正在拉起安装器…"
+                  : (compareClientVersions(app.windows.installed_version, app.windows.installer_version) ?? 0) > 0
+                    ? "缓存版本过旧，请重新下载" : "启动官方安装器"}</span>
               </button>
 
               <button

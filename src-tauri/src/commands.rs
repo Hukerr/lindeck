@@ -179,6 +179,7 @@ use crate::core::hardware::{
 use crate::core::software::{
     apply_software_cjk_fonts as core_apply_software_cjk_fonts,
     backup_software_prefix as core_backup_software_prefix,
+    check_software_update as core_check_software_update,
     clear_software_cache as core_clear_software_cache,
     download_software_installer as core_download_software_installer,
     get_software_download_progress as core_get_software_download_progress,
@@ -4356,6 +4357,15 @@ pub async fn inspect_software_hub(state: State<'_, AppState>) -> Result<Software
 }
 
 #[tauri::command]
+pub async fn check_software_update(app_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_check_software_update(&app_id).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
 pub async fn get_software_download_progress() -> Result<SoftwareDownloadProgress, String> {
     Ok(core_get_software_download_progress())
 }
@@ -4365,10 +4375,16 @@ pub async fn download_software_installer(
     state: State<'_, AppState>,
     app_id: String,
     force_redownload: bool,
+    update_target: Option<String>,
 ) -> Result<SoftwareDownloadResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_download_software_installer(&db, &app_id, force_redownload);
+        let res = core_download_software_installer(
+            &db,
+            &app_id,
+            force_redownload,
+            update_target.as_deref(),
+        );
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(
@@ -4486,10 +4502,11 @@ pub async fn apply_software_cjk_fonts(
 pub async fn launch_software_installer(
     state: State<'_, AppState>,
     app_id: String,
+    update_target: Option<String>,
 ) -> Result<SoftwareLaunchResult, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = core_launch_software_installer(&db, &app_id);
+        let res = core_launch_software_installer(&db, &app_id, update_target.as_deref());
         match &res {
             Ok(done) => {
                 let _ = db.record_audit(

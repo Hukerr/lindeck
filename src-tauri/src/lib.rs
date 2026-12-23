@@ -376,6 +376,7 @@ pub fn run() {
             commands::remove_psp_custom_rom_dir,
             commands::migrate_psp_game_to_library,
             commands::inspect_software_hub,
+            commands::check_software_update,
             commands::get_software_download_progress,
             commands::download_software_installer,
             commands::update_software_profile,

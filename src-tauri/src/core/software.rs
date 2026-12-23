@@ -9,11 +9,12 @@
 //! - Strict HTTPS-443 hop-by-hop host allowlisting, Windows PE (`MZ` + `PE\0\0`) validation,
 //!   non-symlink-following deletion, and complete isolation between Windows & WebApp modes.
 
+mod version;
+
 use crate::core::db::Database;
 use crate::core::desktop_shortcut::quote_desktop_exec_path;
 use crate::core::env::{resolve_data_dir, resolve_home_dir};
 use crate::core::error::{CoreError, CoreResult};
-#[cfg(target_os = "linux")]
 use crate::core::host_cmd::{host_command, run_command_with_timeout};
 use crate::core::steam::{dir_size_no_symlinks, discover_steam_libraries, parse_appmanifest_acf};
 #[cfg(target_os = "linux")]
@@ -23,9 +24,8 @@ use crate::core::steam_vdf::{
     find_primary_steam_root, is_dwproton_tool_id, ProtonToolOption,
 };
 #[cfg(target_os = "linux")]
-use crate::core::updater::{
-    concise_curl_stderr, parse_http_redirect_header, split_curl_body_and_http_code,
-};
+use crate::core::updater::parse_http_redirect_header;
+use crate::core::updater::{concise_curl_stderr, split_curl_body_and_http_code};
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -278,6 +278,7 @@ pub struct SoftwareWindowsModeState {
     pub prefix_dir: String,
     pub fonts_configured: bool,
     pub installed: bool,
+    pub installed_version: Option<String>,
     pub exe_path: Option<String>,
     pub candidates: Vec<SoftwareWindowsCandidate>,
     pub selected_proton_id: Option<String>,
@@ -1524,11 +1525,8 @@ fn configure_installer_transfer(cmd: &mut std::process::Command, resume_tag: Opt
     }
 }
 
-#[cfg(target_os = "linux")]
-fn fetch_bilibili_installer_metadata() -> (String, Option<String>) {
-    if validate_bilibili_version_api_url(BILIBILI_VERSION_API_URL).is_err() {
-        return (BILIBILI_FALLBACK_INSTALLER_URL.to_string(), None);
-    }
+fn fetch_bilibili_installer_metadata() -> CoreResult<(String, Option<String>)> {
+    validate_bilibili_version_api_url(BILIBILI_VERSION_API_URL)?;
 
     let mut cmd = host_command("curl");
     cmd.args([
@@ -1557,19 +1555,86 @@ fn fetch_bilibili_installer_metadata() -> (String, Option<String>) {
         BILIBILI_VERSION_API_URL,
     ]);
 
-    let Ok(out) = run_command_with_timeout(cmd, std::time::Duration::from_secs(18)) else {
-        return (BILIBILI_FALLBACK_INSTALLER_URL.to_string(), None);
-    };
+    let out = run_command_with_timeout(cmd, std::time::Duration::from_secs(18))
+        .map_err(|err| CoreError::CommandFailed(format!("查询哔哩哔哩官方版本失败：{err}")))?;
     if !out.status.success() {
-        return (BILIBILI_FALLBACK_INSTALLER_URL.to_string(), None);
+        let reason = concise_curl_stderr(&String::from_utf8_lossy(&out.stderr));
+        return Err(CoreError::CommandFailed(format!(
+            "查询哔哩哔哩官方版本失败：{reason}"
+        )));
     }
     let raw = String::from_utf8_lossy(&out.stdout);
     let (body, code) = split_curl_body_and_http_code(&raw);
     if code != Some(200) {
-        return (BILIBILI_FALLBACK_INSTALLER_URL.to_string(), None);
+        return Err(CoreError::CommandFailed(format!(
+            "哔哩哔哩版本接口返回 HTTP {}",
+            code.unwrap_or(0)
+        )));
     }
     parse_bilibili_version_api_json(body)
-        .unwrap_or_else(|_| (BILIBILI_FALLBACK_INSTALLER_URL.to_string(), None))
+}
+
+/// A check never downloads an installer or treats the fallback URL as a version.
+pub fn check_software_update(app_id: &str) -> CoreResult<String> {
+    ensure_active_catalog_spec(app_id)?;
+    let (_, latest) = fetch_bilibili_installer_metadata()?;
+    latest
+        .filter(|s| version::release(s).is_some())
+        .ok_or_else(|| {
+            CoreError::CommandFailed("哔哩哔哩官方接口未提供有效版本号，请稍后重试".into())
+        })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn installer_for_download(
+    metadata: CoreResult<(String, Option<String>)>,
+    update_target: Option<&str>,
+) -> CoreResult<(String, Option<String>)> {
+    // A standalone download can use the official fixed URL when the feed is down.
+    // An upgrade must still match the release that the user chose.
+    let Some(target) = update_target else {
+        return Ok(metadata.unwrap_or_else(|_| (BILIBILI_FALLBACK_INSTALLER_URL.into(), None)));
+    };
+    let (url, remote) = metadata?;
+    if remote.as_deref() != Some(target) || version::release(target).is_none() {
+        return Err(CoreError::InvalidInput(
+            "官方版本已变化或暂时无法确认，请重新检查更新".into(),
+        ));
+    }
+    Ok((url, remote))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn matches_upgrade_package(path: &Path, target: &str) -> bool {
+    version::release(target).is_some_and(|expected| version::from_exe(path) == Some(expected))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn validate_client_update(
+    prefix: &Path,
+    profile: &SoftwareProfile,
+    installer_path: &Path,
+    target: &str,
+) -> CoreResult<()> {
+    let expected = version::release(target)
+        .ok_or_else(|| CoreError::InvalidInput("升级目标版本无效，请重新检查更新".into()))?;
+    if profile.installer_version.as_deref() != Some(target)
+        || version::from_exe(installer_path) != Some(expected)
+    {
+        return Err(CoreError::InvalidInput(
+            "安装包版本与目标版本不一致，请重新检查更新并强制重新下载".into(),
+        ));
+    }
+    let exe = resolve_client_exe(prefix, profile)?;
+    let installed = version::from_exe(&exe).ok_or_else(|| {
+        CoreError::InvalidInput("无法确认当前客户端版本，请重新扫描主程序".into())
+    })?;
+    if installed >= expected {
+        return Err(CoreError::InvalidInput(
+            "当前客户端已是该版本或更高版本，无需升级".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -2714,6 +2779,7 @@ pub fn is_excluded_windows_exe(file_name: &str) -> bool {
             | "bili_win-install.exe"
             | "squirrel.exe"
     ) || lower.starts_with("unins")
+        || lower.starts_with("卸载")
         || lower.starts_with("uninstall")
         || lower.contains("uninstall")
         || [
@@ -4969,6 +5035,10 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             .map(|(canon, _, _)| canon.to_string_lossy().into_owned())
             .or_else(|| candidates.first().map(|c| c.path.clone()));
         let installed = resolved_exe_path.is_some();
+        let installed_version = resolved_exe_path
+            .as_deref()
+            .and_then(|path| version::from_exe(Path::new(path)))
+            .map(|[major, minor, patch]| format!("{major}.{minor}.{patch}"));
 
         let selected_proton = select_proton_tool_for_software(
             &proton_tools,
@@ -5012,6 +5082,7 @@ pub fn inspect_software_hub(db: &Database) -> CoreResult<SoftwareHubOverview> {
             prefix_dir: prefix_dir.to_string_lossy().into_owned(),
             fonts_configured,
             installed,
+            installed_version,
             exe_path: resolved_exe_path,
             candidates,
             selected_proton_id: selected_proton.as_ref().map(|p| p.tool_id.clone()),
@@ -5143,6 +5214,7 @@ pub fn download_software_installer(
     db: &Database,
     app_id: &str,
     force_redownload: bool,
+    update_target: Option<&str>,
 ) -> CoreResult<SoftwareDownloadResult> {
     let spec = ensure_active_catalog_spec(app_id)?;
 
@@ -5185,7 +5257,14 @@ pub fn download_software_installer(
             err
         };
 
-        let (api_cdn_url, remote_version) = fetch_bilibili_installer_metadata();
+        if update_target.is_some() && is_software_mode_running(&app_dir, None, "windows") {
+            return Err(finish_err(CoreError::InvalidInput(
+                "请先退出哔哩哔哩 Windows 客户端和安装程序，再升级".into(),
+            )));
+        }
+        let (api_cdn_url, remote_version) =
+            installer_for_download(fetch_bilibili_installer_metadata(), update_target)
+                .map_err(&finish_err)?;
         {
             let mut p = download_progress_lock().lock();
             p.version = remote_version.clone();
@@ -5224,7 +5303,9 @@ pub fn download_software_installer(
             if let Ok((existing_size, sha256)) =
                 verify_cached_installer(&final_path, &existing_profile)
             {
-                if total_bytes == 0 || existing_size == total_bytes {
+                if (total_bytes == 0 || existing_size == total_bytes)
+                    && update_target.map_or(true, |v| matches_upgrade_package(&final_path, v))
+                {
                     let final_path_str = final_path.to_string_lossy().into_owned();
                     let done_msg =
                         "版本吻合且 SHA-256 与下载记录一致，已复用本地安装包。".to_string();
@@ -5400,6 +5481,12 @@ pub fn download_software_installer(
             }
         };
 
+        if update_target.is_some_and(|v| !matches_upgrade_package(&part_path, v)) {
+            let _ = partial.discard();
+            return Err(finish_err(CoreError::InvalidInput(
+                "下载的安装包与官方目标版本不一致，已停止升级，请稍后重新检查更新".into(),
+            )));
+        }
         let sha256 = compute_file_sha256_hex(&part_path).map_err(&finish_err)?;
         ensure_not_symlink(&final_path).map_err(&finish_err)?;
         std::fs::rename(&part_path, &final_path).map_err(|e| finish_err(e.into()))?;
@@ -5444,7 +5531,7 @@ pub fn download_software_installer(
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (db, spec, force_redownload);
+        let _ = (db, spec, force_redownload, update_target);
         Err(CoreError::UnsupportedPlatform(
             "下载官方 Windows 客户端安装包仅在 SteamOS / Linux 环境下可用".into(),
         ))
@@ -5695,7 +5782,11 @@ fn auto_configure_fonts(prefix: &Path, diag: &SoftwareHostDiagnostics) -> String
 
 /// Launch the downloaded official Bilibili Windows installer (`bili_win-install.exe`) inside
 /// the isolated Proton prefix via the matched Steam Linux Runtime `_v2-entry-point`.
-pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<SoftwareLaunchResult> {
+pub fn launch_software_installer(
+    db: &Database,
+    app_id: &str,
+    update_target: Option<&str>,
+) -> CoreResult<SoftwareLaunchResult> {
     let spec = ensure_active_catalog_spec(app_id)?;
 
     #[cfg(target_os = "linux")]
@@ -5725,6 +5816,19 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
             ));
         }
         ensure_no_symlink_components_under(&data_dir, &prefix_dir)?;
+        if let Some(target) = update_target {
+            validate_client_update(&prefix_dir, &profile, &installer_path, target)?;
+        } else if let Some(package) = version::from_exe(&installer_path) {
+            // Allow reinstalling the same version for repair, but never silently downgrade.
+            let installed = resolve_client_exe(&prefix_dir, &profile)
+                .ok()
+                .and_then(|exe| version::from_exe(&exe));
+            if installed.is_some_and(|current| current > package) {
+                return Err(CoreError::InvalidInput(
+                    "缓存安装包低于当前客户端版本，请重新下载官方安装包".into(),
+                ));
+            }
+        }
         ensure_no_symlink_components_under(&data_dir, &logs_dir)?;
         std::fs::create_dir_all(&prefix_dir)?;
         std::fs::create_dir_all(&logs_dir)?;
@@ -5796,16 +5900,21 @@ pub fn launch_software_installer(db: &Database, app_id: &str) -> CoreResult<Soft
             mode: "windows_installer".into(),
             command_summary: summary,
             fallback_suggested: false,
-            message: format!(
-                "已向 {} 发送安装请求，请按向导完成安装后点击「重新扫描主程序」{fonts_note}",
-                env.proton_tool.display_name
-            ),
+            message: match update_target {
+                Some(target) => format!(
+                    "已启动官方升级向导，请在原安装目录完成 {target} 升级后重新检测版本。{fonts_note}"
+                ),
+                None => format!(
+                    "已向 {} 发送安装请求，请按向导完成安装后点击「重新扫描主程序」{fonts_note}",
+                    env.proton_tool.display_name
+                ),
+            },
         })
     }
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (db, spec);
+        let _ = (db, spec, update_target);
         Err(CoreError::UnsupportedPlatform(
             "通过 Steam Proton 运行官方安装程序仅在 SteamOS / Linux 环境下可用".into(),
         ))
@@ -6708,6 +6817,127 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // Tiny PE containing only the resource tree used by the Windows product version.
+    fn client_pe(major: u16, minor: u16, patch: u16) -> Vec<u8> {
+        let mut pe = build_synthetic_pe(1024, 128);
+        pe[134..136].copy_from_slice(&1u16.to_le_bytes());
+        let section = &mut pe[152..192];
+        section[..8].copy_from_slice(b".rsrc\0\0\0");
+        section[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
+        section[16..20].copy_from_slice(&512u32.to_le_bytes());
+        section[20..24].copy_from_slice(&512u32.to_le_bytes());
+
+        let data = &mut pe[512..];
+        for (dir, id, next) in [
+            (0, 16u32, 0x80000018u32),
+            (24, 1, 0x80000030),
+            (48, 1033, 72),
+        ] {
+            data[dir + 14] = 1;
+            data[dir + 16..dir + 20].copy_from_slice(&id.to_le_bytes());
+            data[dir + 20..dir + 24].copy_from_slice(&next.to_le_bytes());
+        }
+        data[72..76].copy_from_slice(&0x1060u32.to_le_bytes());
+        data[76] = 92;
+        let block = &mut data[96..];
+        block[0] = 92;
+        block[2] = 52;
+        for (i, ch) in "VS_VERSION_INFO".bytes().enumerate() {
+            block[6 + 2 * i] = ch;
+        }
+        block[40..44].copy_from_slice(&0xfeef04bdu32.to_le_bytes());
+        block[56..58].copy_from_slice(&minor.to_le_bytes());
+        block[58..60].copy_from_slice(&major.to_le_bytes());
+        block[60..62].copy_from_slice(&5347u16.to_le_bytes());
+        block[62..64].copy_from_slice(&patch.to_le_bytes());
+        pe
+    }
+
+    #[test]
+    fn reads_product_version_without_using_the_cached_installer_version() {
+        let dir = make_temp_dir("product_version");
+        let path = dir.join("哔哩哔哩.exe");
+        let mut bytes = client_pe(1, 21, 2);
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(version::from_exe(&path), Some([1, 21, 2]));
+        assert_eq!(version::release("v1.21.2.5347"), version::from_exe(&path));
+        assert!(version::release("1.9.9") < version::release("1.10.0"));
+        for invalid in ["", "1.2", "1.21.2-beta", "1.21.2.x", "65536.1.2", "0.0.0"] {
+            assert_eq!(version::release(invalid), None);
+        }
+        // Corrupt the directory entry, the version key, the data length and the section size.
+        for offset in [512 + 20, 512 + 96 + 6, 512 + 76, 152 + 16] {
+            let mut damaged = bytes.clone();
+            damaged[offset..offset + 4].fill(0xff);
+            std::fs::write(&path, damaged).unwrap();
+            assert_eq!(version::from_exe(&path), None);
+        }
+        bytes.truncate(600);
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(version::from_exe(&path), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_requires_the_selected_official_release_even_if_fallback_is_available() {
+        let offline = || Err(CoreError::CommandFailed("offline".into()));
+        let feed = |v: &str| Ok(("https://dl.hdslb.com/a.exe".into(), Some(v.to_owned())));
+        let selected = Some("1.21.2");
+        assert_eq!(
+            installer_for_download(offline(), None).unwrap(),
+            (BILIBILI_FALLBACK_INSTALLER_URL.into(), None)
+        );
+        assert!(installer_for_download(offline(), selected).is_err());
+        assert!(installer_for_download(feed("1.21.3"), selected).is_err());
+        assert!(installer_for_download(feed("unknown"), Some("unknown")).is_err());
+        assert!(installer_for_download(feed("1.21.2"), selected).is_ok());
+        assert!(check_software_update("unknown").is_err());
+    }
+
+    #[test]
+    fn upgrade_rechecks_the_installed_exe_and_cached_package_before_launch() {
+        let dir = make_temp_dir("upgrade");
+        let prefix = dir.join("prefix");
+        std::fs::create_dir_all(&prefix).unwrap();
+        let client = prefix.join("哔哩哔哩.exe");
+        let installer = dir.join(BILIBILI_INSTALLER_FILENAME);
+        let mut profile = default_profile_for_app(BILIBILI_APP_ID);
+        profile.detected_exe_path = Some(client.to_string_lossy().into_owned());
+        let target = "1.21.2";
+        let check = |p: &SoftwareProfile| validate_client_update(&prefix, p, &installer, target);
+        std::fs::write(&client, client_pe(1, 9, 0)).unwrap();
+        std::fs::write(&installer, client_pe(1, 21, 2)).unwrap();
+        assert!(check(&profile).is_err());
+        profile.installer_version = Some(target.into());
+        assert!(check(&profile).is_ok());
+        assert!(matches_upgrade_package(&installer, target));
+        assert!(!matches_upgrade_package(&client, target));
+        // Launching or cancelling the installer does not change the detected version.
+        assert_eq!(version::from_exe(&client), Some([1, 9, 0]));
+        std::fs::write(&installer, client_pe(1, 21, 1)).unwrap();
+        assert!(check(&profile).is_err());
+        std::fs::write(&installer, client_pe(1, 21, 2)).unwrap();
+        for local in [
+            client_pe(1, 21, 2),
+            client_pe(1, 22, 0),
+            build_synthetic_pe(1024, 128),
+        ] {
+            std::fs::write(&client, local).unwrap();
+            assert!(check(&profile).is_err());
+        }
+        std::fs::remove_file(&client).unwrap();
+        assert!(check(&profile).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Queries the public Bilibili PC version feed without downloading an installer"]
+    fn live_bilibili_client_update_check() {
+        let latest = check_software_update(BILIBILI_APP_ID).expect("official release");
+        println!("Bilibili PC release: {latest}");
+        assert!(version::release(&latest).is_some());
+    }
+
     #[test]
     fn validates_bilibili_version_api_json_and_https_443_allowlist() {
         let sample_json = r#"{
@@ -7013,6 +7243,7 @@ mod tests {
         // Excluded helper executables must NEVER be returned
         for excluded in [
             "uninstall.exe",
+            "卸载哔哩哔哩.exe",
             "unins000.exe",
             "updater.exe",
             "update.exe",
@@ -7024,6 +7255,7 @@ mod tests {
             "Bilibili-setup-v1.exe",
             "BilibiliUpdate.exe",
         ] {
+            assert!(is_excluded_windows_exe(excluded));
             std::fs::write(prog_bili.join(excluded), build_synthetic_pe(512, 128)).unwrap();
         }
 

@@ -125,6 +125,7 @@ export interface SoftwareWindowsModeState {
   prefix_dir: string;
   fonts_configured: boolean;
   installed: boolean;
+  installed_version: string | null;
   exe_path: string | null;
   candidates: SoftwareWindowsCandidate[];
   selected_proton_id: string | null;
@@ -358,6 +359,7 @@ let mockBiliWindows: SoftwareWindowsModeState = {
   prefix_dir: MOCK_BILI_PREFIX,
   fonts_configured: true,
   installed: true,
+  installed_version: "1.20.0",
   exe_path: MOCK_BILI_EXE,
   candidates: [
     {
@@ -486,6 +488,7 @@ function makeEmptyRoadmapApp(spec: {
       prefix_dir: "",
       fonts_configured: false,
       installed: false,
+      installed_version: null,
       exe_path: null,
       candidates: [],
       selected_proton_id: null,
@@ -621,7 +624,7 @@ function buildMockOverview(): SoftwareHubOverview {
   };
 }
 
-// ==================== Public IPC Wrappers (Exact 18 Tauri Commands) ====================
+// ==================== Public IPC Wrappers ====================
 
 export async function inspectSoftwareHub(): Promise<SoftwareHubOverview> {
   if (isTauriRuntime()) {
@@ -629,6 +632,26 @@ export async function inspectSoftwareHub(): Promise<SoftwareHubOverview> {
   }
   await delay(110);
   return buildMockOverview();
+}
+
+// The Windows product version may append a fourth, internal build number.
+export function compareClientVersions(installed: string | null, latest: string | null): number | null {
+  const parts = (value: string | null) => {
+    if (!value || !/^v?\d+\.\d+\.\d+(?:\.\d+)?$/i.test(value)) return null;
+    const numbers = value.replace(/^v/i, "").split(".").map(Number);
+    if (numbers.some((n) => n > 65535) || numbers.slice(0, 3).every((n) => n === 0)) return null;
+    return numbers;
+  };
+  const local = parts(installed);
+  const remote = parts(latest);
+  if (!local || !remote) return null;
+  return local[0] - remote[0] || local[1] - remote[1] || local[2] - remote[2];
+}
+
+export async function checkSoftwareUpdate(appId: string): Promise<string> {
+  if (isTauriRuntime()) return invoke<string>("check_software_update", { appId });
+  await delay(300);
+  return "v1.21.1";
 }
 
 export async function getSoftwareDownloadProgress(): Promise<SoftwareDownloadProgress> {
@@ -641,11 +664,13 @@ export async function getSoftwareDownloadProgress(): Promise<SoftwareDownloadPro
 export async function downloadSoftwareInstaller(
   appId: string,
   forceRedownload = false,
+  updateTarget: string | null = null,
 ): Promise<SoftwareDownloadResult> {
   if (isTauriRuntime()) {
     return invoke<SoftwareDownloadResult>("download_software_installer", {
       appId,
       forceRedownload,
+      updateTarget,
     });
   }
 
@@ -829,11 +854,17 @@ export async function applySoftwareCjkFonts(appId: string): Promise<SoftwareActi
   };
 }
 
-export async function launchSoftwareInstaller(appId: string): Promise<SoftwareLaunchResult> {
+let mockPendingInstall: string | null = null;
+
+export async function launchSoftwareInstaller(
+  appId: string,
+  updateTarget: string | null = null,
+): Promise<SoftwareLaunchResult> {
   if (isTauriRuntime()) {
-    return invoke<SoftwareLaunchResult>("launch_software_installer", { appId });
+    return invoke<SoftwareLaunchResult>("launch_software_installer", { appId, updateTarget });
   }
   await delay(180);
+  mockPendingInstall = mockBiliWindows.installer_version;
   mockBiliWindows.prefix_exists = true;
   mockBiliWindows.prefix_initialized = true;
   return {
@@ -841,7 +872,9 @@ export async function launchSoftwareInstaller(appId: string): Promise<SoftwareLa
     mode: "windows_installer",
     command_summary: `${mockBiliWindows.selected_proton_name ?? "Proton 9.0"} · ${MOCK_BILI_INSTALLER}`,
     fallback_suggested: false,
-    message: "已在独立 Proton 容器中拉起哔哩哔哩官方安装向导，安装完成后请点击「重新扫描主程序」（预览模式）",
+    message: updateTarget
+      ? "已启动官方升级向导，完成后请重新检测版本（预览模式）"
+      : "已在独立 Proton 容器中拉起哔哩哔哩官方安装向导，安装完成后请点击「重新扫描主程序」（预览模式）",
   };
 }
 
@@ -868,6 +901,10 @@ export async function rescanSoftwareWindowsExe(
   ];
   mockBiliWindows.candidates = candidates;
   mockBiliWindows.installed = true;
+  if (mockPendingInstall) {
+    mockBiliWindows.installed_version = mockPendingInstall.replace(/^v/i, "");
+    mockPendingInstall = null;
+  }
   mockBiliWindows.prefix_exists = true;
   mockBiliWindows.prefix_initialized = true;
   mockBiliWindows.exe_path = candidates[0].path;
@@ -1007,6 +1044,8 @@ export async function clearSoftwareCache(
   if (target === "installer") {
     const freed = mockBiliStorage.installer_cache_bytes;
     mockBiliStorage.installer_cache_bytes = 0;
+    mockBiliWindows.installer_version = mockBiliProfile.installer_version = null;
+    mockBiliWindows.installer_sha256 = mockBiliProfile.installer_sha256 = null;
     mockBiliWindows.installer_downloaded = false;
     mockBiliWindows.installer_size_bytes = 0;
     return {
@@ -1067,6 +1106,7 @@ export async function resetSoftwareWindowsPrefix(
   mockBiliWindows.prefix_initialized = false;
   mockBiliWindows.fonts_configured = false;
   mockBiliWindows.installed = false;
+  mockBiliWindows.installed_version = mockPendingInstall = null;
   mockBiliWindows.exe_path = null;
   mockBiliWindows.candidates = [];
   mockBiliProfile.detected_exe_path = null;
@@ -1111,6 +1151,9 @@ export async function uninstallSoftwareMode(
     mockBiliWindows.prefix_initialized = false;
     mockBiliWindows.fonts_configured = false;
     mockBiliWindows.installed = false;
+    mockBiliWindows.installed_version = mockPendingInstall = null;
+    mockBiliWindows.installer_version = mockBiliProfile.installer_version = null;
+    mockBiliWindows.installer_sha256 = mockBiliProfile.installer_sha256 = null;
     mockBiliWindows.exe_path = null;
     mockBiliWindows.candidates = [];
     mockBiliWindows.wrapper_exists = false;
