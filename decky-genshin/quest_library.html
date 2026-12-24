@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><title>原神任务库 · LinDeck</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f4;color:#162f36;font:15px/1.65 system-ui,'Microsoft YaHei',sans-serif;--teal:#08695f;--line:#dce5e3;--muted:#53696d}button,input,select{font:inherit;color:inherit}button,a,select{cursor:pointer}button,a{text-align:left;text-decoration:none;border:0;background:none}button{padding:0}button:hover,a:hover{color:var(--teal);background:#e7f4f0}:focus-visible{outline:3px solid #ce8132;outline-offset:-2px}header{background:#12363d;color:#fff}header>div,main{max-width:1160px;margin:auto;padding:0 24px}header>div{min-height:78px;display:flex;align-items:center;justify-content:space-between;gap:15px}header small{color:#b9dad6;font-size:13px}header strong{letter-spacing:.03em;font-size:21px;display:flex;align-items:center;gap:10px}svg{width:30px;height:30px}main{padding-top:20px;padding-bottom:22px}.controls{display:grid;grid-template-columns:1fr 145px 145px 55px;gap:10px}input,select{background:#fff;border:1px solid #c6d5d2;border-radius:9px;padding:10px 12px;width:100%;min-width:0}input{font-size:16px}#reset{text-align:center;font-weight:600;color:var(--teal);border-radius:8px}#quick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 16px;color:var(--muted);font-size:13px}#quick button{color:var(--teal);padding:3px 9px;border-radius:5px;background:#e1edeb}#quick button:hover{background:#c8e4df}.columns{display:grid;grid-template-columns:minmax(270px,36%) minmax(0,1fr);gap:16px;align-items:stretch;height:calc(100dvh - 225px);min-height:435px}.box{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:auto;scrollbar-width:thin;scrollbar-color:#bccac8 transparent}aside{display:flex;flex-direction:column;min-width:0}.tools,footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;color:var(--muted);font-size:13px}.tools{border-bottom:1px solid var(--line)}footer{border-top:1px solid var(--line)}footer button{background:#eef4f2;border-radius:6px;padding:5px 10px;color:var(--teal)}button:disabled{opacity:.42;cursor:default}#list{flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:#bccac8 transparent}.item{display:block;width:100%;padding:12px 16px;border-bottom:1px solid #ecf1ef;border-left:4px solid transparent;overflow-wrap:anywhere}.item strong{font-size:15px;display:block}.item span{display:block;font-size:13px;color:var(--muted)}.item[aria-current=true]{background:#def3ed;color:#075d55;border-left-color:#168577}.empty{padding:18px;color:var(--muted)}article{padding:23px 27px;position:relative;overflow-wrap:anywhere}h1{font-size:26px;line-height:1.35;margin:6px 0 12px}h2{font-size:17px;margin:20px 0 10px}p{margin:5px 0}.eyebrow{font-weight:600;letter-spacing:.03em;color:var(--teal);font-size:14px}.note{padding:12px 15px;background:#f5f8f7;border-radius:9px}.note span{display:inline-block;color:var(--muted);width:74px;font-size:13px}.warn{color:#8b5514;background:#fff6e5;padding:10px 12px;border-radius:8px;font-size:14px;margin-top:12px}.links{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 8px}.links a{font-size:14px;border-radius:8px;padding:6px 11px;border:1px solid #bbd8d3;color:var(--teal)}ol{padding:0;list-style:none;counter-reset:objective}li{position:relative;padding:0 0 16px 38px;counter-increment:objective}li:before{content:counter(objective);position:absolute;left:0;top:0;width:26px;line-height:26px;border-radius:50%;background:#e5f3f0;color:#126c61;text-align:center;font-size:13px;font-weight:600}li:not(:last-child):after{content:'';position:absolute;left:12px;top:26px;bottom:0;border-left:2px solid #e5f3f0}li p{color:#36665f;font-size:14px;margin:4px 0 0}article small{display:block;color:var(--muted);font-size:13px}#back{display:none}mark{background:#ffe7a9;color:#263438;border-radius:3px}#summary{font-variant-numeric:tabular-nums}
+@media(max-width:730px){header>div,main{padding-left:12px;padding-right:12px}header>div{min-height:64px}header small{font-size:11px;text-align:right;max-width:130px}header strong{font-size:18px;gap:5px}header svg{width:23px}main{padding-top:12px}.controls{grid-template-columns:1fr 1fr 48px;gap:7px}.controls input{grid-column:1/-1}.controls select{padding:8px;font-size:14px}#quick{margin-bottom:10px}.columns{display:block;height:auto;min-height:0}.box{border-radius:11px}#list{max-height:calc(100dvh - 335px);min-height:220px}article{padding:15px;display:none}h1{font-size:22px}body.reading article{display:block}body.reading aside,body.reading .controls,body.reading #quick{display:none}body.reading #back{display:block;color:var(--teal);font-weight:600;margin:0 0 11px;padding:5px 6px}}
+</style></head><body>
+<header><div><strong><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 29 16 16 30 3 16Z" fill="none" stroke="#8edfc7" stroke-width="2"/><path d="m16 7 3 7 6 2-6 2-3 7-3-7-6-2 6-2Z" fill="#ffe1a8"/></svg>原神任务库</strong><small>LinDeck　离线版　@DATE@</small></div></header>
+<main><div class="controls"><input id="query" type="search" aria-label="搜索任务" placeholder="搜任务、人物、结局、地点或目标" maxlength="80" autocomplete="off"><select id="kind" aria-label="任务类型"><option value="">全部类型</option></select><select id="media" aria-label="攻略类型"><option value="">全部资料</option><option value="steps">游戏目标</option><option value="paths">手动攻略</option><option value="tips">含操作提示</option><option value="article">含图文</option><option value="video">含视频</option></select><button id="reset">重置</button></div>
+<div id="quick">常用章节 <button>盐花</button><button>森林书</button><button>清籁逐雷记</button><button>黄金梦乡</button><button>重开之花</button><button>邀约事件</button></div>
+<button id="back">← 返回搜索结果</button>
+<div class="columns"><aside class="box"><div class="tools"><strong id="summary" aria-live="polite"></strong><span id="total"></span></div><div id="list"></div><footer><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer></aside>
+<article id="detail" tabindex="-1" class="box" aria-label="任务详情"></article></div></main>
+<script type="application/json" id="catalog">@ROWS@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), rows=JSON.parse($('catalog').textContent), limit=20;
+const normalize=s=>(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const paths=r=>r.paths||[];
+const index=rows.map(r=>[r.name,paths(r).map(p=>p.label).join(' '),[r.chapter,r.part].join(' '),
+  [r.kind,r.area,r.npc,r.start].join(' '),r.steps.join(' '),
+  [r.lead,...Object.values(r.tips||{}),...paths(r).flatMap(p=>p.steps.flat())].join(' ')].map(normalize));
+const types=new Map();for(const r of rows) types.set(r.kind,(types.get(r.kind)||0)+1);
+for(const [name,count] of [...types].sort((a,b)=>b[1]-a[1])) $('kind').add(new Option(name+' · '+count,name));
+const fmt=n=>n.toLocaleString('zh-CN');$('total').textContent='共 '+fmt(rows.length)+' 条';
+const node=(root,tag,value,cls='')=>{const x=document.createElement(tag);x.className=cls;if(value)x.textContent=value;root.append(x);return x};
+const desc=r=>[...new Set([r.area,r.kind,r.chapter,r.part].filter(x=>x&&x!==r.name))].join(' · ');
+let page=0,hits=[],tokens=[];
+function label(parent,s){const needle=tokens.find(t=>s.includes(t));if(!needle){parent.textContent=s;return}const pos=s.indexOf(needle);parent.append(s.slice(0,pos));node(parent,'mark',needle);parent.append(s.slice(pos+needle.length))}
+function preferred(r){
+  let best=0,score=0;
+  paths(r).forEach((p,i)=>{
+    const name=normalize(p.label),words=p.steps.flat().map(normalize);
+    const points=tokens.reduce((n,t)=>n+(t===name?8:name.includes(t)?4:words.some(s=>s.includes(t))?1:0),0);
+    if(points>score){best=i;score=points}
+  });
+  return best
+}
+function walkthrough(r,d){
+  const many=r.paths.length>1, ending=r.kind==='邀约';
+  node(d,'h2',many?(ending?'邀约结局':'选择分支'):'现场攻略');
+  const select=many?node(d,'select'):null;
+  if(select){
+    select.setAttribute('aria-label',ending?'选择结局':'选择分支');
+    r.paths.forEach((p,i)=>select.add(new Option(p.label,i)));
+    select.selectedIndex=preferred(r);
+    if(ending)node(d,'small','首次解锁需两把传说钥匙。重玩可从最近的分岔开始，更换结局可对照关键选择。');
+  }
+  if(r.kind==='旅闻')node(d,'small','旅闻有开放时间和触发条件，以游戏内人物是否在场为准。');
+  const list=node(d,'ol');
+  const fill=()=>{
+    list.replaceChildren();
+    for(const [head,action] of r.paths[select?select.selectedIndex:0].steps){
+      const li=node(list,'li');label(node(li,'strong'),head);label(node(li,'p'),action)
+    }
+  };
+  if(select)select.onchange=fill;
+  fill();
+  node(d,'small','以上为手动攻略。掌机的「手动选任务」可以把其中一步固定到浮窗。')
+}
+function read(i,user){const r=rows[i],d=$('detail');d.replaceChildren();d.scrollTop=0;
+  for(const a of $('list').children)a.setAttribute('aria-current',String(Number(a.dataset.i)===i));
+  if(!r){node(d,'p','没有匹配的任务，试试人名或目标中的几个字。','empty');return}
+  node(d,'div',desc(r),'eyebrow');node(d,'h1',r.name);
+  const meta=[['前置任务',r.before],['接取条件',r.start],['人物地点',r.npc],['后续任务',r.after]].filter(p=>p[1]);
+  if(meta.length){const box=node(d,'div','','note');for(const [name,value] of meta){const p=node(box,'p');node(p,'span',name);p.append(value)}}
+  if(r.kind==='活动')node(d,'p','含往期活动，开放时间以游戏内为准。','warn');
+  const linkBox=node(d,'div','','links');function link(name,url){const a=node(linkBox,'a',name+' ↗');a.href=url;a.target='_blank';a.rel='noopener noreferrer'}
+  if(r.article)link(r.kind==='邀约'?'邀约分支攻略':'米游社图文','https://www.miyoushe.com/ys/article/'+r.article);
+  if(r.video)link('哔哩哔哩视频','https://www.bilibili.com/video/'+r.video+'/');
+  if(r.obc)link('观测枢','https://baike.mihoyo.com/ys/obc/content/'+r.obc+'/detail');
+  if(r.wiki)link('哔哩哔哩百科','https://wiki.biligame.com/ys/index.php?curid='+r.wiki);
+  if(!linkBox.children.length)node(d,'small','目标资料来自 Project Amber 公开目录。');
+  if(r.lead)node(d,'p',r.lead,'warn');
+  if(r.steps.length){node(d,'h2','流程参考 · '+r.steps.length+' 项');const list=node(d,'ol');r.steps.forEach((s,j)=>{const li=node(list,'li');label(li,s);if(r.tips?.[j])node(li,'p',r.tips[j])});node(d,'small','分支、并行目标及重复计数以游戏当前提示为准。')}
+  else if(r.paths)walkthrough(r,d);
+  else node(d,'small',r.kind==='邀约'?'邀约会随对话选择进入不同结局，点击上方分支攻略查看。':'这条记录没有连续的追踪目标，接取和完成条件可查上方来源。');
+  node(d,'small','本页只在本地搜索，点击外部链接才联网。实时指引与资料更新在掌机插件的「任务」页。');
+  if(user){document.body.classList.add('reading');d.focus({preventScroll:true});if(matchMedia('(max-width:730px)').matches)window.scrollTo(0,0)}
+}
+function draw(){const list=$('list');list.replaceChildren();list.scrollTop=0;const batch=hits.slice(page*limit,(page+1)*limit);
+  for(const i of batch){const r=rows[i],b=node(list,'button','','item');b.dataset.i=i;label(node(b,'strong'),r.name);node(b,'span',desc(r));
+    if(r.paths){const p=r.paths[preferred(r)];node(b,'span',p.label?(r.kind==='邀约'?'结局 · ':'分支 · ')+p.label:
+      p.steps.length===1?'到场提示':'手动攻略 · '+p.steps.length+' 步')}
+    b.onclick=()=>read(i,true)}
+  if(!batch.length)node(list,'p','没找到任务，换个关键词或重置筛选。','empty');
+  $('summary').textContent=fmt(hits.length)+' 条记录';$('page').textContent=(hits.length?page+1:0)+' / '+Math.ceil(hits.length/limit);
+  $('prev').disabled=!page;$('next').disabled=(page+1)*limit>=hits.length;read(batch[0],false)
+}
+function search(){document.body.classList.remove('reading');page=0;const k=$('kind').value,m=$('media').value;tokens=$('query').value.trim().split(/\s+/).map(normalize).filter(Boolean);const matches=[];
+  rows.forEach((r,i)=>{if(k&&r.kind!==k||m&&!(m==='steps'?r.steps.length:r[m]))return;
+    let score=0;for(const t of tokens){const field=index[i].findIndex(s=>s.includes(t));if(field<0)return;score+=t===index[i][0]||paths(r).some(p=>normalize(p.label)===t)?0:field+1}matches.push([score,i])});
+  hits=matches.sort((a,b)=>a[0]-b[0]).map(m=>m[1]);draw()
+}
+$('query').oninput=search;$('media').onchange=$('kind').onchange=search;
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+function preset(value){$('query').value=value;$('media').value=$('kind').value='';search()}
+$('reset').onclick=()=>preset('');for(const b of $('quick').querySelectorAll('button'))b.onclick=()=>preset(b.textContent);
+$('back').onclick=()=>{document.body.classList.remove('reading');$('list').querySelector('[aria-current=true]')?.focus()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('reading'))$('back').click()});search()
+</script></body></html>

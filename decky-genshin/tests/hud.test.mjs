@@ -8,7 +8,11 @@ import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as compass from "../src/compass.ts";
 import {Layers} from "../src/layers.ts";
+import {cityRiddle,fromSurface,returnPath,returnStage} from "../src/returnPath.ts";
 import { maps as inazumaMaps } from "./inazuma.mjs";
+import { departureHint } from "../src/inazumaProgress.ts";
+import { sumeru } from "./sumeru.mjs";
+import { sumeruDeparture } from "../src/sumeruProgress.ts";
 import { guidedPlan, nextReward } from "../src/courses.ts";
 
 const plans=planner.buildPlans(JSON.parse(readFileSync(new URL("../src/atlas.json",import.meta.url),"utf8")));
@@ -311,6 +315,28 @@ test("guided HUD follows the active step and only projects saved fixes locally",
     ["map_tiles",leg.x,leg.y,208,false,true],["map_tiles",leg.x,leg.y,512,false,true]]);
 });
 
+test("return HUD previews the official waypoint, entrance and underground chest without chasing a remote fix",async()=>{
+  const {hud,labels,requests}=renderer();
+  const data=JSON.parse(readFileSync(new URL("../src/treasure.json",import.meta.url),"utf8"));
+  const plan=guidedPlan(plans,"璃月",[data.find(r=>r.page===6)]);
+  const path=returnPath(plan.all,1,0,plan);
+  const fix={x:1221.1234,y:1931.5678,span:119},frame={fix,heading:25,status:"ok"};
+  for(const [index,detail] of ["地中之盐南侧锚点","盐封入口","箱 77"].entries()){
+    path.index=index;
+    const cues={returning:path,stage:returnStage(path),recent:-1};
+    labels.length=0;
+    hud.paint(path.view,path.progress,[],index===0 ? frame : undefined,cues);
+    assert.ok(labels.some(([s])=>s==="返程 "+(index+1)+"/3"));
+    assert.ok(labels.some(([s])=>s.includes(detail)));
+    assert.ok(!labels.some(([s])=>/已收集|待核|手动确认|直行|左转|右转/.test(s)));
+    if (!index) assert.ok(labels.some(([s])=>s==="请手动传送"));
+    const hint=labels.filter(([,x,y])=>x===11 && y>=293).map(([s])=>s).join("");
+    assert.ok(hint.includes(["碧水原","解封","大柱"][index]),hint);
+    await hud.mapImages(path.view,0,-1,true,index);
+  }
+  assert.ok(requests.length && requests.every(([kind,x,y])=>kind==="map_tiles" && x<0 && y<1200));
+});
+
 test("a multi-reward quest shows the right chest and manual cue before recording its map point",()=>{
   const {hud,labels}=renderer();
   const data=JSON.parse(readFileSync(new URL("../src/treasure.json",import.meta.url),"utf8"));
@@ -370,6 +396,91 @@ test("Inazuma entry actions, seal phases and rewards fit in the overlay and requ
     }
   }
   assert.equal(targets,1534);
+});
+
+test("departure reminders fit alongside the waypoint, and never replace the actual puzzle",()=>{
+  const {hud,labels}=renderer();
+  const [islands,depths]=inazumaMaps();
+  let count=0;
+  for (const route of [islands.main,depths.main]) for (const [index,pin] of route.points.entries()) {
+    const steps=pin.script.via, departure=departureHint(pin,[]);
+    if (!departure || steps[0]?.mode!=="teleport") continue;
+    count++;
+    for (const i of [0,steps.length]) {
+      labels.length=0;
+      hud.paint(route,{...step,index},[],undefined,{
+        recent:-1,departure,auto:true,stage:{total:steps.length,index:i,via:steps[i]},
+      });
+      const lines=labels.filter(([,x,y])=>x===11 && y>=292).map(([s])=>s);
+      assert.equal(lines.join(""),i ? pin.tip : departure,String(pin.id));
+      assert.ok(lines.length<=3);
+    }
+  }
+  assert.equal(count,48);
+});
+
+test("Sumeru's entrances, departure notes and individual targets stay inside the three-line card",()=>{
+  const {hud,labels}=renderer();
+  const {plan}=sumeru();
+  const covered=new Set(), checked=new Set(),bad=[];
+  for (const route of plan.variants) for (const [index,pin] of route.points.entries()) {
+    const steps=pin.script.via;
+    for (let i=0;i<=steps.length;i++) {
+      const via=steps[i];
+      const note=via?.mode==="teleport" && sumeruDeparture(pin,[]);
+      for(const departure of note ? [undefined,note] : [undefined]) {
+        const expected=departure ?? via?.tip ?? pin.tip;
+        if (!via) covered.add(pin.id);
+        if (checked.has(expected)) continue;
+        checked.add(expected);
+        labels.length=0;
+        hud.paint(route,{...step,index,from:index-1},[],undefined,{
+          recent:-1,departure,auto:true,stage:{total:steps.length,index:i,via},
+        });
+        const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+        if (lines.length>3 || lines.map(([s])=>s).join("")!==expected || lines.some(([,,y])=>y>335))
+          bad.push([pin.id,expected]);
+        if (!via || via.manual) assert.ok(labels.some(([s])=>s==="手动确认"),String(pin.id));
+      }
+    }
+  }
+  assert.deepEqual(bad,[]);
+  assert.equal(covered.size,2767);
+});
+
+test("every surface-to-underground direction fits during a temporary trip",()=>{
+  const {hud,labels}=renderer();
+  const {plan}=sumeru(), bad=[];
+  const seen=new Set();
+  for (const r of plan.variants) for(const [i,p] of r.points.entries()) {
+    if (!p.anchor.layer || seen.has(p.anchor.id)) continue;
+    seen.add(p.anchor.id);
+    const path=fromSurface(returnPath(r,i,0,plan),plan.entrances.get(p.anchor.id));
+    for(const [index,v] of path.steps.entries()){
+      if(index>path.end)break;
+      const returning={...path,index};
+      labels.length=0;
+      hud.paint(path.view,path.progress,[],undefined,{recent:-1,returning,stage:returnStage(returning)});
+      const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+      if (lines.length>3 || lines.map(([s])=>s).join("")!==v.tip || lines.some(([,,y])=>y>335)) bad.push(v.tip);
+    }
+  }
+  assert.equal(seen.size,31);
+  assert.deepEqual(bad,[]);
+});
+
+test("the four Sumeru City clues never point inside at a different outdoor chest",()=>{
+  const {hud,labels}=renderer();
+  const path=cityRiddle(sumeru().plan,34945);
+  for (const [index,v] of path.steps.entries()) {
+    const returning={...path,index};
+    labels.length=0;
+    hud.paint(path.view,path.progress,[],undefined,{recent:-1,returning,stage:returnStage(returning)});
+    const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+    assert.ok(lines.length<=3);
+    assert.equal(lines.map(([s])=>s).join(""),v.tip);
+    assert.ok(labels.some(([s])=>s==="纸条 "+(index+1)+"/7"));
+  }
 });
 
 test("all overview walks render a bounded north-up first leg, even offline",async()=>{

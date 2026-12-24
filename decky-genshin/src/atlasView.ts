@@ -6,7 +6,7 @@ export const floors = ["主图", "地下", "水下", "水下洞穴"];
 
 // The tile crop depends only on public points. Live measurements are projected
 // separately and never contribute to the key, bounds or tile requests.
-export function geometry(route: PlannedRoute, mode: View, index: number) {
+export function geometry(route: PlannedRoute, mode: View, index: number, minSpan = 0) {
   const rows = route.points.map((point, i) => ({ point, i }));
   const selected = rows[mode === "origin" ? 0 : index];
   const slice = mode === "part"
@@ -24,7 +24,7 @@ export function geometry(route: PlannedRoute, mode: View, index: number) {
   const area = {
     x: Math.round((left + right) / 2),
     y: Math.round((top + bottom) / 2),
-    span: Math.max(mode === "origin" ? 276 : mode === "current" ? 112 : 80,
+    span: Math.max(minSpan, mode === "origin" ? 276 : mode === "current" ? 112 : 80,
       Math.ceil(Math.max(right - left, bottom - top) * 1.28)),
     mapId: route.mapId ?? 2,
   };

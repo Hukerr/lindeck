@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { DialogButton, Focusable, PanelSectionRow, ToggleField } from "@decky/ui";
 import type { Guide } from "./guide";
-import { MINE, LUMEN, ORE, CAVERNS, CACHES } from "./mineRoutes";
-import { CARP, CHECK, LOST, SHRINES, STONES, SURFACE } from "./liyueField";
+import { MINE, CACHES } from "./mineRoutes";
+import { CHECK } from "./liyueField";
 import { CHENYU_ITEMS, OFFERINGS, COMPLETE, GEO, LIYUE, PILLARS, TOUR, VIDEO } from "./liyueTour";
 
 const note={fontSize:13,lineHeight:"19px",color:"#cadbe7",width:"100%"};
@@ -40,50 +40,18 @@ function Offerings({guide,at}:{guide:Guide;at?:number}) {
   </>;
 }
 
-export function LiyueModes({guide,select}:{guide:Guide;select:(id:string)=>void}) {
+export function LiyueNotes({guide}:{guide:Guide}) {
   const [notes,setNotes]=useState(false);
-  const id=guide.route.id;
-  const choose=(route:string,name:string)=><DialogButton style={id===route ? active : button}
-    onClick={()=>select(route)}>{name}</DialogButton>;
   return <>
-    <PanelSectionRow>
-      <div style={note}>
-        <div style={{fontSize:15,color:"#8ee8d7",marginBottom:3}}>璃月 · 选择跑法</div>
-        <div>地表全收先跑顺路收集，再接补漏、地灵龛、苍灵鲤、老石和层岩地表。机关核对另列。</div>
-        <div>各自保留断点，共用已收和待核记录。</div>
-      </div>
-    </PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(COMPLETE,"地表全收")}{choose(TOUR,"顺路收集")}
-    </Focusable></PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(VIDEO,"原片顺序")}{choose(LIYUE,"旧版连跑")}
-    </Focusable></PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(GEO,"神瞳补收")}{choose(CARP,"苍灵鲤")}
-    </Focusable></PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(SHRINES,"地灵龛")}{choose(LOST,"本篇补漏")}{choose(CHECK,"机关核对")}
-    </Focusable></PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(SURFACE,"层岩地表")}{choose(STONES,"老石")}
-    </Focusable></PanelSectionRow>
-    <PanelSectionRow><div style={note}>地下矿区 · 先完成「巧瞒七星解磐键」，在游戏中进入地下再选线。两张地图各有断点。</div></PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(MINE,"矿区连跑")}{choose(CAVERNS,"宝箱与解谜")}
-    </Focusable></PanelSectionRow>
-    <PanelSectionRow><Focusable flow-children="row" style={row}>
-      {choose(LUMEN,"流明晶石")}{choose(ORE,"原矿")}{choose(CACHES,"石堆藏物箱")}
-    </Focusable></PanelSectionRow>
+    <PanelSectionRow><ToggleField label="靖世九柱 · 追叙之石已备齐"
+      description="共九颗，已嵌入石柱的也算。"
+      checked={guide.settings.pillarsReady}
+      onChange={pillarsReady=>guide.configure({pillarsReady})} /></PanelSectionRow>
     <Offerings guide={guide}/>
     <PanelSectionRow><DialogButton onClick={()=>setNotes(!notes)}>
-      {notes ? "收起道具记录" : "前置道具 · 沉玉谷 "+guide.settings.chenyuItems.length+"/"+CHENYU_ITEMS.length}
+      {notes ? "收起沉玉谷道具" : "沉玉谷道具 "+guide.settings.chenyuItems.length+"/"+CHENYU_ITEMS.length}
     </DialogButton></PanelSectionRow>
     {notes && <>
-      <PanelSectionRow><ToggleField label="已备齐九颗追叙之石"
-        description="在游戏中确认。已经嵌入石柱的也算。"
-        checked={guide.settings.pillarsReady}
-        onChange={pillarsReady=>guide.configure({pillarsReady})} /></PanelSectionRow>
       <PanelSectionRow><div style={note}>沉玉谷只记录曾经取得的道具。使用后保留勾选，不影响开箱进度。</div></PanelSectionRow>
       {CHENYU_ITEMS.map(item=><ItemNote key={item.id} guide={guide} item={item}/>)}
     </>}

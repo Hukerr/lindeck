@@ -21,7 +21,7 @@ const hints: Record<string,string> = {
   电气传导:"移动继电石，接通放电石和聚电石。缺一段时可用附雷角色。",
   连线石板:"从发光石板开始，一笔走完所有需要点亮的格子。",
   剑柄:"附近先取雷种子，再触碰剑柄，留意雷击和武士。",
-  鲸井小弟:"对话后连续找三次手鞠。找不到时先看高差。",
+  鲸井小弟:"先在稻妻城外完成「手鞠游戏」。与小弟对话，按距离和高差连找三次手鞠。",
   首杀敌人:"清理标记附近的目标，确认是否掉落宝箱。",
   巨型碎石:"用双手剑或岩元素打碎石堆，检查后方。",
   挖掘宝箱:"贴近地面找「挖掘」提示，挖出后开箱。",
@@ -66,13 +66,23 @@ function sealInstructions(pin:Target,refs:Ref[],names:Map<number,string>) {
 // Mechanisms and associated rewards are confirmed separately. Neither
 // position nor ticking an item in the notebook can award another marker.
 const checks=new Map<number,number>([
+  [13397,15702],[14600,14202],[14601,14198],
   [13393,13391],[13394,13391],[13289,13391],[13391,14030],
+  [12940,13503],[13523,13503],[13524,13503],[13738,13737],[14186,16779],
+  [13784,13758],[13777,13758],[13776,13758],[14515,12912],
+  [12978,15678],[12975,15678],[12980,15678],[12963,12896],[12971,12896],
+  [16381,17616],[16382,17616],[17301,15872],[16346,15893],[17365,16349],
+  [18748,18594],[18745,18594],[18746,18594],[18747,18594],[19255,19232],
+  [19250,18562],[19251,18562],[19252,18562],[18715,18566],[18716,18566],[18714,18566],
+  [19241,19256],[19236,19256],[19237,19256],
   [13528,13506],[12946,13506],[12948,13506],[14029,91887],[16380,17616],
   [47980,47983],[47979,47983],[47981,47984],[47982,47984],[17360,16366],
   [47782,15849],[16408,16136],[16801,15850],[19253,19190],[19191,19203],
   [18690,18628],[18691,18628],[18692,18628],[70022752,70021606],
   [70022854,70022928],[70022304,70021698],[70022305,70021698],
-  [70022301,70021735],[70022302,70021735],[70022303,70021735],
+  [70022312,70026451],[70022311,70026451],
+  [70022301,70021735],[70022299,70021735],[70022300,70021735],
+  [70022302,70024380],[70022303,70024380],
   [70022354,70021736],[70022356,70021651],
 ]);
 function instructions(pin:Target,refs:Ref[],depths:boolean,names:Map<number,string>) {
@@ -88,6 +98,25 @@ function instructions(pin:Target,refs:Ref[],depths:boolean,names:Map<number,stri
   if (pin.name==="雷霆探针" || pin.name==="剑柄") return hints[pin.name]+nearestHint(pin,refs,208,"雷种子");
   return hints[pin.name] ?? (pin.layer ? "在下层找"+pin.name+"，先核对洞口和高度。" :
     "寻找"+pin.name+"，检查周围地形及守卫。开箱后确认。");
+}
+
+// The optional seal walk keeps each reward together. Within an island,
+// finish at the phase needed by the next group when possible. The IDs
+// and marker numbers assigned by the main itinerary stay unchanged.
+function sealSequence() {
+  const rank=new Map<number,number>();
+  const order=[
+    22738,22731,22746,             // 狭间之街
+    22749,22748,22921,             // 大日御舆
+    22762,22761,22756,22760,22757,22759,22764, // 蛇心之地
+    21692,22922,21688,21697,22758,23031,
+  ];
+  for (const reward of order) {
+    const group=sealGroups.find(g=>g.reward===70_000_000+reward)!;
+    const steps=reward===22760 ? [...group.night,...group.day] : [...group.day,...group.night];
+    for (const id of steps) rank.set(id,rank.size);
+  }
+  return rank;
 }
 
 // Each projection (island, collectible or added-only) keeps the entrance of
@@ -121,11 +150,33 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
     names.set(id,name);
   }
   const notebook=pins.get(17535);
+  const shore=pins.get(14186);
   const refs=extra.references.map(([id,x,y,,label])=>({id:id-offset,x,y,label}));
   const lower=new Set(extra.underground);
   const previous=new Set(plan.all.points.map(p=>p.id));
-  const numbered=new Map<string,number>();
-  const stages=(depths ? ["渊下宫"] : islands).flatMap(island=>
+  const areas=depths ? ["渊下宫"] : islands;
+  // Keep the printed numbers from 0.9.5 when a gate or a reward moves
+  // past another pin of the same kind. This affects labels only.
+  const originalSlots=new Map<number,number[]>(depths ? [
+    [22900,[22333]], [21648,[26451]], [21702,[21735]], [23182,[21687,21653]],
+  ] : [[15594,[16779]], [18564,[19241]]]);
+  const moved=new Set([...originalSlots.values()].flat());
+  const labels=new Map<number,string>(), counts=new Map<string,number>();
+  for (const island of areas) {
+    for (const [, ,ids] of chapters[island]) {
+      for (const key of ids) {
+        if (moved.has(key)) continue;
+        for (const id of [key,...(originalSlots.get(key) ?? [])]) {
+          const pin=pins.get(id);
+          if (!pin) throw Error("分段目标重复或缺失 "+island+"/"+id);
+          const n=(counts.get(pin.name) ?? 0)+1;
+          counts.set(pin.name,n);
+          labels.set(id,pin.name.replace("的宝箱","箱")+" "+n);
+        }
+      }
+    }
+  }
+  const stages=areas.flatMap(island=>
     chapters[island].map(([warp,title,ids,note,entry])=>{
       const anchor=anchors.get(warp);
       if (!anchor) throw Error("缺少传送点 "+title);
@@ -138,10 +189,8 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
         const pin=pins.get(key);
         if (!pin) throw Error("分段目标重复或缺失 "+title+"/"+key);
         pins.delete(key);
-        const number=(numbered.get(pin.name) ?? 0)+1;
-        numbered.set(pin.name,number);
-        const target={...pin,area:island,layer:lower.has(pin.id) ? 1 : pin.layer};
-        return {target,tip:instructions(target,refs,depths,names),no:pin.name.replace("的宝箱","箱")+" "+number};
+        const target={...pin,area:island,layer:lower.has(pin.id) || pin.id===70023262 ? 1 : pin.layer};
+        return {target,tip:instructions(target,refs,depths,names),no:labels.get(key)!};
       });
       return {anchor,title,note,entries,targets,sectionId:plan.id+":field:"+ids[0]};
     }));
@@ -149,17 +198,32 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
 
   function walk(suffix:string,area:string,include:(pin:Target)=>boolean):PlannedRoute {
     const points:PlannedPoint[]=[];
-    stages.forEach(({anchor,title,note,entries,targets,sectionId},order)=>{
-      const stops=targets.filter(p=>include(p.target));
-      if (!stops.length) return;
+    const groups=stages.map((stage,order)=>({...stage,order,stops:stage.targets.filter(p=>include(p.target))}))
+      .filter(stage=>stage.stops.length);
+    if (suffix==="seals") {
+      const rank=sealSequence();
+      const index=(t:typeof groups[number]["stops"][number])=>rank.get(t.target.id)!;
+      for (const g of groups) g.stops.sort((a,b)=>index(a)-index(b));
+      groups.sort((a,b)=>index(a.stops[0])-index(b.stops[0]));
+    }
+    groups.forEach(({anchor,title,note:chapterNote,entries,stops,sectionId,order},sequence)=>{
+      // Several seal groups share one chapter but require opposite phases.
+      // Carry over physical entrances, never the main walk's puzzle order.
+      const note=suffix!=="seals" || entries.length || stops[0].target.layer ? chapterNote : undefined;
       const via:Via[]=[{x:anchor.x,y:anchor.y,mode:"teleport",name:anchor.name,
-        tip:depths && order===0 ? "完成「止水之潘」，从珊瑚宫的漩涡进入渊下宫。到蛇肠之路后继续。" :
+        tip:depths && anchor.id===70_021_571 ? "完成「止水之潘」，从珊瑚宫的漩涡进入渊下宫。到蛇肠之路后继续。" :
           anchor.id===12740 && order===0 ? "乘船抵达离岛，先点亮东北侧七天神像。已在神像旁可继续。" :
-          "从"+anchor.name+"出发。未解锁先按分段提示前往。"}];
+          "从"+anchor.name+"出发。"+(note ? "未解锁先看分段提示。" : "还没点亮就先在游戏地图找它。")}];
       for (const ref of entries) {
         const name=ref.label===190 ? "浪船锚点" : ref.label===322 ? "蛇回捷径" : "洞口";
         via.push({x:ref.x,y:ref.y,mode:"walk",manual:true,name,tip:entries.length>1 && ref.label===190 ? "在岸边召唤浪船，再往东北的小岛开。" : note ?? "先到"+name+"。",neededFor:stops.map(s=>s.target.id)});
       }
+      // Both banks form one puzzle. After solving the mainland side the
+      // next step is the island. A direct jump still needs the launch site.
+      const coast:Via|undefined=!depths && shore && stops.some(s=>s.target.id===16779) ?
+        {x:shore.x,y:shore.y,mode:"walk",manual:true,name:"岸边立方",
+         tip:"先看海岸两块立方的亮片数，取雷种子，沿雷极飞向东南岛。",neededFor:[16779]} : undefined;
+      if (coast && stops[0].target.id===16779) via.push(coast);
       // Read the note in the cave on the first pass. The same coordinates
       // only yield a chest after retrieving the letter on the north coast.
       if (!depths && notebook && stops.some(s=>s.target.id===16388)) {
@@ -172,12 +236,17 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
       const shared=entries.length ? [anchor.id,...entries.map(ref=>ref.id)].join("/") : undefined;
       const noteIndex=stops.findIndex(s=>s.target.id===16388);
       stops.forEach(({target,no,tip},i)=>{
-        const entrance=noteIndex>=i ? "note/17535" : shared;
+        const reentry=target.id===16779 && i>0 ? coast : undefined;
+        // The fourth Seelie moved from the shrine to the east-coast
+        // group. Both old and new stops are interior (no local via), so
+        // an old walking checkpoint also needs the new waypoint identity.
+        const entrance=reentry ? "shore/14186" : noteIndex>=i ? "note/17535" :
+          target.id===18747 ? "warp/"+anchor.id : shared;
         const relatedId=checks.get(target.id);
         const check=!!relatedId || target.name.startsWith("封锁点") || target.name==="幻影" ||
-          [14599,91887,14144,14145,70023429].includes(target.id);
-        points.push({...target,anchor,sectionId,tip,chapter:{name:title,note,order},
-          script:{tip,no,manual:true,field:check ? "check" : "collect",relatedId,entrance,via:i ? [] : via}});
+          [14599,91887,14144,14145,13772,14146,17272,70023429,70023134].includes(target.id);
+        points.push({...target,anchor,sectionId,tip,chapter:{name:title,note,order:suffix==="seals" ? sequence : order},
+          script:{tip,no,manual:true,field:check ? "check" : "collect",relatedId,entrance,reentry,via:i ? [] : via}});
       });
     });
     if (!points.length) throw Error("空分区 "+area);

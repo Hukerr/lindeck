@@ -60,7 +60,7 @@ jobs:
             wget \
             file \
             libxdo-dev \
-            libxtst6 xvfb xauth dbus-daemon python3-gi \
+            libxtst6 xvfb xauth dbus-daemon python3-gi fonts-wqy-zenhei \
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
@@ -93,6 +93,7 @@ jobs:
       - name: Test and bundle both optional Genshin plugins
         run: |
           python3 decky-genshin-video/sync_cues.py --check
+          python3 decky-genshin/prepare_quest_ocr.py
           for project in decky-genshin decky-genshin-video; do
             (
               cd "$project"
@@ -104,6 +105,7 @@ jobs:
               python3 package_plugin.py --verify
             )
           done
+          python3 -I -B decky-genshin/tests/smoke_quest_package.py
 
       - name: Enforce pure core architecture guard
         run: |

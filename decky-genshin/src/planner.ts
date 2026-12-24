@@ -18,7 +18,7 @@ export type Anchor = Pin & { kind: AnchorKind | "passage"; place: string };
 export type Target = Pin & { category: Category };
 export type Script = {
   no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
-  field?: "collect" | "check"; relatedId?: number; entrance?: string;
+  field?: "collect" | "check"; relatedId?: number; entrance?: string; reentry?: Via;
 };
 export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {
@@ -26,6 +26,7 @@ export type PlannedRoute = {
 };
 export type Plan = {
   id: string; nation: string; kind: PlanKind; label: string;
+  entrances?: ReadonlyMap<number,Via[]>;
   anchors: Anchor[]; all: PlannedRoute; sections: PlannedRoute[]; variants?: PlannedRoute[]; mapId?: number;
 };
 
@@ -173,7 +174,7 @@ function orderWalk(points: PlannedPoint[], first: number) {
 // Region-level cross references to the creator's public chapter index.
 // These are not video point numbers. The actual walk uses our own map IDs,
 // clustering, distance and floor constraints, independent of video playback.
-type Chapter = { name:string; order:number; bvid?:string; part?:number; end?:number; note?:string };
+type Chapter = { name:string; order:number; gate?:string; bvid?:string; part?:number; end?:number; note?:string };
 const MOND = "BV1cE4m197fY";
 const chapter = (name:string, part:number, end=part, note?:string):Chapter =>
   ({name,order:part,bvid:MOND,part,end,note});
@@ -403,7 +404,8 @@ export function plannedLeg(route: PlannedRoute, index: number, fromIndex = index
     : !previous || previous === target || suggestTeleport(previous, target);
   const prior = route.points[index-1];
   const start = point.script ? via?.[stage-1] ??
-    (prior?.sectionId === point.sectionId ? prior : point.anchor) : teleport ? target.anchor : previous;
+    (prior && (prior.sectionId===point.sectionId || prior.id===point.script.viaFrom) ? prior : point.anchor)
+    : teleport ? target.anchor : previous;
   const extent = Math.max(Math.abs(start.x - target.x), Math.abs(start.y - target.y));
   const span = Math.max(40, Math.min(1024, Math.ceil(extent * 1.65)));
   // On very remote islands the two pins may not fit into a single map request.

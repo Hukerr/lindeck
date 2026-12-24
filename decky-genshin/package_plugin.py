@@ -14,10 +14,15 @@ import subprocess
 import tempfile
 import zipfile
 
+from prepare_quest_ocr import STAGED, check
+from quest_data import validate_guides
+
 PLUGIN_ROOT = Path(__file__).absolute().parent
 TOP_DIR_NAME = "LinDeckGenshinRoutes"
 RUNTIME_FILES = (
     "plugin.json", "package.json", "LICENSE", "main.py", "overlay.py", "capture.py", "dist/index.js",
+    "quest_data.py", "quest_notes.py", "quest_match.py", "quest_capture.py", "quest_marker.py",
+    "quest_ocr.py", "quests.json", "quest_guides.json", "OCR-NOTICE.txt", *STAGED,
 )
 
 
@@ -65,7 +70,14 @@ def verify_plugin_zip(path: Path) -> dict[str, object]:
                 if b"\r" in data:
                     raise ValueError(f"Python source must use LF: {rel}")
                 compile(data, rel, "exec")
+            if rel in STAGED:
+                check(rel, data, STAGED[rel])
+            if rel == "quests.json":
+                catalog = json.loads(data)
+                if not (catalog.get("schema") == 1 and catalog.get("rows") and catalog.get("sources")):
+                    raise ValueError("Missing quest catalog")
             files[rel] = data
+    validate_guides(catalog["rows"], json.loads(files["quest_guides.json"]))
     name, version = _metadata(files)
     if "export" not in files["dist/index.js"].decode("utf-8"):
         raise ValueError("dist/index.js is not a compiled Decky ESM bundle")
@@ -77,14 +89,15 @@ def verify_plugin_zip(path: Path) -> dict[str, object]:
 
 def _package(plugin_root: Path) -> tuple[Path, dict[str, object]]:
     out = plugin_root / "out"
-    for directory in (plugin_root, plugin_root / "dist", out):
+    for directory in (plugin_root, plugin_root / "dist", out, out / "quest-ocr"):
         _reject_link(directory)
     files = {}
     for name in RUNTIME_FILES:
-        src = plugin_root / name
+        src = (out / "quest-ocr" if name in STAGED else plugin_root) / name
         _reject_link(src)
         if not src.is_file():
-            raise ValueError(f"Missing runtime file: {name}. Run pnpm run build before packaging.")
+            command = "python3 prepare_quest_ocr.py" if name in STAGED else "pnpm run build"
+            raise ValueError(f"Missing runtime file: {name}. Run {command} before packaging.")
         data = src.read_bytes()
         if name.endswith(".py"):
             data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")

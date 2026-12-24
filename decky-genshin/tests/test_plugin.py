@@ -234,6 +234,25 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             main._write_smart(path, dict(legacy, source="guide:璃月"), True)
             self.assertEqual(main._read_smart(path)["source"], "guide:璃月")
 
+    def test_sumeru_copy_survives_switch_to_another_region_and_preserves_original(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "progress-smart.json"
+            original = path.with_name("progress.json")
+            ledger = {"confirmed": [11569], "visited": [33015], "cursor": {"guide:须弥": 28835}}
+            main._save(original, {"route": "guide:须弥", "ledger": ledger})
+            before = original.read_bytes()
+            state = {"route": "guide:须弥:complete", "ledger": ledger, "sumeruCamp": 3,
+                     "sumeruDone": ["gold", "power"]}
+            data = {"version": 1, "active": True, "state": state, "anchor": 28835, "source": "guide:须弥"}
+            main._write_smart(path, data, None)
+            state["route"] = "guide:稻妻:complete"
+            main._write_smart(path, data, True)
+            with self.assertRaises(ValueError):
+                main._write_smart(path, dict(data, source="guide:稻妻"), True)
+            self.assertEqual(main._read_smart(path), data)
+            main._write_smart(path, dict(data, active=False), True)
+            self.assertEqual(original.read_bytes(), before)
+
     async def test_smart_failure_or_stale_client_cannot_clobber_either_save(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(main, "decky", Mock(DECKY_PLUGIN_SETTINGS_DIR=folder)):
             original = Path(folder) / "progress.json"
@@ -693,6 +712,64 @@ class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):
 
     async def show(self):
         self.assertTrue((await self.plugin.show_overlay(ENCODED, "right", "small", 1))["ok"])
+
+    async def test_quest_scanning_does_not_use_user_progress_or_search_for_detection(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.plugin._path = Path(folder.name)/"progress.json"
+        original = b'{"route":"old","ledger":{"confirmed":[11569]}}'
+        self.plugin._path.write_bytes(original)
+        packet = {"ok":True, "lines":[["收集柴禾",.96],["1/3",.95]],"direction":"画面右侧 →"}
+        self.reader.stdout.readline.return_value=json.dumps(packet).encode()
+        with patch.object(main, "_quest_read") as http:
+            self.assertFalse((await self.plugin.capture_quest(1,0))["ok"])
+            self.assertEqual(self.spawn.await_count,0)
+            await self.show()
+            self.assertFalse((await self.plugin.capture_quest(True,0))["ok"])
+            info = await self.plugin.quest_library()
+            self.assertTrue(info["ok"])
+            self.assertIn("传说", info["kinds"])
+            self.assertTrue(await self.plugin.quest_search("钟离"))
+            self.assertFalse(await self.plugin.quest_search("钟离", 0, []))
+            self.assertFalse(await self.plugin.quest_search("深锁之迹", 0, "世界"))
+            manual, = await self.plugin.quest_search("深锁之迹", 0, "传说")
+            self.assertIn("交谈", manual["actions"][1])
+            self.assertNotIn(5, manual["actions"])
+            self.assertNotIn("actions", next(r for r in self.plugin._catalog[1].db.rows if r.get("story") == 11022))
+            self.assertEqual((await self.plugin.capture_quest(5,0))["state"],"checking")
+            salt, = await self.plugin.quest_search("深锁之迹")
+            self.assertIn("南 → 东",salt["tips"][5])
+            result = await self.plugin.capture_quest(5,0)
+            self.assertEqual((result["name"],result["count"],result["direction"]),("远足","1/3","画面右侧 →"))
+            self.assertNotIn("lines",result)
+            self.assertEqual((await self.plugin.capture_quest(6,0))["state"],"checking")
+            self.reader.stdin.write.assert_called_with(b"quest\n")
+            await self.plugin.stop_capture()
+            self.assertIsNone(self.plugin._catalog[1].pending)
+            await self.plugin.hide_overlay()
+            self.assertFalse((await self.plugin.capture_quest(6,0))["ok"])
+            http.assert_not_called()
+        self.assertEqual(self.plugin._path.read_bytes(),original)
+        self.assertEqual(list(Path(folder.name).iterdir()), [self.plugin._path])
+
+    async def test_quest_rpc_drop_reply_after_overlay_close(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.plugin._path = Path(folder.name)/"progress.json"
+        await self.show()
+        await self.plugin.quest_library()
+        started, release = asyncio.Event(), asyncio.Event()
+        async def pull():
+            started.set()
+            await release.wait()
+            return json.dumps({"ok":True,"lines":[["收集柴禾",1]]}).encode()
+        self.reader.stdout.readline.side_effect = pull
+        event=asyncio.create_task(self.plugin.capture_quest(123,0))
+        await asyncio.wait_for(started.wait(),2)
+        await self.plugin.hide_overlay()
+        release.set()
+        self.assertFalse((await event)["ok"])
+        self.assertIsNone(self.plugin._catalog[1].pending)
 
     async def test_overlay_generation_changes_only_when_the_worker_is_recreated(self):
         self.spawn.side_effect = [self.overlay, worker({"ok": True})]

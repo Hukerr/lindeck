@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { addWalks, maps, extra } from "./inazuma.mjs";
 import { inazumaTips } from "../src/inazumaTips.ts";
-import { inazumaReview, savedPrerequisites, savedReturns, savedSupplies, sealGroups, supplies } from "../src/inazumaProgress.ts";
+import { books, departureHint, earlierVisit, followUps, inazumaReview, savedPrerequisites, savedReturns, savedSupplies, sealGroups, sealNeeds, sealPhase, supplies } from "../src/inazumaProgress.ts";
+import { savedVisits, visitAt, visits } from "../src/inazumaVisits.ts";
 import { migrate, resume, update } from "../src/journey.ts";
 
 const [surface,depths]=maps();
@@ -10,8 +11,8 @@ const ids=r=>Array.from(r.points,p=>p.id);
 const xy=p=>[p.x,p.y];
 
 for (const [context,more,count,stages,optional,old,lower,checks] of [
-  [surface,extra.islands,1008,113,"crates",673,103,39],
-  [depths,extra.depths,340,38,"seals",81,22,28],
+  [surface,extra.islands,1008,114,"crates",673,103,78],
+  [depths,extra.depths,340,39,"seals",81,23,33],
 ]) {
   const {source,original,plan,map,main,route}=context;
   test(plan.nation+" covers the base map once and isolates helpers, optional targets and the video",()=>{
@@ -43,7 +44,7 @@ for (const [context,more,count,stages,optional,old,lower,checks] of [
       assert.ok(p.tip && !p.tip.includes("undefined"));
       assert.equal(p.script.manual,true);
       const check=p.script.relatedId || p.name==="幻影" || p.name.startsWith("封锁点") ||
-        [14599,91887,14144,14145,70023429].includes(p.id);
+        [13772,14599,91887,14144,14146,14145,17272,70023429,70023134].includes(p.id);
       assert.equal(p.script.field,check ? "check" : "collect");
       if (p.script.relatedId) {
         assert.ok(targets.has(p.script.relatedId));
@@ -76,6 +77,11 @@ for (const [context,more,count,stages,optional,old,lower,checks] of [
             assert.deepEqual(xy(step),xy(surface.main.points.find(q=>q.id===17535)));
             assert.deepEqual([...step.neededFor],[16388]);
             assert.ok(r.points.some(q=>q.id===16388 && q.sectionId===p.sectionId));
+          } else if (step.name==="岸边立方") {
+            assert.equal(r.id,route("added").id);
+            assert.equal(p.id,16779);
+            assert.deepEqual(xy(step),xy(surface.main.points.find(q=>q.id===14186)));
+            assert.deepEqual([...step.neededFor],[16779]);
           } else {
             assert.ok(refs.has(xy(step).join(",")));
             assert.deepEqual([...step.neededFor],ids(r).filter((_,j)=>r.points[j].sectionId===p.sectionId));
@@ -135,11 +141,41 @@ test("Ritou first and the six island walks concatenate exactly to the main walk"
   assert.deepEqual(savedPrerequisites("permit"),[]);
 });
 
+test("cubes, Seelies and associated rewards keep their own marker identities",()=>{
+  const cubes=surface.main.points.filter(p=>p.name==="机关立方");
+  assert.equal(cubes.length,53);
+  assert.ok(cubes.every(p=>inazumaTips[p.id]));
+  const fairies=depths.main.points.filter(p=>p.name==="指引仙灵");
+  assert.equal(fairies.length,39);
+  assert.ok(fairies.every(p=>inazumaTips[p.id]));
+  const linked=[
+    [16779,14186],[19256,19241,19236,19237],[18594,18748,18745,18746,18747],
+    [13758,13784,13777,13776],[70026451,70022312,70022311],
+    [70021735,70022301,70022299,70022300],[70024380,70022302,70022303],
+    [70021698,70022304,70022305],
+  ];
+  for(const [reward,...sources] of linked) {
+    const {main}=reward>=70_000_000 ? depths : surface;
+    const linkedIds=main.points.filter(p=>p.script.relatedId===reward).map(p=>p.id);
+    assert.deepEqual(new Set(linkedIds),new Set(sources));
+    assert.equal(main.points.find(p=>p.id===reward).script.field,"collect");
+  }
+  assert.ok(visitAt(17740).ids.includes(17618));
+  for (const {at,source} of followUps) {
+    const main=source>=70_000_000 ? depths.main : surface.main;
+    assert.ok(ids(main).includes(source));
+    for (const id of at) {
+      assert.ok(ids(main).includes(id) && source!==id);
+      assert.equal(earlierVisit(id).source,source);
+    }
+  }
+});
+
 test("bookkeeping never points to an unrelated lock or claims an earlier reward",()=>{
   const items=supplies.flatMap(g=>g.items.map(([id])=>id));
-  assert.equal(supplies.length,12);
-  assert.equal(items.length,25);
-  assert.equal(new Set(items).size,25);
+  assert.equal(supplies.length,13);
+  assert.equal(items.length,28);
+  assert.equal(new Set(items).size,28);
   for (const {items,uses} of supplies) {
     const map=items[0][0]>=70_000_000 ? depths : surface;
     const positions=ids(map.main);
@@ -148,7 +184,7 @@ test("bookkeeping never points to an unrelated lock or claims an earlier reward"
       for (const gate of uses) {
         if (gate===19410) continue; // Start Una's daily visits before collecting Kito's sachet.
         assert.ok(positions.indexOf(source)<positions.indexOf(gate),source+" before "+gate);
-        assert.equal(inazumaReview(map.main.points[positions.indexOf(gate)]),"key");
+        assert.equal(inazumaReview(map.main.points[positions.indexOf(gate)]),[70023179,70023177].includes(gate) ? "quest" : "key");
       }
     }
   }
@@ -157,7 +193,86 @@ test("bookkeeping never points to an unrelated lock or claims an earlier reward"
   const mark={route:surface.main.id,id:13760};
   assert.deepEqual(savedReturns([null,mark,mark,{...mark,id:"13760"},{...mark,route:"guide:璃月:complete"}]),[mark]);
   assert.deepEqual(savedReturns({}),[]);
-  assert.equal(savedReturns(Array.from({length:300},(_,id)=>({...mark,id}))).length,256);
+  const cross={...mark,route:surface.main.id.replace(":complete",":added")};
+  assert.deepEqual(savedReturns([null,{...mark,id:-5},mark,cross]),[mark]);
+  assert.equal(savedReturns(Array.from({length:5000},(_,id)=>({...mark,id:id+1}))).length,4301);
+});
+
+test("first-time instructions survive island and collectible projections without becoming a quest gate",()=>{
+  const byId=(r,id)=>r.points.find(p=>p.id===id);
+  const lower=byId(depths.main,70023262);
+  const waterfall=byId(depths.main,70022343);
+  assert.notEqual(waterfall.sectionId,lower.sectionId);
+  assert.equal(lower.layer,1);
+  assert.equal(lower.script.via[1].name,"洞口");
+  assert.notDeepEqual(xy(lower.script.via[1]),xy(waterfall.script.via[1]));
+  assert.equal(byId(depths.main,70021687).script.no,"精致箱 25");
+  assert.equal(byId(depths.route("keys"),70021653).script.no,"键纹Ⅰ 15");
+  assert.match(byId(depths.main,70021737).tip,/关近闸.*关远闸.*常夜/);
+  assert.match(byId(depths.main,70022358).tip,/冰碑/);
+  for (const [route,id,flag,words] of [
+    [surface.main,12890,"furnace",/崩炮/],
+    [surface.route("island:鹤观"),19405,"fog",/雾海纪行/],
+    [depths.main,70021753,"cycle",/白夜与常夜/],
+    [depths.route("seals"),70022251,"cycle",/大日御舆/],
+    [depths.route("keys"),70021595,"mirror",/五本书/],
+    [depths.main,70023177,"children",/神舆之辔/],
+  ]) {
+    const pin=byId(route,id);
+    assert.match(departureHint(pin,[]),words);
+    assert.equal(departureHint(pin,[flag]),undefined);
+  }
+  const araumi=byId(surface.main,14030);
+  assert.match(departureHint(araumi,[]),/留念镜/);
+  assert.match(departureHint(araumi,["lens"]),/17/);
+  assert.equal(departureHint(araumi,["lens","seed37"]),undefined);
+  assert.equal(departureHint(surface.original.all.points[0],[]),undefined);
+  assert.equal(books.length,5);
+  const keys=books.map(b=>b.key);
+  assert.deepEqual(savedPrerequisites([...keys,...keys,null]),keys);
+  for (const b of books) for (const id of b.ids)
+    assert.ok(ids(depths.main).indexOf(id)>=0 && ids(depths.main).indexOf(id)<ids(depths.main).indexOf(70021734));
+});
+
+test("multi-day records only accept explicit, bounded steps and cannot conflate separate rewards",()=>{
+  assert.equal(visits.length,10);
+  const all=visits.flatMap(v=>v.ids);
+  assert.equal(new Set(all).size,all.length);
+  for (const v of visits) for (const id of v.ids) {
+    assert.ok(ids(surface.main).includes(id));
+    assert.equal(visitAt(id),v);
+    if (!v.reminderOnly) assert.equal(inazumaReview(surface.main.points.find(p=>p.id===id)),"day");
+  }
+  assert.deepEqual(visitAt(14545).ids,[14512,14545,14546]);
+  assert.deepEqual(savedVisits({flowers:3,abe:3,outsider:1,mist:0,una:1.5,cats:"3",tatara:8}),{tatara:8,flowers:3});
+  for (const invalid of [null,false,["una"],{},4]) assert.deepEqual(savedVisits(invalid),{});
+});
+
+test("seal walk keeps groups intact and counts outstanding glyphs, including repeated types",()=>{
+  const points=depths.route("seals").points;
+  let changes=0;
+  for (const [i,p] of points.entries()) {
+    if (i && sealPhase(p.id)!==sealPhase(points[i-1].id)) changes++;
+    assert.ok(p.tip.startsWith("切"+sealPhase(p.id)));
+  }
+  assert.equal(changes,6);
+  // A single section can cover different trials and opposing phases.
+  assert.equal(points[0].sectionId,points[5].sectionId);
+  assert.equal(sealPhase(points[0].id),"常夜");
+  assert.equal(sealPhase(points[5].id),"白夜");
+  for (const p of points) assert.doesNotMatch(p.chapter.note ?? "",/白夜|常夜|五印试炼|寻书任务/);
+  for (const [id,direction] of [[70022264,/洞口/],[70022268,/下滑/],[70022272,/蛇回捷径/]]) {
+    assert.match(points.find(p=>p.id===id).chapter.note,direction);
+  }
+  for (const {day,night} of sealGroups) {
+    const location=points.flatMap((p,i)=>[...day,...night].includes(p.id) ? [i] : []);
+    assert.equal(location.at(-1)-location[0]+1,location.length);
+  }
+  const first=points.slice(0,5);
+  assert.equal(sealNeeds(first,[]),"Ⅰ×2、Ⅱ×1、Ⅳ×1、Ⅴ×1");
+  assert.equal(sealNeeds(first,[70022236,70022251]),"Ⅰ×1、Ⅳ×1、Ⅴ×1");
+  assert.equal(sealNeeds(first,first.map(p=>p.id)),"");
+  assert.equal(sealPhase(70022738),undefined);
 });
 
 test("the 19 independent groups cover all 59 seals in the specified phases",()=>{
@@ -204,13 +319,22 @@ test("linked puzzles, multi-day requests and apparitions are visited in prerequi
   order(surface.main,[16408,16136,16801]);
   order(surface.main,[17230,47781,17348,17369,15846]);
   order(surface.main,[17371,17370,17372]);
-  order(surface.main,[19216,19215,19214,19219,19256]);
+  order(surface.main,[19216,19215,19214,19219,19241,19236,19237,19256]);
+  order(surface.main,[19250,19251,19252,18562]);
   order(surface.main,[19247,19248,19249,19245,19246,19244,19321,19257]);
   order(depths.main,[70021754,70022904,70022739,70022854,70022928]);
   order(depths.main,[70022304,70022305,70023179]);
-  order(depths.main,[70023182,70021737]);
+  order(depths.main,[70023182,70021737,70021687,70021653,70021734,70021595]);
+  order(depths.main,[70022738,70022761,70022922,70023179,70023177]);
+  order(depths.main,[70021680,70026452,70022358,70021734]);
   order(depths.main,[70022356,70021651]);
-  order(depths.main,[70021637,70021734,70021595]);
+  order(depths.main,[70021637,70021734,70021595,70022333]);
+  order(depths.main,[70021680,70023035,70023429]);
+  order(depths.main,[70021691,70022299,70021735]);
+  order(depths.main,[70021692,70022301,70021735]);
+  order(depths.main,[70021694,70022300,70021735]);
+  assert.equal(depths.main.points.find(p=>p.id===70022333).sectionId,
+    depths.main.points.find(p=>p.id===70021595).sectionId);
   for (const {main} of [surface,depths]) {
     for (const p of main.points) if (p.script.relatedId) order(main,[p.id,p.script.relatedId]);
   }

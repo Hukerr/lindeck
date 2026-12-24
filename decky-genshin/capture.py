@@ -297,7 +297,7 @@ class Capture:
             self.close()
             raise RuntimeError("GStreamer 无法建立小地图接收端")
 
-    def read(self, crop: Crop) -> dict:
+    def read(self, crop: Crop | None, *, scanner=None) -> dict:
         if not self.playing:
             self.playing = True  # Even a failed transition must be unwound back to NULL.
             if self.gst.gst_element_set_state(self.pipeline, 4) == 0:  # GST_STATE_PLAYING
@@ -328,6 +328,8 @@ class Capture:
                     and gst.gst_buffer_get_size(buf) == 4 * w.value * h.value):
                 raise RuntimeError("Gamescope 视频像素格式或尺寸暂不支持")
 
+            if scanner is not None:
+                return scanner.read_buffer(gst, buf, w.value, h.value, GstMapInfo())
             rgb = buffer_rgb(gst, buf, crop, w.value, h.value)
             result = {"ok": True, "width": crop.size, "height": crop.size,
                       "screen_width": w.value, "screen_height": h.value}
@@ -398,7 +400,7 @@ def main():
     for key in tuple(os.environ):
         if key.startswith(("PIPEWIRE_", "GST_")):
             del os.environ[key]
-    session = None
+    session = scanner = None
     last_read = 0.0
     try:
         for line in requests():
@@ -408,13 +410,24 @@ def main():
             try:
                 if uid == 0:
                     raise RuntimeError("小地图定位不能以 root 身份运行")
-                crop = parse_request(line)
-                interval = BURST_INTERVAL if crop and crop.pace == "turn" else MIN_INTERVAL
+                quest = line == b"quest"
+                crop = None if quest else parse_request(line)
+                interval = .35 if quest else BURST_INTERVAL if crop and crop.pace == "turn" else MIN_INTERVAL
                 delay = last_read + interval - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
                 last_read = time.monotonic()
-                if crop is None:
+                if quest:
+                    if scanner is None:
+                        import sys
+                        from pathlib import Path
+                        sys.path.insert(0, str(Path(__file__).resolve().parent))
+                        from quest_capture import Scanner
+                        scanner = Scanner()
+                    if not session:
+                        session = Capture()
+                    result = session.read(None, scanner=scanner)
+                elif crop is None:
                     # A probe must never start or keep a capture stream alive.
                     if session:
                         session.close()

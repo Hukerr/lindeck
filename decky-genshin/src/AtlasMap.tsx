@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { DialogButton, Focusable } from "@decky/ui";
 import { overviewImage } from "./hud";
+import type { ReturnPath } from "./returnPath";
 import { plannedLeg, type Category, type PlannedRoute } from "./planner";
 import { floors, geometry, hit, neighbours, player, type Geometry, type View, type XY } from "./atlasView";
 
@@ -14,6 +15,8 @@ type Props = {
   heading?: number | null;
   stage?: number;
   bookmark?: XY;
+  returning?: ReturnPath;
+  preview?: boolean;
   onSelect: (index: number) => void;
 };
 const views = [["all", "全图"], ["part", "本段"], ["current", "当前"], ["origin", "起点"]] as const;
@@ -45,6 +48,76 @@ function mixedPin(ctx: CanvasRenderingContext2D, category: Category, {x,y}: XY,
   ctx.fillStyle = hollow ? ink : color; ctx.fill();
   ctx.strokeStyle = hollow ? color : ink;
   ctx.lineWidth = dense ? (hollow ? 1.6 : 1.25) : (hollow ? 3 : 2.5); ctx.stroke();
+}
+
+// Trace the public route only. The numbered badges move away from stacked
+// entrances and rewards, while their leader lines stay on the real pins.
+function paintReturn(ctx:CanvasRenderingContext2D,view:Geometry,path:ReturnPath,background:HTMLCanvasElement|null) {
+  ctx.save();
+  ctx.fillStyle=ink;
+  ctx.fillRect(0,0,512,512);
+  if (background) {
+    ctx.globalAlpha=.85;
+    ctx.drawImage(background,0,0,512,512);
+    ctx.globalAlpha=1;
+  } else {
+    ctx.strokeStyle="#87ced432";
+    for(let n=32;n<512;n+=32) {
+      ctx.beginPath();
+      ctx.moveTo(0,n);ctx.lineTo(512,n);
+      ctx.moveTo(n,0);ctx.lineTo(n,512);
+      ctx.stroke();
+    }
+  }
+  const points=path.steps.map((s,i)=>view.project(i===0 ? s.warpPin ?? s : s));
+  const dot=(p:XY,r:number,fill:string,stroke:string)=>{
+    ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);
+    ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=stroke;ctx.lineWidth=4;ctx.stroke();
+  };
+  const line=(a:XY,b:XY,color:string,width:number)=>{
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+  };
+  for(let i=1;i<points.length;++i) {
+    if(path.steps[i].mode==="portal" || path.steps[i].mode==="teleport") continue;
+    line(points[i-1],points[i],ink,9);
+    ctx.setLineDash([14,8]);
+    line(points[i-1],points[i],i===path.index ? gold : "#f5f5ee",5);
+    ctx.setLineDash([]);
+  }
+  const badges:XY[]=[{x:31,y:31}];
+  for(const p of points) {
+    let at=p;
+    // Leave room at every pin for the player and the last-fix flag.
+    // Alternate sides before moving further away on crowded floors.
+    for(let r=64;r<=480;r+=32) {
+      const count=r/4;
+      const spots=Array.from({length:count},(_,i)=>{
+        const a=Math.PI*(i%2+2*Math.floor(i/2)/count);
+        return {x:p.x+r*Math.cos(a),y:p.y+r*Math.sin(a)};
+      });
+      const spot=spots.find(q=>q.x>32 && q.x<480 && q.y>32 && q.y<480 &&
+        badges.every(b=>Math.hypot(q.x-b.x,q.y-b.y)>62) &&
+        points.every(b=>Math.hypot(q.x-b.x,q.y-b.y)>56));
+      if (spot) {at=spot;break;}
+    }
+    badges.push(at);
+    if(at.x!==p.x || at.y!==p.y) {
+      line(p,at,ink,7);line(p,at,"#fff",3);
+    }
+  }
+  points.forEach((p,i)=>dot(p,9,i===path.index ? gold : "#fff",ink));
+  ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font="bold 27px sans-serif";
+  dot(badges[0],22,ink,"#c7e4ff");ctx.fillStyle="#fff";ctx.fillText("N",31,32);
+  points.forEach((_,i)=>{
+    const at=badges[i+1];
+    const color=i===0 ? cyan : i===path.end ? "#ff99bd" : "#def9ee";
+    if(i===path.index) dot(at,29,gold,ink);
+    dot(at,22,color,ink);
+    ctx.fillStyle=ink;ctx.fillText(String(i+1),at.x,at.y+1);
+  });
+  ctx.restore();
 }
 
 function paintAtlas(
@@ -230,12 +303,13 @@ function drawPlayer(ctx: CanvasRenderingContext2D, at?: XY, heading?: number | n
 }
 
 type Zoom = { routeId: string; mode: View; group?: number[] };
-export const AtlasMap = memo(function AtlasMap({ route, index, collected, visited, online, onSelect, fix, heading, stage, bookmark }: Props) {
+export const AtlasMap = memo(function AtlasMap({ route, index, collected, visited, online, onSelect, fix, heading, stage, bookmark, returning, preview }: Props) {
   const guided=!!route.points[index].script;
-  const initial=guided ? "part" : "all";
+  const initial=returning ? "current" : guided ? "part" : "all";
   const [zoom, setZoom] = useState<Zoom>({ routeId: route.id, mode: initial });
   const mode = route.id === zoom.routeId ? zoom.mode : initial;
-  const view = useMemo(() => geometry(route, mode, index), [route, mode, index]);
+  const wide=!!returning && mode==="all";
+  const view = useMemo(() => geometry(route, mode, index, wide ? 1280 : 0), [route, mode, index, wide]);
   const group = useMemo(() => mode !== "current" ? []
     : zoom.group?.includes(index) ? zoom.group : neighbours(route,index), [mode,zoom,route,index]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -256,11 +330,13 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
   const image = tiles?.key === key ? tiles.image : null;
   useLayoutEffect(() => {
     const ctx = canvas.current?.getContext("2d");
-    if (ctx) paintAtlas(ctx, view, route, index, new Set(collected), new Set(visited), image,stage);
-  }, [view, route, index, collected, visited, image, stage]);
+    if (!ctx) return;
+    if (returning) paintReturn(ctx,view,returning,image);
+    else paintAtlas(ctx, view, route, index, new Set(collected), new Set(visited), image,stage);
+  }, [view, route, index, collected, visited, image, stage, returning]);
   const me = player(view,fix);
   const mark=player(view,bookmark);
-  const overlap = !!me && [view.origin,view.target].some(p=>Math.hypot(me.x-p.x,me.y-p.y)<25);
+  const overlap = !!me && [view.origin,view.target,...(returning?.steps.map(view.project) ?? [])].some(p=>Math.hypot(me.x-p.x,me.y-p.y)<25);
   useLayoutEffect(() => {
     const ctx = overlay.current?.getContext("2d");
     if (ctx) drawPlayer(ctx, me, heading, overlap,mark);
@@ -281,6 +357,22 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
     if (i !== index) onSelect(i);
   }
   const mapLabel = image ? (online ? "米游社底图" : "本地底图") : key && tiles?.key !== key ? "加载底图…" : "简图";
+  if (returning) return <div style={{width:"100%",fontSize:12,color:"#cedfec"}}>
+    <div style={{position:"relative",borderRadius:9,overflow:"hidden"}}>
+      <canvas ref={canvas} width={512} height={512}
+        aria-label={"北向上，"+returning.steps.map((v,i)=>(i+1)+" "+v.name).join("，")}
+        style={{width:"100%",height:"auto",display:"block"}}/>
+      <canvas ref={overlay} width={512} height={512} aria-hidden="true"
+        style={{position:"absolute",inset:0,width:"100%",height:"100%",pointerEvents:"none"}}/>
+    </div>
+    <div style={{marginTop:3}}>北向上 · {mapLabel} · <span style={{color:gold}}>黄圈为当前步骤</span></div>
+    <DialogButton style={{fontSize:13,width:"100%",padding:5,marginTop:4}}
+      onClick={()=>setZoom({routeId:route.id,mode:wide ? "current" : "all"})}>
+      {wide ? "放大看返程路线" : "缩小看所在区域"}
+    </DialogButton>
+    {(fix || mark) && <div>{fix && <span style={{color:mint}}>{me ? "绿色为我" : "我在图外"}</span>}
+      {mark && <span style={{color:"#ff99bd"}}> ⚑ 上次定位</span>}</div>}
+  </div>;
   const anchorTitle = view.anchor.kind==="passage" ? "跨图" : mode === "current" ? "附近" : mode === "part" ? "本段起点" : "起点";
   const point = view.target.point;
   return <div style={{ width: "100%", minWidth: 0, fontSize: 12, lineHeight: "18px", color: "#d0dce6" }}>
@@ -288,7 +380,7 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       {views.map(([value, title]) => <DialogButton key={value}
         style={{ flex: 1, minWidth: 0, padding: "7px 0", fontSize: 13,
           ...(mode === value ? { background: "#126878", color: "#fff" } : {}) }}
-        onClick={() => setZoom({ routeId: route.id, mode: value })}>{title}</DialogButton>)}
+        onClick={() => setZoom({ routeId: route.id, mode: value })}>{value==="current" && preview ? "近看" : title}</DialogButton>)}
     </Focusable>
     <div style={{ marginTop: 6, color: cyan, overflowWrap: "anywhere" }}>
       ◆ {anchorTitle} · {view.anchor.name}
@@ -313,7 +405,7 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       {Object.values(marks).map(m => <span key={m.icon} style={{color:m.color}}>{m.icon} {m.label}</span>)}
     </div>}
     <div style={{ display: "flex", flexWrap: "wrap", gap: "0 8px", marginTop: 4 }}>
-      <span style={{ color: orange }}>◎ {view.target.i === index ? "当前" : "首站"}</span>
+      <span style={{ color: orange }}>◎ {view.target.i !== index ? "首站" : preview ? "预览" : "当前"}</span>
       {guided ? <span style={{color:gold}}>● 途经</span> : route.kind !== "一条龙" && <span style={{ color: gold }}>● 待找</span>}
       {bookmark && <span style={{color:"#ff98bd"}}>⚑ {mark ? "断点" : "断点在图外"}</span>}
       <span style={{ color: cyan }}>● 待核</span><span style={{ color: mint }}>● {point.script?.field==="check" ? "已核" : "已收"}</span>

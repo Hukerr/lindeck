@@ -1,5 +1,6 @@
 """Exercise the packager with synthetic files, independent of pnpm and real build output."""
 
+import hashlib
 import json
 from pathlib import Path
 import stat
@@ -10,7 +11,7 @@ from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from package_plugin import build_plugin_zip, verify_plugin_zip  # noqa: E402
+from package_plugin import RUNTIME_FILES, STAGED, build_plugin_zip, verify_plugin_zip  # noqa: E402
 
 
 class TestPackage(unittest.TestCase):
@@ -29,9 +30,45 @@ class TestPackage(unittest.TestCase):
             "capture.py": b"def crop():\r\n    return None\r\n",
             "dist/index.js": b"export default function plugin() {}",
         }
+        self.files.update({name: b"pass\n" for name in RUNTIME_FILES if name not in self.files})
+        row = {"name": "a", "wiki": 1, "kind": "b", "steps": []}
+        self.files["quests.json"] = json.dumps({"schema": 1, "sources": ["example"], "rows": [row]}).encode()
+        self.files["quest_guides.json"] = json.dumps({
+            "1": {"name": "a", "kind": "b", "paths": [{"steps": [["gate", "turn right"]]}]}
+        }).encode()
+        patch = mock.patch.dict(STAGED, {n: hashlib.sha256(self.files[n]).hexdigest() for n in STAGED})
+        patch.start()
+        self.addCleanup(patch.stop)
         (self.root / "dist").mkdir()
+        (self.root / "out/quest-ocr").mkdir(parents=True)
         for name, data in self.files.items():
-            (self.root / name).write_bytes(data)
+            self.source(name).write_bytes(data)
+
+    def source(self, name):
+        return (self.root / "out/quest-ocr" if name in STAGED else self.root) / name
+
+    def test_ocr_hash_and_quest_index_required(self):
+        path = build_plugin_zip(self.root)
+        data = path.read_bytes()
+        for name in STAGED:
+            self.source(name).write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                build_plugin_zip(self.root)
+            self.assertEqual(data, path.read_bytes())
+            self.source(name).write_bytes(self.files[name])
+        self.source("quests.json").write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, "Missing quest catalog"):
+            build_plugin_zip(self.root)
+
+    def test_missing_or_mislinked_local_guides_do_not_replace_valid_zip(self):
+        path = build_plugin_zip(self.root)
+        original = path.read_bytes()
+        for content in (b"{}", self.files["quest_guides.json"].replace(b'"a"', b'"x"'),
+                        self.files["quest_guides.json"].replace(b'"turn right"', b'""')):
+            self.source("quest_guides.json").write_bytes(content)
+            with self.assertRaises(ValueError):
+                build_plugin_zip(self.root)
+            self.assertEqual(path.read_bytes(), original)
 
     def test_reproducible_allowlist_and_lf_without_editing_sources(self):
         for name in ("dist/index.js.map", "tests/private.py", "node_modules/lib.js", ".env"):
@@ -41,11 +78,11 @@ class TestPackage(unittest.TestCase):
         path = build_plugin_zip(self.root)
         self.assertEqual(path, self.root / "out/LinDeckGenshinRoutes-0.2.0.zip")
         original = path.read_bytes()
-        self.assertEqual(verify_plugin_zip(path)["file_count"], 7)
+        self.assertEqual(verify_plugin_zip(path)["file_count"], 21)
         with zipfile.ZipFile(path) as archive:
             self.assertEqual(archive.namelist(), [f"LinDeckGenshinRoutes/{n}" for n in self.files])
             for name, data in self.files.items():
-                self.assertEqual((self.root / name).read_bytes(), data)
+                self.assertEqual(self.source(name).read_bytes(), data)
                 if name.endswith(".py"):
                     data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
                     (self.root / name).write_bytes(data)
@@ -59,7 +96,7 @@ class TestPackage(unittest.TestCase):
         with self.assertRaises(SyntaxError):
             build_plugin_zip(self.root)
         self.assertEqual(path.read_bytes(), original)
-        self.assertEqual(list(path.parent.iterdir()), [path])
+        self.assertEqual(set(path.parent.iterdir()), {path, path.parent / "quest-ocr"})
         (self.root / "package.json").write_bytes(b'{"version":"0.3.0"}')
         with self.assertRaisesRegex(ValueError, "versions differ"):
             build_plugin_zip(self.root)

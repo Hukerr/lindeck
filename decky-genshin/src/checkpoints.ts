@@ -8,7 +8,7 @@ export type Via = XY & { name: string; tip: string; warpPin?: XY; t?: number; ma
 type ScriptPoint = Point & {
   anchor?: XY;
   sectionId?: string;
-  script?: { no: string; t?: number; tip: string; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string };
+  script?: { no: string; t?: number; tip: string; field?: "check" | "collect"; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string };
 };
 
 export type Checkpoint = {
@@ -28,7 +28,7 @@ const coord = (n: number | undefined): n is number => typeof n === "number" && N
 const distance = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y);
 const located = (point?: Checkpoint): point is Checkpoint & XY => !!point && coord(point.x) && coord(point.y);
 
-function validRecord(source: unknown): Checkpoint | undefined {
+export function validRecord(source: unknown): Checkpoint | undefined {
   if (!source || typeof source !== "object") return;
   const c = source as Checkpoint;
   if (typeof c.route !== "string" || !c.route || c.route.length > 128 || /[\x00-\x1f]/.test(c.route)
@@ -85,10 +85,25 @@ export function matchesApproach(point:ScriptPoint, c:Checkpoint) {
     c.via <= (point.script?.via?.length ?? 0);
 }
 
+// Sumeru uses one explicit surface/cave approach for the entire floor.
+// Other regions can interleave unrelated tasks or change puzzle order
+// behind the same doorway. Keep their existing restart rule.
+function sharedEntrance(point:ScriptPoint,v:Via) {
+  return point.sectionId?.startsWith("guide:须弥:field:") &&
+    v.mode==="walk" && v.neededFor?.includes(point.id);
+}
+
 function align(point: ScriptPoint, c: Checkpoint) {
   if (matchesApproach(point,c)) return c;
   const signature = revision(point);
-  const {viaFrom,viaStart}=point.script ?? {};
+  const {viaFrom,viaStart,via,field}=point.script ?? {};
+  // A section can change its leading marker without moving the entrance.
+  // Rebind the lender only when the target, number and *entire* path of
+  // named coordinates match. Never transfer a partial skip or a reward.
+  if (field && point.id===c.id && signature===c.signature && !viaStart && !c.viaStart &&
+      via?.[0]?.mode==="teleport" && c.via>0 && c.via<=via.length &&
+      via.every((v,i)=>v.t==null && (!i || sharedEntrance(point,v))))
+    return {...c,viaFrom};
   return { route:c.route, id:point.id, via:0, at:c.at, signature, viaFrom, viaStart };
 }
 
@@ -193,7 +208,8 @@ export class Checkpoints {
     const live=this.session(route,point,state.index);
     const old=this.saved.latest.find(p => p.route===route.id);
     if (state.last && old && sameStage(old,state.last)) return state;
-    const changed=this.put({route:route.id,id:point.id,via:state.index,at:now,signature:live.signature,viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart});
+    const changed=this.put(state.last ? {...state.last,at:now} :
+      {route:route.id,id:point.id,via:state.index,at:now,signature:live.signature,viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart});
     return {...this.current(route,step),changed};
   }
 
@@ -240,7 +256,7 @@ export class Checkpoints {
     const target=state.via ?? point;
     const prior: ScriptPoint | undefined=route.points[step.index-1];
     const from=point.script?.via?.[state.index-1] ??
-      (prior?.sectionId===point.sectionId ? prior : undefined) ?? point.anchor ?? route.start;
+      (prior?.sectionId===point.sectionId || prior?.id===point.script?.viaFrom ? prior : undefined) ?? point.anchor ?? route.start;
     const transport=state.via?.mode==="teleport" || state.via?.mode==="portal";
     const deviation=corridor(fix,from,target,transport);
     const width=fix.span<200 ? 36 : 64;
@@ -296,6 +312,16 @@ export class Checkpoints {
     return index;
   }
 
+  // The user explicitly pinned this step. It can outlive all ten history
+  // entries. Validate its route, target and current action layout again.
+  restoreTask(route:Route, pinned:Checkpoint, now:number) {
+    const saved=validRecord(pinned);
+    const point=route.points.find(p=>p.id===saved?.id);
+    if (!point || !saved || saved.route!==route.id || !validTime(now)) return;
+    this.put({...align(point,saved),at:now});
+    this.live=undefined;
+  }
+
   remove(checkpoint: Checkpoint) {
     const c=validRecord(checkpoint);
     if (!c || ![...this.saved.latest,...this.saved.history].some(p => sameRecord(p,c))) return;
@@ -304,6 +330,20 @@ export class Checkpoints {
       history:this.saved.history.filter(p => !sameRecord(p,c)),
     };
     if (this.live?.route===c.route && this.live.id===c.id && this.live.index===c.via) this.live=undefined;
+  }
+
+  // The player explicitly chose to stay beside a linked field marker. Store
+  // the local stage so reloading here won't send them back to a waypoint.
+  // Never bypass a scripted reward or a non-field action.
+  startOnSite(route:Route, index:number, now:number, stage?:number) {
+    const point:ScriptPoint=route.points[index];
+    const script=point?.script;
+    if (!script?.field || script.via?.some(v=>v.t!=null ||
+        (v.mode!=="teleport" && v.name!=="洞口" && v.name!=="蛇回捷径" && !sharedEntrance(point,v)))) return;
+    const total=script.via?.length ?? 0;
+    if (stage!==undefined && (!Number.isInteger(stage) || stage<0 || stage>total)) return;
+    this.put({route:route.id,id:point.id,via:stage ?? total,at:now,signature:revision(point)});
+    this.live=undefined;
   }
 
   // Retry rebuilds the approach from the beginning, including a warp

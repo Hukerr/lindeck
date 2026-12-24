@@ -5,7 +5,7 @@ fn main() {
     bundle_embedded_i18n_packs();
     bundle_genshin_plugin(
         "decky-genshin",
-        "LinDeckGenshinRoutes-0.9.5.zip",
+        "LinDeckGenshinRoutes-0.11.2.zip",
         "lindeck-genshin.zip",
     );
     bundle_genshin_plugin(
@@ -26,8 +26,10 @@ fn bundle_genshin_plugin(project: &str, filename: &str, output: &str) {
     println!("cargo:rerun-if-changed={}", archive.display());
     let bytes = match fs::read(&archive) {
         Ok(bytes) => {
+            // The map plugin includes two local OCR models and the CPU runtime.
+            let limit_mib = if project == "decky-genshin" { 32 } else { 8 };
             assert!(
-                bytes.starts_with(b"PK\x03\x04") && bytes.len() < 8 * 1024 * 1024,
+                bytes.starts_with(b"PK\x03\x04") && bytes.len() < limit_mib * 1024 * 1024,
                 "Invalid plugin ZIP, rebuild {project}"
             );
             bytes

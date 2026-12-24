@@ -92,8 +92,9 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件。LinDeck v0.9.31 内置 0.9.5，请到「游戏专区 → 原神」安装或更新。九个地区均支持断点续跑。首次跑稻妻可选「从离岛开始 · 六岛连跑」，进入渊下宫后另选对应地图。璃月、稻妻和渊下宫旧版连跑可用「智能换线」在副本中继续，保留原存档。详见[路线覆盖和使用说明](decky-genshin/README.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.31 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件。更新到 LinDeck v0.9.32 后，到「游戏专区 → 原神」安装或更新跑图助手 0.11.2。九个地区支持断点续跑，临时去做任务前可记住当前位置，回来时查看锚点、入口和目标。璃月、稻妻、渊下宫和须弥支持在副本中智能换线。详见[路线与返程](decky-genshin/README.md)和[须弥四区连跑](decky-genshin/SUMERU.md)。
+- **任务指引** 可以单独使用。在跑图助手的「任务」页点「开启自动指引」，收起侧栏后在本机识别游戏左侧的简中目标。也可以用「手动选任务」查隐藏任务、旅闻和邀约结局，选定起点后自己翻步。手动模式不读画面。内置 2,715 条记录，支持离线查阅和按需联网更新。详见[任务库说明](decky-genshin/QUESTS.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.32 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -132,7 +133,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.31/LinDeck-0.9.31-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.32/LinDeck-0.9.32-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -141,7 +142,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.31/LinDeck-0.9.31-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.32/LinDeck-0.9.32-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

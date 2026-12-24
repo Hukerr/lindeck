@@ -185,6 +185,7 @@ export function approachAfterSkip(route:PlannedRoute, index:number, first:number
   }
   if (warp && script.via?.[0]?.mode!=="teleport") prefix.push(warp);
   if (!prefix.length) return route;
+  if (script.reentry) prefix.push(script.reentry);
   const points=route.points.slice();
   points[index]={...point,script:{...script,viaFrom:points[first].id,viaStart:viaStart || undefined,via:[...prefix,...script.via ?? []]}};
   return {...route,points};

@@ -17,11 +17,45 @@ export const prerequisites = [
   {key:"gate",name:"渊下宫 · 入口已开",tip:"完成「月浴之渊」和「止水之潘」，从珊瑚宫的漩涡进入。"},
   {key:"cycle",name:"白夜与常夜切换",tip:"跟随「龙蛇洞宫试炼记」解锁机关。遇到残影先切常夜，遇到遮挡检查昼夜。"},
   {key:"trials",name:"三处试炼岛",tip:"完成「龙蛇洞宫试炼记」，常夜到蛇心之地接「厄瑞玻斯的秘密」。"},
-  {key:"mirror",name:"镜中图书馆",tip:"在「龙蛇藏归辑录」交齐五本书，镜子内外的键纹需分别拾取。"},
+  {key:"mirror",name:"镜中图书馆",tip:"常夜在图书馆找绘真接「龙蛇藏归辑录」。交书后放回书架，穿过镜子，内外的键纹分别拾取。"},
+  {key:"children",name:"法厄同们全跳舞",tip:"常夜找久利由卖，向七座御陵各献一颗珊瑚真珠。交付「许伯利翁哀歌」取得的神舆之辔，任务完成后再找七位残影。"},
 ];
 
+// Some of the books come from a different map or from a follow-up puzzle.
+// Keep these flags separate from both the chest ledger and the mirror unlock.
+export const books=[
+  {key:"bookDragon",name:"常世国龙蛇传",ids:[70021637],tip:"出发前可在稻妻城八重堂购买。已有这本书就不用再回城。"},
+  {key:"bookLight",name:"光昼影底集",ids:[70021680,70026452],tip:"大日御舆密室切常夜激活墙上图案。去蛇心祭坛按墙上三角数从少到多穿门，开箱取书。"},
+  {key:"bookSun",name:"日月前事",ids:[70023431,70023430],tip:"常夜在大日御舆下方的悬空牢接「安提戈努斯」。去蛇心之地南岛找安贞，击败遗迹守卫后调查原地。"},
+  {key:"bookLab",name:"深海龙蜥实验记录",ids:[70022358],tip:"从大日御舆北面乘蛇回捷径去研究所。找宫地接「三色档案」，开冰碑的门，击败龙蜥后调查。"},
+  {key:"bookWater",name:"白夜国地理水文考",ids:[70021687,70021653],tip:"完成伊达两座迷宫，交两份认可状，进常夜灵庙密室开书箱。"},
+];
+
+// The island walk is geographic. Some second visits are encountered long
+// before the first one, especially Chouji in Inazuma City. Offer a detour
+// to an actual source marker, never assume that a quest was completed.
+export const followUps=[
+  {at:[14028],source:14027,label:"踏鞴砂找长次"},
+  {at:[14468],source:14026,label:"保本家门口的竹篮"},
+  {at:[14494],source:13904,label:"蛇神之首的异人龛"},
+  {at:[17740,17756],source:17618,label:"小卷首日占卜地点"},
+  {at:[19241,19236,19237],source:19219,label:"知比山地下宝珠壁画"},
+  {at:[14545],source:14512,label:"花圃第一箱"},
+  {at:[14546],source:14545,label:"花圃第二箱"},
+  {at:[70021687,70021653],source:70021737,label:"伊达的第二座迷宫"},
+  {at:[70026452],source:70021680,label:"大日御舆密室的图案"},
+  {at:[70022299],source:70021691,label:"西北侧的飘浮灵箱"},
+  {at:[70022300],source:70021694,label:"中庭的法师箱"},
+  {at:[70022301],source:70021692,label:"三枚键纹解锁的箱子"},
+];
+
+export function earlierVisit(id:number) {
+  return followUps.find(lead=>lead.at.includes(id));
+}
+
 export function savedPrerequisites(value:unknown) {
-  return prerequisites.filter(item=>Array.isArray(value) && value.includes(item.key)).map(item=>item.key);
+  if (!Array.isArray(value)) return [];
+  return [...prerequisites,...books].filter(item=>value.includes(item.key)).map(item=>item.key);
 }
 
 export function isInazumaField(point:PlannedPoint) {
@@ -31,7 +65,7 @@ export function isInazumaField(point:PlannedPoint) {
 // Each seal, its reward and the key picked up elsewhere have independent
 // ledger IDs. A switch changes visibility, never the player's inventory.
 export const sealGroups: {reward:number; night:number[]; day:number[]; tip:string}[] = [
-  {reward:70022738, night:[70022251,70022237,70022261,70022274,70022236], day:[], tip:"解封后与阿倍良久对话，完成试炼再领箱。"},
+  {reward:70022738, night:[70022251,70022237,70022261,70022274,70022236], day:[], tip:"试炼后找阿倍良久再谈，拿狭间的供奉。"},
   {reward:70022731, night:[], day:[70022260,70022235], tip:"解开两处封锁后在原地找普通箱。"},
   {reward:70022746, night:[70022275], day:[70022262,70022238], tip:"在同一遗迹切换昼夜，解齐三印后开箱。"},
   {reward:70022748, night:[], day:[70022750,70022754], tip:"从高处滑到悬崖夹层，两印都在洞里。"},
@@ -41,16 +75,60 @@ export const sealGroups: {reward:number; night:number[]; day:number[]; tip:strin
   {reward:70022756, night:[70022264,70022241,70022240,70022265], day:[], tip:"在地下废墟解印，不要到上层祭坛找。"},
   {reward:70022757, night:[70022287,70022288], day:[70022244], tip:"切换昼夜解三印，再核对精致箱。"},
   {reward:70022759, night:[70022245,70022254], day:[], tip:"两印全开后检查普通箱。"},
-  {reward:70022761, night:[70022253,70022279,70022242,70022278,70022267], day:[], tip:"与阿倍良久对话，准备击败火、水、雷三名深渊法师。"},
+  {reward:70022761, night:[70022253,70022279,70022242,70022278,70022267], day:[], tip:"战后再找阿倍良久，拿蛇心的供奉。"},
   {reward:70022762, night:[], day:[70022273,70022250,70022284], tip:"解三印后核对精致箱。"},
   {reward:70022764, night:[70022280,70022289,70022243], day:[], tip:"解三印后核对精致箱。"},
   {reward:70021692, night:[70022256,70022269,70022247], day:[], tip:"开箱后出现仙灵，关系到中间的华丽箱。"},
-  {reward:70022922, night:[70022282,70022270,70022257,70022248,70022271], day:[], tip:"找阿倍良久接试炼，准备击败三只兽境猎犬。"},
+  {reward:70022922, night:[70022282,70022270,70022257,70022248,70022271], day:[], tip:"战后再找阿倍良久，拿庙前的供奉。"},
   {reward:70021688, night:[70022290,70022258,70022283], day:[], tip:"迷宫旁解三印后开精致箱。"},
   {reward:70021697, night:[70022268,70022281], day:[], tip:"从锚点下滑，洞口左转，在下层开精致箱。"},
   {reward:70022758, night:[70022246,70022255], day:[], tip:"解两印后核对精致箱。"},
   {reward:70023031, night:[70022272,70022291], day:[], tip:"在研究所解开两印，领取普通箱。"},
 ];
+
+// Share the same departure checks across island, special and catch-up
+// walks, even if the original first point isn't present in the subset.
+const departureChecks=[
+  {key:"permit",sections:[13296,12272],hint:"离岛未放行，先做「离岛逃离计划」和「千里之信」。"},
+  {key:"lens",sections:[12827,12744,12598,14030,14195,13365],hint:"出发前带上留念镜。「祭神奏上」途中到鸣神大社领取。"},
+  {key:"seed17",sections:[14030,15874,68272],hint:"本段有中阶结界。神樱未到 17 级可先跑其余点。"},
+  {key:"furnace",sections:[12890,12227],hint:"炉心有屏障时，先到九条阵屋接「踏鞴物语」，用三座崩炮破障。"},
+  {key:"rain",sections:[13663,12360],hint:"雷雨妨碍解谜时，找梶接「远吕羽氏遗事」，修复镇物。"},
+  {key:"heart",sections:[15883],hint:"先做「月浴之渊」，集齐四枚御灵珠再去瀑布旁的洞口。"},
+  {key:"storm",sections:[15896,15875,17630,17236,18789],hint:"先做「清籁逐雷记」，封印四座镇石，解锁高空锚点。"},
+  {key:"feather",sections:[19247,19248,18717,19241,19257],hint:"解雷鸟机关要奇特的羽毛。「雾海纪行」第二日领取并装备。"},
+  {key:"fog",sections:[19410,23044,19405,19411,19407,19406,19409,19414,19561,19413,19408,19404],
+    hint:"先完成「雾海纪行」第四日，再找鹤观幻影。"},
+  {key:"gate",sections:[21740],hint:"先做「月浴之渊」和「止水之潘」，从珊瑚宫漩涡进入。"},
+  {key:"cycle",sections:[21749,21753,22751,23185,21770],hint:"先跟「龙蛇洞宫试炼记」到大日御舆，解锁白夜与常夜切换。"},
+  {key:"mirror",sections:[21734],hint:"先做「龙蛇藏归辑录」交齐五本书，再穿过图书馆的镜子。"},
+  {key:"children",sections:[23177],hint:"先完成「法厄同们全跳舞」。七处各献一颗珊瑚真珠，交神舆之辔。"},
+  {key:"trials",sections:[24435,24437,22105],hint:"先在常夜到蛇心之地接「厄瑞玻斯的秘密」，按分段提示上岛。"},
+];
+
+export function departureHint(point:PlannedPoint,done:string[]) {
+  if (!isInazumaField(point)) return;
+  const section=Number(point.sectionId.split(":").pop());
+  return departureChecks.find(c=>c.sections.includes(section) && !done.includes(c.key) &&
+    !(c.key==="seed17" && done.includes("seed37")))?.hint;
+}
+
+// Count only outstanding seals by their actual glyph. A confirmed pickup
+// might already have been used, so don't present this as bag inventory.
+export function sealNeeds(points:PlannedPoint[],confirmed:number[]) {
+  const counts=new Map<string,number>();
+  for (const p of points) {
+    if (confirmed.includes(p.id)) continue;
+    const glyph=p.name.slice(-1);
+    counts.set(glyph,(counts.get(glyph) ?? 0)+1);
+  }
+  return [..."ⅠⅡⅢⅣⅤ"].filter(k=>counts.has(k)).map(k=>k+"×"+counts.get(k)).join("、");
+}
+
+export function sealPhase(id:number) {
+  const group=sealGroups.find(g=>g.day.includes(id) || g.night.includes(id));
+  return group ? group.day.includes(id) ? "白夜" : "常夜" : undefined;
+}
 
 // The sachet only appears at the fifth meeting. A player arriving from
 // Una may not yet have completed any of the first four conversations.
@@ -73,6 +151,8 @@ export const supplies: {name:string; uses:number[]; items:[number,string][]}[] =
   {name:"鹤观 · 木户的香包",uses:[19410],items:[[19409,"与木户、木奈第五次对话"]]},
   {name:"渊下宫 · 密室",uses:[70022904,70022739],items:[[70021754,"北部密室的钥匙"]]},
   {name:"渊下宫 · 蛇心祭坛",uses:[70022928],items:[[70022854,"西南密室符号顺序"]]},
+  {name:"许伯利翁哀歌 · 三份供奉",uses:[70023179,70023177],items:[
+    [70022738,"狭间的供奉"],[70022761,"蛇心的供奉"],[70022922,"庙前的供奉"]]},
   {name:"伊达的挑战 · 钥匙",uses:[70021737],items:[[70023182,"第一处迷宫下方找伊达"]]},
 ];
 
@@ -83,30 +163,36 @@ export function savedSupplies(value:unknown) {
 
 // These are only reminders. Validate the actual route and point on use,
 // since the inactive resume card only loads one route.
-export type InazumaMark={route:string;id:number};
-export function savedReturns(value:unknown):InazumaMark[] {
+export type FieldMark={route:string;id:number;borrowed?:true};
+// One reminder per public target, even across specialist walks. The old
+// 256-row cutoff was smaller than Sumeru's main walk alone (319 chapters).
+const maxReturns=1008+127+340+59+2202+500+65;
+export function savedReturns(value:unknown):FieldMark[] {
   if (!Array.isArray(value)) return [];
-  const result:InazumaMark[]=[];
+  const result:FieldMark[]=[],seen=new Set<number>();
   for (const mark of value) {
     if (typeof mark?.route!=="string" || mark.route.length>64 ||
-        !/^guide:(稻妻|渊下宫):/.test(mark.route) || !Number.isSafeInteger(mark.id) ||
-        result.some(m=>m.id===mark.id && m.route===mark.route)) continue;
-    result.push({route:mark.route,id:mark.id});
-    if (result.length>=256) break;
+        !/^guide:(稻妻|渊下宫|须弥):/.test(mark.route) || !Number.isSafeInteger(mark.id) ||
+        mark.id<=0 || seen.has(mark.id)) continue;
+    seen.add(mark.id);
+    const borrowed=mark.borrowed===true && /^guide:((稻妻|须弥):complete|渊下宫:(complete|seals))$/.test(mark.route);
+    result.push(borrowed ? {route:mark.route,id:mark.id,borrowed:true} : {route:mark.route,id:mark.id});
+    if (result.length>=maxReturns) break;
   }
   return result;
 }
 
-const multiDay=new Set([14512,14545,14546,14027,14028,14026,13904,14494,14468,17618,17756,17797,19410,23044]);
+const multiDay=new Set([14512,14545,14546,14027,14028,14026,13904,14494,14468,17618,17740,17756,17797,19410,23044]);
 const supplyGates=new Set(supplies.flatMap(group=>group.uses));
 const sealRewards=new Set(sealGroups.map(g=>g.reward));
 
 export function inazumaReview(point?:PlannedPoint):ReviewNote | undefined {
   if (!point || !isInazumaField(point)) return;
   if (point.name==="奇馈宝箱" || multiDay.has(point.id)) return "day";
+  if (point.name==="幻影" || earlierVisit(point.id)) return "quest";
   if (point.name==="稻妻地灵龛" || point.name.startsWith("封锁点") || supplyGates.has(point.id) || sealRewards.has(point.id)) return "key";
   if (point.name==="限时挑战") return "challenge";
-  if (point.name==="幻影" || point.id===14007 || point.id===70021595 || point.id===70021734 || /留念镜|羽毛|神樱大祓|踏鞴物语|清籁逐雷记|月浴之渊|任务「/.test(point.tip)) return "quest";
+  if (point.id===14007 || point.id===70021595 || point.id===70021734 || point.id===70022333 || /留念镜|羽毛|神樱大祓|踏鞴物语|清籁逐雷记|月浴之渊|任务「/.test(point.tip)) return "quest";
   if (/雷种子|若雷结界/.test(point.tip)) return "barrier";
   if (/白夜|常夜|昼夜/.test(point.tip)) return "cycle";
   if (point.layer) return "height";

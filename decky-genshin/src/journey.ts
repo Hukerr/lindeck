@@ -4,6 +4,7 @@ import type { Fix } from "./vision";
 export const reviewNotes = {
   skip:"手动跳过", coop:"双人联机", day:"改日再查", key:"钥匙或道具",
   quest:"任务前置", path:"密道入口", height:"核对高差", challenge:"挑战重试",
+  clearance:"赤沙石板权能", dream:"梦境或晴雨",
   barrier:"雷种子或结界", cycle:"白夜与常夜",
 } as const;
 export type ReviewNote = keyof typeof reviewNotes;

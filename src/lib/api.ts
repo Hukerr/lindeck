@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.31",
+    app_version: "0.9.32",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.31";
+  const latest = "0.9.32";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 掌机触屏键盘与原神助手更新`,
-    "- 在「软件专区 → 输入法与键盘」打开 26 键离线拼音键盘。上屏使用系统剪贴板，请勿输入密码或验证码。",
-    "- 在「游戏专区 → 原神」分别更新跑图助手 0.9.5 和视频跟跑助手 0.1.1。新增稻妻六岛、渊下宫和智能换线，改善 Steam 扫码登录兼容性。",
-    "- 哔哩哔哩 Windows 官方客户端可在「窗口与缩放」应用掌机推荐，完全退出后重新启动生效。",
+    `### LinDeck v${latest} 原神任务指引与须弥四区连跑`,
+    "- 升级后请到「游戏专区 → 原神」更新跑图助手 0.11.2，按提示重启 Decky。",
+    "- 在「任务」开启本机自动识别，或手动查阅 2,715 条记录。隐藏任务、旅闻与 102 个邀约结局可按攻略翻步。",
+    "- 离开宝箱前点「记住这里，去做任务」，回来点「带我回去」。新增须弥四区连跑，优化稻妻和渊下宫回访。",
   ].join("\n");
 
   return {
-    current_version: "0.9.31",
+    current_version: "0.9.32",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

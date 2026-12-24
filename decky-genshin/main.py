@@ -74,7 +74,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.9.5"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.11.2"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -243,7 +243,7 @@ async def _close_worker(child, timeout):
 
 
 @contextmanager
-def _local_path(path: Path, create=False, *, cache=False):
+def _local_path(path: Path, create=False, *, cache=False, limit=PROGRESS_LIMIT):
     """Pin the parent directory while reading or replacing a single local file."""
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("本地进度目录无效")
@@ -278,7 +278,7 @@ def _local_path(path: Path, create=False, *, cache=False):
             if not create:
                 raise
         else:
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > PROGRESS_LIMIT:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
                 raise ValueError("请检查本地进度文件的类型、链接数或大小")
         yield path
     finally:
@@ -287,7 +287,7 @@ def _local_path(path: Path, create=False, *, cache=False):
 
 
 def _read_local(path: Path, limit: int, *, cache=False):
-    with _local_path(path, cache=cache) as target:
+    with _local_path(path, cache=cache, limit=limit) as target:
         fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(fd)
@@ -330,7 +330,7 @@ def _save(path: Path, data):
 
 def _check_smart(data):
     if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
-            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫")
+            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫", "guide:须弥")
             or type(data.get("active")) is not bool or "anchor" not in data
             or not (data["anchor"] is None or type(data["anchor"]) is int)
             or not isinstance(data.get("state"), dict)):
@@ -688,8 +688,99 @@ async def _watch_deck_grips(session):
         await asyncio.sleep(6)
 
 
+@lru_cache(maxsize=3)
+def _quest_module(name):
+    # Decky's plugin imports do not necessarily put plugin roots on sys.path.
+    # Keep quest-only code and its index out of normal map sessions.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / (name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _quest_read(url, limit):
+    request = Request(url, headers={"x-rpc-wiki_app": "genshin", "User-Agent": "LinDeck-QuestIndex/1"})
+    with urlopen(request, timeout=6, context=_map_ssl_context()) as reply:
+        data = reply.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("任务目录响应过大")
+    return data
+
+
+def _quest_catalog(path, update=False):
+    catalog = _quest_module("quest_data")
+    match = _quest_module("quest_match")
+    notes = _quest_module("quest_notes")
+    extra = None
+    issue = False
+    try:
+        extra = catalog.validate(json.loads(_read_local(path, catalog.SAVE_LIMIT)))
+    except FileNotFoundError:
+        pass
+    except (ValueError, OSError, RecursionError):
+        issue = True
+    pending = failures = 0
+    if update:
+        extra, pending, failures = catalog.refresh(ROOT, extra, _quest_read)
+    snapshot = catalog.snapshot(ROOT, extra)
+    try:
+        guides = json.loads((ROOT / "quest_guides.json").read_bytes())
+        catalog.validate_guides(snapshot["rows"] if not extra else catalog.snapshot(ROOT)["rows"], guides)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError):
+        # A damaged optional guide must not block the original tracking data.
+        guides = {}
+    rows = list(catalog.with_guides(snapshot["rows"], guides))
+    index = match.Index(rows, catalog.normalize)
+    stamp = extra.get("time", 0) if extra and extra.get("base") == snapshot["date"] else 0
+    info = dict(date=snapshot["date"], records=len(rows), titles=len(index.titles),
+                kinds=sorted({r["kind"] for r in rows}),
+                indexed=sum(bool(r["steps"]) for r in rows), steps=sum(len(r["steps"]) for r in rows),
+                guided=sum(bool(r.get("paths")) for r in rows), guidesMissing=not guides,
+                endings=sum(len(r.get("paths", [])) for r in rows if r["kind"] == "邀约"),
+                checked=stamp, pending=pending, failures=failures, fallback=issue and not update)
+    if update:
+        encoded = json.dumps(extra, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(encoded) > catalog.SAVE_LIMIT:
+            raise ValueError("增量目录过大")
+        with _local_path(path, create=True, limit=catalog.SAVE_LIMIT) as target:
+            _replace(target, encoded)
+    return info, match.Tracker(index, notes.instruction)
+
+
+def _quest_reply(reply, tracker):
+    if not reply or len(reply) > 16384:
+        raise RuntimeError("任务画面读取中断，请重启任务指引")
+    value = json.loads(reply)
+    if not isinstance(value, dict) or value.get("ok") is not True:
+        error = value.get("error") if isinstance(value, dict) else None
+        raise RuntimeError(error[:180] if isinstance(error, str) else "任务识别未启动")
+    lines = value.get("lines")
+    if not (isinstance(lines, list) and len(lines) <= 6 and all(
+            isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) and len(pair[0]) <= 256
+            and type(pair[1]) in (float, int) and 0 <= pair[1] <= 1 for pair in lines)
+            and isinstance(value.get("direction", ""), str) and value.get("page", False) in (True, False, "hint")):
+        raise ValueError("任务识别结果格式异常")
+    result = tracker.observe(value)
+    return {"ok": True, **_quest_tips(result)}
+
+
+def _quest_tips(row):
+    if not row.get("steps"):
+        lead = _quest_module("quest_notes").reference(row) if row.get("name") else ""
+        return {**row, "lead": lead} if lead else row
+    notes = _quest_module("quest_notes")
+    tips = {i: v for i, s in enumerate(row["steps"]) if (v := notes.hint(row, s))}
+    result = dict(row)
+    if tips:
+        result["tips"] = tips
+    return result
+
+
 class Plugin:
     def __init__(self):
+        self._catalog = self._quest_session = None
+        self._quest_lock = asyncio.Lock()
         self._grip_task = None
         self._grip_session = None
         self._map_cache = _MapCache()
@@ -819,12 +910,70 @@ class Plugin:
     async def stop_capture(self):
         # Never wait for the reader lock. Closing the pipe interrupts a pending pull.
         self._capture_epoch += 1
+        if self._catalog:
+            self._catalog[1].pause()
         if self._capture_wait:
             self._capture_wait.set()
         child, self._capture = self._capture, None
         await _close_worker(child, 0.35)
 
+    async def _quests(self, update=False):
+        async with self._quest_lock:
+            if update or self._catalog is None:
+                path = self._path.with_name("quest-index.json")
+                self._catalog = await asyncio.to_thread(_quest_catalog, path, update)
+            return self._catalog
+
+    async def quest_library(self, update=False):
+        if type(update) is not bool or self._unloading:
+            return {"ok": False, "error": "任务库请求无效"}
+        if update and self._quest_lock.locked():
+            return {"ok": False, "error": "任务库正在加载"}
+        try:
+            previous = self._catalog
+            info, _ = await self._quests(update)
+            change = info["records"] - previous[0]["records"] if previous and update else 0
+            return dict(ok=True, change=change, **info)
+        except (ImportError, *MAP_ERRORS, AttributeError, IndexError):
+            return {"ok": False, "error": "未能更新，原任务库仍可用" if update else "本地任务库加载失败"}
+
+    async def quest_search(self, text, offset=0, kind=""):
+        # Read-only reference lookup. It cannot set a tracking candidate.
+        if (not isinstance(text, str) or len(text) > 60 or type(offset) is not int
+                or not 0 <= offset <= 24000 or not isinstance(kind, str) or len(kind) > 80):
+            return []
+        _, tracker = await self._quests()
+        rows = await asyncio.to_thread(tracker.db.search, text, offset, 9, kind)
+        # A fixed card can provide the same action hints without taking a
+        # screenshot. Keep this extra payload out of the repeated camera RPC.
+        action = _quest_module("quest_notes").action_tip
+        choices = [_quest_tips(r) for r in rows]
+        for item in choices:
+            tips = item.get("tips", {})
+            actions = {i: a for i, s in enumerate(item["steps"]) if i not in tips and (a := action(s))}
+            if actions:
+                item["actions"] = actions
+        return choices
+
+    async def capture_quest(self, session, wait_ms=500):
+        if type(session) is not int or session < 1 or not self._overlay_active():
+            return {"ok": False, "error": "请先在原神中启动任务指引"}
+        epoch = self._capture_epoch
+        try:
+            _, tracker = self._catalog or await self._quests()
+        except (ImportError, *MAP_ERRORS, AttributeError, IndexError):
+            return {"ok": False, "error": "无法加载任务识别库"}
+        if epoch != self._capture_epoch or self._unloading:
+            return {"ok": False, "error": "任务识别已停止"}
+        if session != self._quest_session:
+            tracker.reset()
+            self._quest_session = session
+        return await self._capture_frame(None, wait_ms, tracker=tracker)
+
     async def capture_minimap(self, crop, wait_ms=0):
+        return await self._capture_frame(crop, wait_ms)
+
+    async def _capture_frame(self, crop, wait_ms, tracker=None):
         # Do not queue old camera positions behind a delayed frame.
         if self._capture_lock.locked():
             return {"ok": False, "error": "正在读取上一帧小地图"}
@@ -835,7 +984,7 @@ class Plugin:
                     raise RuntimeError("请先在游戏中打开悬浮路线")
                 if os.geteuid() == 0:
                     raise RuntimeError("小地图定位不能以 root 身份运行")
-                request = _crop_command(crop)
+                request = b"quest\n" if tracker else _crop_command(crop)
                 if type(wait_ms) is not int or not 0 <= wait_ms <= 1000:
                     raise ValueError("小地图等待时间无效")
                 if wait_ms:
@@ -872,6 +1021,8 @@ class Plugin:
                 reply = await asyncio.wait_for(child.stdout.readline(), 5.0)
                 if epoch != self._capture_epoch or not self._overlay_active():
                     raise RuntimeError("小地图定位已关闭")
+                if tracker:
+                    return _quest_reply(reply, tracker)
                 return _capture_reply(reply, crop.get("samples"))
             except asyncio.CancelledError:
                 await self.stop_capture()
@@ -879,7 +1030,8 @@ class Plugin:
             except (OSError, ValueError, RuntimeError, asyncio.TimeoutError) as exc:
                 if epoch == self._capture_epoch:
                     await self.stop_capture()
-                return {"ok": False, "error": str(exc) or "小地图取帧超时，请重试"}
+                error = str(exc) or "取帧超时，请重试"
+                return {"ok": False, "error": error.replace("小地图", "任务") if tracker else error}
 
     def _stop_grips(self):
         if self._grip_task:
@@ -903,6 +1055,9 @@ class Plugin:
 
     async def _stop(self):
         self._visible = False
+        self._quest_session = None
+        if self._catalog:
+            self._catalog[1].reset()
         self._stop_grips()
         self._watching.clear()
         child, self._child = self._child, None
