@@ -8,9 +8,20 @@ import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as compass from "../src/compass.ts";
 import {Layers} from "../src/layers.ts";
-import {cityRiddle,fromSurface,returnPath,returnStage} from "../src/returnPath.ts";
+import {partTrips,utilityTrips,sumeruSteps} from "../src/sumeruTrips.ts";
+import {cityRiddle,fromSurface,libraryPath,returnPath,returnStage,sumeruPath} from "../src/returnPath.ts";
 import { maps as inazumaMaps } from "./inazuma.mjs";
-import { departureHint } from "../src/inazumaProgress.ts";
+import { books, departureHint } from "../src/inazumaProgress.ts";
+import { both as fontaine } from "./fontaine.mjs";
+import { Checkpoints } from "../src/checkpoints.ts";
+import { mond } from "./mond.mjs";
+import { campSteps, quartzSteps, mondDeparture } from "../src/mondProgress.ts";
+import { both as natlan } from "./natlan.mjs";
+import { natlanLaunch } from "../src/natlanLinks.ts";
+import { natlanDeparture } from "../src/natlanProgress.ts";
+import { abilityAt,abilityPath } from "../src/fontaineAbilities.ts";
+import { fontaineDeparture } from "../src/fontaineProgress.ts";
+import { campPath, sidePath } from "../src/returnPath.ts";
 import { sumeru } from "./sumeru.mjs";
 import { sumeruDeparture } from "../src/sumeruProgress.ts";
 import { guidedPlan, nextReward } from "../src/courses.ts";
@@ -41,6 +52,29 @@ function renderer(tiles=()=>[],permission=value=>value) {
   return {hud:exports,labels,requests,draws,rotations,document};
 }
 const step={index:0,from:-1,visited:[],collected:[]};
+
+test("map transfer replaces the compass, distinguishes correction and never draws a bearing across maps",()=>{
+  const {hud,draws,labels,document}=renderer();
+  const route=plans[0].all;
+  const crossingMap={label:"渊下宫",hint:"跟任务走，到蛇肠之路再确认。"};
+  const prev=globalThis.document;
+  try {
+    globalThis.document=document;
+    const layers=new Layers();
+    for(const recent of [-1,0]){
+      labels.length=0;
+      const frame={fix:{x:0,y:0,span:250,score:1,margin:1},heading:40,status:"已定位"};
+      const scene=hud.compose(layers,route,step,[],frame,{recent,crossingMap});
+      assert.equal(scene.put.length,1);
+      const text=labels.map(([t])=>t).join("");
+      assert.match(text,/切图 · 渊下宫/);
+      assert.match(text,recent<0 ? /到达后确认/ : /确认键补记已收/);
+      assert.ok(text.includes(crossingMap.hint));
+      assert.ok(!text.includes("°") && !text.includes("格"));
+      assert.equal(draws.length,0);
+    }
+  } finally {globalThis.document=prev;}
+});
 
 test("a turn rotates the ground, north and destination together while the player stays facing up",()=>{
   const fix={x:577,y:-233,span:357};
@@ -416,7 +450,35 @@ test("departure reminders fit alongside the waypoint, and never replace the actu
       assert.ok(lines.length<=3);
     }
   }
-  assert.equal(count,48);
+  assert.equal(count,49);
+});
+
+test("all four first visits, the librarian and the five book detours fit the three-line card",()=>{
+  const {hud,labels}=renderer(), [islands,deep]=inazumaMaps();
+  const paths=[];
+  for(const {plan,main} of [islands,deep]) for (const [id,walk] of plan.entrances) {
+    const i=main.points.findIndex(p=>p.anchor.id===id);
+    paths.push(fromSurface(returnPath(main,i,0,plan),walk));
+  }
+  for (const {key,name} of books)
+    paths.push(libraryPath(key==="bookDragon"?islands.plan:deep.plan,key,name));
+  paths.push(libraryPath(deep.plan,"library","龙蛇藏归辑录 · 绘真"));
+  assert.equal(paths.length,10);
+  const bad=[];
+  for (const path of paths) {
+    const title=path.trip==="book" ? "找书" : path.view.mapId===7 ? "登岛" : "进洞";
+    for (const [index,v] of path.steps.entries()) {
+      if(index>path.end) break;
+      labels.length=0;
+      const returning={...path,index};
+      hud.paint(path.view,path.progress,[],undefined,{recent:-1,returning,stage:returnStage(returning)});
+      const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+      if(lines.length>3 || lines.map(([s])=>s).join("")!==v.tip || lines.some(([,,y])=>y>335))
+        bad.push([title,v.tip]);
+      assert.ok(labels.some(([s])=>s===title+" "+(index+1)+"/"+(path.end+1)));
+    }
+  }
+  assert.deepEqual(bad,[]);
 });
 
 test("Sumeru's entrances, departure notes and individual targets stay inside the three-line card",()=>{
@@ -448,6 +510,119 @@ test("Sumeru's entrances, departure notes and individual targets stay inside the
   assert.equal(covered.size,2767);
 });
 
+for (const [name,worlds,reminder,terrain,expected] of [
+  ["Fontaine",fontaine,fontaineDeparture,["lab","tower"],[1759,28,100]],
+  ["Natlan",natlan,natlanDeparture,["collapse","heat"],[1802,42,25]],
+  ["Mondstadt",()=>[mond()],p=>mondDeparture(p,{mondDone:[],mondFox:0,mondSeals:0}),[],[1032,10,6]],
+]) test(name+" actions, terrain and detours display the full instruction on a three-line card",()=>{
+  const {hud,labels}=renderer(), bad=[],covered=new Set(),printed=new Set();
+  let visits=0,trips=0;
+  function verify(hint) {
+    const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+    if (lines.length>3 || lines.map(([s])=>s).join("")!==hint || lines.some(([,,y])=>y>335))
+      bad.push(hint);
+  }
+  function verifyTrip(path,name) {
+    for(let index=0;index<=path.end;index++) {
+      const returning={...path,index},via=path.steps[index];
+      labels.length=0;
+      hud.paint(path.view,path.progress,[],undefined,{recent:-1,returning,stage:returnStage(returning)});
+      verify(via.tip);
+      assert.ok(labels.some(([s])=>s===name+" "+(index+1)+"/"+(path.end+1)),name);
+      if (via.mode==="portal") assert.ok(labels.some(([s])=>s===(worlds===fontaine ? "穿门进入黄金宫殿" : via.portalCue)));
+    }
+  }
+  for(const {plan,main} of worlds()) {
+    const approaches=new Set(plan.entrances.keys());
+    for(const r of new Set([main,...plan.variants,...(plan.terrain?.(terrain) ?? [])])) {
+      for(const [index,p] of r.points.entries()) {
+        const steps=p.script.via;
+        if(steps.length && approaches.delete(p.anchor.id)) {
+          verifyTrip(fromSurface(returnPath(r,index,0,plan),plan.entrances.get(p.anchor.id)),"入口");
+          visits++;
+        }
+        if(plan.id==="guide:蒙德" && !covered.has(p.id)) {
+          const camp=new Map([[7179,"start"],[85813,"gust"],[6917,"report"]]).get(p.id);
+          if(camp) {
+            let path=campPath(returnPath(r,index,0,plan),campSteps(plan,p,camp));
+            verifyTrip(path,"营地");
+            while(plan.entrances.has(path.view.start.id)) {
+              path=fromSurface(path,plan.entrances.get(path.view.start.id),plan.anchors);
+              verifyTrip(path,"营地");
+            }
+          }
+          const directions=quartzSteps(plan,p);
+          if (directions) {
+            verifyTrip(sidePath(returnPath(r,index,steps.length,plan),"quartz","找红石",directions,""),"红石");
+            trips++;
+          }
+        }
+        if(worlds===natlan && !covered.has(p.id)) {
+          const launch=natlanLaunch(p,main);
+          if(launch) {
+            verifyTrip(sidePath(returnPath(r,index,steps.length,plan),"oculus","取瞳",launch,""),"取瞳");
+            trips++;
+          }
+        }
+        if(worlds===fontaine && !covered.has(p.id)) for(const {source} of abilityAt(p.id)) if(source) {
+          verifyTrip(abilityPath(plan,p,returnPath(r,index,steps.length,plan),source,sidePath),"借力");
+          trips++;
+        }
+        covered.add(p.id);
+        for(let i=0;i<=steps.length;i++) {
+          const via=steps[i];
+          const notes=via?.mode==="teleport" ? [undefined,reminder(p,[],[]),reminder(p,[],terrain)] : [undefined];
+          for(const departure of notes) {
+            const hint=departure ?? via?.tip ?? p.tip;
+            if(printed.has(hint)) continue;
+            printed.add(hint);
+            labels.length=0;
+            hud.paint(r,{...step,index,from:index-1},[],undefined,{
+              recent:-1,auto:true,departure,stage:{total:steps.length,index:i,via},
+            });
+            verify(hint);
+            if (!via || via.manual) assert.ok(labels.some(([s])=>s==="手动确认"),String(p.id));
+            if (via?.mode==="portal") assert.ok(labels.some(([s])=>s===(worlds===fontaine ? "穿过池底漩涡" : via.portalCue)));
+          }
+        }
+      }
+    }
+    assert.equal(approaches.size,0);
+  }
+  assert.deepEqual(bad,[]);
+  assert.deepEqual([covered.size,visits,trips],expected);
+});
+
+test("location on a Natlan portal never hides the required action in the HUD or the return view",()=>{
+  const {hud,labels}=renderer();
+  let count=0;
+  for (const {main,plan} of natlan()) for(const [index,p] of main.points.entries()) {
+    const steps=p.script.via;
+    for(const [i,via] of steps.entries()) {
+      if(via.mode!=="portal") continue;
+      const fix={x:via.x,y:via.y,span:357},live={fix,chart:{...fix,span:1024,canvas:{}},heading:45,status:"已定位"};
+      const path={...returnPath(main,index,steps.length,plan),index:i};
+      const book=new Checkpoints(),progress={...step,index,from:index-1};
+      book.focus(main,progress,0);
+      for(let j=0;j<i;j++) book.shift(main,progress,1,j+1);
+      const active=book.current(main,progress);
+      for(const returning of [undefined,path]) {
+        labels.length=0;
+        hud.paint(returning?.view ?? main,returning?.progress ?? progress,[],live,{
+          returning,recent:-1,auto:true,careful:false,
+          stage:returning ? returnStage(returning) : active,
+        });
+        assert.ok(labels.some(([s])=>s===via.portalCue),via.name);
+        assert.ok(!labels.some(([s])=>/已到|直行|向后转/.test(s)),via.name);
+        if(!returning) assert.equal(labels.some(([s])=>s==="手动确认"),active.confirmTransfer);
+        assert.equal(labels.filter(([,x,y])=>x===11 && y>=292).map(([s])=>s).join(""),via.tip);
+        count++;
+      }
+    }
+  }
+  assert.equal(count,22);
+});
+
 test("every surface-to-underground direction fits during a temporary trip",()=>{
   const {hud,labels}=renderer();
   const {plan}=sumeru(), bad=[];
@@ -466,6 +641,32 @@ test("every surface-to-underground direction fits during a temporary trip",()=>{
     }
   }
   assert.equal(seen.size,31);
+  assert.deepEqual(bad,[]);
+});
+
+test("all five parts, eight utilities and six surface alternatives display every step in the HUD",()=>{
+  const {hud,labels}=renderer(),{main,plan}=sumeru();
+  const base=returnPath(main,main.points.findIndex(p=>p.id===33502),0,plan);
+  const bad=[];
+  let count=0;
+  for(const trip of [...partTrips,...utilityTrips]) for(const surface of [false,true]) {
+    const walk=sumeruSteps(plan,trip.key,surface);
+    if (!walk && surface) continue;
+    count++;
+    const path=sumeruPath(base,walk);
+    assert.equal(path.floor,"");
+    assert.equal(path.view.points[0].layer,0);
+    assert.equal(path.view.points[0].x,path.steps.at(-1).x);
+    for(const [index,v] of path.steps.entries()) {
+      const returning={...path,index};
+      labels.length=0;
+      hud.paint(path.view,path.progress,[],undefined,{recent:-1,returning,stage:returnStage(returning)});
+      const lines=labels.filter(([,x,y])=>x===11 && y>=292);
+      if(lines.length>3 || lines.map(([s])=>s).join("")!==v.tip || lines.some(([,,y])=>y>335)) bad.push([trip.key,index,v.tip]);
+      assert.ok(labels.some(([s])=>s===trip.label+" "+(index+1)+"/"+(path.end+1)));
+    }
+  }
+  assert.equal(count,19);
   assert.deepEqual(bad,[]);
 });
 
@@ -554,7 +755,7 @@ test("offline HUD, overview and search all explicitly request local maps after a
 
 test("overview requests preserve the selected official map",async()=>{
   const {hud,requests}=renderer(()=>[{x:0,y:0,side:256,webp:"ok"}]);
-  for (const mapId of [7,9]) {
+  for (const mapId of [7,9,34,36]) {
     await hud.overviewImage({x:0,y:0,span:512,mapId},false);
     assert.equal(requests.at(-1)[0],"overview_tiles");
     assert.equal(requests.at(-1).at(-1),mapId);

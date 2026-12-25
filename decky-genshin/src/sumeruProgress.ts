@@ -41,7 +41,7 @@ export const notebooks=[
     ["swallow","吞咽之间","渡厄厅沿两侧平台送火种。看风扇明灭，风停再放。"],
     ["summit","衡准大厅与赤王陵顶","核对石板三处权能，跟任务到渡厄厅对面，开启大门登顶。"],
     ["merc","隐匿的佣兵","二重证据后回阿如村找索赫尔。尾随女佣兵听口令，再开石门。"],
-    ["parts","闪烁的零件","五个有独立血条的构装体各给一枚。集齐后到赤王陵西南地下密室。"],
+    ["parts","闪烁的零件 · 已核对","五个有独立血条的构装体各给一枚。集齐后到赤王陵西南地下密室。"],
   ])},
   {name:"五枚闪烁的零件",items:list([
     ["partHall","权杖厅","东南地下锚点出发，到权杖厅先降水，找最下层的构装体。"],
@@ -88,13 +88,13 @@ const mail=[36969,36818,36810,42169,42170];
 // Tag the actual interaction, not the entire chapter. Nearby pickups may
 // require the opposite weather or be available regardless of the weather.
 const states=[
-  {ids:[29072,29146,28789,29074,28851,28849,34106,29114,29075,28788,28771,100496,30591,30592,30593,30594],
+  {trip:"real",ids:[29072,29146,28789,29074,28851,28849,34106,29114,29075,28788,28771,100496,30591,30592,30593,30594],
     name:"桓那兰那 · 现实",tip:"在修梨薜那前弹大梦的曲调。见不到兰那罗时才是现实。"},
-  {ids:[28888,28891,28897,31143,31145,30663],name:"晴天树洞",tip:"树干里有水先等晴天。完成水天供书后可在法留纳神机调晴。"},
-  {ids:[28953],name:"晴天守卫",tip:"到法留纳神机调晴，回来清守卫。"},
-  {ids:[28889],name:"雨天降水位",tip:"到法留纳神机调雨，回来等水位下降。"},
-  {ids:[29121,29122],name:"雨天挑战",tip:"先调雨，找到水泡再启动限时挑战。"},
-  {ids:[...rainStashes,31147,31149],name:"雨天水泡",tip:"雨天再打水泡。没出奖励可以留待回访，不要直接确认。"},
+  {trip:"sun",ids:[28888,28891,28897,31143,31145,30663],name:"晴天树洞",tip:"树干里有水先等晴天。完成水天供书后可在法留纳神机调晴。"},
+  {trip:"sun",ids:[28953],name:"晴天守卫",tip:"到法留纳神机调晴，回来清守卫。"},
+  {trip:"rain",ids:[28889],name:"雨天降水位",tip:"到法留纳神机调雨，回来等水位下降。"},
+  {trip:"rain",ids:[29121,29122],name:"雨天挑战",tip:"先调雨，找到水泡再启动限时挑战。"},
+  {trip:"rain",ids:[...rainStashes,31147,31149],name:"雨天水泡",tip:"雨天再打水泡。没出奖励可以留待回访，不要直接确认。"},
 ];
 const conditions=new Map(states.flatMap(s=>s.ids.map(id=>[id,s] as const)));
 export function sumeruVisit(id:number) {
@@ -106,6 +106,7 @@ export function sumeruVisit(id:number) {
   return undefined;
 }
 export function stateTip(id:number) { return conditions.get(id)?.tip; }
+export function stateTrip(id:number) { return conditions.get(id)?.trip; }
 
 // Optional multi-stop defer. Never extend into a different room, weather,
 // unmarked interaction or chapter, even on a filtered walk.

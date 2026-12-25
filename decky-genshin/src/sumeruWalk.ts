@@ -1,7 +1,7 @@
 import type { FieldSource } from "./fieldWalk";
 import type { Via } from "./checkpoints";
 import type { Plan, PlannedPoint, PlannedRoute, Target } from "./planner";
-import { SUMERU } from "./smartRoute";
+import { samePathStashes, SUMERU } from "./smartRoute";
 import { sumeruEntrances } from "./sumeruEntrances";
 import { passages, sumeruStages, waypoints, zones } from "./sumeruStages";
 import { obelisks, stoneTypes, sumeruTips } from "./sumeruTips";
@@ -9,7 +9,7 @@ import { isSumeruCheck, chessPrizes, companions, latePictures, mechanisms, mora,
 import extra from "./sumeruExtras.json";
 
 const cards=new Map([...pictures,0,0,...latePictures].map((id,i)=>[id,i+1]));
-const lower=new Set([29040,41853,42060,42173,42174,42175,36992,37113,29297,32516,32517,32518,33510]);
+const lower=new Set([29040,41853,41934,42060,42173,42174,42175,36992,37113,29297,32516,32517,32518,33510]);
 
 function advice(pin:Target) {
   const {id,name}=pin;
@@ -37,7 +37,7 @@ function advice(pin:Target) {
 // Reserve the original numbers of the groups moved since 0.10.0.
 // Unmoved pins fill the gaps in order, including stash-only projections.
 const originalNumbers=new Map<number,number>([
-  [42031,114],[48152,73],[46883,1],
+  [42031,114],[48152,73],[46883,1],[41934,69],
   [29008,12],[29009,11],
   [43417,14],[43418,15],[43419,16],[77774,17],[48072,54],[48073,55],[48074,56],
   [36773,179],[37096,44],[36205,101],[37095,60],[36886,95],[36927,62],[41252,64],[37097,46],
@@ -123,11 +123,12 @@ export function addSumeruWalks(plan:Plan,source:FieldSource):Plan {
           "从"+anchor.name+"出发。"+(note ? "未解锁先看分段提示。" : "")}];
       const neededFor=group.map(s=>s.target.id);
       for (const {x,y,id,label} of pathSteps) {
-        const name=passages[id];
+        const name=id===39266 ? passages[id]+(neededFor.includes(39277) ? " · 上楼" : " · 左侧下行") : passages[id];
         const action=label===52 ? "到"+name+"。已推进可直接继续。" :
           label===410 ? "先到"+name+"，核对洞口。" : "走"+name+"，留意楼层切换。";
         const tip=note ? name+"。"+note : action;
-        via.push({x,y,name,mode:"walk",manual:true,neededFor,tip});
+        // The public doorway has not moved. Preserve in-progress visits saved with its old name.
+        via.push({x,y,name,mode:"walk",manual:true,neededFor,tip,checkpointName:id===39266 ? "莱勒洞" : undefined});
       }
       let section=sectionId;
       group.forEach(({target,floor,script},i)=>{
@@ -169,5 +170,24 @@ export function addSumeruWalks(plan:Plan,source:FieldSource):Plan {
     special("crates","木匣藏物箱","木匣藏物箱"),
     walk("added","须弥仅跑新增",p=>!stash.has(p.id) && !previous.has(p.id))];
   const entrances=sumeruEntrances(source.anchors,extra.references,waypoints);
-  return {...plan,variants,entrances};
+  // Put the rock pile by the thing that identifies it, before leaving
+  // its cave, pillar, tree or puzzle. Keep the original stash-only order.
+  const collection=samePathStashes(walk("collect","须弥 · 全收集",()=>true),{
+    30585:28839,30562:32035,30564:28830,30563:29181,30591:29073,
+    32857:32846,32858:32844,30578:29064,30581:30582,32927:29321,
+    32871:33080,32870:31124,32940:29145,32864:29033,30575:29190,30561:32030,
+    32848:29206,32924:29323,30673:28910,33069:31136,32886:28911,
+    30650:29311,30636:30708,30638:29151,30634:41094,33438:32910,
+    30619:29290,30664:28892,32883:29042,30656:29257,33195:30695,
+    30613:29242,30603:28864,32876:31176,32889:28854,
+    38803:36961,38712:36869,38801:39534,38719:36856,38720:37028,
+    38762:36850,38730:36807,38806:39445,38733:36792,38756:37038,38755:81722,
+    38723:36838,38809:36835,38808:36784,38800:48073,40609:36204,38766:36202,
+    38774:37083,38813:36946,43471:42194,42382:42042,42375:41880,
+    43474:42131,42395:42094,42370:41844,42357:41855,42363:42242,43575:42244,
+    43481:43368,42392:42241,43460:42209,46638:46409,47107:47008,
+    46612:46827,46649:46546,47132:46922,46636:47037,47573:46839,46637:46437,
+    47128:46438,47129:46567,46645:47091,46648:47003,
+  });
+  return {...plan,variants,collection,entrances,references:refs};
 }

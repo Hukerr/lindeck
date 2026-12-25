@@ -39,7 +39,7 @@ export function SmartRoutes({guide,source,done,cancel}:{guide:Guide;source:strin
         {guide.hasCopy && <div>换线目标 · {title}</div>}
         {existing ? <div>继续上次的副本。原档和副本各自保存，之后的进度互不合并。</div> :
           !plan ? <div>未找到可匹配的{source.slice(6)}旧版进度，已保留当前路线。</div> : <>
-            <div>{title} · 已收 {plan.collected} · 待核 {plan.pending}</div>
+            <div>{title} · 已收 {plan.collected}{plan.checked ? " · 已核 "+plan.checked : ""} · 待核 {plan.pending}</div>
             <div>比旧版多 {plan.added} 个点，其中 {plan.addedOpen} 个未到。</div>
             {next ? <div style={{marginTop:9,padding:"8px 10px",borderRadius:5,background:"#213f49"}}>
               {!copy && plan.match && <div>旧版第 {plan.match.oldStop} 站 → {source===LIYUE ? "地表" : "新版"}第 {plan.match.newStop} 站</div>}

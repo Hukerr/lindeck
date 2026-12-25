@@ -3,32 +3,11 @@ import type { Via } from "./checkpoints";
 import type { FieldSource } from "./fieldWalk";
 import type { Plan, PlannedPoint, PlannedRoute, Target } from "./planner";
 import { chapters } from "./inazumaStages";
-import { sealGroups } from "./inazumaProgress";
+import { poolCrates, sealGroups } from "./inazumaProgress";
 import { inazumaTips } from "./inazumaTips";
 import supplement from "./inazumaExtras.json";
 
 export const islands = Object.keys(chapters).filter(name => name !== "渊下宫");
-
-const hints: Record<string,string> = {
-  雷灵:"先看好雷灵的飞行方向，跟到终点再确认。",
-  指引仙灵:"跟随仙灵回到仙灵之庭，留意附近其他空庭。",
-  限时挑战:"先看清挑战目标，完成后领箱。可标待核再试。",
-  元素方碑:"看方碑图案选对应元素，留意点亮顺序。",
-  火炬机关:"用火元素点燃周围的火炬，检查遮挡物后方。",
-  微解谜:"在标记附近找可交互物、发光点或异常摆放的物件。",
-  机关立方:"先看各方块联动关系，再统一朝向或亮片数量。",
-  雷霆探针:"带雷种子或附雷，让指针与底座凸起对齐，再离开感应范围。",
-  电气传导:"移动继电石，接通放电石和聚电石。缺一段时可用附雷角色。",
-  连线石板:"从发光石板开始，一笔走完所有需要点亮的格子。",
-  剑柄:"附近先取雷种子，再触碰剑柄，留意雷击和武士。",
-  鲸井小弟:"先在稻妻城外完成「手鞠游戏」。与小弟对话，按距离和高差连找三次手鞠。",
-  首杀敌人:"清理标记附近的目标，确认是否掉落宝箱。",
-  巨型碎石:"用双手剑或岩元素打碎石堆，检查后方。",
-  挖掘宝箱:"贴近地面找「挖掘」提示，挖出后开箱。",
-  奇馈宝箱:"鹤观部分宝箱按现实日轮换。今日未出现就待核，改日回访。",
-  木匣藏物箱:"检查水边或水面的小木匣，调查取物后确认。",
-  碎石藏物箱:"找可调查的碎石堆，取物后确认。",
-};
 
 type Ref = {id:number; x:number; y:number; label:number};
 function nearestHint(pin:Target,refs:Ref[],label:number,name:string) {
@@ -66,7 +45,7 @@ function sealInstructions(pin:Target,refs:Ref[],names:Map<number,string>) {
 // Mechanisms and associated rewards are confirmed separately. Neither
 // position nor ticking an item in the notebook can award another marker.
 const checks=new Map<number,number>([
-  [13397,15702],[14600,14202],[14601,14198],
+  [26714,12670],[16319,16318],[13397,15702],[14600,14202],[14601,14198],
   [13393,13391],[13394,13391],[13289,13391],[13391,14030],
   [12940,13503],[13523,13503],[13524,13503],[13738,13737],[14186,16779],
   [13784,13758],[13777,13758],[13776,13758],[14515,12912],
@@ -78,7 +57,9 @@ const checks=new Map<number,number>([
   [13528,13506],[12946,13506],[12948,13506],[14029,91887],[16380,17616],
   [47980,47983],[47979,47983],[47981,47984],[47982,47984],[17360,16366],
   [47782,15849],[16408,16136],[16801,15850],[19253,19190],[19191,19203],
-  [18690,18628],[18691,18628],[18692,18628],[70022752,70021606],
+  [18690,18628],[18691,18628],[18692,18628],
+  [19409,19562],[19414,19561],[19413,19559],[19415,19544],[19412,19558],[19408,19560],
+  [70022752,70021606],[70022751,70021754],[70023075,70022905],
   [70022854,70022928],[70022304,70021698],[70022305,70021698],
   [70022312,70026451],[70022311,70026451],
   [70022301,70021735],[70022299,70021735],[70022300,70021735],
@@ -91,13 +72,42 @@ function instructions(pin:Target,refs:Ref[],depths:boolean,names:Map<number,stri
     if (hint) return hint;
   }
   const tip=inazumaTips[pin.id];
-  if (pin.name==="稻妻地灵龛") return tip+"需稻妻地灵龛之钥。";
-  if (tip) return tip;
-  if (pin.name==="幻影") return depths ? "切常夜与残影交谈，完成对应要求后再确认。" :
-    "先完成「雾海纪行」第四日，再找幻影。部分委托需要跨日。";
-  if (pin.name==="雷霆探针" || pin.name==="剑柄") return hints[pin.name]+nearestHint(pin,refs,208,"雷种子");
-  return hints[pin.name] ?? (pin.layer ? "在下层找"+pin.name+"，先核对洞口和高度。" :
-    "寻找"+pin.name+"，检查周围地形及守卫。开箱后确认。");
+  if (!tip) throw Error("缺少点位提示 "+pin.id);
+  return pin.name==="稻妻地灵龛" ? tip+"需稻妻地灵龛之钥。" : tip;
+}
+
+// All four approaches start on the same map as the destination. Public
+// puzzle and chest markers are landmarks only. Never award them on arrival.
+function firstVisits(walk:PlannedRoute,refs:Ref[]) {
+  const paths=new Map<number,Via[]>();
+  const stop=(id:number)=>walk.points.find(p=>p.id===id)!;
+  const anchor=(id:number)=>walk.points.find(p=>p.anchor.id===id)!.anchor;
+  const step=({x,y}:{x:number;y:number},name:string,tip:string,mode:Via["mode"]="walk"):Via=>
+    ({x,y,name,tip,mode,manual:true});
+  if (walk.mapId===2) {
+    const start=anchor(12735), end=anchor(47990);
+    const well=refs.find(p=>p.id===46253 && p.label===410)!;
+    paths.set(end.id,[
+      step(start,start.name,"先带留念镜和雷元素角色。从荒海地表锚点往北偏东去残井。","teleport"),
+      step(well,"荒海残井","点亮四座雷碑启动井边机关。下井用镜子照三只地狐，按墙上开关。"),
+      step(stop(14030),"初次排水","面北看立方。初始状态打左下两次、右上两次。跳进宝箱旁的水洞。"),
+      step(stop(14199),"再次排水","游到尽头上台阶。五块排成一行时，初始状态打中间两次。"),
+      step(end,end.name,"下到排空的水道，往东北沿遗迹通道走。到平台先点亮锚点。"),
+    ]);
+  } else {
+    const launch=(startId:number,poolId:number,endId:number,tip:string)=>{
+      const start=anchor(startId),end=anchor(endId);
+      paths.set(end.id,[
+        step(start,start.name,tip,"teleport"),
+        step(stop(poolId),"天光流泻处 · 龙蜥池","切常夜。清掉龙蜥，从池边高处开翼飞进冥鱼群，保持在正中。"),
+        step(end,end.name,"停在鱼群中等上升，穿过空中传送门。抵达试炼岛再点亮锚点。","portal"),
+      ]);
+    };
+    launch(70021577,70021719,70021593,"从图书馆山顶往东北滑，找绿色低地里的圆形水池。");
+    launch(70021589,70021723,70021594,"从常夜灵庙中部往北略偏西，越过坡沿往下看圆池。");
+    launch(70021584,70021728,70021592,"从蛇心南部锚点往东北，跳入坑洞，水池在下层。");
+  }
+  return paths;
 }
 
 // The optional seal walk keeps each reward together. Within an island,
@@ -152,14 +162,25 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
   const notebook=pins.get(17535);
   const shore=pins.get(14186);
   const refs=extra.references.map(([id,x,y,,label])=>({id:id-offset,x,y,label}));
-  const lower=new Set(extra.underground);
+  // Several pins are marked as surface by the index although their public
+  // directions explicitly put them in a cellar, tunnel or underground room.
+  // Apply these corrections only to field walks, never to the base atlas.
+  const lower=new Set([...extra.underground,...(depths ? [
+    70023262,70023036,70021606,70022742,70021680,70023035,70023429,70023075,70022905,
+    70022853,70021728,70021648,70023430,70023431,70023182,70021737,70021687,70021653,
+    70022748,70022750,70022754,70022921,70022259,70022293,
+    70022264,70022241,70022240,70022265,70022268,70022281,
+  ] : [
+    12841,13409,13914,15696,12205,17347,15858,17343,12809,12803,12797,13915,
+    12858,15877,12884,17345,18641,
+  ])]);
   const previous=new Set(plan.all.points.map(p=>p.id));
   const areas=depths ? ["渊下宫"] : islands;
   // Keep the printed numbers from 0.9.5 when a gate or a reward moves
   // past another pin of the same kind. This affects labels only.
   const originalSlots=new Map<number,number[]>(depths ? [
-    [22900,[22333]], [21648,[26451]], [21702,[21735]], [23182,[21687,21653]],
-  ] : [[15594,[16779]], [18564,[19241]]]);
+    [22745,[23431,23430,22742]], [22900,[22333]], [21648,[26451]], [21702,[21735]], [23182,[21687,21653]],
+  ] : [[15594,[16779]], [18564,[19241]], [18573,[19544]], [19559,[19415,19412]]]);
   const moved=new Set([...originalSlots.values()].flat());
   const labels=new Map<number,string>(), counts=new Map<string,number>();
   for (const island of areas) {
@@ -189,7 +210,7 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
         const pin=pins.get(key);
         if (!pin) throw Error("分段目标重复或缺失 "+title+"/"+key);
         pins.delete(key);
-        const target={...pin,area:island,layer:lower.has(pin.id) || pin.id===70023262 ? 1 : pin.layer};
+        const target={...pin,area:island,layer:lower.has(pin.id) ? 1 : pin.id===12848 ? 2 : pin.layer};
         return {target,tip:instructions(target,refs,depths,names),no:labels.get(key)!};
       });
       return {anchor,title,note,entries,targets,sectionId:plan.id+":field:"+ids[0]};
@@ -200,6 +221,56 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
     const points:PlannedPoint[]=[];
     const groups=stages.map((stage,order)=>({...stage,order,stops:stage.targets.filter(p=>include(p.target))}))
       .filter(stage=>stage.stops.length);
+    if (suffix==="collect" && depths) {
+      // The outer trials, library mirror and second maze supply the last
+      // scarce glyphs. Order by the original first pin, not by a page number.
+      const chapters=[
+        21740,22316,22329,21749,21639,22319,22111,22751,22904,
+        21718,24435,22930,21753,22747,22109,22741,21614,21683,
+        22891,23185,22343,22287,21618,23262,24437,22105,
+        21775,21731,21710,21770,21737,21687,21734,23011,22282,
+        21739,22304,22918,23177,
+      ];
+      const rank=(g:typeof groups[number])=>chapters.indexOf(Number(g.sectionId.split(":").pop()));
+      groups.sort((a,b)=>rank(a)-rank(b));
+      if (groups.length!==chapters.length || groups.some((g,i)=>rank(g)!==i)) throw Error("渊下宫全收集分段不符");
+      const byId=new Map(groups.flatMap(g=>g.stops.map(s=>[s.target.id,s] as const)));
+      // The keys move the central temple later. Walk north for the
+      // Whitenight Seelie here, before its Evernight partner and chest.
+      const court=groups.find(g=>g.sectionId.endsWith(":22282"))!;
+      const south=groups.find(g=>g.sectionId.endsWith(":21775"))!;
+      const north=byId.get(70_022_302)!;
+      court.stops=court.stops.filter(s=>s!==north);
+      court.note="常夜靠近法师箱，开箱放出第三只仙灵。本段末尾回中央领箱。";
+      south.stops.splice(south.stops.findIndex(s=>s.target.id===70_022_303),0,north);
+      const stamp=sealSequence();
+      for (const group of groups) {
+        const stops=group.stops.filter(t=>!optional.has(t.target.id));
+        // Take the nearby key before spending it, including the fourth
+        // glyph behind the research lab and the first glyph on South Isle.
+        for (const [reward,key] of [[23031,21625],[22922,21622],[22764,21650]]) {
+          const i=stops.findIndex(s=>s.target.id===offset+reward);
+          if (i<0) continue;
+          const [prize]=stops.splice(i,1);
+          stops.splice(stops.findIndex(s=>s.target.id===offset+key)+1,0,prize);
+        }
+        group.stops=stops.flatMap(stop=>{
+          const seal=sealGroups.find(s=>s.reward===stop.target.id);
+          if (!seal) return [stop];
+          const ids=[...seal.day,...seal.night].sort((a,b)=>stamp.get(a)!-stamp.get(b)!);
+          return [...ids.map(i=>byId.get(i)!),stop];
+        });
+      }
+    } else if (suffix==="collect") {
+      // One descent. Search the flooded corridor before opening the sluice.
+      const edge=groups.find(g=>g.sectionId.endsWith(":17997"))!;
+      const pool=groups.find(g=>g.sectionId.endsWith(":68272"))!;
+      const crates=poolCrates.map(id=>pool.stops.find(s=>s.target.id===id)!);
+      pool.stops=pool.stops.filter(s=>!poolCrates.includes(s.target.id));
+      edge.stops.splice(edge.stops.findIndex(s=>s.target.id===17756),0,...crates);
+      edge.note="先取岸边两只木匣。调探针、点雷碑，降水一次后进水道取四只。先别开闸。";
+      pool.note="水道四只木匣都查过再继续。从树根上去开三面墙的开关，进铁门向上爬，二次排水后下到池底。";
+    }
     if (suffix==="seals") {
       const rank=sealSequence();
       const index=(t:typeof groups[number]["stops"][number])=>rank.get(t.target.id)!;
@@ -209,7 +280,10 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
     groups.forEach(({anchor,title,note:chapterNote,entries,stops,sectionId,order},sequence)=>{
       // Several seal groups share one chapter but require opposite phases.
       // Carry over physical entrances, never the main walk's puzzle order.
-      const note=suffix!=="seals" || entries.length || stops[0].target.layer ? chapterNote : undefined;
+      const pool=sectionId==="guide:稻妻:field:68272";
+      const note=suffix==="seals" && !entries.length && sectionId!=="guide:渊下宫:field:22918" ? undefined :
+        pool && suffix==="crates" ? "只排第一次水。游到水道尽头前捞齐四只木匣，再上楼开闸。已排干就标待核。" :
+        chapterNote;
       const via:Via[]=[{x:anchor.x,y:anchor.y,mode:"teleport",name:anchor.name,
         tip:depths && anchor.id===70_021_571 ? "完成「止水之潘」，从珊瑚宫的漩涡进入渊下宫。到蛇肠之路后继续。" :
           anchor.id===12740 && order===0 ? "乘船抵达离岛，先点亮东北侧七天神像。已在神像旁可继续。" :
@@ -240,12 +314,12 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
         // The fourth Seelie moved from the shrine to the east-coast
         // group. Both old and new stops are interior (no local via), so
         // an old walking checkpoint also needs the new waypoint identity.
-        const entrance=reentry ? "shore/14186" : noteIndex>=i ? "note/17535" :
+        const entrance=target.id===70022742 ? "west/22752" : target.id===19544 ? "ghost/19415" : reentry ? "shore/14186" : noteIndex>=i ? "note/17535" :
           target.id===18747 ? "warp/"+anchor.id : shared;
         const relatedId=checks.get(target.id);
         const check=!!relatedId || target.name.startsWith("封锁点") || target.name==="幻影" ||
-          [14599,91887,14144,14145,13772,14146,17272,70023429,70023134].includes(target.id);
-        points.push({...target,anchor,sectionId,tip,chapter:{name:title,note,order:suffix==="seals" ? sequence : order},
+          [14518,14599,91887,14144,14145,13772,14146,17272,70023429,70023134,70022358].includes(target.id);
+        points.push({...target,anchor,sectionId,tip,chapter:{name:title,note,order:suffix==="seals" || suffix==="collect" ? sequence : order},
           script:{tip,no,manual:true,field:check ? "check" : "collect",relatedId,entrance,reentry,via:i ? [] : via}});
       });
     });
@@ -269,5 +343,7 @@ export function addInazumaWalks(plan:Plan,source:FieldSource):Plan {
     walk("crates","木匣藏物箱",p=>optional.has(p.id)),
   ];
   const added=walk("added",plan.nation+"仅跑新增",p=>!optional.has(p.id) && !previous.has(p.id));
-  return {...plan,variants:[main,...groups,...specials,added]};
+  const references=new Map(extra.references.map(([id,x,y])=>[id,{x,y}]));
+  const collection=walk("collect",plan.nation+" · 全收集",()=>true);
+  return {...plan,collection,references,entrances:firstVisits(main,refs),variants:[main,...groups,...specials,added]};
 }

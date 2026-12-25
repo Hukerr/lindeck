@@ -24,6 +24,10 @@ QUESTS = {30402, 30412, 30419, 30421, 30427, 30453, 39005, 39016, 39286,
           42336, 42343, 47052, 47066}
 
 
+# Detours point at the construct, tree or pool but never count it as loot.
+LANDMARKS = {28698: 414, 46466: 467, 38111: 434, 38137: 434, 38139: 434, 85842: 434}
+
+
 def supplement():
     base = json.loads((SRC / "atlas.json").read_bytes())
     areas = {i for i, nation, _ in base["areas"] if nation == "须弥"}
@@ -41,7 +45,7 @@ def supplement():
         if pin["area_id"] != 4 or pin["display_state"] != 1:
             continue
         i, tag = pin["id"], pin["label_id"]
-        if i not in original and tag not in expected and i not in QUESTS:
+        if i not in original and tag not in expected and i not in QUESTS and i not in LANDMARKS:
             continue
         x, y, layer = coord(pin["x_pos"]), coord(pin["y_pos"]), pin["icon_sign"]
         if i in seen or not 0 < i < 10_000_000 or layer not in (0, 1):
@@ -53,7 +57,7 @@ def supplement():
                 raise ValueError(f"Review changed base pin {i}")
         elif tag in EXTRA:
             points.append([i, x, y, tag, layer])
-        elif tag in REFS or (i in QUESTS and tag == 52):
+        elif tag in REFS or (i in QUESTS and tag == 52) or LANDMARKS.get(i) == tag:
             refs.append([i, x, y, tag])
             continue
         else:
@@ -62,8 +66,8 @@ def supplement():
         if group:
             groups[group["group_id"], group["floor_id"]].append(i)
     counts = Counter(row[3] for row in points + refs)
-    if not (original.keys() | QUESTS) <= seen or counts != {
-        **{k: n for k, (_, n) in expected.items()}, 52: len(QUESTS)
+    if not (original.keys() | QUESTS | LANDMARKS.keys()) <= seen or counts != {
+        **{k: n for k, (_, n) in expected.items()}, 52: len(QUESTS), **Counter(LANDMARKS.values())
     }:
         raise ValueError("Review Sumeru coverage before updating")
     floors = []

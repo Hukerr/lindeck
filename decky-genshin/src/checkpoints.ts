@@ -4,25 +4,29 @@ import type { Fix, XY } from "./vision";
 
 // Intermediate instructions never enter the atlas ledger. A return to the
 // same coordinates after another action is identified by its ordinal.
-export type Via = XY & { name: string; tip: string; warpPin?: XY; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
+export type Via = XY & { name: string; tip: string; checkpointName?: string; warpPin?: XY; portalCue?: string; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
+export type RetiredDetour = { entrance: string; stop: Via };
 type ScriptPoint = Point & {
   anchor?: XY;
   sectionId?: string;
-  script?: { no: string; t?: number; tip: string; field?: "check" | "collect"; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string };
+  script?: { no: string; t?: number; tip: string; field?: "check" | "collect"; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string; walkStage?: number; retiredDetour?: RetiredDetour };
 };
 
 export type Checkpoint = {
+  // Reopening a detour protects the walk's current cursor, not a saved copy of it.
+  borrowed?: true;
   route: string; id: number; via: number; at: number; x?: number; y?: number; signature?: string; viaFrom?: number; viaStart?: number;
 };
 export type CheckpointData = { latest: Checkpoint[]; history: Checkpoint[] };
 export type CheckpointState = {
   via: Via | null; index: number; total: number;
   frozen: boolean; advanced: boolean; changed: boolean; status: string; last?: Checkpoint;
-  rewardOnly?: boolean;
+  rewardOnly?: boolean; confirmTransfer?: boolean;
 };
 
 // Keep the last action for each guided section and both continuous routes.
 const MAX_ROUTES = 256, MAX_HISTORY = 10, MAX_VIA = 256;
+const transportRadius=14;
 const validTime = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const coord = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 30000;
 const distance = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -35,6 +39,7 @@ export function validRecord(source: unknown): Checkpoint | undefined {
       || !Number.isSafeInteger(c.id) || c.id <= 0 || !Number.isInteger(c.via) || c.via < 0 || c.via > MAX_VIA
       || !validTime(c.at)) return;
   const result: Checkpoint = { route:c.route, id:c.id, via:c.via, at:c.at };
+  if (c.borrowed===true) result.borrowed=true;
   if (located(c)) { result.x=c.x; result.y=c.y; }
   if (c.viaFrom!==undefined && Number.isSafeInteger(c.viaFrom) && c.viaFrom>0) result.viaFrom=c.viaFrom;
   if (result.viaFrom && c.viaStart!==undefined && Number.isInteger(c.viaStart) && c.viaStart>0 && c.viaStart<=MAX_VIA) {
@@ -46,7 +51,7 @@ export function validRecord(source: unknown): Checkpoint | undefined {
 
 const sameStage = (a: Checkpoint, b: Checkpoint) =>
   a.route === b.route && a.id === b.id && a.via === b.via && a.viaFrom === b.viaFrom && a.viaStart === b.viaStart && a.signature === b.signature;
-const sameRecord = (a: Checkpoint, b: Checkpoint) => sameStage(a,b) && a.at === b.at && a.x === b.x && a.y === b.y;
+const sameRecord = (a: Checkpoint, b: Checkpoint) => sameStage(a,b) && a.borrowed===b.borrowed && a.at === b.at && a.x === b.x && a.y === b.y;
 
 function clean(source: unknown, perRoute: boolean) {
   const out: Checkpoint[] = [];
@@ -72,12 +77,14 @@ function revision(point: ScriptPoint) {
     point.script.via?.map(p => {
       // Save the identity of the waypoint, independent of its observed spawn offset.
       const pin=p.mode==="teleport" && p.warpPin ? p.warpPin : p;
-      return [pin.x,pin.y,p.mode,p.name];
+      return [pin.x,pin.y,p.mode,p.checkpointName ?? p.name];
     })]);
   let hash = 2166136261;
   for (let i=0; i<text.length; ++i) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(16).padStart(8,"0");
 }
+
+export { revision as checkpointRevision };
 
 export function matchesApproach(point:ScriptPoint, c:Checkpoint) {
   return point.id===c.id && revision(point)===c.signature &&
@@ -89,11 +96,11 @@ export function matchesApproach(point:ScriptPoint, c:Checkpoint) {
 // Other regions can interleave unrelated tasks or change puzzle order
 // behind the same doorway. Keep their existing restart rule.
 function sharedEntrance(point:ScriptPoint,v:Via) {
-  return point.sectionId?.startsWith("guide:须弥:field:") &&
+  return !!point.sectionId && /^guide:(蒙德|须弥|枫丹|旧日之海|纳塔|远古圣山):field:/.test(point.sectionId) &&
     v.mode==="walk" && v.neededFor?.includes(point.id);
 }
 
-function align(point: ScriptPoint, c: Checkpoint) {
+export function alignCheckpoint(point: ScriptPoint, c: Checkpoint): Checkpoint {
   if (matchesApproach(point,c)) return c;
   const signature = revision(point);
   const {viaFrom,viaStart,via,field}=point.script ?? {};
@@ -104,7 +111,22 @@ function align(point: ScriptPoint, c: Checkpoint) {
       via?.[0]?.mode==="teleport" && c.via>0 && c.via<=via.length &&
       via.every((v,i)=>v.t==null && (!i || sharedEntrance(point,v))))
     return {...c,viaFrom};
-  return { route:c.route, id:point.id, via:0, at:c.at, signature, viaFrom, viaStart };
+  // A section split can retire a side errand after a warp. Only restore
+  // that warp when the former approach can be reproduced exactly. Never
+  // carry credit across a new door, transfer, or collectible.
+  const old=point.script?.retiredDetour;
+  let stage=0;
+  if (old && field && point.id===c.id && !viaStart && via?.length===1 &&
+      via[0].mode==="teleport" && via[0].t==null && old.stop.mode==="walk" && old.stop.t==null) {
+    const prior=(steps:Via[])=>revision({...point,script:{...point.script!,entrance:old.entrance,via:steps}});
+    const start=c.viaStart ?? 0;
+    const steps=[via[0],old.stop].slice(start);
+    // An ordinary arrival inside the old section had no approach. A
+    // skipped first point could also leave just the errand to do.
+    if ((!start && !c.viaFrom && !c.via && c.signature===prior([])) ||
+        (start<=1 && start+c.via>0 && c.via<=steps.length && c.signature===prior(steps))) stage=1;
+  }
+  return { route:c.route, id:point.id, via:stage, at:c.at, signature, viaFrom, viaStart, ...(c.borrowed && {borrowed:true}) };
 }
 
 function corridor(p: XY, a: XY, b: XY, transport: boolean) {
@@ -125,7 +147,9 @@ export class Checkpoints {
   private saved: CheckpointData;
   private live?: Session;
 
-  constructor(saved?: unknown) {
+  private readonly borrowedRoute?:()=>string|undefined;
+  constructor(saved?: unknown, borrowedRoute?:()=>string|undefined) {
+    this.borrowedRoute=borrowedRoute;
     const data = saved as Partial<CheckpointData> | undefined;
     this.saved = { latest:clean(data?.latest,true), history:clean(data?.history,false) };
   }
@@ -140,7 +164,7 @@ export class Checkpoints {
     for (const saved of this.history) {
       const point=lookup(saved);
       if (!point) continue;
-      const mark=align(point,saved);
+      const mark=alignCheckpoint(point,saved);
       if (!items.some(item=>sameStage(item.mark,mark))) items.push({mark,point});
     }
     return items;
@@ -150,12 +174,14 @@ export class Checkpoints {
     const last = this.saved.latest.find(p => p.route === route.id);
     if (!last) return;
     const point = route.points.find(p => p.id === last.id);
-    return point ? align(point,last) : undefined;
+    return point ? alignCheckpoint(point,last) : undefined;
   }
 
   private put(input: Checkpoint) {
     const c=validRecord(input);
     if (!c) return false;
+    if (this.borrowedRoute?.()===c.route) c.borrowed=true;
+    else delete c.borrowed;
     // Replace both arrays, so queued asynchronous saves keep their own snapshot.
     this.saved = {
       latest:[c,...this.saved.latest.filter(p => p.route !== c.route)].slice(0,MAX_ROUTES),
@@ -174,14 +200,18 @@ export class Checkpoints {
       return {via:null,index:total,total,frozen:false,advanced:false,changed:false,status:"",rewardOnly:true};
     }
     const record = this.saved.latest.find(p => p.route === route.id);
-    const last = record?.id === point.id ? align(point,record) : undefined;
+    const last = record?.id === point.id ? alignCheckpoint(point,record) : undefined;
     const index = last?.via ?? 0;
     const steps=point.script?.via ?? [];
     const via=steps[index] ?? null;
     const frozen = !!this.live && this.live.route===route.id && this.live.id===point.id &&
       this.live.index===index && this.live.signature===revision(point) && this.live.frozen;
     const status = frozen ? "偏离路线，已保留断点" : via ? "途经 "+(index+1)+"/"+steps.length : "";
-    return {via,index,total:steps.length,frozen,advanced:false,changed:false,status,last};
+    // A 2D fix can belong to either floor where the transfer zones
+    // overlap. Even fast tracking cannot establish that the player crossed.
+    const prior=steps[index-1];
+    const confirmTransfer=via?.mode==="portal" && !!via.manual && !!prior && distance(prior,via)<=2*transportRadius;
+    return {via,index,total:steps.length,frozen,advanced:false,changed:false,status,last,confirmTransfer};
   }
 
   private session(route: Route, point: ScriptPoint, index: number): Session {
@@ -207,7 +237,14 @@ export class Checkpoints {
     const point:ScriptPoint=route.points[step.index];
     const live=this.session(route,point,state.index);
     const old=this.saved.latest.find(p => p.route===route.id);
-    if (state.last && old && sameStage(old,state.last)) return state;
+    // Rebind the current step on upgrades from saves without a loan flag.
+    if (state.last && old && sameStage(old,state.last) && !!old.borrowed===(this.borrowedRoute?.()===route.id)) {
+      // Re-entering a chart can resume exactly the same step. Remember which
+      // chart is active without fabricating a new visit or location.
+      if (route.id.endsWith(":collect") && this.saved.latest[0]!==old)
+        this.saved={...this.saved,latest:[old,...this.saved.latest.filter(c=>c!==old)]};
+      return state;
+    }
     const changed=this.put(state.last ? {...state.last,at:now} :
       {route:route.id,id:point.id,via:state.index,at:now,signature:live.signature,viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart});
     return {...this.current(route,step),changed};
@@ -231,6 +268,9 @@ export class Checkpoints {
     const point:ScriptPoint=route.points[step.index];
     const record: Checkpoint={route:route.id,id:point.id,via:index,at:now,signature:revision(point),viaFrom:point.script?.viaFrom,viaStart:point.script?.viaStart};
     if (fix) { record.x=fix.x; record.y=fix.y; }
+    // Going back before the joined leg puts the player on the regular
+    // approach. The next traversal must start at its real waypoint again.
+    if (point.script?.walkStage!==undefined && index<point.script.walkStage) delete record.viaFrom;
     if (!this.put(record)) return this.current(route,step);
     const live=this.session(route,point,index);
     if (fix) live.hold={x:fix.x,y:fix.y};
@@ -255,7 +295,8 @@ export class Checkpoints {
     const live=this.session(route,point,state.index);
     const target=state.via ?? point;
     const prior: ScriptPoint | undefined=route.points[step.index-1];
-    const from=point.script?.via?.[state.index-1] ??
+    const walkStart=point.script?.walkStage===state.index && prior?.id===point.script.viaFrom ? prior : undefined;
+    const from=walkStart ?? point.script?.via?.[state.index-1] ??
       (prior?.sectionId===point.sectionId || prior?.id===point.script?.viaFrom ? prior : undefined) ?? point.anchor ?? route.start;
     const transport=state.via?.mode==="teleport" || state.via?.mode==="portal";
     const deviation=corridor(fix,from,target,transport);
@@ -268,7 +309,7 @@ export class Checkpoints {
     const last=live.reading;
     const stable=last && now>last.at && now-last.at<=1500 &&
       Math.abs(fix.span/last.span-1)<.14 && distance(fix,last)<=16;
-    const radius=transport ? 14 : state.via?.mode==="glide" ? 12 : fix.span<200 ? 6 : 9;
+    const radius=transport ? transportRadius : state.via?.mode==="glide" ? 12 : fix.span<200 ? 6 : 9;
     const close=!!state.via && distance(fix,target)<=radius;
     const reading: Reading={
       x:fix.x,y:fix.y,at:now,span:fix.span,
@@ -286,7 +327,7 @@ export class Checkpoints {
     const settle = fast && state.via ? 280 : 550;
     if (reading.count<3 || now-reading.since<settle) return state;
     live.frozen=false;
-    if (auto && !(careful && state.via?.manual) && !live.hold && reading.inside!==undefined && now-reading.inside>=settle) {
+    if (auto && !state.confirmTransfer && !(careful && state.via?.manual) && !live.hold && reading.inside!==undefined && now-reading.inside>=settle) {
       return this.transition(route,step,state.index+1,now,fix);
     }
     const previous=state.last;
@@ -299,17 +340,24 @@ export class Checkpoints {
     return this.current(route,step);
   }
 
-  restore(route: Route, checkpoint: Checkpoint, now: number): number | null {
+  // Validate before switching walks. Writing here would replace the very
+  // checkpoint the caller is about to put aside for a temporary detour.
+  findBookmark(route: Route, checkpoint: Checkpoint) {
     const c=validRecord(checkpoint);
-    if (!c || c.route!==route.id || !validTime(now)) return null;
+    if (!c || c.route!==route.id) return null;
     const index=route.points.findIndex(p => p.id===c.id);
     if (index<0) return null;
     const point=route.points[index];
     if (![...this.saved.latest,...this.saved.history].some(p =>
-      p.route===route.id && p.id===c.id && (sameRecord(p,c) || sameRecord(align(point,p),c)))) return null;
-    this.put({...align(point,c),at:now});
-    this.live=undefined;
-    return index;
+      p.route===route.id && p.id===c.id && (sameRecord(p,c) || sameRecord(alignCheckpoint(point,p),c)))) return null;
+    return {index,mark:alignCheckpoint(point,c)};
+  }
+
+  restore(route: Route, checkpoint: Checkpoint, now: number): number | null {
+    const entry=this.findBookmark(route,checkpoint);
+    if (!entry || !validTime(now)) return null;
+    this.restoreTask(route,entry.mark,now);
+    return entry.index;
   }
 
   // The user explicitly pinned this step. It can outlive all ten history
@@ -318,7 +366,7 @@ export class Checkpoints {
     const saved=validRecord(pinned);
     const point=route.points.find(p=>p.id===saved?.id);
     if (!point || !saved || saved.route!==route.id || !validTime(now)) return;
-    this.put({...align(point,saved),at:now});
+    this.put({...alignCheckpoint(point,saved),at:now});
     this.live=undefined;
   }
 
@@ -338,11 +386,19 @@ export class Checkpoints {
   startOnSite(route:Route, index:number, now:number, stage?:number) {
     const point:ScriptPoint=route.points[index];
     const script=point?.script;
-    if (!script?.field || script.via?.some(v=>v.t!=null ||
-        (v.mode!=="teleport" && v.name!=="洞口" && v.name!=="蛇回捷径" && !sharedEntrance(point,v)))) return;
+    if (!script?.field) return;
     const total=script.via?.length ?? 0;
     if (stage!==undefined && (!Number.isInteger(stage) || stage<0 || stage>total)) return;
-    this.put({route:route.id,id:point.id,via:stage ?? total,at:now,signature:revision(point)});
+    // A portal ahead must still be traversed. Only the prefix being
+    // bypassed needs to consist exclusively of shared walking steps.
+    // The scripted arrival above a portal proves it was already traversed.
+    // A manual on-site return cannot make that assumption.
+    const crossed=stage!==undefined && script.walkStage===stage && !!script.viaFrom &&
+      /^guide:(纳塔|远古圣山):field:/.test(point.sectionId ?? "");
+    if (script.via?.slice(0,stage ?? total).some(v=>v.t!=null ||
+        (!(crossed && v.mode==="portal" && v.neededFor?.includes(point.id)) &&
+        (v.mode!=="teleport" && v.name!=="洞口" && v.name!=="蛇回捷径" && !sharedEntrance(point,v))))) return;
+    this.put({route:route.id,id:point.id,via:stage ?? total,at:now,signature:revision(point),viaFrom:script.viaFrom});
     this.live=undefined;
   }
 

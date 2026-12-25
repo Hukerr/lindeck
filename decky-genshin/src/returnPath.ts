@@ -1,7 +1,9 @@
 import type { CheckpointState, Via } from "./checkpoints";
-import type { Plan, PlannedPoint, PlannedRoute } from "./planner";
+import type { Anchor, Plan, PlannedPoint, PlannedRoute } from "./planner";
 import type { Route } from "./routes";
 import type { Step } from "./journey";
+import type { campSteps, CampKey } from "./mondProgress";
+import type { sumeruSteps } from "./sumeruTrips";
 
 // These older chapters describe the shared entrance only on the first
 // reward. Keep that information separate from the original walk, including
@@ -12,12 +14,13 @@ const sharedEntrances = new Map<number, string>([
   [67669,"地下水路出口"], [66981,"南岸洞口"],
 ]);
 
-const floors = ["","地下","水下","水下洞穴"];
+const floors = ["","地下","水下","水下洞穴","高空"];
 const directions = ["东","东南","南","西南","西","西北","北","东北"];
 
 export function returnDirection(from:Via | undefined, to:Via) {
   if (to.mode==="teleport") return "手动传送";
-  if (to.mode==="portal") return "穿过传送门";
+  if (to.mode==="portal") return to.portalCue ?? "穿过传送门";
+  if (from?.name==="蛇回捷径") return "穿过蛇回捷径后在岛上找";
   if (!from) return "先到入口";
   return mapDirection(from,to);
 }
@@ -96,7 +99,7 @@ function approach(route:Route,index:number,stage:number,plan?:Plan) {
   const landmark=plan?.anchors.find(a=>Math.hypot(a.x-sign.x,a.y-sign.y)<1);
   // The atlas numbers Enkanomiya anchors by latitude. Field walks name
   // the same pins after their landmarks, which players can find in game.
-  const fieldName=(route.mapId===7 || point.sectionId?.startsWith("guide:须弥:field:")) && point.script?.field && landmark?.id===anchor.id ? anchor.name : undefined;
+  const fieldName=(route.mapId===7 || route.mapId===34 || route.mapId===36 || /^guide:(蒙德|须弥|枫丹|纳塔):field:/.test(point.sectionId)) && point.script?.field && landmark?.id===anchor.id ? anchor.name : undefined;
   const name=passage ? "跨图密道" : fieldName ?? landmark?.name ?? origin.name;
   const region=[...new Set([plan?.nation,landmark?.area ?? point.area].filter(Boolean))].join(" · ");
   const first:Via={...origin,name,tip:passage ? point.chapter?.note ?? point.tip :
@@ -153,7 +156,8 @@ export function returnPath(route:Route,index:number,stage:number,plan?:Plan,guid
   const floor=route.mapId===9 ? "地下矿区" : floors[layer ?? 0];
   const title=(point.chapter?.name ?? route.area)+" · "+label;
   if (includeTarget) {
-    steps.push({x:point.x,y:point.y,name:label+" · "+point.name,mode:"walk",tip:saltTip(point.id) ?? tip});
+    const name=point.script?.field && (label===point.name || label.startsWith(point.name+" ")) ? label : label+" · "+point.name;
+    steps.push({x:point.x,y:point.y,name,mode:"walk",tip:saltTip(point.id) ?? tip});
   }
   // Expose a one-point view to the existing HUD. It is not registered as a
   // route and cannot acquire a ledger entry, cursor or checkpoint.
@@ -173,7 +177,106 @@ export function returnPath(route:Route,index:number,stage:number,plan?:Plan,guid
   return {steps,end,title,label,floor,passage,note,view,progress,index:0};
 }
 
-export type ReturnPath = ReturnType<typeof returnPath> & { trip?:"seed"|"entrance"|"riddle" };
+export type ReturnPath = ReturnType<typeof returnPath> & {
+  trip?:"seed"|"entrance"|"riddle"|"book"|"sumeru"|"recheck"|"ability"|"oculus"|"quartz"|"camp";
+  camp?:CampKey;
+  errand?:{key:string;label:string;alternative:boolean};
+};
+
+export function campPath(path:ReturnPath,walk:NonNullable<ReturnType<typeof campSteps>>):ReturnPath {
+  const {key,start,title,steps,note}=walk;
+  const side=sidePath(path,"camp",title,steps,note);
+  const {view}=side;
+  const point={...view.points[0],layer:0,anchor:start};
+  return {...side,camp:key,floor:"",passage:false,
+    view:{...view,id:key+"/"+view.id,start,points:[point]}};
+}
+
+export function sumeruPath(path:ReturnPath,walk:NonNullable<ReturnType<typeof sumeruSteps>>):ReturnPath {
+  const {trip,steps,start,alternative}=walk;
+  const side=sidePath(path,"sumeru",trip.name,steps,trip.note);
+  const view=side.view;
+  // An unrelated starting floor or a saved private flag must not appear
+  // on the temporary map, even if the side trip stays in the same region.
+  const point={...view.points[0],layer:0,anchor:start};
+  return {...side,floor:"",passage:false,errand:{key:trip.key,label:trip.label,alternative},
+    view:{...view,id:trip.key+"/"+start.id+"/"+view.id,start,points:[point]}};
+}
+
+// The reference points below belong to the game map, not a second walk.
+// Books have independent inventory flags. A confirmed chest, a solved
+// puzzle or an open shop can never certify that a book is in the bag.
+export function libraryPath(plan:Plan,key:string,title:string):ReturnPath|undefined {
+  const shop=key==="bookDragon";
+  if (plan.id!==(shop ? "guide:稻妻" : "guide:渊下宫") || plan.mapId!==(shop ? 2 : 7)) return;
+  const route=plan.variants?.find(r=>r.id===plan.id+":complete");
+  if (!route) return;
+  const steps:Via[]=[];
+  const add=(pin:Pick<Via,"x"|"y">,name:string,tip:string,mode:Via["mode"]="walk")=>
+    steps.push({x:pin.x,y:pin.y,name,tip,mode,manual:true});
+  const warp=(id:number,tip:string)=>{
+    const a=route.points.find(p=>p.anchor.id===id)!.anchor;
+    add(a,a.name,tip,"teleport");
+  };
+  const at=(id:number,name:string,tip?:string)=>{
+    const p=route.points.find(p=>p.id===id)!;
+    add(p,name,tip ?? p.tip);
+  };
+  switch(key) {
+    case "library": {
+      const librarian=plan.references?.get(70022370);
+      if (!librarian) return;
+      warp(70021577,"先切常夜。从山顶锚点向西南滑下，进图书馆，留在现实一侧。");
+      add(librarian,"二楼 · 绘真","与绘真交谈。书齐后交给她，放回书架，再穿过镜子。");
+      break;
+    }
+    case "bookDragon": {
+      const vendor=plan.references?.get(15145);
+      if (!vendor) return;
+      warp(12724,"切到稻妻城地图，传到花见坂的锚点。沿街向北走。");
+      add(vendor,"八重堂 · 黑田","和编辑黑田对话，购买《常世国龙蛇传》。若已买过，先查看背包。");
+      break;
+    }
+    case "bookLight":
+      warp(70021580,"从中央锚点向南偏东滑下，找遗迹守卫旁的炸药桶，炸开墙。");
+      at(70021680,"密室 · 移墙");
+      at(70023035,"墙上符号","爬到上层开口往下看，常夜激活墙上五个符号。记下每个符号旁的三角数。");
+      warp(70021583,"传到蛇心祭坛。保持常夜，从祭坛内部走向蓝色屏障。");
+      at(70026452,"祭坛 · 穿门","按刚才墙上三角数从少到多穿过五扇门。别用地上的顺序，开箱拿书。");
+      break;
+    case "bookSun":
+      warp(70021582,"切常夜，从蛇心北缘往西北看，对面大日御舆崖壁中段有悬空牢。");
+      at(70023430,"悬空牢 · 大仓");
+      at(70023431,"悬空牢 · 大岛","问另一位残影大岛，跟踪「安提戈努斯」，再去蛇心南岛。");
+      warp(70021587,"往北找安贞，在发光处捡核心。跟任务提示启动守卫，查原座取书，再找安贞。");
+      break;
+    case "bookLab":
+      warp(70021578,"队伍带冰元素角色。传送到大日北部，往北去悬空小岛。");
+      {
+        const gate=plan.references?.get(70022913), scientist=plan.references?.get(70022364);
+        if (!gate || !scientist) return;
+        add(gate,"蛇回捷径","用蛇回捷径上北方隐岛。传送落地后再确认，不要直接飞过虚空。");
+        add(scientist,"研究所 · 宫地","常夜在岛上找宫地接「三色档案」。往东南走到三座方碑前。");
+      }
+      at(70022358,"研究所 · 冰碑","点亮冰碑，击败龙蜥，进门调查取书。水碑和雷碑各开另一扇门。");
+      break;
+    case "bookWater":
+      warp(70021591,"带水元素角色。俯瞰迷宫，切白夜。初始状态两个三角机关各打一次。");
+      at(70022354,"第一座迷宫","切常夜进迷宫，点亮四座水碑。下到中心栅栏里开箱，拿第一份认可状。");
+      at(70023182,"找伊达拿钥匙");
+      warp(70021585,"传到蛇心东侧，用钥匙开地面栅栏。跳下去，背对宝箱面朝北。");
+      at(70021737,"第二座迷宫");
+      warp(70021591,"开箱拿第二份认可状。回第一座迷宫下层，找伊达交齐两份认可状。");
+      at(70021687,"伊达的密室","从伊达身旁的门进去，开书箱取书。进密室后可顺路拿键纹。");
+      break;
+    default: return;
+  }
+  const start=route.points.findIndex(p=>p.anchor.x===steps[0].x && p.anchor.y===steps[0].y);
+  const path=sidePath(returnPath(route,start,0,plan),"book",title,steps,
+    key==="library" ? "完成「龙蛇洞宫试炼记」后，在常夜接任务或交书。" :
+    shop ? "可提前买书。先核对背包，买到后手动勾选。" : "常夜找绘真接「龙蛇藏归辑录」。只指路，拿到书再勾选。");
+  return {...path,floor:"",view:{...path.view,id:key+"/"+path.view.id}};
+}
 
 // The third slip is inside the library, not at either of the nearby
 // outdoor chests. Only mark the public transfer; describe the interior.
@@ -241,17 +344,28 @@ export function sidePath(path:ReturnPath,trip:NonNullable<ReturnPath["trip"]>,
 // Replace only the first transfer. Retain every later cave, floor change
 // and destination. Reaching a waypoint by foot can acknowledge that
 // waypoint, but never an interaction or reward at the same coordinates.
-export function fromSurface(path:ReturnPath,walk:Via[]):ReturnPath|undefined {
+export function fromSurface(path:ReturnPath,walk:Via[],anchors?:readonly Anchor[]):ReturnPath|undefined {
+  const mountain=path.view.mapId===36;
+  const nested=mountain || !!path.view.points[0].sectionId?.startsWith("guide:蒙德:field:");
   const last=walk[walk.length-1], original=path.steps[0];
-  if (path.index || path.trip || walk.length<3 || walk[0].mode!=="teleport" ||
-      original.mode!=="teleport" || last?.mode!=="walk" ||
+  if (path.index || (path.trip && path.trip!=="recheck" && !(nested && (path.trip==="entrance" || path.trip==="camp"))) ||
+      walk.length<(mountain ? 2 : 3) || walk[0].mode!=="teleport" ||
+      original.mode!=="teleport" || (last?.mode!=="walk" && !((path.view.mapId===7 || path.view.mapId===34 || path.view.mapId===36 || path.view.points[0].sectionId?.startsWith("guide:纳塔:field:")) && last?.mode==="portal")) ||
       last.x!==original.x || last.y!==original.y) return;
   const steps=[...walk,...path.steps.slice(1)];
   const {view}=path;
   const {name,x,y}=steps[0];
-  const start={...view.start,x,y,layer:0,name,place:name};
+  // Entering the Dragon's Residence can require another locked waypoint.
+  // Preserve the origin's ID and floor for a second explicit request.
+  const origin=nested ? anchors?.find(a=>a.x===x && a.y===y && a.name===name) : undefined;
+  // The camp is also a later destination after investigating the wind
+  // or the summit. Only an already-expanded approach can form a cycle.
+  const nextWarp=path.trip==="camp" ? path.steps.findIndex((s,i)=>i>0 && s.mode==="teleport") : -1;
+  const approach=nextWarp<0 ? path.steps : path.steps.slice(0,nextWarp);
+  if (nested && anchors && (!origin || approach.some(s=>s.x===x && s.y===y && s.name===name))) return;
+  const start=origin ?? {...view.start,x,y,layer:0,name,place:name};
   const point={...view.points[0],anchor:start,script:{no:path.label,tip:steps[steps.length-1].tip,via:steps,manual:true}};
-  return {...path,steps,trip:"entrance",end:path.end+walk.length-1,
+  return {...path,steps,trip:path.trip ?? "entrance",end:path.end+walk.length-1,
     view:{...view,id:"entrance/"+view.id,start,points:[point]}};
 }
 

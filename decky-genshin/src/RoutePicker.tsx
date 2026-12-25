@@ -2,22 +2,30 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { DialogButton, Focusable, PanelSectionRow } from "@decky/ui";
 import { FaChevronLeft, FaChevronRight, FaHistory, FaMapMarkedAlt, FaRoute } from "react-icons/fa";
 import type { Guide } from "./guide";
+import { totals } from "./collection";
+import { ledgerId } from "./journey";
 import type { Route } from "./routes";
 import type { Plan } from "./planner";
 import { nextReward } from "./courses";
 import { LIYUE, TOUR, VIDEO, COMPLETE, GEO } from "./liyueTour";
 import { CARP, CHECK, LOST, SHRINES, STONES, SURFACE } from "./liyueField";
 import { MINE } from "./mineRoutes";
-import { INAZUMA, ENKANOMIYA, SUMERU, supportsSwitch } from "./smartRoute";
+import { MONDSTADT, INAZUMA, ENKANOMIYA, SUMERU, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN, supportsSwitch } from "./smartRoute";
 import { SmartRoutes } from "./SmartRoutes";
 import { InazumaNotes } from "./InazumaPanel";
 import { visitAt } from "./inazumaVisits";
 import { sumeruVisit } from "./sumeruProgress";
 import { LiyueNotes } from "./LiyuePanel";
 import { JumpPicker, RouteMap, SingleSection } from "./RouteStops";
+import { MondNotes } from "./MondPanel";
+import { mondVisit } from "./mondProgress";
+import { NatlanNotes } from "./NatlanPanel";
+import { natlanVisit } from "./natlanProgress";
+import { FontaineNotes } from "./FontainePanel";
+import { fontaineVisit } from "./fontaineProgress";
 import { SumeruNotes } from "./SumeruPanel";
-import { ReturnList } from "./FieldPanel";
-import { regionOf, sumeruGroups, walkName, type SumeruGroup, type RoutePage } from "./routeMenu";
+import { ReturnList, ReturnNote } from "./FieldPanel";
+import { regionOf, mondGroups, sumeruGroups, fontaineGroups, natlanGroups, mountainGroups, walkName, type SpecialGroup, type RoutePage } from "./routeMenu";
 
 const ink="#f6fbff", muted="#c4d5e0", mint="#9ef1d9";
 const text={width:"100%",color:muted,fontSize:14,lineHeight:"20px"};
@@ -42,7 +50,7 @@ function Label({children}:{children:ReactNode}) {
 }
 
 function Item({title,hint,meta,link,selected,click}:{
-  title:string;hint?:string;meta?:string;link?:RoutePage;selected?:boolean;click:()=>void;
+  title:string;hint?:ReactNode;meta?:string;link?:RoutePage;selected?:boolean;click:()=>void;
 }) {
   return <DialogButton className="ld-route" style={{...base,...(selected && current)}} onClick={click}>
     <div data-destination={link && keyOf(link)}>
@@ -60,22 +68,25 @@ function Current({guide,done}:{guide:Guide;done:()=>void}) {
   const {route,regional,plan}=guide;
   const {collected,visited,index}=guide.progress;
   const point=regional?.points[index];
-  const total=route.points.length;
+  const stats=guide.countryTotals;
+  const total=stats?.total ?? route.points.length;
+  const confirmed=stats ? stats.collected+stats.checked : collected.length;
+  const pending=stats?.pending ?? visited.length;
   const name=point?.chapter?.name ?? route.points[index].name;
   const target=point?.script ? (visited.includes(point.id) ? point.script : nextReward(point.script,guide.checkpoint.index)).no : "第 "+(index+1)+" 点";
   return <DialogButton className="ld-route" style={{...base,...current,padding:"12px 13px"}} preferredFocus onClick={done}>
     <div style={spread}>
-      <span style={{...secondary,color:mint}}>{plan?.nation} · {walkName(plan,route)}</span>
+      <span style={{...secondary,color:mint}}>{guide.collecting ? guide.country?.title : plan?.nation} · {walkName(plan,route)}</span>
       {guide.inCopy && <span style={{...tag,color:"#ffe09c"}}>副本</span>}
     </div>
-    <div style={{fontSize:17,fontWeight:600,lineHeight:"24px",margin:"4px 0 9px"}}>{name} · {target}</div>
+    <div style={{fontSize:17,fontWeight:600,lineHeight:"24px",margin:"4px 0 9px"}}>{guide.crossingMap ? "切图 · "+guide.crossingMap.label : guide.finished ? pending ? "继续复核" : "全部确认" : name+" · "+target}</div>
     <div style={{display:"flex",height:4,borderRadius:3,background:"#427071",overflow:"hidden"}}>
-      <span style={{width:(100*collected.length/total)+"%",background:"#73ebcb"}}/>
-      <span style={{width:(100*visited.length/total)+"%",background:"#f8cb7c"}}/>
+      <span style={{width:(100*confirmed/total)+"%",background:"#73ebcb"}}/>
+      <span style={{width:(100*pending/total)+"%",background:"#f8cb7c"}}/>
     </div>
     <div style={{...spread,marginTop:7,flexWrap:"wrap",rowGap:0}}>
-      <span style={{...secondary,color:"#ddf3ef"}}>{guide.confirmedLabel} · 待核 {visited.length}</span>
-      <span style={tag}>返回跟跑 <FaChevronRight size={10}/></span>
+      <span style={{...secondary,color:"#ddf3ef"}}>{guide.confirmedLabel} · 待核 {pending}</span>
+      <span style={tag}>继续跑图 <FaChevronRight size={10}/></span>
     </div>
   </DialogButton>;
 }
@@ -83,7 +94,44 @@ function Current({guide,done}:{guide:Guide;done:()=>void}) {
 type Nav={guide:Guide;push:(page:RoutePage)=>void;done:()=>void};
 
 function Home({guide,push,done}:Nav) {
-  const regions=guide.plans.filter(p=>p.kind==="guided" && p.id!==MINE);
+  const log=guide.settings.ledger;
+  const list=useMemo(()=>guide.countries.map(c=>({c,stats:totals(c,log)})),[guide.countries,log]);
+  const count=useMemo(()=>guide.revisits.length,[guide,log,guide.settings.inazumaReturns,guide.settings.pillarsReturn,guide.route.id,guide.progress.index]);
+  const basic=guide.plans.filter(p=>p.kind==="guided" && !p.collection);
+  const enter=async (id:string)=>{if (await guide.selectCountry(id)) done();};
+  return <Stack>
+    <Current guide={guide} done={done}/>
+    <Item title={"待回访 · "+count+" 处"} link={{kind:"revisits"}} click={()=>push({kind:"revisits"})}/>
+    <Item title="更多功能" link={{kind:"advanced"}} click={()=>push({kind:"advanced"})}/>
+    <Label>切换地区 · 全收集</Label>
+    {guide.protectLegacy && <div style={secondary}>首次切入会建立副本，保留原档和断点。</div>}
+    {guide.hasCopy && !guide.inCopy && <Item title="继续原有副本" hint="当前是原档，以下地区沿用原档进度。"
+      click={async()=>{if(await guide.switchSave()) done();}}/>}
+    {guide.switchError && <div style={{...secondary,color:"#ffbd89"}}>{guide.switchError}</div>}
+    {list.map(({c,stats})=><Item key={c.id} title={c.title}
+      hint={stats.open ? "剩 "+stats.open+" 处"+(stats.pending ? " · 待核 "+stats.pending : "") :
+        stats.pending ? "待核 "+stats.pending+" 处" : "已全部确认"}
+      selected={guide.collecting && guide.country===c} click={()=>void enter(c.id)}/>)}
+    {basic.length>0 && <Label>基础攻略 · 暂未覆盖全境</Label>}
+    {basic.map(p=><Item key={p.id} title={p.nation} selected={guide.route.id===p.id}
+      click={()=>{guide.configure({route:p.id});done();}}/>)}
+  </Stack>;
+}
+
+function Revisits({guide,done}:Pick<Nav,"guide"|"done">) {
+  const rows=guide.revisits;
+  if (!rows.length) return <Note>还没有待回访的点。跳过的目标、改日再来和暂缓的分段会出现在这里。</Note>;
+  return <Stack>
+    <div style={text}>共 {rows.length} 处。选择待核点只会打开复核，原来的跟跑断点会保留。{guide.protectLegacy && "进入全收集时会先建立副本。"}</div>
+    <ReturnList rows={rows} title="回访记录" render={item=>
+      <Item key={item.key} title={item.name}
+        hint={<>{item.route.split(":")[1]+" · "+item.detail}<ReturnNote guide={guide} point={item.point}/></>}
+        click={async()=>{await guide.openRevisit(item.key);if (!guide.switchError) done();}}/>}/>
+  </Stack>;
+}
+
+function Advanced({guide,push}:Nav) {
+  const regions=guide.plans.filter(p=>p.kind==="guided" && p.id!==MINE && p.id!==OLD_SEA && p.id!==SACRED_MOUNTAIN);
   const active=regionOf(guide.plan);
   const shortcuts=[
     {kind:"jump",title:"分段跳转",Icon:FaRoute},
@@ -91,7 +139,7 @@ function Home({guide,push,done}:Nav) {
     {kind:"map",title:"路线地图",Icon:FaMapMarkedAlt},
   ] as const;
   return <Stack>
-    <Current guide={guide} done={done}/>
+    <Label>当前进度</Label>
     <Focusable flow-children="row" style={row}>
       {shortcuts.map(({kind,title,Icon})=>
         <DialogButton className="ld-route" key={kind} style={{...base,flex:1,textAlign:"center",padding:"9px 0 7px"}}
@@ -100,7 +148,8 @@ function Home({guide,push,done}:Nav) {
           <div style={{fontSize:14}}>{title}</div>
         </DialogButton>)}
     </Focusable>
-    <Label>选择地区</Label>
+    {guide.plan?.collection && guide.plan.id!==MINE && <Item title="任务与道具" link={{kind:"notes",plan:guide.plan}} click={()=>push({kind:"notes",plan:guide.plan!})}/>}
+    <Label>专项、分区与旧版路线</Label>
     {regions.map((plan,i)=>i%3===0 && <Focusable key={plan.id} flow-children="row" style={row}>
       {regions.slice(i,i+3).map(p=><DialogButton className="ld-route" key={p.id}
         style={{...base,flex:1,textAlign:"center",padding:"10px 0",...(p.id===active && current)}}
@@ -122,13 +171,14 @@ function Stack({children}:{children:ReactNode}) {
 }
 
 function Choices({guide,push,plan,kind,pick,seen,group}:Pick<Nav,"guide"|"push">&{
-  plan:Plan;kind:RoutePage["kind"];group?:SumeruGroup;pick:(id:string)=>void;seen:Set<number>;
+  plan:Plan;kind:RoutePage["kind"];group?:SpecialGroup;pick:(id:string)=>void;seen:Set<number>;
 }) {
   const {id,all,variants=[]}=plan;
-  const liyue=id===LIYUE, islands=id===INAZUMA, depths=id===ENKANOMIYA, sumeru=id===SUMERU;
+  const mond=id===MONDSTADT, liyue=id===LIYUE, islands=id===INAZUMA, depths=id===ENKANOMIYA, sumeru=id===SUMERU;
+  const fontaine=id===FONTAINE, sea=id===OLD_SEA, natlan=id===NATLAN, mountain=id===SACRED_MOUNTAIN;
   const variant=(key:string)=>variants.find(r=>r.id===key);
   const main=variant(id+":complete") ?? all;
-  const reached=(r:Route)=>r.points.reduce((sum,p)=>sum+Number(seen.has(p.id)),0);
+  const reached=(r:Route)=>r.points.reduce((sum,p)=>sum+Number(seen.has(ledgerId(p.id))),0);
   const walk=(r:Route,title=r.area,hint?:string)=>{
     const count=reached(r);
     const meta=count ? "已到 "+count+"/"+r.points.length : r.points.length+" 点";
@@ -151,26 +201,30 @@ function Choices({guide,push,plan,kind,pick,seen,group}:Pick<Nav,"guide"|"push">
       .map(p=>link({kind:"byType",plan:p},p.label,p.all.points.length+" 个点 · "+p.sections.length+" 段"))}
   </Stack>;
   if (kind==="zones") return <Stack>
-    <div style={text}>四区各自保留断点，与连跑共用收集记录。</div>
+    <div style={text}>各区分别保留断点，与连跑共用收集记录。</div>
     {variants.filter(r=>r.id.startsWith(id+":zone:")).map(r=>walk(r))}
   </Stack>;
   if (kind==="specialGroup" && group) return <Stack>
-    <div style={text}>{group.keys.includes("rocks") ? "两条藏物箱路线均独立于四区连跑。" : "与四区连跑共用收集记录，已确认的点会跳过。"}</div>
+    <div style={text}>{group.keys.includes("totems") ? "先在图腾挑战里核对十二场，再进试炼空间领奖。三处奖励也在九区连跑中。" :
+      "全收集已包含这些点。这里只补选中项目，已确认的点会跳过。"}</div>
     {group.keys.map(k=>walk(variant(id+":"+k)!))}
   </Stack>;
-  if (kind==="special" && sumeru) return <Stack>
-    {sumeruGroups.map(group=>link({kind:"specialGroup",plan,group},group.title,group.hint))}
+  if (kind==="special" && (mond || sumeru || fontaine || natlan || mountain)) return <Stack>
+    {(mond ? mondGroups : natlan ? natlanGroups : mountain ? mountainGroups : fontaine ? fontaineGroups : sumeruGroups).map(group=>link({kind:"specialGroup",plan,group},group.title,group.hint))}
   </Stack>;
   if (kind==="islands") return <Stack>
     <div style={text}>只跑选中的岛。各岛单独记断点，与六岛连跑共用收集记录。</div>
     {variants.filter(r=>r.id.startsWith(id+":island:")).map(r=>walk(r))}
   </Stack>;
+  if (kind==="special" && sea) return <Stack>
+    <div style={text}>全收集已包含旧日之海及藏物箱。这里只跑单项。</div>
+    {variants.filter(r=>!r.id.startsWith(id+":zone:")).map(r=>walk(r))}
+  </Stack>;
   if (kind==="special") {
     const targets=liyue ? [GEO,CARP,SHRINES,LOST,CHECK].map(k=>variant(k)!) :
       variants.filter(r=>r!==main && !r.id.startsWith(id+":island:") && r.id!==id+":added");
     return <Stack>
-      <div style={text}>{liyue ? "机关核对单独跑，其他项目已包含在地表全收里。" :
-        "木匣单独跑，其他项目已包含在六岛连跑里。"}</div>
+      <div style={text}>全收集已包含这些点。这里只跑单项。</div>
       {targets.map(r=>walk(r))}
     </Stack>;
   }
@@ -193,44 +247,64 @@ function Choices({guide,push,plan,kind,pick,seen,group}:Pick<Nav,"guide"|"push">
     {variants.map(r=>walk(r))}
     {maps}
   </Stack>;
-  if (!supportsSwitch(id)) return <Stack>
+  if (!sea && !mountain && !supportsSwitch(id)) return <Stack>
     {walk(all,"攻略连跑","按影月月攻略顺序一直跑")}
     {single}
     {maps}
   </Stack>;
-  const returns=(islands || depths || sumeru) ? guide.returnsFor(id) : [];
+  const returns=(mond || islands || depths || sumeru || fontaine || sea || natlan || mountain) ? guide.returnsFor(id) : [];
+  const summit=natlan && guide.plans.find(p=>p.id===SACRED_MOUNTAIN);
+  const otherSea=fontaine && guide.plans.find(p=>p.id===OLD_SEA);
   const mine=guide.plans.find(p=>p.id===MINE);
   const hasOld=guide.settings.ledger.cursor[id] || (!guide.settings.ledger.cursor[main.id] &&
     !variants.some(v=>guide.settings.ledger.cursor[v.id]) && reached(all)>0);
   const started=guide.settings.ledger.cursor[main.id] || reached(main)>0;
   return <Stack>
     {depths && <div style={text}>先做「止水之潘」。建议带七颗珊瑚真珠，在八重堂买《常世国龙蛇传》。</div>}
-    {liyue ? walk(variant(COMPLETE)!,"地表全收","含神瞳、沉玉谷和层岩地表") :
+    {sea && <div style={text}>先在佩特莉可镇接「谐律上的咏叙诗」，经褪色古堡进入。请在游戏里切到旧日之海地图。</div>}
+    {mountain && <div style={text}>从天火之冠跟「纳华钦之跃」入山。在游戏地图切到远古圣山，先跟龙仆点亮地图。</div>}
+    {mond ? walk(main,"蒙德与雪山连跑",started ? "从上次目标继续，保留各区断点" : "从风起地出发，经风息山到龙脊雪山，最后补边境") :
+      natlan ? walk(main,"九区连跑",started ? "从上次目标继续，远古圣山单独跑" : "从纳塔入口开始，救龙伙伴后去回声之子") :
+      mountain ? walk(main,"远古圣山连跑","从圣山上层出发，经龙居地去圣山之心") :
+      fontaine ? walk(main,"八区连跑",started ? "从上次目标继续，旧日之海单独跑" : "从海露港开始，先点亮七天神像") :
+      sea ? walk(main,"旧日之海连跑","从海柱之路开始，按东西两区走") :
+      liyue ? walk(variant(COMPLETE)!,"地表全收","含神瞳、沉玉谷和层岩地表") :
       sumeru ? walk(main,"四区连跑",started ? "从雨林到苍漠囿土，按进度续跑" : "从化城郭出发，先开七天神像") :
       islands ? walk(main,"六岛连跑",started ? "鸣神岛至鹤观，按进度续跑" : "从离岛开始，先点亮七天神像") :
       walk(main,"渊下宫连跑",started ? "含键纹，封锁点另跑" : "从蛇肠之路开始，含键纹")}
     {liyue && old}
+    {mond && <>
+      {walk(variant(id+":lowlands")!,"蒙德平原与风息山","含蒙德城、风龙废墟、荆夫港")}
+      {walk(variant(id+":snow")!,"龙脊雪山连跑","从北营地出发，解冻三处碎片再上山")}
+      {link({kind:"zones",plan},"只跑一个区","平原五区、雪山六区与璃月境内蒙德箱")}
+    </>}
+    {(fontaine || sea) && link({kind:"zones",plan},"只跑一个区",sea ? "西部、东部" : "白露区至诺思托伊区，分区续跑")}
+    {(natlan || mountain) && link({kind:"zones",plan},"只跑一个区",mountain ? "圣山上层、龙居地、审议之庭、圣山之心" : "坚岩隘谷至悠悠度假村，各区独立续跑")}
+    {summit && link({kind:"region",plan:summit},"远古圣山","独立地图 · 火神瞳、龙像、单位燃素")}
+    {otherSea && link({kind:"region",plan:otherSea},"旧日之海","独立地图 · 水神瞳、章鱼、乐章")}
     {sumeru && link({kind:"zones",plan},"只跑一个区","雨林、大赤沙海、千壑沙地、苍漠囿土")}
     {islands && link({kind:"islands",plan},"只跑一座岛","鸣神岛、神无冢等六岛")}
     {depths ? <>
       {walk(variant(id+":keys")!,"键纹","只找散落的五种键纹")}
       {walk(variant(id+":seals")!,"键纹封锁点","使用键纹解封，按昼夜分组")}
-    </> : link({kind:"special",plan},"专项补收",liyue ? "岩神瞳、苍灵鲤、地灵龛等" :
+    </> : link({kind:"special",plan},"专项补收",mond ? "风神瞳、绯红玉髓、山中之物、三匣与八碑" : natlan ? "火神瞳、图腾、裂石、碎玉与藏物箱" : mountain ? "火神瞳、龙像、机关与藏物箱" : fontaine ? "水神瞳、海獭、幽林枝、机关和藏物箱" : sea ? "水神瞳、螺帽章鱼、乐章等" : liyue ? "岩神瞳、苍灵鲤、地灵龛等" :
       sumeru ? "草神瞳、兰那罗、圣章石、净光翎等" : "雷神瞳、奇馈宝箱、木匣等")}
     {liyue && mine && link({kind:"region",plan:mine},"层岩巨渊","地表、老石、地下矿区")}
-    {link({kind:"other",plan},"其他跑法",liyue ? "顺路收集、原片、单段、地图" : "旧版连跑、单段、地图")}
+    {!sea && !mountain && link({kind:"other",plan},"其他跑法",liyue ? "顺路收集、原片、单段、地图" : "旧版连跑、单段、地图")}
     <Label>进度与手记</Label>
     {returns.length>0 && link({kind:"returns",plan},"暂缓与回访 · "+returns.length+" 处",
       returns[0].point.chapter?.name+" · "+returns[0].point.script?.no)}
-    {link({kind:"notes",plan},"任务与道具",liyue ? "靖世九柱、沉玉谷、千年千岩" :
+    {link({kind:"notes",plan},"任务与道具",mond ? "雪山解冻、雪狐投喂与宗室之印" : natlan ? "六部族、剧情地形、跨日和解谜前置" : mountain ? "龙居地、逆转力向、裁决与许可" : fontaine ? "剧情地形、矿石、机芯、回访" : sea ? "乐章、锁链和入宫前置" : liyue ? "靖世九柱、沉玉谷、千年千岩" :
       sumeru ? "森林书、赤沙石板、镇灵、斯露莎" :
       depths ? "前置任务、五本书、沿途道具" : "前置任务、跨日回访、沿途道具")}
-    {!guide.hasCopy && hasOld && link({kind:"smart",source:id},"智能换线","预览旧版进度，保留原存档")}
+    {!sea && !mountain && !guide.hasCopy && hasOld && link({kind:"smart",source:id},"智能换线","预览旧版进度，保留原存档")}
   </Stack>;
 }
 
 function heading(page:RoutePage) {
   switch (page.kind) {
+    case "advanced": return "更多功能";
+    case "revisits": return "待回访";
     case "region": return page.plan.id===MINE ? "层岩巨渊" : page.plan.nation;
     case "byType": return page.plan.label;
     case "special": return page.plan.nation+" · 专项补收";
@@ -240,7 +314,7 @@ function heading(page:RoutePage) {
     case "returns": return page.plan.nation+" · 暂缓与回访";
     case "sections": return page.plan.nation+" · 只跑一段";
     case "islands": return "稻妻 · 选择岛屿";
-    case "zones": return "须弥 · 选择分区";
+    case "zones": return page.plan.nation+" · 选择分区";
     case "specialGroup": return page.group.title+" · 补收";
     case "recent": return "最近断点";
     case "jump": return "分段跳转";
@@ -277,6 +351,8 @@ export function RoutePicker({guide,path,push,back,done}:Nav&{path:RoutePage[];ba
   const content=()=>{
     if (!page) return <Home guide={guide} push={push} done={done}/>;
     switch(page.kind) {
+      case "advanced": return <Advanced guide={guide} push={push} done={done}/>;
+      case "revisits": return <Revisits guide={guide} done={done}/>;
       case "smart": return <SmartRoutes guide={guide} source={page.source} done={done} cancel={back}/>;
       case "recent": {
         const items=guide.bookmarks;
@@ -290,11 +366,11 @@ export function RoutePicker({guide,path,push,back,done}:Nav&{path:RoutePage[];ba
         <div style={text}>选中后回到当时的路线，从锚点重新指路。已收和待核不变。</div>
         <ReturnList rows={guide.returnsFor(page.plan.id)} render={({mark,route,point})=>{
           const visit=visitAt(point.id);
-          const label=sumeruVisit(point.id)?.name ?? (visit && !visit.reminderOnly ? visit.name : undefined);
+          const label=mondVisit(point.id)?.name ?? natlanVisit(point.id)?.name ?? fontaineVisit(point.id)?.name ?? sumeruVisit(point.id)?.name ?? (visit && !visit.reminderOnly ? visit.name : undefined);
           const name=label ?? point.chapter!.name;
           const subtitle=label ? point.chapter!.name : route.area;
           return <Item key={mark.route+"/"+mark.id} title={name}
-            hint={subtitle+" · "+point.script!.no}
+            hint={<>{subtitle+" · "+point.script!.no}<ReturnNote guide={guide} point={point}/></>}
             click={()=>{guide.returnToField(mark,{planId:page.plan.id});done();}}/>;
         }}/>
       </Stack>;
@@ -306,7 +382,9 @@ export function RoutePicker({guide,path,push,back,done}:Nav&{path:RoutePage[];ba
         <Item title="确认清除" click={()=>{guide.move("reset");done();}}/>
       </Stack>;
       case "sections": return <SingleSection guide={guide} plan={page.plan} pick={pick} seen={seen}/>;
-      case "notes": return page.plan.id===LIYUE ? <LiyueNotes guide={guide}/> :
+      case "notes": return page.plan.id===MONDSTADT ? <MondNotes guide={guide}/> : page.plan.id===LIYUE ? <LiyueNotes guide={guide}/> :
+        (page.plan.id===NATLAN || page.plan.id===SACRED_MOUNTAIN) ? <NatlanNotes guide={guide} mountain={page.plan.id===SACRED_MOUNTAIN}/> :
+        (page.plan.id===FONTAINE || page.plan.id===OLD_SEA) ? <FontaineNotes guide={guide} sea={page.plan.id===OLD_SEA}/> :
         page.plan.id===SUMERU ? <SumeruNotes guide={guide}/> :
         <InazumaNotes guide={guide} depths={page.plan.id===ENKANOMIYA}/>;
       default: return <Choices guide={guide} push={push} plan={page.plan} kind={page.kind} pick={pick} seen={seen}

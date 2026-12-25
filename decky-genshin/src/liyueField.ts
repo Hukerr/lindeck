@@ -1,4 +1,4 @@
-import type { MapData, Plan } from "./planner";
+import type { MapData, Plan, PlannedPoint, PlannedRoute } from "./planner";
 import { fieldBuilder, type FieldSource, type FieldStage } from "./fieldWalk";
 import { ADDED, COMPLETE, LIYUE, TOUR } from "./liyueTour";
 import { approachAfterSkip } from "./courses";
@@ -258,6 +258,94 @@ const carp: FieldStage[] = [
   ]],
 ];
 
+// These stops are sequenced by the path from the video, including where
+// it lands. A nearby icon can be in the vault underneath that path.
+function collectLiyue(tour:PlannedRoute,combined:PlannedRoute,linked:PlannedRoute) {
+  // Checks generally precede the reward. Move the two spirits at the tower
+  // ahead of chest 310, and pick up the core only after looting chest 95.
+  const before:Record<number,number[]>={
+    4739:[891,87850],64784:[65008,65007,65009],64955:[],64920:[],65061:[64882],
+    64799:[64876],68095:[64874],65054:[64884],64991:[64883],64978:[64893],
+    67274:[64894],65027:[64881],64992:[64880],64981:[64902],
+  };
+  for (const check of linked.points) {
+    const host=check.script!.relatedId!;
+    if ([4739,64784,64955,64920,107810].includes(host)) continue;
+    (before[host]??=[]).push(check.id);
+  }
+  // Keep active countdowns uninterrupted. If an oculus or carp is taken
+  // mid-flight, confirm it alongside the reward on landing.
+  const after:Record<number,number[]>={
+    3670:[334],2162:[7513,7499],2214:[18261],2238:[337],2235:[7467,7464],4852:[6521],
+    435:[336],6302:[335],252:[341],213:[342],3749:[340],1775:[338],11927:[339],
+    4918:[25065],4870:[69703,69704,48003],497:[333],206:[2136],29063:[29005],
+    65188:[64888],65067:[64873],65130:[64877],65072:[64886],65153:[64887],65021:[64889],
+    65122:[64891],67278:[64890],64856:[64875],64920:[65107,64868,64898],65135:[64869],
+    65218:[64870],64999:[64871],65162:[64872],65126:[64905],65080:[64904],
+    64963:[64903],65030:[65018,65019,65020,107810],65024:[64867],65194:[64866],65000:[64865],
+    64812:[64864],64923:[64863],65083:[64862],64925:[64897],64820:[64861],
+    65204:[64860],65160:[64859],64822:[64858],65202:[64900],64935:[64899],
+    65037:[64896],64783:[64892],65075:[64906],64939:[64885],67657:[64895],
+    65104:[64857],64938:[64879],65187:[64878],65062:[64901],
+    26513:[25221],24944:[25235],24962:[25222],24964:[25219],24992:[25218],
+    26070:[25215],24985:[25242,25216,25217],
+  };
+  const tips:Record<number,string>={
+    65018:"进入沉珑渊地下，再到东面清怪、开笼，送回第一只。",
+    107810:"三只仙灵归座后，检查这里的精致箱。",
+    891:"先在上层引第一只仙灵，留意它停下的方向。下一步再降水。",
+    65008:"先到路旁接第一只仙灵。往塔里走前要接齐三只。",
+    65020:"送完第三只，转身核对三只仙灵的共用奖励。",
+    64873:"检查玉玦中孔。刚才挑战途中若已拿到就确认，漏了再借水珠从上方弹过中孔。",
+    64868:"拿到核心就向北沿废墟到石门，打破门洞蛛网。",
+    64898:"用刚拿的核心激活南面守卫，击败后进洞。用过核心直接查洞内。",
+    64897:"刚才登顶时顺手拿鲤。漏了就从三仙灵座重新激活金鲤，借风场再上最高层。",
+    64896:"核对刚才飞行途中收的鲤，漏了再用东边仙像朝湖面放水珠。",
+    64882:"先别出洞。留在黄琮墟地下，找钟乳石尖，用洞内水珠弹过去取鲤。再回水路往东走。",
+    64902:"进入香炉后的遗迹，开中间的箱子前先向南爬柱拿鲤。缺香木就看前置道具。",
+    64876:"沿烟囱两侧爬到屋脊上取鲤，再向东下两层。",
+    64874:"先在亭子顶层拿鲤，再去东北的溪边。",
+    64893:"借金鲤到南边的亭顶，拿鲤后再下亭子。",
+    64894:"从仙像向西跳，连用两次牵引接鲤。",
+    64883:"把水珠放在空中苍灵鲤的上方，弹射后从高处穿过鲤。",
+  };
+  // Split the old approach at each real interaction. Keep a later
+  // switch/escort available when the player skips a check on the way in.
+  const split:Record<number,number>={
+    64882:0,891:1,87850:2,71343:1,65006:1,65005:2,65015:1,67710:1,65014:2,
+    67711:1,65165:1,65166:1,65008:0,65007:1,65017:1,
+  };
+  const independent=new Set([7513,18261,7467,29005,25065,69703,336,25221,25218]);
+  const base=new Set(tour.points.map(t=>t.id));
+  const pins=new Map([...combined.points,...linked.points].map(t=>[t.id,t]));
+  const backbone=combined.points.filter(t=>base.has(t.id) || t.sectionId.startsWith(SURFACE+":"));
+  const points:PlannedPoint[]=[];
+  for (const p of backbone) {
+    const via=p.script!.via ?? [];
+    let start=0;
+    function append(id:number,pre:boolean) {
+      const pin=pins.get(id)!;
+      const tip=tips[id] ?? pin.tip;
+      const end=pre ? split[id] ?? via.length : start;
+      const own=independent.has(id);
+      const steps=own ? pin.script!.via : via.slice(start,end).map(v=>v.mode==="teleport" ? v :
+        {...v,neededFor:[...new Set([...(v.neededFor ?? []),p.id,id])]});
+      start=end;
+      points.push({...pin,anchor:own ? pin.anchor : p.anchor,sectionId:p.sectionId,tip,
+        chapter:{...p.chapter!,note:pin.script!.field==="check" ? "只核对机关，奖励另记。" :
+          pin.sectionId.startsWith(STONES+":") ? "先接「藏石者言」，老石每三块交一次。" : pin.chapter?.note},
+        script:{...pin.script!,tip,via:steps}});
+    }
+    for (const id of before[p.id] ?? []) append(id,true);
+    const focus=p.script?.joined && p.chapter?.note?.includes("单独跑本段")
+      ? {...p,chapter:{...p.chapter,note:undefined}} : p;
+    points.push(start ? {...focus,script:{...p.script!,via:via.slice(start)}} : focus);
+    for (const id of after[p.id] ?? []) append(id,false);
+  }
+  if (pins.size!==points.length || new Set(points.map(p=>p.id)).size!==pins.size) throw Error("璃月合并点位不符");
+  return {...combined,id:LIYUE+":collect",area:"璃月地表 · 全收集",points};
+}
+
 export function addFieldWalks(plan: Plan, source: FieldSource): Plan {
   const build = fieldBuilder(source);
   const tour = plan.variants!.find(v => v.id === TOUR)!;
@@ -288,5 +376,5 @@ export function addFieldWalks(plan: Plan, source: FieldSource): Plan {
     return [{...stop, script:{...stop.script, viaFrom:undefined}}];
   });
   const additions = {...combined, id:ADDED, area:"璃月仅跑新增", points:added, start:added[0].anchor};
-  return {...plan,variants:[...plan.variants!,combined,...surface,linked,additions]};
+  return {...plan,collection:collectLiyue(tour,combined,linked),variants:[...plan.variants!,combined,...surface,linked,additions]};
 }

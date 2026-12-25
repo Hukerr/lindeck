@@ -2,7 +2,7 @@ import type { Point, Progress, Route } from "./routes";
 import type { Fix } from "./vision";
 
 export const reviewNotes = {
-  skip:"手动跳过", coop:"双人联机", day:"改日再查", key:"钥匙或道具",
+  water:"潜水或异色能力", terrain:"核对剧情地形", skip:"手动跳过", coop:"双人联机", day:"改日再查", key:"钥匙或道具",
   quest:"任务前置", path:"密道入口", height:"核对高差", challenge:"挑战重试",
   clearance:"赤沙石板权能", dream:"梦境或晴雨",
   barrier:"雷种子或结界", cycle:"白夜与常夜",
@@ -16,14 +16,26 @@ export type Ledger = {
   reasons?: Record<number, ReviewNote>;
 };
 
+// The public atlas includes four second icons for nursery spirits and
+// thirteen before/after quest locations. Keep original IDs for cursors,
+// anchors and video scripts. Only progress is shared by the same reward.
+const atlasAliases=new Map<number,number>([
+  [96886,530],[96887,1118],[96888,85637],[96889,1115],
+  [53982,53984],[95633,54078],[54138,54079],[54132,54133],[54136,54137],[54165,54164],
+  [56335,56337],[56336,56338],[98638,56351],[56350,56353],[98971,56354],[98998,98999],
+  [72095,72094],
+]);
+export const ledgerId=(id:number)=>atlasAliases.get(id) ?? id;
+
 // A note only describes an outstanding map ID. Never resurrect it after a
 // retry, correction, shared-route reset or a later automatic visit.
 function pendingNotes(source: Ledger["reasons"], pending: Set<number>) {
   if (!source || typeof source !== "object" || Array.isArray(source)) return {};
   const reasons: NonNullable<Ledger["reasons"]> = {};
   for (const [key, note] of Object.entries(source)) {
-    if (pending.has(Number(key)) && isReviewNote(note))
-      reasons[Number(key)] = note;
+    const id=ledgerId(Number(key));
+    if (pending.has(id) && isReviewNote(note) && (!reasons[id] || id===Number(key)))
+      reasons[id] = note;
   }
   return Object.keys(reasons).length ? {reasons} : {};
 }
@@ -39,21 +51,21 @@ export function migrate(all: Route[], saved?: Partial<Ledger>, legacy?: Record<s
   const confirmed = new Set<number>();
   const cursor: Record<string, number> = Object.create(null);
   for (const route of all) {
-    for (const p of route.points) valid.add(p.id);
+    for (const p of route.points) valid.add(ledgerId(p.id));
     const old = saved ? undefined : legacy?.[route.id];
     if (old && Array.isArray(old.collected)) {
       const ids = new Set(old.collected);
-      for (const point of route.points) if (ids.has(point.id)) confirmed.add(point.id);
+      for (const point of route.points) if (ids.has(point.id)) confirmed.add(ledgerId(point.id));
     }
     const id = old && Number.isInteger(old.index) ? route.points[old.index]?.id : saved?.cursor?.[route.id];
     if (id && route.points.some(p => p.id === id)) cursor[route.id] = id;
   }
   if (Array.isArray(saved?.confirmed)) {
-    for (const id of saved.confirmed) if (valid.has(id)) confirmed.add(id);
+    for (const id of saved.confirmed.map(ledgerId)) if (valid.has(id)) confirmed.add(id);
   }
   const visited = new Set<number>();
   if (Array.isArray(saved?.visited)) {
-    for (const id of saved.visited) if (valid.has(id) && !confirmed.has(id)) visited.add(id);
+    for (const id of saved.visited.map(ledgerId)) if (valid.has(id) && !confirmed.has(id)) visited.add(id);
   }
   return { confirmed: [...confirmed], visited: [...visited], cursor, ...pendingNotes(saved?.reasons,visited) };
 }
@@ -61,7 +73,7 @@ export function migrate(all: Route[], saved?: Partial<Ledger>, legacy?: Record<s
 function nextOpen(route: Route, start: number, skip: Set<number>) {
   for (let i = 0; i < route.points.length; i++) {
     const j = (start + i) % route.points.length;
-    if (!skip.has(route.points[j].id)) return j;
+    if (!skip.has(ledgerId(route.points[j].id))) return j;
   }
   return -1;
 }
@@ -72,7 +84,7 @@ function reviewIndex(route: Route, ids: Set<number>, start: number, direction = 
   const total = route.points.length;
   for (let i=0; i<total; ++i) {
     const j = (start+direction*i+total)%total;
-    if (ids.has(route.points[j].id)) return j;
+    if (ids.has(ledgerId(route.points[j].id))) return j;
   }
   return -1;
 }
@@ -81,11 +93,12 @@ export function resume(route: Route, log: Ledger, reviewing = false): Step {
   const confirmed = new Set(log.confirmed), checked = new Set(log.visited);
   const collected: number[] = [], visited: number[] = [];
   for (const p of route.points) {
-    if (confirmed.has(p.id)) collected.push(p.id);
-    else if (checked.has(p.id)) visited.push(p.id);
+    const key=ledgerId(p.id);
+    if (confirmed.has(key)) collected.push(p.id);
+    else if (checked.has(key)) visited.push(p.id);
   }
   const cursor = Math.max(route.points.findIndex(p => p.id === log.cursor[route.id]), 0);
-  const next = nextOpen(route, cursor, new Set([...collected, ...visited]));
+  const next = nextOpen(route, cursor, new Set([...collected, ...visited].map(ledgerId)));
   const index = next < 0 ? cursor : next;
   if (reviewing && visited.length) {
     return {index:reviewIndex(route,checked,0),returnTo:index,from:-1,collected,visited,reviewing};
@@ -116,12 +129,12 @@ export function nearestOpen(route: Route, step: Step, fix: Fix | null) {
 // A leg is chosen once, using public point coordinates. Keep following it
 // through turns and small detours. Changing floors costs more than a short walk.
 export function upcoming(route: Route, step: Step, nearby: boolean, count = 4) {
-  const skip = new Set([...step.collected, ...step.visited, route.points[step.index].id]);
-  const pending = new Set(step.visited);
+  const skip = new Set([...step.collected, ...step.visited, route.points[step.index].id].map(ledgerId));
+  const pending = new Set(step.visited.map(ledgerId));
   const result: number[] = [];
   let last = step.index;
   while (result.length < count) {
-    if (step.reviewing) pending.delete(route.points[last].id);
+    if (step.reviewing) pending.delete(ledgerId(route.points[last].id));
     let next = step.reviewing ? reviewIndex(route,pending,last+1) : nextOpen(route,last+1,skip);
     if (next < 0) break;
     if (nearby && !step.reviewing) {
@@ -130,13 +143,13 @@ export function upcoming(route: Route, step: Step, nearby: boolean, count = 4) {
         (p.layer===origin.layer ? 0 : 120);
       let best=cost(route.points[next]) - 6; // Prefer the curated path on near ties.
       route.points.forEach((point,i) => {
-        if (skip.has(point.id)) return;
+        if (skip.has(ledgerId(point.id))) return;
         const score=cost(point);
         if (score < best) { next=i; best=score; }
       });
     }
     result.push(next);
-    skip.add(route.points[next].id);
+    skip.add(ledgerId(route.points[next].id));
     last=next;
   }
   return result;
@@ -146,7 +159,7 @@ export function update(route: Route, step: Step, log: Ledger, action: Change | n
   const { points } = route;
   const confirmed = new Set(log.confirmed), visited = new Set(log.visited);
   let { index, reviewing, returnTo } = step;
-  const prev = index, id = points[prev].id;
+  const prev = index, id = ledgerId(points[prev].id);
   const exitReview = () => {
     reviewing = false;
     const start = returnTo ?? prev;
@@ -155,7 +168,7 @@ export function update(route: Route, step: Step, log: Ledger, action: Change | n
     returnTo = undefined;
   };
   if (action === "reset") {
-    for (const p of points) { confirmed.delete(p.id); visited.delete(p.id); }
+    for (const p of points) { confirmed.delete(ledgerId(p.id)); visited.delete(ledgerId(p.id)); }
     reviewing = false;
     index = 0;
   } else if (action === "review") {
@@ -184,7 +197,7 @@ export function update(route: Route, step: Step, log: Ledger, action: Change | n
     : step.from >= 0 ? step.from : Math.max(0, index - 1);
   else if (Number.isInteger(action) && points[action]) {
     index = action;
-    if (!visited.has(points[index].id)) reviewing=false;
+    if (!visited.has(ledgerId(points[index].id))) reviewing=false;
   }
   const resumeAt = reviewing ? returnTo ?? index : index;
   const reasons=action==="visit" && note && !log.reasons?.[id] ? {...log.reasons,[id]:note} : log.reasons;
@@ -200,8 +213,10 @@ export function update(route: Route, step: Step, log: Ledger, action: Change | n
 }
 
 export function correctVisit(route:Route, step:Step, log:Ledger, previous:number, undo:boolean) {
-  const id=route.points[previous]?.id;
-  if (!id || !step.visited.includes(id) || !log.visited.includes(id) || step.reviewing) return;
+  const raw=route.points[previous]?.id;
+  if (!raw || !step.visited.includes(raw) || step.reviewing) return;
+  const id=ledgerId(raw);
+  if (!log.visited.includes(id)) return;
   const index=undo ? previous : step.index;
   const visited=log.visited.filter(p=>p!==id);
   const ledger:Ledger={

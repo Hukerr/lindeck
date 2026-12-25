@@ -9,7 +9,7 @@ export const surfaceLinks=new Map<number,number>([
   [68361,68387], [32990,32795], [28826,28827],
   [36785,36837], [36883,36988], [37087,36767],
   [42027,43431], [42035,41943], [42229,41948], [42052,43377],
-  [46927,46560], [47029,46838], [46913,46883],
+  [46869,46446], [46927,46560], [47029,46838], [46913,46883],
 ]);
 
 // A confirmed stop immediately beside a cave, ramp or lift can lead
@@ -18,11 +18,15 @@ export const surfaceLinks=new Map<number,number>([
 export const passageLinks=new Map<number,number>([
   [29164,29003],[29161,29069],[29334,28987],[36869,37157],
   [37078,36779],[36773,41252],[42028,48152],[69845,48145],[46570,46421],
+  [31168,29140],[47043,47001],[32875,33065],[38812,38721],
+  // Same doorway, then the actual waterway / lift is still required.
+  // Do not treat the two floors of Khaj-Nisut as connected this way.
+  [62469,29172],[46564,46829],
 ]);
 export function nextPassage(from:PlannedPoint|undefined,to:PlannedPoint) {
   const path=to.script?.entrance, prior=from?.script?.entrance, via=to.script?.via;
-  if (!from || !prior || !path || !via || passageLinks.get(to.id)!==from.id ||
-      !path.startsWith(prior+"/") || via.length!==prior.split("/").length+1) return;
+  if (!from || !prior || !path || !via || passageLinks.get(to.id)!==from.id || via.length<2 ||
+      via.length!==path.split("/").length || (path!==prior && !path.startsWith(prior+"/"))) return;
   const entry=via[via.length-1];
   return entry.mode==="walk" && entry.neededFor?.includes(to.id) ? via.length-1 : undefined;
 }
@@ -98,7 +102,6 @@ export const mechanisms=new Map<number,number>([
   [46830,47000],[46831,47000],[46832,47000],
   [46874,46873],[46875,46873],[46876,46873],
   [47008,47121],[46834,47121],[47006,47121],[47007,47121],
-  [47012,46856],[46853,46856],[46852,46856],
 ]);
 export const checks=new Set([32803,81509,33409,32516,32517,32518,29297,40884,29003,28980,28981,28979,28977,28990,28991,28992,28993,29048,29049,29335,33407,
   37020,37021,52036,52035,48152,48153,48190,48191,48192,48197,48198,48199,48204,48205,48208,
@@ -111,6 +114,8 @@ export function isSumeruCheck(id:number) {
 export const companions=new Map<number,number>([
   ...lenses,...slateBoxes.map((id,i)=>[id,slates[i]] as const),
   [29045,28988],[37032,37124],[36887,36216],
+  // Each drum and mushroom trial pays separately before the shared chest.
+  [47012,46856],[46853,46856],[46852,46856],
   ...spirits,...chessPrizes,[42008,43367],[42036,43366],[42016,43369],[42013,43368],[42034,43370],
   [47019,47008],[47020,46834],[47021,47006],[46886,47007],
   [46879,47017],[46880,46882],[46881,47018],[47029,46883],
@@ -143,6 +148,18 @@ export function localSource(points:readonly PlannedPoint[],index:number,reward:P
   return false;
 }
 
+// A navigation recommendation, not a binding between a stone and a door.
+// In the western caves the matching sets cross numbered ranges and floors.
+export const stoneSets=new Map<number,number[]>([
+  [36980,range(37039,6)],[36979,range(37045,6)],[36978,range(37051,6)],
+  [36981,range(37057,6)],[36977,range(37063,6)],[36984,range(37069,6)],
+  [36982,range(37075,6)],[36983,[37081,37082,37083,37084,37086,37092]],
+  [36986,[37085,37087,37088,37089,37090,37091]],[36985,range(37093,6)],
+  [42229,[41896,41897,41898,41899,41900,41943]],[42231,range(41901,6)],
+  [42230,range(41907,6)],[42232,range(41913,6)],[42227,range(41919,6)],
+  [42233,range(41925,6)],[42228,range(41931,6)],[42234,range(41937,6)],
+]);
+
 // Keep large source lists usable with a D-pad. Preserve the itinerary for
 // ordered clues. For interchangeable tablets prefer the same region, then
 // the same entrance and nearby pins. XY proximity alone cannot select a floor.
@@ -150,16 +167,18 @@ export function sourcePages(ids:readonly number[],main:readonly PlannedPoint[],p
   confirmed:readonly number[],visited:readonly number[],interchangeable:boolean) {
   const done=new Set(confirmed),pending=new Set(visited),wanted=new Set(ids);
   const pins=new Map(main.filter(p=>wanted.has(p.id)).map(p=>[p.id,p]));
+  const preferred=interchangeable ? stoneSets.get(point.id) : undefined;
   const ordered=singleSite.has(point.id) ? Array.from(pins.keys()) : ids;
   const options=ordered.flatMap(id=>{
     const p=pins.get(id);
     if (!p || done.has(id)) return [];
     const area=p.area===point.area ? 0 : 1;
     const access=p.script?.entrance===point.script?.entrance ? 0 : p.layer===point.layer ? 1 : 2;
-    return [{data:id,label:p.script!.no+" · "+p.chapter!.name,pending:pending.has(id),
+    const suggested=preferred?.includes(id) ?? false;
+    return [{data:id,label:p.script!.no+" · "+p.chapter!.name,pending:pending.has(id),suggested,
       area,access,distance:Math.hypot(p.x-point.x,p.y-point.y)}];
   }).sort((a,b)=>Number(a.pending)-Number(b.pending) ||
-    (interchangeable ? a.area-b.area || a.access-b.access || a.distance-b.distance : 0));
+    (interchangeable ? Number(b.suggested)-Number(a.suggested) || a.area-b.area || a.access-b.access || a.distance-b.distance : 0));
   const pages=[];
   for (let start=0;start<options.length;start+=12) {
     const items=options.slice(start,start+12);
@@ -168,7 +187,7 @@ export function sourcePages(ids:readonly number[],main:readonly PlannedPoint[],p
   return pages;
 }
 
-export type Need={name:string; ids:number[]; tip?:string};
+export type Need={name:string; ids:number[]; tip?:string; suggested?:number[]};
 const requirements=new Map<number,Need[]>();
 function needs(uses:number[],name:string,ids:number[],tip?:string) {
   for (const id of uses) {
@@ -189,7 +208,9 @@ needs([42044],"石板四至六",slates.slice(3));
 needs([...devices,48188,48186,43434,48187,41894],"五枚棋子",pieces,"在神的棋盘放好棋子，推进「已逝去的末日」。");
 needs([46869,46867],"忧昙花蕊",buds,"每棵灵谷木需要三枚。先看背包，交一处不用等六枚齐。");
 needs([46916],"四处灵光游蜉",[47019,47020,47021,46886]);
-needs([36865,36866],"权杖厅两处火种",[37020,37021],"先完成上层风场与限时挑战，检查两座火炬。两只箱子分别确认。");
+needs([37130,36870],"权杖厅 · 先开风场",[37000],"接通两座风碑，激活风场。升空后看神瞳和挑战桩。");
+needs([38786],"权杖厅 · 水碑降水",[37000],"水碑和风碑共用一套光束。拿过雷碑的箱子也要检查水位。");
+needs([36733,36865,36866],"权杖厅两处火种",[37020,37021],"先完成上层风场与限时挑战，检查两座火炬。两只箱子分别确认。");
 needs([28796],"洞内的三处谜题",[31167,31166,31165],"按任务里看见动物的先后顺序解谜，再弹黯道的曲调进入迷宫。");
 needs([43579,43580],"居尔之邦权能旁的圣章石",[41931],"巨人峡谷尖碑西北，有两支火把。读木箱上的《远途勘探者留书·其六》，拿过圣章石也要读。");
 needs([42226],"下层恒光元件",[48166,48167,48179,48168,48169,48180,42225],"解谜有两处奖励，华丽箱和图纸箱各自确认。");
@@ -199,6 +220,11 @@ needs([47100],"浮光鸣召第二场",[47101]);
 needs([46945],"浮光鸣召第三场",[47100]);
 needs([39533],"雷元素方碑",[48069,48070,48071,36938]);
 needs([46856],"三面俱利鼓",[46903,46904,46905]);
+needs([42175],"阶池第一轮",[42173]);
+needs([42174],"阶池前两轮",[42173,42175]);
+needs([28960,28765,28795],"梦境挑战 · 兰提沙",[33502]);
+needs([28765,28795],"梦境挑战 · 兰耶多",[28960]);
+needs([28795],"梦境挑战 · 兰沙陀",[28765]);
 
 const related=new Map<number,number[]>();
 for (const [source,target] of [...mechanisms,...companions]) {
@@ -208,7 +234,7 @@ for (const [source,target] of [...mechanisms,...companions]) {
 }
 for (const [target,ids] of related) {
   if (target!==39533 && target!==28796) needs([target],spirits.has(ids[0]) ? "对应灵谷木" :
-    target===46883 ? "解开绿色屏障" : target===29186 ? "屏障周围的三个草靶" : slates.includes(target) ? "装有石板的宝箱" : lenses.has(ids[0]) ? "同塔种子镜" :
+    target===46856 ? "三次跳菇挑战" : target===46883 ? "解开绿色屏障" : target===29186 ? "屏障周围的三个草靶" : slates.includes(target) ? "装有石板的宝箱" : lenses.has(ids[0]) ? "同塔种子镜" :
     pieces.includes(target) ? "装有棋子的宝箱" : devices.includes(ids[0]) ? "对应激活器件" : "关联步骤",ids);
 }
 // Reuse itinerary order. Same-type tablets are interchangeable, so offer
@@ -225,5 +251,6 @@ export function requirementsAt(id:number,main:readonly PlannedPoint[],stones:Rec
   return [...base,...Array.from(new Set(types),type=>({
     name:type+" × "+types.filter(t=>t===type).length,
     ids:main.filter(p=>stones[p.id]===type).map(p=>p.id),
+    suggested:stoneSets.get(id)?.filter(pin=>stones[pin]===type),
   }))];
 }

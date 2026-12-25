@@ -33,10 +33,14 @@ TILES_BY_MAP = {
     2: TILES,
     7: "https://act-webstatic.mihoyo.com/ys-map-op/map/7",
     9: "https://act-webstatic.mihoyo.com/ys-map-op/map/9",
+    34: "https://act-webstatic.mihoyo.com/ys-map-op/map/34",
+    36: "https://act-webstatic.mihoyo.com/ys-map-op/map/36",
 }
 POSITIONS = ("right", "center", "left")
 SIZES = ("small", "large")
-PROGRESS_LIMIT = 512 * 1024
+# 6,060 reminders plus independent cursors, review notes and checkpoints
+# can exceed the former 512 KiB ceiling. Only route saves use this limit.
+PROGRESS_LIMIT = 1024 * 1024
 MAX_OVERVIEW_LEVEL = 4  # Teyvat detail_v2.min_zoom=-4. N5/N6 are not served.
 TILE_LIMIT = 320 * 1024
 CACHE_LIMIT = 32 * 1024 * 1024
@@ -49,7 +53,9 @@ ATLAS_META = ("bd70cde160dbd523926208d9fa8961a1", 24207, 16411, 36864, 32768)
 # downloaded official-tile snapshot. It has its own origin, projection and cache.
 ENKANOMIYA_META = ("2d0a83cf40ca8f5a2ef0b1a5199fc407", 1849, 1779, 4096, 4096)
 CHASM_META = ("96733f1194aed673f3cdafee4f56b2d2", 2016, 1956, 4096, 4096)
-MAP_META = {2: ATLAS_META, 7: ENKANOMIYA_META, 9: CHASM_META}
+SEA_META = ("9af6a4747bab91f96c598f8e8a9b7ce5", 2144, 2140, 4096, 4096)
+MOUNTAIN_META = ("bb19ccbed47e8d9dca730050219d0b90", 2200, 1823, 4096, 4096)
+MAP_META = {2: ATLAS_META, 7: ENKANOMIYA_META, 9: CHASM_META, 34: SEA_META, 36: MOUNTAIN_META}
 MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, RecursionError)
 
 
@@ -74,7 +80,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.11.2"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.15.0"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -91,7 +97,7 @@ def _checked_meta(version, ox, oy, width, height):
 
 
 def _geometry(map_id=2):
-    if map_id in (7, 9):
+    if map_id in (7, 9, 34, 36):
         return MAP_META[map_id]
     if map_id != 2:
         raise ValueError("地图 ID 不受支持")
@@ -243,7 +249,7 @@ async def _close_worker(child, timeout):
 
 
 @contextmanager
-def _local_path(path: Path, create=False, *, cache=False, limit=PROGRESS_LIMIT):
+def _local_path(path: Path, create=False, *, cache=False, limit=512 * 1024):
     """Pin the parent directory while reading or replacing a single local file."""
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("本地进度目录无效")
@@ -323,14 +329,14 @@ def _replace(target, encoded, *, sync=True):
 def _save(path: Path, data):
     encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     if not isinstance(data, dict) or len(encoded) > PROGRESS_LIMIT:
-        raise ValueError("进度数据无效或超过 512 KiB")
-    with _local_path(path, create=True) as target:
+        raise ValueError("进度数据无效或超过 1 MiB")
+    with _local_path(path, create=True, limit=PROGRESS_LIMIT) as target:
         _replace(target, encoded)
 
 
 def _check_smart(data):
     if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
-            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫", "guide:须弥")
+            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫", "guide:须弥", "guide:枫丹", "guide:纳塔", "guide:蒙德")
             or type(data.get("active")) is not bool or "anchor" not in data
             or not (data["anchor"] is None or type(data["anchor"]) is int)
             or not isinstance(data.get("state"), dict)):

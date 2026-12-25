@@ -17,6 +17,8 @@ EXTRA = {
 }
 REFERENCE = {2: {190: ("浪船锚点", 17), 208: ("雷种子", 194), 410: ("洞口", 35)},
              7: {323: ("「昼夜」转换机关", 41), 410: ("洞口", 18), 322: ("蛇回捷径", 18)}}
+# Only the bookseller and the two quest locations used by the library walks.
+BOOK_PINS = {2: (171, "商人", {15145}), 7: (52, "世界任务", {70022364, 70022370})}
 
 
 def supplement(map_id):
@@ -31,7 +33,8 @@ def supplement(map_id):
         raise ValueError(f"Review map {map_id} projection before refreshing the walks")
     if surface:
         _, regions = partition_index(fetch("locations"), {area: name})
-    expected = {**EXTRA[map_id], **REFERENCE[map_id]}
+    book_label, book_name, book_ids = BOOK_PINS[map_id]
+    expected = {**EXTRA[map_id], **REFERENCE[map_id], book_label: (book_name, len(book_ids))}
     labels = {item["id"]: item["name"] for group in fetch("categories", map_id) for item in group["children"]}
     if any(labels[k] != v[0] for k, v in expected.items()):
         raise ValueError("Inazuma label mismatch")
@@ -40,6 +43,8 @@ def supplement(map_id):
         if pin["area_id"] != area or pin["display_state"] != 1:
             continue
         i, label = pin["id"] + offset, pin["label_id"]
+        if label == book_label and i not in book_ids:
+            continue
         if i not in original and label not in expected:
             continue
         x, y, layer = coord(pin["x_pos"]), coord(pin["y_pos"]), pin["icon_sign"]

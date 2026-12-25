@@ -79,7 +79,8 @@ function paintReturn(ctx:CanvasRenderingContext2D,view:Geometry,path:ReturnPath,
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
   };
   for(let i=1;i<points.length;++i) {
-    if(path.steps[i].mode==="portal" || path.steps[i].mode==="teleport") continue;
+    if(path.steps[i].mode==="portal" || path.steps[i].mode==="teleport" ||
+        path.steps[i-1].name==="蛇回捷径") continue;
     line(points[i-1],points[i],ink,9);
     ctx.setLineDash([14,8]);
     line(points[i-1],points[i],i===path.index ? gold : "#f5f5ee",5);
@@ -410,7 +411,7 @@ export const AtlasMap = memo(function AtlasMap({ route, index, collected, visite
       {bookmark && <span style={{color:"#ff98bd"}}>⚑ {mark ? "断点" : "断点在图外"}</span>}
       <span style={{ color: cyan }}>● 待核</span><span style={{ color: mint }}>● {point.script?.field==="check" ? "已核" : "已收"}</span>
       {fix && <span style={{ color: mint }}>{me ? (Number.isFinite(heading) ? "▲ 我" : "● 我") : "我在图外"}</span>}
-      {route.mapId===9 ? <span>上下层会重叠，按文字核对高度</span> : view.pins.some(p => p.point.layer !== 0) && <span>空心为地下或水下</span>}
+      {route.mapId===9 ? <span>上下层会重叠，按文字核对高度</span> : view.pins.some(p => p.point.layer !== 0) && <span>{view.pins.some(p=>p.point.layer===4) ? "空心含高空或地下，核对层位" : "空心为地下或水下"}</span>}
       {group.length > 1 && <span>{mapLabel}</span>}
     </div>
   </div>;

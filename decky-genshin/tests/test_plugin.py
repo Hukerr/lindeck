@@ -81,6 +81,44 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(main._cache_directory(7).name, "map-7")
         self.assertNotEqual(next(main._region(main.ATLAS_META, 0, 0, 512, overview=True))[0], tiles[0][0])
 
+    async def test_old_sea_uses_map_34_for_tiles_and_local_cache_only(self):
+        widget = main.Plugin()
+        widget._maps = asyncio.Semaphore(1)
+        self.assertEqual(main._geometry(34), ("9af6a4747bab91f96c598f8e8a9b7ce5", 2144, 2140, 4096, 4096))
+        self.assertEqual(main._cache_directory(34).name, "map-34")
+        with patch.object(main, "_tile", return_value=WEBP) as request:
+            first = await widget.map_tiles(0, 0, 512, True, True, 34)
+            self.assertTrue(first)
+            self.assertTrue(await widget.overview_tiles(0, 0, 3072, True, 34))
+            self.assertTrue(all("/map/34/" + main.SEA_META[0] in call.args[0] for call in request.call_args_list))
+            request.reset_mock()
+            await widget.set_map_online(False)
+            self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, 34), first)
+            for other in (2, 7, 9, 36, "34", True):
+                self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, other), [])
+            request.assert_not_called()
+
+    async def test_sacred_mountain_has_its_own_tiles_even_when_the_old_sea_is_cached(self):
+        widget = main.Plugin()
+        widget._maps = asyncio.Semaphore(1)
+        self.assertEqual(main._geometry(36), ("bb19ccbed47e8d9dca730050219d0b90", 2200, 1823, 4096, 4096))
+        self.assertEqual(main._cache_directory(36).name, "map-36")
+        with patch.object(main, "_tile", return_value=WEBP) as request:
+            self.assertTrue(await widget.map_tiles(0, 0, 512, True, True, 34))
+            request.reset_mock()
+            self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, 36), [])
+            first = await widget.map_tiles(0, 0, 512, True, True, 36)
+            self.assertTrue(first)
+            self.assertTrue(await widget.overview_tiles(0, 0, 3072, True, 36))
+            self.assertTrue(request.called)
+            self.assertTrue(all("/map/36/" + main.MOUNTAIN_META[0] in call.args[0] for call in request.call_args_list))
+            request.reset_mock()
+            await widget.set_map_online(False)
+            self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, 36), first)
+            for wrong in (2, 7, 9, "36", True, 36.0):
+                self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, wrong), [])
+            request.assert_not_called()
+
     async def test_online_map_without_login_or_custom_url_and_offline_fallback(self):
         widget = main.Plugin()
         widget._maps = asyncio.Semaphore(1)
@@ -161,7 +199,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                                   "全区": {"index": 9487, "collected": list(range(100000, 109488))}}}
             await plugin.save_progress(state)
             with self.assertRaises(ValueError):
-                await plugin.save_progress({"large": "x" * (512 * 1024)})
+                await plugin.save_progress({"large": "x" * main.PROGRESS_LIMIT})
             await plugin._unload()
             plugin = main.Plugin()
             await plugin._main()
@@ -234,6 +272,65 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             main._write_smart(path, dict(legacy, source="guide:璃月"), True)
             self.assertEqual(main._read_smart(path)["source"], "guide:璃月")
 
+    def test_fontaine_copy_keeps_its_source_while_switching_to_the_sea(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "progress-smart.json"
+            original = path.with_name("progress.json")
+            ledger = {"confirmed": [50088], "visited": [52152], "cursor": {"guide:枫丹": 50173}}
+            main._save(original, {"route": "guide:枫丹", "ledger": ledger})
+            before = original.read_bytes()
+            state = {"route": "guide:枫丹:complete", "ledger": ledger,
+                     "feeding": 3, "fontaineDone": ["mineral0"], "earlierTerrain": ["tower"]}
+            data = {"version": 1, "active": True, "state": state, "anchor": 50173, "source": "guide:枫丹"}
+            main._write_smart(path, data, None)
+            state["route"] = "guide:旧日之海"
+            ledger["cursor"][state["route"]] = 340068626
+            main._write_smart(path, data, True)
+            with self.assertRaises(ValueError):
+                main._write_smart(path, dict(data, source=state["route"]), True)
+            self.assertEqual(main._read_smart(path), data)
+            self.assertEqual(original.read_bytes(), before)
+
+    def test_mondstadt_copy_keeps_mountain_notes_separate_and_the_original_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder) / "progress.json"
+            path = original.with_name("progress-smart.json")
+            source = "guide:蒙德"
+            ledger = {"confirmed": [24676, 393], "visited": [90], "cursor": {source: 383}}
+            main._save(original, {"route": source, "ledger": ledger})
+            before = original.read_bytes()
+            state = {"route": source + ":complete", "ledger": ledger, "mondDone": ["tree", "pit"],
+                     "mondFox": 4, "mondSeals": 1}
+            data = {"version": 1, "active": True, "state": state, "anchor": 383, "source": source}
+            main._write_smart(path, data, None)
+            state.update(route=source + ":thaw", mondFox=5)
+            main._write_smart(path, data, True)
+            with self.assertRaises(ValueError):
+                main._write_smart(path, dict(data, source=source + ":snow"), True)
+            self.assertEqual(main._read_smart(path), data)
+            self.assertEqual(before, original.read_bytes())
+
+    def test_natlan_legacy_copy_may_visit_map_36_but_cannot_change_its_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder) / "progress.json"
+            path = original.with_name("progress-smart.json")
+            source, other = "guide:纳塔", "guide:远古圣山"
+            ledger = {"confirmed": [72094], "visited": [72304], "cursor": {source: 72355}}
+            main._save(original, {"route": source, "ledger": ledger})
+            before = original.read_bytes()
+            state = {"route": source + ":complete", "ledger": ledger, "natlanDone": ["root"],
+                     "natlanBefore": ["collapse"], "obsidian": [1, 0, 2, 0, 0, 3], "natlanOre": 2}
+            data = {"version": 1, "active": True, "state": state, "anchor": 72355, "source": source}
+            main._write_smart(path, data, None)
+            state["route"] = other
+            ledger["cursor"][other] = 360084429
+            main._write_smart(path, data, True)
+            for name in (other, "guide:枫丹"):
+                with self.assertRaises(ValueError):
+                    main._write_smart(path, dict(data, source=name), True)
+            self.assertEqual(main._read_smart(path), data)
+            self.assertEqual(original.read_bytes(), before)
+
     def test_sumeru_copy_survives_switch_to_another_region_and_preserves_original(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "progress-smart.json"
@@ -295,17 +392,22 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
     def test_progress_size_is_measured_in_utf8_bytes_and_oversized_state_survives(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "child" / "progress.json"
-            main._save(path, {"value": "x" * (512 * 1024 - 12)})
-            self.assertEqual(path.stat().st_size, 512 * 1024)
-            self.assertEqual(len(main._load(path)["value"]), 512 * 1024 - 12)
+            limit = main.PROGRESS_LIMIT
+            self.assertEqual(limit, 1024 * 1024)
+            main._save(path, {"value": "x" * (limit - 12)})
+            self.assertEqual(path.stat().st_size, limit)
+            self.assertEqual(len(main._load(path)["value"]), limit - 12)
             with self.assertRaises(ValueError):
-                main._save(path, {"value": "中" * 180000})
-            path.write_bytes(b"x" * (512 * 1024 + 1))
+                main._save(path, {"value": "中" * (limit // 3)})
+            self.assertEqual(len(main._load(path)["value"]), limit - 12)
+            main._save(path, {"value": "已读回大存档"})
+            self.assertEqual(main._load(path)["value"], "已读回大存档")
+            path.write_bytes(b"x" * (limit + 1))
             with self.assertRaises(ValueError):
                 main._load(path)
             with self.assertRaises(ValueError):
                 main._save(path, {})
-            self.assertEqual(path.stat().st_size, 512 * 1024 + 1)
+            self.assertEqual(path.stat().st_size, limit + 1)
 
     def test_progress_rejects_links_without_modifying_any_target(self):
         with tempfile.TemporaryDirectory() as folder:

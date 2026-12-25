@@ -1,6 +1,6 @@
 // Pure planning for independent public map snapshots. All coordinates are in
 // the map's zero-zoom plane: east is +x and south is +y. No network or game I/O.
-import type { Via } from "./checkpoints";
+import type { RetiredDetour, Via } from "./checkpoints";
 type Single = "chest" | "oculus" | "puzzle";
 export type Category = Single | "extra";
 export type PlanKind = Single | "mixed" | "guided";
@@ -18,7 +18,8 @@ export type Anchor = Pin & { kind: AnchorKind | "passage"; place: string };
 export type Target = Pin & { category: Category };
 export type Script = {
   no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
-  field?: "collect" | "check"; relatedId?: number; entrance?: string; reentry?: Via;
+  field?: "collect" | "check"; relatedId?: number; entrance?: string; reentry?: Via; walkStage?: number;
+  retiredDetour?: RetiredDetour;
 };
 export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {
@@ -27,12 +28,17 @@ export type PlannedRoute = {
 export type Plan = {
   id: string; nation: string; kind: PlanKind; label: string;
   entrances?: ReadonlyMap<number,Via[]>;
+  references?: ReadonlyMap<number,XY>;
+  // One continuous walk per map. Legacy routes retain their own IDs and cursors.
+  collection?: PlannedRoute;
+  terrainCollection?:(state:readonly string[])=>PlannedRoute;
+  terrain?: (settings:readonly string[],walks?:PlannedRoute[])=>PlannedRoute[];
   anchors: Anchor[]; all: PlannedRoute; sections: PlannedRoute[]; variants?: PlannedRoute[]; mapId?: number;
 };
 
 const categories = { chest: "宝箱", oculus: "神瞳", puzzle: "解谜", mixed:"一条龙" };
 export const categoryNames = {chest:"宝箱",oculus:"神瞳",puzzle:"解谜",extra:"其他收集物"};
-const floors = ["", "地下", "水下", "水下洞穴"];
+const floors = ["", "地下", "水下", "水下洞穴", "高空"];
 const directions = ["东", "东南", "南", "西南", "西", "西北", "北", "东北"];
 const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
 const squared = (a: XY, b: XY) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -323,7 +329,7 @@ function makePlan(nation: string, kind: keyof typeof categories, pins: Target[],
 }
 
 function groupAtlas(data: MapData, include?: (nation: string) => boolean) {
-  if (data.mapId !== 2 && data.mapId !== 7 && data.mapId !== 9) throw Error("路线地图 ID 不受支持");
+  if (data.mapId !== 2 && data.mapId !== 7 && data.mapId !== 9 && data.mapId !== 34 && data.mapId !== 36) throw Error("路线地图 ID 不受支持");
   const mapId = data.mapId;
   const areas = new Map(data.areas.map(row => [row[0], row]));
   const labels = new Map(data.labels.map(row => [row[0], row]));
@@ -403,7 +409,8 @@ export function plannedLeg(route: PlannedRoute, index: number, fromIndex = index
   const teleport = point.script ? action?.mode==="teleport"
     : !previous || previous === target || suggestTeleport(previous, target);
   const prior = route.points[index-1];
-  const start = point.script ? via?.[stage-1] ??
+  const walkStart=point.script?.walkStage===stage && prior?.id===point.script.viaFrom ? prior : undefined;
+  const start = point.script ? walkStart ?? via?.[stage-1] ??
     (prior && (prior.sectionId===point.sectionId || prior.id===point.script.viaFrom) ? prior : point.anchor)
     : teleport ? target.anchor : previous;
   const extent = Math.max(Math.abs(start.x - target.x), Math.abs(start.y - target.y));

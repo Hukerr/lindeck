@@ -2,7 +2,7 @@ import type { PlannedRoute } from "./planner";
 
 export type XY = { x: number; y: number };
 export type View = "all" | "part" | "current" | "origin";
-export const floors = ["主图", "地下", "水下", "水下洞穴"];
+export const floors = ["主图", "地下", "水下", "水下洞穴", "高空"];
 
 // The tile crop depends only on public points. Live measurements are projected
 // separately and never contribute to the key, bounds or tile requests.

@@ -7,10 +7,22 @@ import * as routes from "../src/routes.ts";
 import * as vision from "../src/vision.ts";
 import * as journey from "../src/journey.ts";
 import * as smartRoute from "../src/smartRoute.ts";
+import * as collection from "../src/collection.ts";
 import { sumeru } from "./sumeru.mjs";
+import * as mondProgress from "../src/mondProgress.ts";
+import * as mondLinks from "../src/mondLinks.ts";
+import { mond } from "./mond.mjs";
+import * as natlanProgress from "../src/natlanProgress.ts";
+import * as natlanLinks from "../src/natlanLinks.ts";
+import { both as natlanMaps } from "./natlan.mjs";
+import * as fontaineProgress from "../src/fontaineProgress.ts";
+import * as fontaineLinks from "../src/fontaineLinks.ts";
+import * as fontaineAbilities from "../src/fontaineAbilities.ts";
+import { both as fontaineMaps } from "./fontaine.mjs";
 import * as sumeruProgress from "../src/sumeruProgress.ts";
 import * as sumeruLinks from "../src/sumeruLinks.ts";
 import * as sumeruTips from "../src/sumeruTips.ts";
+import * as trips from "../src/sumeruTrips.ts";
 import * as inazumaProgress from "../src/inazumaProgress.ts";
 import * as inazumaVisits from "../src/inazumaVisits.ts";
 import { maps as inazumaMaps } from "./inazuma.mjs";
@@ -65,8 +77,11 @@ function harness(initial = {}, plans = [], home, smart=null) {
     "./courses": {approachAfterSkip, nextReward},
     "./liyueTour": liyue,
     "./journey": journey,
-    "./smartRoute": smartRoute,
-    "./sumeruProgress":sumeruProgress, "./sumeruLinks":sumeruLinks, "./sumeruTips":sumeruTips,
+    "./smartRoute": smartRoute, "./collection":collection,
+    "./mondProgress":mondProgress,"./mondLinks":mondLinks,
+    "./natlanProgress":natlanProgress, "./natlanLinks":natlanLinks,
+    "./fontaineProgress":fontaineProgress, "./fontaineLinks":fontaineLinks, "./fontaineAbilities":fontaineAbilities,
+    "./sumeruProgress":sumeruProgress, "./sumeruTrips":trips, "./sumeruLinks":sumeruLinks, "./sumeruTips":sumeruTips,
     "./inazumaProgress": inazumaProgress,
     "./inazumaVisits": inazumaVisits,
     "./backkeys": backkeys,
@@ -544,6 +559,1572 @@ for (const name of ["fieldWalk","liyueField","mineRoutes"]) {
   vm.runInNewContext(compile("../src/"+name+".ts"),{exports,require:id=>fields[id]});
 }
 
+const fontaineWorlds=fontaineMaps();
+const fontainePlans=fontaineWorlds.map(d=>d.plan);
+const fontaineRuns=d=>d.plan.mapId===34 ? [d.main,...d.plan.variants] : d.plan.variants;
+const fieldStart=(route,id)=>({route:route.id,ledger:{confirmed:[],visited:[],cursor:{[route.id]:id}}});
+
+const natlanWorlds=natlanMaps();
+const natlanPlans=natlanWorlds.map(d=>d.plan);
+const natlanRuns=d=>d.plan.mapId===36 ? [d.main,...d.plan.variants] : d.plan.variants;
+const mondWorld=mond();
+const walkSuites=[
+  {name:"Mondstadt",worlds:[mondWorld],plans:[mondWorld.plan,natlanWorlds[1].plan],
+    runs:world=>world.plan.variants,entries:10,skipped:271},
+  {name:"Fontaine",worlds:fontaineWorlds,plans:fontainePlans,runs:fontaineRuns,entries:28,skipped:268},
+  {name:"Natlan",worlds:natlanWorlds,plans:natlanPlans,runs:natlanRuns,entries:42,skipped:548},
+];
+
+for(const {name,worlds,plans,runs} of walkSuites) test(name+" walks can finish in order and resume at a target or a portal without double credit",async()=>{
+  const h=harness({},plans),g=h.guide;
+  await g.start();
+  for(const route of worlds.flatMap(runs)) {
+    g.applySave(fieldStart(route,route.points[0].id));
+    for(const [i,p] of route.points.entries()) {
+      const label=route.id+" → "+p.id;
+      assert.equal(g.fieldStop.id,p.id,label);
+      const restore=async()=>{
+        const stage=g.checkpoint.index;
+        await g.saving;
+        assert.equal(g.saveError,"");
+        g.applySave(structuredClone(h.saved.at(-1)));
+        assert.equal(g.fieldStop.id,p.id,label);
+        assert.equal(g.checkpoint.index,stage,label);
+      };
+      for(let n=0;g.checkpoint.via;n++) {
+        assert.ok(n<p.script.via.length,label);
+        if(g.checkpoint.via.mode==="portal") await restore();
+        g.confirmComplete();
+        assert.equal(g.fieldStop.id,p.id,label);
+      }
+      if(i===Math.floor(route.points.length/2) && i>0) await restore();
+      assert.equal(g.settings.ledger.confirmed.length,i,label);
+      g.confirmComplete();
+    }
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.ok(g.finished,route.id);
+    assert.deepEqual([...g.settings.ledger.confirmed],Array.from(route.points,p=>p.id),route.id);
+    assert.equal(g.settings.ledger.visited.length,0);
+  }
+  g.close();
+});
+
+test("0.13.0 Natlan saves keep completed warps after renaming the race and removing the west coast errand",async()=>{
+  const [land]=natlanWorlds;
+  const {main,route}=land;
+  // Signatures from the shipped data in the local 0.13.0 ZIP, including
+  // a skip just after the warp and a direct arrival from the preceding stop.
+  const cases=[
+    [main,82678,"ae489a99",1,1],
+    [main,82679,"e6e2c540",1,1,82678],
+    [main,82724,"0eeb39c7",1,1,82594],
+    [route("oculi"),82609,"1bc45e05",0,0],
+    [route("oculi"),82609,"1bc45e05",1,1],
+    [route("timed"),82663,"afd4b49d",2,1],
+    [route("stashes"),82955,"3fa92300",2,1],
+    [main,82652,"49dba079",1,1,82703],
+    [main,82652,"2e513cec",0,1,82703,1],
+    [main,82652,"3196818c",0,1],
+    [main,82609,"a87d5668",0,1],
+    [main,82609,"ffffffff",1,0,82703],
+    [main,82609,"1bc45e05",3,0,82703],
+    [main,82703,"bf71deb8",1,1],
+    [main,79753,"6647264b",2,2],
+  ];
+  for(const [r,id,signature,via,expected,viaFrom,viaStart] of cases) {
+    const mark={route:r.id,id,signature,viaFrom,viaStart,via,at:8100,x:101,y:345};
+    const log={confirmed:[82594],visited:[72094],cursor:{[r.id]:id},reasons:{72094:"coop"}};
+    const h=harness({route:r.id,checkpoints:{latest:[mark],history:[mark]},taskReturn:mark,ledger:log},natlanPlans);
+    const g=h.guide;
+    await g.start();
+    const label=[r.id,id,signature,via].join("/");
+    const verify=()=>{
+      assert.equal(g.natlanStop.id,id,label);
+      assert.equal(g.checkpoint.index,expected,label);
+      if(id===79753) assert.equal(g.checkpoint.via.name,"试炼终点升降台");
+      else if(id===82703) assert.equal(g.checkpoint.total,2);
+      else assert.equal(g.checkpoint.total,1,label);
+      assert.deepEqual([...g.settings.ledger.confirmed],[82594]);
+      assert.deepEqual([...g.settings.ledger.visited],[72094]);
+      assert.equal(g.settings.ledger.reasons[72094],"coop");
+    };
+    verify();
+    assert.equal(g.taskDestination.mark.via,expected,label);
+    g.move("next");
+    const recent=g.bookmarks.find(item=>item.mark.id===id).mark;
+    assert.equal(recent.via,expected,label);
+    g.restoreBookmark(recent);
+    verify();
+    g.move("next");
+    g.showReturn(true);
+    verify();
+    g.finishReturn();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    verify();
+    g.close();
+  }
+});
+
+test("a blank install starts the new Mondstadt walk while old page cursors remain on their original walk",async()=>{
+  const {plan}=mondWorld,main=plan.collection;
+  const old=oldWalk(plan,75);
+  const {ledger}=old;
+  const page=plan.sections.find(s=>s.points[0].chapter.part===15);
+  for(const [saved,route,first] of [[{},main.id,24676],[old,plan.id,1004],[{ledger},plan.id,1004],
+      [{route:page.id,ledger},page.id,6319],[{route:plan.id},plan.id,24676]]) {
+    const h=harness(saved,[plan]),g=h.guide;
+    await g.start();
+    assert.equal(g.route.id,route);
+    assert.equal(g.route.points[g.progress.index].id,first);
+    assert.equal(g.inCopy,false);
+    assert.equal(h.saved.length,0);
+    g.close();
+  }
+});
+
+test("Mondstadt smart copies keep all legacy progress separate from the mountain journal",async()=>{
+  const {plan,route}=mondWorld;
+  for(const mode of ["continue","fill","added"]) {
+    const initial=oldWalk(plan,75);
+    initial.ledger.visited=initial.ledger.confirmed.splice(71);
+    const original=structuredClone(initial),h=harness(initial,[plan]),g=h.guide;
+    await g.start();
+    const preview=g.smartPreview(plan.id);
+    assert.deepEqual([preview.collected,preview.checked,preview.pending,preview.addedOpen],[64,7,4,405]);
+    assert.deepEqual([preview.match.oldStop,preview.match.newStop,preview.next.id],[76,79,1004]);
+    assert.ok(await g.switchSave(mode,plan.id));
+    const active=g.route.id,pin=g.fieldStop.id;
+    assert.equal(pin,mode==="added" ? route("added").points[0].id : mode==="fill" ? preview.first.id : 1004);
+    if(mode!=="added") assert.equal(g.confirmedLabel,"已收 64 · 已核 7");
+    g.configure({route:route("fox").id,mondFox:5,mondSeals:1,mondDone:["tree","lost"]});
+    await g.saving;
+    const copy=await h.rpc.get_smart_progress();
+    assert.equal(copy.source,plan.id);
+    assert.equal(h.saved.length,0);
+    g.close();
+    const reopened=harness(initial,[plan],undefined,copy),r=reopened.guide;
+    await r.start();
+    assert.equal(r.mondStop.id,7592);
+    assert.match(r.departureReminder,/服务器日刷新/);
+    assert.deepEqual([r.settings.mondFox,r.settings.mondSeals,...r.settings.mondDone],[5,1,"tree","lost"]);
+    r.configure({route:active});
+    assert.equal(r.mondStop.id,pin);
+    assert.deepEqual([...r.settings.ledger.visited],original.ledger.visited);
+    assert.ok(await r.switchSave());
+    assert.equal(r.route.id,plan.id);
+    assert.equal(r.route.points[r.progress.index].id,1004);
+    assert.deepEqual([r.settings.mondFox,r.settings.mondSeals,...r.settings.mondDone],[0,0]);
+    assert.equal(reopened.saved.length,0);
+    assert.deepEqual(initial,original);
+    r.close();
+  }
+});
+
+test("Mondstadt smart continuation keeps every finished video action, including the island crossing and the portal",async()=>{
+  const {plan}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  const old=plan.all;
+  let moved=0,separate=0;
+  for(const p of old.points) {
+    const steps=p.script.via;
+    for(let j=1;j<=steps.length;j++) {
+      g.applySave(fieldStart(old,p.id));
+      for(let k=0;k<j;k++)g.confirmComplete();
+      assert.equal(g.checkpoint.index,j);
+      await g.saving;
+      const orig=structuredClone(h.saved.at(-1)),copy=g.createCopy("continue",plan.id);
+      assert.ok(copy);
+      g.applySave(structuredClone(copy.state));
+      assert.equal(g.mondStop.id,p.id);
+      const split=[423,442,763].includes(p.id);
+      const stage=split ? 0 : p.id===3665 ? j+1 : j;
+      assert.equal(g.checkpoint.index,stage,"video step "+p.id+" / "+j);
+      assert.equal(g.checkpoint.via?.mode,steps[j]?.mode,"next action "+p.id+" / "+j);
+      assert.equal(g.checkpoint.total-g.checkpoint.index,steps.length-j);
+      assert.deepEqual([...g.settings.ledger.confirmed,...g.settings.ledger.visited],[]);
+      assert.deepEqual(structuredClone(h.saved.at(-1)),orig);
+      if(!split) moved++;else separate++;
+    }
+  }
+  assert.deepEqual([moved,separate],[145,3]);
+  g.close();
+});
+
+test("Mondstadt resumes on foot only after a matching confirmed neighbor, including the far side of the sea",async()=>{
+  const {plan}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  const old=plan.all;
+  g.applySave(fieldStart(old,old.points[0].id));
+  g.configure({auto:false});
+  let walked=0;
+  for(const p of old.points) {
+    assert.equal(g.route.points[g.progress.index].id,p.id);
+    if(!p.script.via.length || p.id===3665) {
+      await g.saving;
+      const before=structuredClone(h.saved.at(-1));
+      const copy=g.createCopy("continue",plan.id);
+      g.applySave(structuredClone(copy.state));
+      assert.equal(g.mondStop.id,p.id);
+      if(p.id===3665) {
+        assert.equal(g.checkpoint.index,1);
+        assert.equal(g.checkpoint.via.mode,"walk");
+        assert.equal(g.checkpoint.total,3);
+      } else {
+        assert.equal(g.checkpoint.via,null,"unexpected warp on "+p.id);
+        walked++;
+      }
+      g.applySave(before);
+    }
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+  }
+  assert.equal(walked,468);
+  for(const visited of [[],[6319]]) {
+    const start=fieldStart(old,6317);
+    start.ledger.visited=visited;
+    g.applySave(start);
+    g.applySave(g.createCopy("continue",plan.id).state);
+    assert.equal(g.mondStop.id,6317);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.equal(g.checkpoint.total,3);
+  }
+  g.close();
+});
+
+test("pending sword monuments survive the copy, task return and restart without taking credit for the chest",async()=>{
+  const {plan,main}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  for(const [id,monument] of [[423,82134],[442,84784],[763,84728]]) {
+    const original=plan.all.points.find(p=>p.id===id);
+    const prior=plan.all.points[plan.all.points.indexOf(original)-1];
+    const frame=fieldStart(plan.all,id);
+    frame.ledger.confirmed=[prior.id];
+    g.applySave(frame);
+    g.applySave(g.createCopy("continue",plan.id).state);
+    const leg=original.script.via[0];
+    assert.equal(g.mondStop.id,id);
+    assert.equal(g.checkpoint.via?.name,leg.name);
+    assert.equal(g.checkpoint.via.mode,"walk");
+    assert.equal(g.checkpoint.total,1);
+    assert.equal(main.points.find(p=>p.id===id).script.via.length,0);
+    g.rememberTask();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.checkpoint.via?.name,leg.name);
+    assert.equal(g.taskDestination.route.points[g.taskDestination.index].script.via[0].name,leg.name);
+    g.confirmComplete();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.mondStop.id,id);
+    assert.equal(g.checkpoint.via,null);
+    assert.deepEqual([...g.settings.ledger.confirmed],[prior.id]);
+    assert.equal(g.fieldSource(monument)?.target,monument);
+    g.confirmComplete();
+    assert.deepEqual([...g.settings.ledger.confirmed],[prior.id,id]);
+    frame.ledger.confirmed=[];
+    g.applySave(frame);
+    g.applySave(g.createCopy("continue",plan.id).state);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+  }
+  g.close();
+});
+
+test("stale video checkpoints cannot bypass the Cape Oath portal on a smart switch",async()=>{
+  const {plan}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  g.applySave(fieldStart(plan.all,3665));
+  g.confirmComplete();
+  g.confirmComplete();
+  await g.saving;
+  const saved=structuredClone(h.saved.at(-1));
+  for(const changes of [{signature:"12345678"},{signature:undefined},{via:3},{viaFrom:379},{viaFrom:379,viaStart:1}]) {
+    const stale=structuredClone(saved);
+    Object.assign(stale.checkpoints.latest[0],changes);
+    g.applySave(stale);
+    g.applySave(g.createCopy("continue",plan.id).state);
+    assert.equal(g.mondStop.id,3665);
+    assert.equal(g.checkpoint.index,0,JSON.stringify(changes));
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.equal(g.checkpoint.total,3);
+    assert.deepEqual([...g.settings.ledger.confirmed],[]);
+  }
+  g.close();
+});
+
+test("Mondstadt shared approaches need a fresh confirmation and preserve onward travel and full returns",async()=>{
+  const {plan}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  let count=0;
+  const pairs=new Set();
+  for(const r of plan.variants) for(const [i,p] of r.points.entries()) {
+    const prior=r.points[i-1];
+    const stage=prior && mondLinks.nextMondPassage(prior,p);
+    if(!stage) continue;
+    count++;
+    pairs.add(prior.id+"/"+p.id);
+    const start=fieldStart(r,prior.id);
+    g.applySave(structuredClone(start));
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.mondStop.id,p.id);
+    assert.equal(g.checkpoint.index,stage,String(p.id));
+    assert.equal(plannedLeg(g.route,g.progress.index,-1,stage).start.id,prior.id);
+    if(p.id===3665) assert.equal(g.checkpoint.via.mode,"walk");
+    g.showReturn();
+    assert.equal(g.returning.steps[0].mode,"teleport");
+    assert.equal(g.returning.steps.length,p.script.via.length+1);
+    g.finishReturn();
+    g.applySave(start);
+    g.move("visit");
+    assert.equal(g.mondStop.id,p.id);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.deepEqual([...g.settings.ledger.visited],[prior.id]);
+  }
+  assert.deepEqual([count,pairs.size],[132,31]);
+  g.close();
+});
+
+test("Dragonspine camp visits keep the waypoint, dialogue and manual notes separate from the original walk",async()=>{
+  const {plan,main,route}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  const counts={start:0,gust:0,report:0};
+  for(const r of plan.variants) for(const p of r.points) for(const key of mondProgress.campChoices(p)) {
+    g.applySave(fieldStart(r,p.id));
+    const before=JSON.stringify(g.settings),stage=g.checkpoint.index;
+    g.showCamp(key,-1);
+    g.showCamp("unknown",p.id);
+    assert.equal(g.returning,undefined);
+    g.showCamp(key,p.id);
+    const path=g.returning;
+    assert.equal(path.camp,key);
+    assert.equal(path.view.start.id,{start:6538,gust:6537,report:6609}[key]);
+    assert.equal(path.floor,"");
+    assert.equal(path.view.points[0].layer,0);
+    assert.equal(path.steps.at(-1).name,"北营地 · 玉霞");
+    assert.deepEqual(Array.from(path.steps,s=>s.mode),key==="start" ? ["teleport","walk"] :
+      ["teleport","walk","teleport","walk"]);
+    g.confirmComplete();
+    g.showCamp(key,p.id);
+    assert.equal(g.returning.index,1);
+    g.finishReturn();
+    assert.equal(g.checkpoint.index,stage);
+    g.showCamp(key,p.id);
+    for(const step of path.steps) g.confirmComplete();
+    assert.equal(g.returning.trip,undefined);
+    assert.equal(g.returning.steps[0].mode,"teleport");
+    assert.equal(g.returning.view.points[0].id,p.id);
+    g.finishReturn();
+    assert.equal(g.mondStop.id,p.id);
+    assert.equal(JSON.stringify(g.settings),before);
+    counts[key]++;
+  }
+  assert.deepEqual(counts,{start:45,gust:200,report:66});
+  for(const [id,key,via] of [[85813,"gust",[6601,6538]],[6917,"report",[6537,6601,6538]]]) {
+    g.applySave(fieldStart(route("thaw"),id));
+    g.confirmComplete();
+    const stage=g.checkpoint.index;
+    g.rememberTask();
+    const pin=structuredClone(g.settings.taskReturn);
+    g.showCamp(key,id);
+    for(const start of via) {
+      assert.ok(g.surfaceEntrance);
+      g.showSurfaceEntrance();
+      assert.equal(g.returning.view.start.id,start);
+      assert.equal(g.returning.camp,key);
+      assert.equal(g.returning.steps.at(-2).mode,"teleport");
+    }
+    assert.equal(g.surfaceEntrance,undefined);
+    while(g.returning.index<g.returning.end) g.confirmComplete();
+    g.configure({mondDone:[key]});
+    assert.equal(g.returning.camp,key);
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.returning,undefined);
+    assert.equal(g.mondStop.id,id);
+    assert.equal(g.checkpoint.index,stage);
+    assert.deepEqual([...g.settings.mondDone],[key]);
+    assert.deepEqual([...g.settings.ledger.confirmed,...g.settings.ledger.visited],[]);
+    assert.deepEqual(structuredClone(g.settings.taskReturn),pin);
+  }
+  g.applySave(fieldStart(main,7592));
+  g.showCamp("report",7592);
+  assert.equal(g.returning,undefined);
+  g.close();
+});
+
+test("Dragonspine quartz directions work at each shard and during a revisit without crediting anything",async()=>{
+  const {main,plan}=mondWorld,h=harness({},[plan]),g=h.guide;
+  await g.start();
+  let direct=0,rechecks=0;
+  const follow=(at,home)=>{
+    const before=JSON.stringify(g.settings),length=g.quartzWalk.length;
+    g.showQuartz(at+1);
+    assert.notEqual(g.returning?.trip,"quartz");
+    g.showQuartz(at);
+    assert.equal(g.returning.trip,"quartz");
+    assert.equal(g.returning.view.points[0].id,at);
+    assert.equal(g.returning.end+1,length);
+    g.returnStep(1);
+    g.returnStep(-1);
+    assert.equal(g.returning.index,0);
+    for(let i=0;i<length;i++) g.confirmComplete();
+    assert.equal(g.mondStop.id,home);
+    if(home!==at) {
+      assert.equal(g.returning.view.points[0].id,home);
+      assert.equal(g.returning.steps[0].mode,"teleport");
+      g.finishReturn();
+    }
+    assert.equal(g.returning,undefined);
+    assert.equal(JSON.stringify(g.settings),before);
+  };
+  for(const r of plan.variants) for(const p of r.points) if(mondProgress.iceSite(p.id)) {
+    g.applySave(fieldStart(r,p.id));
+    g.showQuartz(p.id);
+    assert.equal(g.returning,undefined);
+    while(g.checkpoint.via) g.confirmComplete();
+    assert.ok(g.quartzWalk);
+    g.showQuartz(p.id);
+    g.confirmComplete();
+    g.finishReturn();
+    assert.equal(g.checkpoint.via,null);
+    follow(p.id,p.id);
+    direct++;
+  }
+  for(const [home,need] of mondLinks.mondNeeds) for(const id of need.ids) if(mondProgress.iceSite(id)) {
+    const start=fieldStart(main,home);
+    start.ledger.confirmed=[id];
+    g.applySave(start);
+    g.showCheckedSource(id,home);
+    assert.equal(g.quartzWalk,undefined);
+    while(g.returning.index<g.returning.end)g.confirmComplete();
+    follow(id,home);
+    assert.deepEqual([...g.settings.ledger.confirmed],[id]);
+    rechecks++;
+  }
+  assert.deepEqual([direct,rechecks],[32,41]);
+  g.close();
+});
+
+test("Mondstadt delayed encounters, manual supplies and co-op notes survive chapter and map switches",async()=>{
+  const {plan,main}=mondWorld,peak=natlanWorlds[1].main,h=harness({},[plan,natlanWorlds[1].plan]),g=h.guide;
+  await g.start();
+  for(const [id,skip,note] of [[7592,2,"day"],[7591,1,"day"],[95659,1,"key"],[7615,2,"quest"],[7628,1,"quest"]]) {
+    g.applySave({...fieldStart(main,id),mondFox:7,mondSeals:-1,mondDone:["pit","other","pit"]});
+    assert.deepEqual([g.settings.mondFox,g.settings.mondSeals,...g.settings.mondDone],[0,0,"pit"]);
+    g.configure({mondFox:3,mondSeals:1});
+    const next=main.points[g.progress.index+skip].id;
+    g.deferVisit(id+1);
+    assert.equal(g.mondStop.id,id);
+    g.deferVisit(id);
+    assert.equal(g.mondStop.id,next);
+    g.configure({route:peak.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    const ret=g.returnsFor(plan.id).find(d=>d.mark.id===id);
+    assert.equal(ret.point.id,id);
+    // A different country only offers this return through the region menu.
+    g.returnToField(ret.mark);
+    assert.equal(g.route.id,peak.id);
+    g.returnToField(ret.mark,{planId:plan.id});
+    assert.equal(g.mondStop.id,id);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.deepEqual([g.settings.mondFox,g.settings.mondSeals,...g.settings.mondDone],[3,1,"pit"]);
+    assert.deepEqual([...g.settings.ledger.confirmed,...g.settings.ledger.visited],[]);
+    g.move("visit");
+    assert.equal(g.settings.ledger.reasons[id],note);
+  }
+  g.applySave(fieldStart(main,6451));
+  g.move("visit");
+  assert.equal(g.settings.ledger.reasons[6451],"coop");
+  g.close();
+});
+
+test("Natlan switch preview, independent copy and restore agree on checked, collected and pending marks",async()=>{
+  const [land,peak]=natlanWorlds;
+  for(const mode of ["continue","fill","added"]) {
+    const initial=oldWalk(land.plan,75);
+    initial.ledger.visited=initial.ledger.confirmed.splice(71);
+    const original=structuredClone(initial);
+    const h=harness(initial,natlanPlans),g=h.guide;
+    await g.start();
+    const preview=g.smartPreview(land.plan.id);
+    assert.deepEqual([preview.collected,preview.checked,preview.pending,preview.addedOpen],[69,2,4,871]);
+    assert.deepEqual([preview.match.oldStop,preview.match.newStop,preview.next.id],[76,172,72355]);
+    assert.equal(g.smartPreview(peak.plan.id),undefined);
+    assert.equal(h.saved.length,0);
+    assert.ok(await g.switchSave(mode,land.plan.id));
+    assert.equal(g.natlanStop.id,mode==="added" ? land.route("added").points[0].id :
+      mode==="fill" ? preview.first.id : preview.next.id);
+    if (mode!=="added") assert.equal(g.confirmedLabel,"已收 69 · 已核 2");
+    const active=g.route.id,pin=g.natlanStop.id;
+    g.setTerrain("collapse",true);
+    g.configure({route:peak.main.id,natlanDone:["startSummer","summit"],natlanOre:3,natlanRace:1777000000200,obsidian:[1,2,3,2,1,0]});
+    await g.saving;
+    assert.equal(g.saveError,"");
+    const copy=await h.rpc.get_smart_progress();
+    assert.equal(copy.source,land.plan.id);
+    assert.equal(h.saved.length,0);
+    g.close();
+    const reopened=harness(initial,natlanPlans,undefined,copy),r=reopened.guide;
+    await r.start();
+    assert.equal(r.route.id,peak.main.id);
+    assert.equal(r.settings.natlanRace,1777000000200);
+    assert.equal(r.settings.natlanOre,3);
+    assert.deepEqual([...r.settings.natlanBefore],["collapse"]);
+    assert.deepEqual([...r.settings.natlanDone],["startSummer","summit"]);
+    assert.deepEqual([...r.settings.obsidian],[1,2,3,2,1,0]);
+    r.configure({route:active});
+    assert.equal(r.natlanStop.id,pin);
+    assert.deepEqual([...r.settings.ledger.visited],original.ledger.visited);
+    assert.ok(await r.switchSave());
+    assert.equal(r.route.id,land.plan.id);
+    assert.equal(r.route.points[r.progress.index].id,72355);
+    assert.equal(r.settings.natlanOre,0);
+    assert.equal(r.settings.natlanRace,0);
+    assert.deepEqual([...r.settings.natlanDone],[]);
+    assert.equal(reopened.saved.length,0);
+    assert.deepEqual(initial,original);
+    r.close();
+  }
+});
+
+test("Natlan sources retry only the named unresolved point and can be checked again on their own map",async()=>{
+  const [land,peak]=natlanWorlds,all=natlanWorlds.flatMap(natlanRuns);
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  let count=0;
+  for(const [target,need] of natlanLinks.natlanNeeds) {
+    const route=all.find(r=>r.points.some(p=>p.id===target));
+    for(const source of need.ids) {
+      const label=target+" ← "+source;
+      const initial=fieldStart(route,target);
+      initial.ledger.visited=[source,72355];
+      initial.ledger.reasons={[source]:"key",72355:"height"};
+      g.applySave(initial);
+      assert.equal(g.natlanNeed,need,label);
+      const dest=g.fieldSource(source,true);
+      const expected=source>natlanLinks.mountainOffset ? peak.main :
+        natlanLinks.totems.includes(source) ? land.route("totems") : land.main;
+      assert.equal(dest.route.id,expected.id,label);
+      assert.equal(dest.route.points[dest.index].id,source,label);
+      assert.equal(g.fieldSource(source),undefined,label);
+      assert.equal(dest.pending,true,label);
+      g.leaveField(source,source+1);
+      assert.equal(g.natlanStop.id,target,label);
+      g.leaveField(source,source);
+      assert.equal(g.natlanStop.id,source,label);
+      assert.equal(g.route.mapId,expected.mapId,label);
+      assert.equal(g.checkpoint.via.mode,"teleport",label);
+      while(g.checkpoint.via)g.confirmComplete();
+      g.confirmComplete();
+      const parent=g.fieldDestinations.find(d=>d.mark.id===target);
+      if(parent)g.returnToField(parent.mark);
+      assert.equal(g.route.id,route.id,label);
+      assert.equal(g.natlanStop.id,target,label);
+      assert.deepEqual([...g.settings.ledger.visited],[72355],label);
+      assert.equal(g.settings.ledger.reasons[72355],"height",label);
+      assert.deepEqual([...g.settings.ledger.confirmed],[source],label);
+      const before=JSON.stringify(g.settings.ledger);
+      g.showCheckedSource(source,target+1);
+      assert.equal(g.returning,undefined,label);
+      g.showCheckedSource(source,target);
+      assert.equal(g.returning.trip,"recheck",label);
+      assert.equal(g.returning.view.mapId,expected.mapId,label);
+      assert.ok(g.displayAnchors.every(a=>(a.id>natlanLinks.mountainOffset)===(expected.mapId===36)),label);
+      while(g.returning.trip==="recheck")g.confirmComplete();
+      assert.equal(g.returning.view.mapId,route.mapId,label);
+      assert.equal(g.returning.view.points[0].id,target,label);
+      g.finishReturn();
+      assert.equal(JSON.stringify(g.settings.ledger),before,label);
+      count++;
+    }
+  }
+  assert.equal(count,419);
+  g.close();
+});
+
+test("Natlan hands off only a shared approach and keeps the remaining passage after reloading either walk",async()=>{
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  const restore=async()=>{await g.saving;g.applySave(structuredClone(h.saved.at(-1)));};
+  const moves=new Map([[79753,"试炼终点升降台"],[79842,"拔剑传送"],[82599,"深层风场出口"],[86059,"西洞织物"],[360084540,"降液后撞岩"]]);
+  const warp=new Set([79527]);
+  let direct=0,remaining=0,restarts=0;
+  for(const r of natlanWorlds.flatMap(natlanRuns)) for(const {id} of r.points) {
+    for(const source of natlanLinks.natlanNeeds.get(id)?.ids ?? []) {
+      g.applySave(fieldStart(r,id));
+      g.leaveField(source);
+      if(!g.settings.inazumaTrip) continue;
+      while(g.checkpoint.via) g.confirmComplete();
+      g.confirmComplete();
+      if(g.natlanStop.id!==id) continue;
+      await restore();
+      const mark=g.fieldDestinations.find(d=>d.mark.id===id).mark;
+      if(warp.has(id)) {
+        assert.equal(g.localReturn,undefined);
+        g.returnToField(mark,{onSite:true});
+        assert.notEqual(g.route.id,r.id);
+        g.returnToField(mark);
+        assert.equal(g.checkpoint.via.mode,"teleport");
+        restarts++;
+      } else {
+        assert.equal(g.localReturn,mark);
+        assert.equal(g.natlanLocal.next,moves.get(id));
+        const step=g.natlanLocal.stage;
+        g.returnToField(mark,{onSite:true});
+        await restore();
+        assert.equal(g.checkpoint.index,step);
+        assert.equal(g.checkpoint.via?.name,moves.get(id));
+        moves.has(id) ? remaining++ : direct++;
+      }
+      assert.equal(g.route.id,r.id);
+      assert.equal(g.natlanStop.id,id);
+      assert.deepEqual([...g.settings.ledger.confirmed],[source]);
+    }
+  }
+  assert.deepEqual([direct,remaining,restarts],[171,15,4]);
+  g.close();
+});
+
+for(const {name,plans,runs,links,homes,totals} of [
+  {name:"Natlan",plans:natlanPlans,runs:natlanWorlds.flatMap(natlanRuns),links:natlanLinks.natlanNeeds,
+    homes:[[natlanWorlds[0].main,72094],[natlanWorlds[1].main,360084404],[natlanWorlds[0].route("totems"),74422]],
+    totals:[966,432,224,22]},
+  {name:"Mondstadt",plans:[mondWorld.plan],runs:mondWorld.plan.variants,links:mondLinks.mondNeeds,
+    homes:[[mondWorld.main,6319]],totals:[423,351,226,550,150,75]},
+]) test("each nested "+name+" prerequisite returns through its parents and restores unrelated borrowed walks",async()=>{
+  const h=harness({},plans),g=h.guide;
+  await g.start();
+  const restore=async()=>{await g.saving;g.applySave(structuredClone(h.saved.at(-1)));};
+  const checkpoint=()=>[g.fieldStop.id,g.checkpoint.index,g.checkpoint.via?.name];
+  function* paths(id,prior=[]) {
+    assert.ok(!prior.includes(id),"circular prerequisite "+id);
+    const ids=[...prior,id],need=links.get(id);
+    if(need) for(const source of need.ids) yield* paths(source,ids);
+    else if(prior.length) yield ids;
+  }
+  const counts=totals.map(()=>0);
+  for(const r of runs) for(const p of r.points) for(const ids of paths(p.id)) {
+    counts[ids.length-2]++;
+    g.applySave({...fieldStart(r,p.id),mondFox:4,mondSeals:1,mondDone:["lost","pit"],natlanOre:3,natlanRace:1700000000000,obsidian:[1,2,3,1,0,0]});
+    const expected=[];
+    for(const [route,home] of homes) {
+      if(route.id===r.id || ids.includes(home)) continue;
+      g.configure({route:route.id});
+      g.move(route.points.findIndex(q=>q.id===home));
+      g.confirmComplete();
+      expected.push([route.id,checkpoint()]);
+    }
+    g.configure({route:r.id});
+    g.move(r.points.indexOf(p));
+    for(const id of ids.slice(1)) {
+      g.leaveField(id);
+      if(ids.length>2 || g.route.mapId!==r.mapId) {
+        g.confirmComplete();
+        await restore();
+      }
+      assert.equal(g.fieldStop.id,id);
+    }
+    for(let i=ids.length-1;i>0;i--) {
+      while(g.checkpoint.via) g.confirmComplete();
+      g.confirmComplete();
+      if(ids.length>2 || g.route.mapId!==r.mapId) await restore();
+      const parent=g.fieldDestinations.find(d=>d.mark.id===ids[i-1]);
+      if(parent) g.returnToField(parent.mark,{onSite:g.localReturn===parent.mark});
+      assert.equal(g.fieldStop.id,ids[i-1]);
+    }
+    assert.equal(g.route.id,r.id);
+    assert.deepEqual(new Set(g.settings.ledger.confirmed),new Set(ids.slice(1)));
+    assert.deepEqual([g.settings.natlanOre,g.settings.natlanRace,...g.settings.obsidian],[3,1700000000000,1,2,3,1,0,0]);
+    assert.deepEqual([g.settings.mondFox,g.settings.mondSeals,...g.settings.mondDone],[4,1,"pit","lost"]);
+    for(const [route,stage] of expected) {
+      g.configure({route});
+      assert.deepEqual(checkpoint(),stage);
+    }
+  }
+  assert.deepEqual(counts,totals);
+  g.close();
+});
+
+test("the Natlan shortcut requires the last actual confirmation, including the final totem and the mountain relic",async()=>{
+  const [land]=natlanWorlds;
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  for(const [route,target,source] of [
+    [land.route("night"),84907,83013],[land.main,82674,360084429],[land.route("added"),82665,82664],
+  ]) {
+    const start=fieldStart(route,target);
+    start.ledger.confirmed=natlanLinks.natlanNeeds.get(target).ids.filter(i=>i!==source);
+    for(const pending of [true,false]) {
+      g.applySave(structuredClone(start));
+      g.leaveField(source);
+      assert.equal(g.natlanReturn,undefined);
+      while(g.checkpoint.via) g.confirmComplete();
+      if(pending) g.move("visit"); else g.confirmComplete();
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      assert.equal(g.localReturn,undefined);
+      if(pending) {
+        assert.equal(g.natlanReturn,undefined);
+        assert.ok(g.settings.ledger.visited.includes(source));
+      } else {
+        assert.equal(g.natlanReturn.mark.id,target);
+        assert.equal(g.natlanReturn.route.mapId,2);
+        if(target===84907) assert.ok(g.finished);
+        g.returnToField(g.natlanReturn.mark);
+        assert.equal(g.natlanStop.id,target);
+        assert.equal(g.checkpoint.via.mode,"teleport");
+        assert.ok(!g.settings.ledger.confirmed.includes(target));
+      }
+    }
+  }
+  g.close();
+});
+
+test("Natlan preserves the mountain dive and the totem walk when leaving a borrowed source through a task pin",async()=>{
+  const [land,peak]=natlanWorlds;
+  for(const [origin,target,borrowed,home,source] of [
+    [land.main,82674,peak.main,360084404,360084429],
+    [land.route("night"),84907,land.route("totems"),74422,83012],
+  ]) {
+    const h=harness(fieldStart(borrowed,home),natlanPlans),g=h.guide;
+    await g.start();
+    g.confirmComplete();
+    const via=g.checkpoint.via?.name,stage=g.checkpoint.index;
+    g.configure({route:origin.id});
+    g.move(origin.points.findIndex(p=>p.id===target));
+    g.leaveField(source);
+    assert.equal(g.natlanStop.id,source);
+    g.confirmComplete();
+    g.rememberTask();
+    g.configure({route:peak.route("court").id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    g.showReturn(true);
+    assert.equal(g.natlanStop.id,source);
+    assert.equal(g.returning.view.mapId,borrowed.mapId);
+    while(g.returning)g.confirmComplete();
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    const dest=g.fieldDestinations.find(d=>d.mark.id===target);
+    assert.ok(dest);
+    g.returnToField(dest.mark);
+    assert.equal(g.natlanStop.id,target);
+    assert.deepEqual([...g.settings.ledger.confirmed],[source]);
+    g.configure({route:borrowed.id});
+    assert.equal(g.natlanStop.id,home);
+    assert.equal(g.checkpoint.index,stage);
+    assert.equal(g.checkpoint.via?.name,via);
+    g.close();
+  }
+});
+
+test("Natlan on-site oculus directions can be replayed, reversed and abandoned without changing a single checkpoint",async()=>{
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  const seen=new Set();
+  let cases=0;
+  for(const world of natlanWorlds) for(const route of natlanRuns(world)) for(const p of route.points) {
+    const steps=natlanLinks.natlanLaunch(p,world.main);
+    if(!steps) continue;
+    const initial=fieldStart(route,p.id);
+    const pending=route.mapId===2 ? 76540 : 360084154;
+    initial.ledger.visited=[pending];
+    initial.ledger.reasons={[pending]:"coop"};
+    g.applySave(initial);
+    while(g.checkpoint.via) {
+      g.showOculusStart(p.id);
+      assert.equal(g.returning,undefined);
+      g.confirmComplete();
+    }
+    g.rememberTask();
+    const before=JSON.stringify(g.settings);
+    g.showOculusStart(p.id+1);
+    assert.equal(g.returning,undefined);
+    g.showOculusStart(p.id);
+    assert.equal(g.returning.trip,"oculus");
+    assert.equal(g.returning.view.mapId,route.mapId);
+    assert.deepEqual(g.returning.steps,steps);
+    assert.equal(g.surfaceEntrance,undefined);
+    g.confirmComplete();
+    g.returnStep(-1);
+    assert.equal(g.returning.index,0);
+    g.move("collect");
+    g.move("visit");
+    g.finishReturn();
+    assert.equal(JSON.stringify(g.settings),before);
+    g.showOculusStart(p.id);
+    for(let i=0;i<steps.length;i++)g.confirmComplete();
+    assert.equal(g.returning,undefined);
+    assert.equal(g.natlanStop.id,p.id);
+    assert.equal(g.checkpoint.via,null);
+    assert.equal(JSON.stringify(g.settings),before);
+    g.showOculusStart(p.id);
+    g.confirmComplete();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.returning,undefined);
+    assert.equal(g.natlanStop.id,p.id);
+    assert.equal(g.checkpoint.via,null);
+    assert.equal(g.taskDestination.mark.id,p.id);
+    assert.equal(g.settings.ledger.reasons[pending],"coop");
+    assert.equal(g.settings.ledger.confirmed.length,0);
+    g.confirmComplete();
+    assert.deepEqual([...g.settings.ledger.confirmed],[p.id]);
+    seen.add(p.id);cases++;
+  }
+  assert.deepEqual([seen.size,cases],[25,90]);
+  g.close();
+});
+
+test("Natlan continuation is conditional on confirming the exact predecessor and never skips a required transfer",async()=>{
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  const joins=new Map([[72013,2],[72016,2],[71949,2],[80240,2],[79354,3],[80898,2],[78908,2],
+    [80113,3],[85209,2],[79842,2],[82599,2],[87300,2],[86059,2],[86060,4],[86042,3],[360084149,3],
+    [72204,1],[79753,2],[82682,1],[82672,1],[72026,1],[72090,1],[72393,2],[72406,2],[72153,1],[72375,3],
+    [78920,1],[79299,2],[79309,2],[79313,2],[80045,2],[79265,1],[81435,3],
+    [82652,1],[82724,1],[87033,1],[86028,1],[86031,2],[86131,2],[360084540,1],[360084404,1]]);
+  const found=new Set();
+  let joined=0;
+  for(const world of natlanWorlds) for(const main of natlanRuns(world)) for(const [i,p] of main.points.entries()) {
+    const from=main.points[i-1],stage=joins.get(p.id);
+    if(!stage || !from || world.main.points[world.main.points.findIndex(t=>t.id===p.id)-1]?.id!==from.id) continue;
+    joined++;
+    const initial=fieldStart(main,from.id);
+    g.applySave(structuredClone(initial));
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.natlanStop.id,p.id);
+    assert.equal(g.checkpoint.index,stage,String(p.id));
+    assert.equal(plannedLeg(g.route,i,-1,stage).start.id,from.id,String(p.id));
+    if ([78908,79753,79842,86060,86042].includes(p.id)) assert.equal(g.checkpoint.via.mode,"portal");
+    g.showReturn();
+    assert.equal(g.returning.steps[0].mode,"teleport");
+    assert.equal(g.returning.steps.length,p.script.via.length+1);
+    g.finishReturn();
+    g.applySave(initial);
+    g.move("visit");
+    assert.equal(g.natlanStop.id,p.id);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.deepEqual([...g.settings.ledger.visited],[from.id]);
+    found.add(p.id);
+  }
+  assert.equal(found.size,41);
+  assert.equal(joined,139);
+  const route=natlanWorlds[0].main;
+  g.applySave({...fieldStart(route,78349),natlanBefore:["collapse"]});
+  while(g.checkpoint.via)g.confirmComplete();
+  g.confirmComplete();
+  assert.equal(g.natlanStop.id,72393);
+  assert.equal(g.checkpoint.via.mode,"teleport");
+  g.confirmComplete();
+  assert.equal(g.checkpoint.via.name,"漫水古迹塌口");
+  g.close();
+});
+
+test("Natlan terrain switches invalidate old approach steps but keep a single bookmark across all variants",async()=>{
+  const [land,peak]=natlanWorlds;
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  let count=0;
+  for(const route of natlanRuns(land)) for(const [id,key] of [[72094,"heat"],[78349,"collapse"]]) {
+    if(!route.points.some(p=>p.id===id)) continue;
+    for(const before of [true,false]) {
+      g.applySave({...fieldStart(route,id),natlanBefore:before ? [] : [key],earlierTerrain:["tower"]});
+      const old=g.natlanStop;
+      while(g.checkpoint.via)g.confirmComplete();
+      g.rememberTask();
+      g.setTerrain(key,before);
+      assert.equal(g.natlanStop.id,id);
+      assert.notEqual(old.script.entrance,g.natlanStop.script.entrance);
+      assert.equal(g.checkpoint.index,0);
+      if (key==="heat") assert.notEqual(g.natlanStop.x,old.x);
+      else assert.equal(g.natlanStop.script.via.length,before ? 1 : 2);
+      g.configure({route:peak.main.id});
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      g.showReturn(true);
+      assert.equal(g.returning.view.mapId,2);
+      assert.equal(g.returning.steps.at(-1).x,g.natlanStop.x);
+      assert.equal(g.returning.steps.length,g.natlanStop.script.via.length+1);
+      while(g.returning)g.confirmComplete();
+      while(g.checkpoint.via)g.confirmComplete();
+      g.confirmComplete();
+      g.setTerrain(key,!before);
+      assert.deepEqual([...g.settings.earlierTerrain],["tower"]);
+      assert.deepEqual([...g.settings.ledger.confirmed],[id]);
+      count++;
+    }
+  }
+  assert.equal(count,10);
+  g.close();
+});
+
+test("each unready tribal vault can be deferred alone without skipping the nearby enemy chest",async()=>{
+  const [land,peak]=natlanWorlds;
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  const route=land.main;
+  for(const {id} of land.route("vaults").points) {
+    const i=route.points.findIndex(p=>p.id===id);
+    for(const onSite of [false,true]) {
+      g.applySave(fieldStart(route,id));
+      if(onSite) while(g.checkpoint.via) g.confirmComplete();
+      g.deferVisit(id);
+      assert.equal(g.natlanStop.id,route.points[i+1].id);
+      if(id===78776) {
+        assert.equal(g.natlanStop.id,79459);
+        if(!onSite) assert.match(g.departureReminder,/屏障外/);
+      }
+      g.configure({route:peak.main.id});
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      const ret=g.fieldDestinations.find(d=>d.mark.id===id);
+      assert.ok(ret);
+      g.returnToField(ret.mark);
+      assert.equal(g.natlanStop.id,id);
+      assert.equal(g.checkpoint.via.mode,"teleport");
+      assert.deepEqual([...g.settings.ledger.confirmed,...g.settings.ledger.visited],[]);
+      g.move("visit");
+      assert.equal(g.settings.ledger.reasons[id],"key");
+    }
+  }
+  g.close();
+});
+
+test("Natlan visit reminders survive a change of map without earning or skipping a chest",async()=>{
+  const [land,peak]=natlanWorlds;
+  const h=harness({},natlanPlans),g=h.guide;
+  await g.start();
+  for(const id of [72845,82665,82694,86127]) {
+    g.applySave({...fieldStart(land.main,id),natlanOre:5,natlanRace:-1,obsidian:[-1,2,3,"2"]});
+    assert.equal(g.settings.natlanOre,0);
+    assert.equal(g.settings.natlanRace,0);
+    assert.deepEqual([...g.settings.obsidian],[0,2,3,0,0,0]);
+    g.configure({natlanOre:2,natlanRace:1700000000000});
+    const next=g.nextAfterVisit.point.id;
+    g.deferVisit(id);
+    assert.equal(g.natlanStop.id,next);
+    g.configure({route:peak.main.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    g.returnToField(g.fieldDestinations.find(d=>d.mark.id===id).mark);
+    assert.equal(g.natlanStop.id,id);
+    assert.equal(g.settings.natlanOre,2);
+    assert.equal(g.settings.natlanRace,1700000000000);
+    assert.deepEqual([...g.settings.ledger.confirmed,...g.settings.ledger.visited],[]);
+    g.move("visit");
+    assert.equal(g.settings.ledger.reasons[id],"day");
+  }
+  g.close();
+});
+
+test("Fontaine migrates by ID without writing pending markers, terrain or notes to the old save",async()=>{
+  const [{plan,main}]=fontaineWorlds;
+  for(const mode of ["continue","fill","added"]) {
+    const initial=oldWalk(plan,29),target=initial.ledger.cursor[plan.id];
+    initial.ledger.visited=[initial.ledger.confirmed.pop()];
+    const original=structuredClone(initial);
+    const h=harness(initial,fontainePlans),g=h.guide;
+    await g.start();
+    assert.equal(g.route.id,plan.id);
+    assert.equal(g.fontaineStop,undefined);
+    const preview=g.smartPreview(plan.id);
+    assert.equal(preview.added,837);
+    assert.equal(preview.pending,1);
+    assert.equal(preview.next.id,target);
+    assert.equal(h.saved.length,0);
+    assert.ok(await g.switchSave(mode,plan.id));
+    assert.equal(g.route.id,mode==="added" ? plan.id+":added" : main.id);
+    if(mode!=="added") assert.equal(g.fontaineStop.id,mode==="fill" ? preview.first.id : target);
+    g.setTerrain("tower",true);
+    g.configure({feeding:3,fontaineDone:["dive","machine0","mineral6"]});
+    const current=g.fontaineStop.id;
+    await g.saving;
+    const copy=await h.rpc.get_smart_progress();
+    assert.equal(copy.source,plan.id);
+    assert.equal(h.saved.length,0);
+    g.close();
+    const h2=harness(initial,fontainePlans,undefined,copy),r=h2.guide;
+    await r.start();
+    assert.equal(r.fontaineStop.id,current);
+    assert.deepEqual([...r.settings.earlierTerrain],["tower"]);
+    assert.equal(r.settings.feeding,3);
+    assert.deepEqual([...r.settings.ledger.visited],original.ledger.visited);
+    assert.ok(await r.switchSave());
+    assert.equal(r.route.id,plan.id);
+    assert.equal(r.route.points[r.progress.index].id,target);
+    assert.equal(r.settings.feeding,0);
+    assert.deepEqual([...r.settings.fontaineDone],[]);
+    assert.equal(h2.saved.length,0);
+    assert.deepEqual(initial,original);
+    r.close();
+  }
+});
+
+for(const {name,worlds,plans,runs,entries} of walkSuites) test(name+" first visits use all "+entries+" mapped approaches without crediting a treasure",async()=>{
+  const g=harness({},plans).guide;
+  await g.start();
+  let count=0;
+  for(const d of worlds) for(const [id,steps] of d.plan.entrances) {
+    const r=runs(d).find(r=>r.points.some(p=>p.anchor.id===id));
+    const p=r.points.find(t=>t.anchor.id===id);
+    g.applySave(fieldStart(r,p.id));
+    const ledger=JSON.stringify(g.settings.ledger);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.equal(g.surfaceEntrance.length,steps.length);
+    g.showSurfaceEntrance();
+    assert.equal(g.returning.trip,"entrance");
+    assert.equal(g.returning.view.mapId,r.mapId);
+    assert.equal(g.returning.steps[steps.length-1].x,p.anchor.x);
+    assert.equal(g.returning.steps[steps.length-1].y,p.anchor.y);
+    g.confirmComplete();
+    g.finishReturn();
+    assert.equal(g.checkpoint.index,0);
+    g.showReturn();
+    g.showSurfaceEntrance();
+    const end=g.returning.end;
+    for(let i=0;i<=end;i++) g.confirmComplete();
+    assert.equal(g.returning,undefined);
+    assert.equal(g.checkpoint.index,1);
+    assert.equal(g.fieldStop.id,p.id);
+    assert.equal(JSON.stringify(g.settings.ledger),ledger);
+    count++;
+  }
+  assert.equal(count,entries);
+  g.close();
+});
+
+test("Fontaine joins only confirmed consecutive passages and retains the ship portal after reload",async()=>{
+  const h=harness({},fontainePlans),g=h.guide;
+  const other=harness({},fontainePlans).guide;
+  await Promise.all([g.start(),other.start()]);
+  assert.equal(fontaineLinks.continuations.size,11);
+  for(const [target,[from,stage]] of fontaineLinks.continuations) {
+    const r=fontaineWorlds.flatMap(fontaineRuns).find(r=>r.points.some((p,i)=>p.id===target && r.points[i-1]?.id===from));
+    const start=fieldStart(r,from);
+    g.applySave(structuredClone(start));
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    assert.equal(g.fontaineStop.id,target);
+    assert.equal(g.checkpoint.index,stage,String(target));
+    assert.equal(plannedLeg(g.route,g.progress.index,-1,stage).start.id,from);
+    await g.saving;
+    other.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(other.fontaineStop.id,target);
+    assert.equal(other.checkpoint.index,stage);
+    assert.equal(plannedLeg(other.route,other.progress.index,-1,stage).start.id,from);
+    other.showReturn();
+    assert.equal(other.returning.steps[0].mode,"teleport");
+    assert.equal(other.returning.steps.length,g.fontaineStop.script.via.length+1);
+    other.finishReturn();
+    if(target===55917) {
+      assert.equal(other.checkpoint.via.mode,"walk");
+      other.confirmComplete();
+      assert.equal(other.checkpoint.via.mode,"portal");
+      assert.ok(plannedLeg(other.route,other.progress.index,-1,2).crossing);
+      other.confirmComplete();
+      assert.equal(other.fontaineStop.id,55917);
+    }
+    assert.deepEqual([...other.settings.ledger.confirmed],[from]);
+    other.applySave(start);
+    other.move("visit");
+    assert.equal(other.fontaineStop.id,target);
+    assert.equal(other.checkpoint.via.mode,"teleport");
+    assert.deepEqual([...other.settings.ledger.visited],[from]);
+  }
+  g.close();other.close();
+});
+
+test("Fontaine ability trips reject stale buttons and never mark the original puzzle",async()=>{
+  const [land]=fontaineWorlds;
+  const h=harness({},fontainePlans),g=h.guide;
+  await g.start();
+  const pairs=new Set();
+  let cases=0;
+  for(const route of fontaineRuns(land)) for(const p of route.points) for(const {source} of fontaineAbilities.abilityAt(p.id)) {
+    if(!source) continue;
+    const {id}=p;
+    g.applySave(fieldStart(route,id));
+    g.showAbility(source,id);
+    assert.equal(g.returning,undefined);
+    while(g.checkpoint.via)g.confirmComplete();
+    const snapshot=JSON.stringify(g.settings);
+    g.showAbility(source,id+1);g.showAbility(99,id);
+    assert.equal(g.returning,undefined);
+    g.showAbility(source,id);
+    assert.equal(g.returning.trip,"ability");
+    const ref=land.plan.references.get(source);
+    assert.deepEqual(Array.from(g.returning.steps,s=>[s.x,s.y]),[[p.x,p.y],[ref.x,ref.y],[p.x,p.y]]);
+    g.confirmComplete();
+    g.returnStep(-1);
+    assert.equal(g.returning.index,0);
+    g.confirmComplete();
+    g.finishReturn();
+    assert.equal(g.returning,undefined);
+    g.showAbility(source,id);
+    for(let i=0;i<3;i++)g.confirmComplete();
+    assert.equal(g.returning,undefined);
+    assert.equal(g.fontaineStop.id,id);
+    assert.equal(g.checkpoint.via,null);
+    assert.equal(JSON.stringify(g.settings),snapshot);
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.fontaineStop.id,id);
+    assert.equal(g.checkpoint.via,null);
+    pairs.add(id+"/"+source);
+    cases++;
+  }
+  assert.equal(cases,298);
+  assert.equal(pairs.size,100);
+  g.close();
+});
+
+for(const {name,worlds,plans,runs,skipped} of walkSuites) test(name+" task returns retain each unfinished entrance after skipping the first stop and changing maps",async()=>{
+  const [land,sea=natlanWorlds[1]]=worlds;
+  const h=harness({},plans),g=h.guide;
+  await g.start();
+  let cases=0;
+  for(const route of worlds.flatMap(runs)) for(const [i,p] of route.points.entries()) {
+    const next=route.points[i+1], steps=p.script.via;
+    if(steps.length<2 || next?.sectionId!==p.sectionId) continue;
+    // A private climb / trigger on an old video point need not be replayed
+    // to reach a later marker. Only shared doors carry over on these tests.
+    if(name==="Mondstadt" && !steps.slice(1).every(v=>v.neededFor?.includes(next.id))) continue;
+    for(let k=0;k<steps.length;k++) {
+      const label=route.id+" / "+p.id+" / "+k;
+      g.applySave(fieldStart(route,p.id));
+      for(let j=0;j<k;j++)g.confirmComplete();
+      g.move("visit");
+      g.rememberTask();
+      g.configure({route:(route.mapId===2 ? sea : land).main.id});
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      g.showReturn(true);
+      assert.equal(g.returning.view.mapId,route.mapId,label);
+      assert.equal(g.returning.end,k,label);
+      const leg=s=>[s.name,s.mode,s.x,s.y];
+      const approach=name==="Mondstadt" ? [...steps,...next.script.via] : steps;
+      assert.deepEqual(Array.from(g.returning.steps.slice(0,-1),leg),Array.from(approach,leg),label);
+      for(let j=0;j<=k;j++)g.confirmComplete();
+      assert.equal(g.returning,undefined,label);
+      assert.equal(g.fieldStop.id,next.id,label);
+      // Only confirming a warp can advance the active route action.
+      assert.deepEqual(leg(g.checkpoint.via),leg(steps[Math.max(k,1)]),label);
+      assert.deepEqual([...g.settings.ledger.visited],[p.id],label);
+      assert.equal(g.settings.ledger.confirmed.length,0,label);
+      cases++;
+    }
+  }
+  assert.equal(cases,skipped);
+  g.close();
+});
+
+test("Fontaine source lookups reach all 235 choices, including pending and checked items, without awarding parents",async()=>{
+  const g=harness({},fontainePlans).guide;
+  await g.start();
+  let count=0;
+  for(const [target,need] of fontaineLinks.needs) {
+    const d=fontaineWorlds[Number(target>fontaineLinks.seaOffset)];
+    const r=fontaineRuns(d).find(v=>v.points.some(p=>p.id===target));
+    g.applySave(fieldStart(r,target));
+    assert.equal(g.fontaineNeed,need);
+    for(const source of need.ids) {
+      const dest=g.fieldSource(source);
+      assert.equal(dest.route.id,d.main.id);
+      assert.equal(dest.route.points[dest.index].id,source);
+      assert.equal(dest.nearby,false);
+      count++;
+    }
+    const id=need.ids[0];
+    const retry=fieldStart(r,target);
+    retry.ledger.visited=[id];
+    retry.ledger.reasons={[id]:"water"};
+    g.applySave(retry);
+    assert.equal(g.fieldSource(id),undefined);
+    assert.equal(g.fieldSource(id,true).pending,true);
+    g.leaveField(id,id+1);
+    assert.equal(g.fontaineStop.id,target);
+    g.leaveField(id,id);
+    assert.equal(g.fontaineStop.id,id);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    const back=g.fieldDestinations.find(x=>x.mark.id===target);
+    if(back) {
+      g.returnToField(back.mark);
+      assert.equal(g.checkpoint.via.mode,"teleport");
+    } else {
+      // Consecutive stops on the same walk can already be at the reward.
+      assert.equal(g.route.id,r.id);
+      assert.equal(r.points[g.progress.index-1]?.id,id);
+    }
+    assert.equal(g.fontaineStop.id,target);
+    assert.equal(g.fieldSource(id,true),undefined);
+    const snapshot=JSON.stringify(g.settings.ledger);
+    g.showCheckedSource(id,target);
+    assert.equal(g.returning.trip,"recheck");
+    assert.equal(g.returning.view.mapId,d.plan.mapId);
+    while(g.returning.trip==="recheck")g.confirmComplete();
+    assert.equal(g.returning.view.points[0].id,target);
+    g.finishReturn();
+    assert.equal(JSON.stringify(g.settings.ledger),snapshot);
+    assert.deepEqual([...g.settings.ledger.confirmed],[id]);
+  }
+  assert.equal(count,235);
+  g.close();
+});
+
+test("Fontaine borrows both maps, restores the original route cursor, and keeps the two kinds of markers separate",async()=>{
+  const [land,sea]=fontaineWorlds;
+  const h=harness({},fontainePlans),g=h.guide;
+  await g.start();
+  const fresh=fieldStart(land.route("otters"),50284);
+  fresh.ledger.cursor[land.main.id]=50088;
+  fresh.ledger.cursor[sea.main.id]=340068626;
+  g.applySave(fresh);
+  g.leaveField(50314);
+  assert.equal(g.fontaineStop.id,50314);
+  g.configure({route:sea.route("octopus").id});
+  assert.equal(g.settings.ledger.cursor[land.main.id],50088);
+  g.move(g.route.points.findIndex(p=>p.id===340068707));
+  g.leaveField(340068792);
+  assert.equal(g.fontaineStop.id,340068792);
+  assert.equal(g.displayRoute.mapId,34);
+  assert.equal(g.fontaineStop.script.field,"check");
+  await g.saving;
+  const r=harness(structuredClone(h.saved.at(-1)),fontainePlans).guide;
+  await r.start();
+  assert.equal(r.fontaineStop.id,340068792);
+  assert.equal(r.returnsFor(land.plan.id)[0].mark.id,50284);
+  assert.equal(r.returnsFor(sea.plan.id)[0].mark.id,340068707);
+  while(r.checkpoint.via)r.confirmComplete();
+  r.confirmComplete();
+  assert.equal(r.localReturn.id,340068707);
+  r.returnToField(r.localReturn,{onSite:true});
+  assert.equal(r.route.id,sea.route("octopus").id);
+  assert.equal(r.checkpoint.via,null);
+  assert.equal(r.settings.ledger.cursor[sea.main.id],340068626);
+  r.returnToField(r.returnsFor(land.plan.id)[0].mark,{planId:land.plan.id});
+  assert.equal(r.displayRoute.mapId,2);
+  assert.equal(r.fontaineStop.id,50284);
+  assert.equal(r.checkpoint.via.mode,"teleport");
+  assert.deepEqual([...r.settings.ledger.confirmed],[340068792]);
+  g.close();r.close();
+});
+
+// The route used to find the prerequisite may have its own unfinished
+// entrance. Neither reopening the detour nor leaving it may take that slot.
+for (const via of ["task","history"]) test("Fontaine "+via+" returns preserve a borrowed walk through map switches in both directions",async()=>{
+  for(const [d,other,key,home,stage,reward,source] of [
+    [fontaineWorlds[0],fontaineWorlds[1],"otters",55917,2,50284,50314],
+    [fontaineWorlds[1],fontaineWorlds[0],"octopus",340068794,1,340068707,340068792],
+  ]) {
+    const main=d.main,side=d.route(key);
+    const h=harness(fieldStart(main,home),fontainePlans),g=h.guide;
+    await g.start();
+    const reload=async()=>{await g.saving;g.applySave(structuredClone(h.saved.at(-1)));};
+    const detour=()=>{
+      g.configure({route:side.id});
+      g.move(side.points.findIndex(p=>p.id===reward));
+      g.leaveField(source);
+      assert.equal(g.fontaineStop.id,source);
+    };
+    const restore=id=>{
+      if(via==="task") {g.showReturn(true);assert.equal(g.returning.view.mapId,main.mapId);g.finishReturn();}
+      else g.restoreBookmark(g.bookmarks.find(b=>b.mark.id===id).mark);
+      assert.equal(g.fontaineStop.id,id);
+    };
+    for(let k=0;k<stage;k++)g.confirmComplete();
+    const atHome=structuredClone(g.checkpoint.last);
+    detour();
+    g.confirmComplete();
+    if(via==="task") g.rememberTask();
+    g.configure({route:other.main.id});
+    if(via==="task") for(let i=0;i<12;i++)g.move(i);
+    await reload();
+    restore(source);
+    assert.equal(g.checkpoint.index,1);
+    assert.equal(g.settings.inazumaTrip?.cursor,home);
+    await reload();
+    g.returnToField(g.fieldDestinations.find(row=>row.mark.id===reward).mark);
+    assert.equal(g.route.id,side.id);
+    g.configure({route:main.id});
+    assert.equal(g.fontaineStop.id,home);
+    assert.deepEqual(structuredClone(g.checkpoint.last),atHome);
+    // The inverse jump must end the loan even though the route ID is unchanged.
+    g.forgetTask();
+    if(via==="task")g.rememberTask();
+    detour();
+    await reload();
+    restore(home);
+    assert.equal(g.settings.inazumaTrip,undefined);
+    assert.equal(g.checkpoint.index,stage);
+    g.confirmComplete();
+    g.configure({route:other.main.id});
+    await reload();
+    g.configure({route:main.id});
+    assert.equal(g.fontaineStop.id,home);
+    assert.equal(g.checkpoint.index,stage+1);
+    assert.equal(g.settings.ledger.visited.length+g.settings.ledger.confirmed.length,0);
+    g.close();
+  }
+});
+
+test("all Fontaine specialty detours can be reopened without replacing the main walk's progress",async()=>{
+  const h=harness({},fontainePlans),g=h.guide;
+  await g.start();
+  const reload=async()=>{await g.saving;g.applySave(structuredClone(h.saved.at(-1)));};
+  let cases=0,nested=0,shared=0;
+  for(const r of fontaineWorlds.flatMap(fontaineRuns)){
+    const [d,other,home,stage]=r.mapId===2 ? [...fontaineWorlds,55917,2] : [...fontaineWorlds.toReversed(),340068794,1];
+    if(r===d.main)continue;
+    const elsewhere=other.main.points[1].id;
+    for(const [i,p] of r.points.entries()) for(const source of fontaineLinks.needs.get(p.id)?.ids ?? []) {
+      for(const via of ["task","history"]) {
+        const label=r.id+" / "+p.id+" → "+source+" / "+via;
+        const initial=fieldStart(d.main,home);
+        // A walk waiting at the source itself hasn't marked it pending yet.
+        initial.ledger.visited=source===home ? [elsewhere] : [elsewhere,source];
+        initial.ledger.reasons={[elsewhere]:"coop",[source]:"water"};
+        g.applySave(initial);
+        for(let k=0;k<stage;k++)g.confirmComplete();
+        g.configure({route:r.id});
+        g.move(i);
+        g.leaveField(source,source===home ? undefined : source);
+        assert.equal(g.checkpoint.via.mode,"teleport",label);
+        g.confirmComplete();
+        if(via==="task")g.rememberTask();
+        g.configure({route:other.main.id});
+        await reload();
+        if(via==="task") {g.showReturn(true);assert.ok(g.returning,label);g.finishReturn();}
+        else g.restoreBookmark(g.bookmarks.find(b=>b.mark.id===source).mark);
+        assert.equal(g.checkpoint.index,1,label);
+        assert.equal(g.fontaineStop.id,source,label);
+        assert.equal(g.settings.inazumaTrip?.cursor,home,label);
+        const next=fontaineLinks.needs.get(source)?.ids[0];
+        if(next) {
+          g.leaveField(next);
+          assert.equal(g.fontaineStop.id,next,label);
+          g.configure({route:other.main.id});
+          await reload();
+          const mid=g.returnsFor(d.plan.id).find(t=>t.mark.id===source);
+          g.returnToField(mid.mark,{planId:d.plan.id});
+          assert.equal(g.fontaineStop.id,source,label);
+          assert.equal(g.settings.inazumaTrip?.cursor,home,label);
+          nested++;
+        }
+        while(g.checkpoint.via)g.confirmComplete();
+        g.confirmComplete();
+        g.returnToField(g.fieldDestinations.find(t=>t.mark.id===p.id).mark);
+        assert.equal(g.fontaineStop.id,p.id,label);
+        assert.equal(g.route.id,r.id,label);
+        assert.equal(g.settings.ledger.cursor[d.main.id],home,label);
+        g.configure({route:d.main.id});
+        if(home===source) {
+          assert.equal(g.progress.index,d.main.points.findIndex(t=>t.id===home)+1,label);
+          assert.equal(g.checkpoint.via.mode,"teleport",label);
+          shared++;
+        } else {
+          assert.equal(g.fontaineStop.id,home,label);
+          assert.equal(g.checkpoint.index,stage,label);
+        }
+        assert.deepEqual([...g.settings.ledger.confirmed],[source],label);
+        assert.deepEqual([...g.settings.ledger.visited],[elsewhere],label);
+        assert.deepEqual(structuredClone(g.settings.ledger.reasons),{[elsewhere]:"coop"},label);
+        cases++;
+        await g.saving;
+        h.saved.length=0;
+        h.loads.length=0;
+      }
+    }
+  }
+  assert.deepEqual([cases,nested,shared],[1116,92,12]);
+  g.close();
+});
+
+test("an active 0.12.1 Fontaine loan survives opening either old return after an upgrade",async()=>{
+  const [land,sea]=fontaineWorlds;
+  const h=harness(fieldStart(land.main,55917),fontainePlans),g=h.guide;
+  await g.start();
+  g.confirmComplete();g.confirmComplete();
+  g.configure({route:land.route("otters").id});
+  g.move(g.route.points.findIndex(p=>p.id===50284));
+  g.leaveField(50314);
+  g.confirmComplete();
+  g.rememberTask();
+  await g.saving;
+  const old=structuredClone(h.saved.at(-1));
+  for(const row of [old.taskReturn,...old.checkpoints.latest,...old.checkpoints.history])delete row.borrowed;
+  for(const via of ["task","history"]) {
+    g.applySave(old);
+    g.configure({route:sea.main.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    if(via==="task"){g.showReturn(true);g.finishReturn();}
+    else g.restoreBookmark(g.bookmarks.find(b=>b.mark.id===50314).mark);
+    assert.equal(g.fontaineStop.id,50314);
+    assert.equal(g.settings.inazumaTrip?.cursor,55917);
+    g.returnToField(g.fieldDestinations.find(t=>t.mark.id===50284).mark);
+    g.configure({route:land.main.id});
+    assert.equal(g.fontaineStop.id,55917);
+    assert.equal(g.checkpoint.via.mode,"portal");
+  }
+  assert.equal(old.taskReturn.borrowed,undefined);
+  assert.ok(old.checkpoints.history.every(c=>!c.borrowed));
+  g.close();
+});
+
+test("rechecking a pending Fontaine bookmark after a map change keeps the ongoing portal or cave step",async()=>{
+  for(const [d,other,home,stage,pending] of [
+    [fontaineWorlds[0],fontaineWorlds[1],55917,2,50314],
+    [fontaineWorlds[1],fontaineWorlds[0],340068794,1,340068792],
+  ]) for(const via of ["task","history"]) {
+    const r=d.main;
+    const initial=fieldStart(r,pending);
+    const elsewhere=other.main.points[1].id;
+    initial.ledger.visited=[elsewhere];
+    initial.ledger.reasons={[elsewhere]:"coop"};
+    const h=harness(initial,fontainePlans),g=h.guide;
+    await g.start();
+    if(via==="task")g.rememberTask();
+    g.move("visit");
+    g.move(r.points.findIndex(p=>p.id===home));
+    for(let i=0;i<stage;i++)g.confirmComplete();
+    const atHome=structuredClone(g.checkpoint.last);
+    g.configure({route:other.main.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    if(via==="task") {g.showReturn(true);while(g.returning)g.confirmComplete();}
+    else g.restoreBookmark(g.bookmarks.find(b=>b.mark.id===pending).mark);
+    assert.equal(g.fontaineStop.id,pending);
+    assert.ok(g.checkpoint.rewardOnly);
+    assert.equal(g.settings.ledger.cursor[r.id],home);
+    assert.deepEqual([...g.settings.ledger.visited],[elsewhere,pending]);
+    g.confirmComplete();
+    assert.equal(g.fontaineStop.id,home);
+    assert.deepEqual(structuredClone(g.checkpoint.last),atHome);
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.fontaineStop.id,home);
+    assert.equal(g.checkpoint.index,stage);
+    assert.deepEqual([...g.settings.ledger.confirmed],[pending]);
+    assert.deepEqual(structuredClone(g.settings.ledger.reasons),{[elsewhere]:"coop"});
+    g.close();
+  }
+});
+
+test("Fontaine changes terrain mid-walk without inheriting a stale position or duplicating the reward",async()=>{
+  const [d]=fontaineWorlds;
+  const h=harness({},fontainePlans),g=h.guide;
+  await g.start();
+  for(const [key,id] of [["lab",54137],["tower",56337]]) {
+    const initial=fieldStart(d.main,id);
+    initial.ledger.confirmed=[50088];initial.ledger.visited=[50309];
+    g.applySave(initial);
+    const after=g.fontaineStop;
+    while(g.checkpoint.via)g.confirmComplete();
+    g.setTerrain(key,true);
+    const before=g.fontaineStop;
+    assert.notEqual(after.x,before.x);
+    assert.equal(before.id,after.id);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    g.showReturn();
+    assert.equal(g.returning.steps.at(-1).x,before.x);
+    g.setTerrain(key,false);
+    assert.equal(g.fontaineStop.x,before.x);
+    g.finishReturn();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.fontaineStop.x,before.x);
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    g.setTerrain(key,false);
+    assert.deepEqual([...g.settings.ledger.confirmed],[50088,id]);
+    assert.deepEqual([...g.settings.ledger.visited],[50309]);
+    assert.equal(g.route.points.find(p=>p.id===id).x,after.x);
+  }
+  g.close();
+});
+
+test("Fontaine task flags follow the active terrain without overwriting the original fix",async()=>{
+  const [land,sea]=fontaineWorlds;
+  const h=harness({},fontainePlans),g=h.guide;
+  await g.start();
+  let cases=0;
+  for(const p of land.main.points) {
+    const key=p.chapter.gate;
+    if(key!=="lab" && key!=="tower") continue;
+    g.applySave(fieldStart(land.main,p.id));
+    while(g.checkpoint.via)g.confirmComplete();
+    g.begin();
+    await flush();
+    const tracker=h.trackers.at(-1);
+    const fix={x:p.x+.345,y:p.y+.23,score:.92,margin:.11,span:120};
+    for(let i=1;i<=4;i++) {
+      h.clock(100000+cases*5000+i*400);
+      await tracker.output({fix,heading:0,status:"ok"});
+    }
+    g.rememberTask();
+    const saved=structuredClone(g.taskDestination.mark);
+    assert.equal(saved.x,fix.x);
+    assert.equal(saved.y,fix.y);
+    assert.equal(saved.via,1);
+    g.setTerrain(key,true);
+    g.configure({route:sea.main.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    const pin=g.taskDestination.mark;
+    assert.equal(pin.id,p.id);
+    assert.equal(pin.x,undefined);
+    assert.equal(pin.y,undefined);
+    assert.equal(pin.via,0);
+    g.showReturn(true);
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.equal(g.returning.steps.at(-1).x,g.fontaineStop.x);
+    assert.notEqual(g.fontaineStop.x,p.x);
+    assert.equal(g.taskDestination.mark.x,undefined);
+    g.finishReturn();
+    g.setTerrain(key,false);
+    assert.deepEqual(structuredClone(g.taskDestination.mark),saved);
+    assert.equal(g.settings.ledger.confirmed.length+g.settings.ledger.visited.length,0);
+    cases++;
+  }
+  assert.equal(cases,12);
+  g.close();
+});
+
+test("Fontaine feeding and return reminders survive a sea visit and do not imply completion",async()=>{
+  const [land,sea]=fontaineWorlds;
+  const h=harness({...fieldStart(land.main,50309),feeding:6,earlierTerrain:["tower","tower","bogus"]},fontainePlans);
+  const g=h.guide;
+  await g.start();
+  assert.equal(g.settings.feeding,0);
+  assert.deepEqual([...g.settings.earlierTerrain],["tower"]);
+  g.configure({feeding:5,fontaineDone:["dive","machine0","mineral1"]});
+  assert.equal(g.departureReminder,undefined);
+  g.deferVisit(50309);
+  assert.notEqual(g.fontaineStop.id,50309);
+  g.configure({route:sea.main.id});
+  assert.match(g.departureReminder,/古堡/);
+  await g.saving;
+  g.applySave(structuredClone(h.saved.at(-1)));
+  assert.equal(g.settings.feeding,5);
+  g.returnToField(g.returnsFor(land.plan.id)[0].mark,{planId:land.plan.id});
+  assert.equal(g.fontaineStop.id,50309);
+  assert.equal(g.settings.ledger.confirmed.length+g.settings.ledger.visited.length,0);
+  g.move("visit");
+  assert.equal(g.settings.ledger.reasons[50309],"day");
+  g.close();
+});
+
 function liyuePlan() {
   const data=dataFile;
   const {withLiyueExtras,addFieldWalks}=fields["./liyueField"];
@@ -553,6 +2134,354 @@ function liyuePlan() {
   const source=sources.find(p=>p.nation==="璃月");
   return addFieldWalks(liyue.liyueWalks(video,joinLiyue(video),source.all.points),source);
 }
+
+const allMaps=[mondWorld.plan,liyuePlan(),
+  fields["./mineRoutes"].minePlan(guideSources(dataFile("chasm"),["地下矿区"])[0]),
+  ...inazumaMaps().map(x=>x.plan),sumeru().plan,...fontainePlans,...natlanPlans];
+
+test("country walks include the complete union, prerequisite order and spendable glyphs, without double credits",()=>{
+  const unique=new Set(),extra=new Set(),check=new Set();
+  for (const p of allMaps) {
+    const r=p.collection,ids=new Set(r.points.map(t=>t.id));
+    assert.equal(ids.size,r.points.length);
+    assert.deepEqual(ids,new Set([p.all,...p.variants,...p.sections].flatMap(w=>w.points.map(t=>t.id))));
+    const main=new Set((p.variants.find(v=>v.id===p.id+":complete")??p.all).points.map(t=>t.id));
+    const at=id=>r.points.findIndex(t=>t.id===id);
+    const keys=new Map();
+    for (const [index,t] of r.points.entries()) {
+      assert.ok(t.tip && t.script && !t.tip.includes("{{") && t.anchor);
+      unique.add(t.id);
+      if (!main.has(t.id)) {
+        extra.add(t.id);
+        if (t.script.field==="check") check.add(t.id);
+      }
+      if (t.script.relatedId) {
+        // The exposed core is retrieved after opening its chest.
+        if (t.id===65107) assert.ok(index>at(64920) && index<at(64898));
+        else assert.ok(index<at(t.script.relatedId),String(t.id));
+      }
+      if (r.mapId===7 && /^(键纹|封锁点)/.test(t.name)) {
+        const glyph=t.name.slice(-1),n=(keys.get(glyph)??0)+(t.name.startsWith("键纹")?1:-1);
+        assert.ok(n>=0,"Not enough "+glyph+" for "+t.id);keys.set(glyph,n);
+      }
+    }
+    if (r.mapId===7) {
+      assert.deepEqual([...keys.values()],[0,0,0,0,0]);
+      for (const g of inazumaProgress.sealGroups) for (const id of [...g.day,...g.night]) assert.ok(at(id)<at(g.reward));
+    }
+    if (p.id==="guide:稻妻") for(const id of inazumaProgress.poolCrates) assert.ok(at(id)<at(17756));
+    if (p.id==="guide:璃月") assert.ok(at(66981)<at(64882) && at(64882)<at(65061));
+    if (p.id==="guide:须弥") assert.equal(at(30585),at(28839)+1);
+    if (p.id==="guide:枫丹") assert.equal(at(55036),at(53963)+1);
+  }
+  assert.deepEqual([unique.size,extra.size,check.size],[10984,1613,122]);
+});
+
+test("revisiting a legacy observation can enter a full country without changing the original file",async()=>{
+  const r=allMaps[1].all;
+  const first=r.points[7].id, next=r.points[75].id;
+  const old={route:r.id,ledger:{cursor:{[r.id]:next},confirmed:[],visited:[first],reasons:{[first]:"coop"}}};
+  for (const fail of [false,true]) {
+    const h=harness(old,allMaps),g=h.guide;
+    await g.start();
+    if(fail) h.rpc.save_smart_progress=async()=>{throw Error("disk full")};
+    await g.openRevisit("p"+first);
+    assert.equal(g.inCopy,!fail);
+    assert.equal(!!g.progress.reviewing,!fail);
+    if (fail) {
+      assert.ok(g.switchError);
+      assert.equal(g.route.id,r.id);
+    } else {
+      assert.equal(g.route.id,allMaps[1].collection.id);
+      assert.equal(g.route.points[g.progress.index].id,first);
+      g.confirmComplete();
+      assert.equal(g.route.points[g.progress.index].id,next);
+      assert.deepEqual(Array.from(g.settings.ledger.confirmed),[first]);
+      assert.ok(await g.switchSave());
+    }
+    assert.equal(g.route.points[g.progress.index].id,next);
+    assert.deepEqual(Array.from(g.settings.ledger.visited),[first]);
+    await g.saving;
+    assert.equal(h.saved.length,0);
+    g.close();
+  }
+});
+
+test("a raw map cursor at either version of a changed reward enters the country at that same reward",async()=>{
+  const raw=buildPlans(dataFile("atlas"));
+  const ids=new Map(allMaps.flatMap(plan=>plan.collection.points.map(t=>[t.id,plan])));
+  let checked=0;
+  for(const p of raw.filter(r=>r.kind==="mixed")) for(const {id} of p.all.points) {
+    const key=journey.ledgerId(id);
+    if(key===id) continue;
+    const own=ids.get(key);
+    assert.ok(own);
+    const initial={route:p.id,ledger:{cursor:{[p.id]:id},confirmed:[],visited:[]}};
+    const h=harness(initial,[p,own]),g=h.guide;
+    await g.start();
+    assert.ok(await g.selectCountry(own.id));
+    assert.equal(g.route.points[g.progress.index].id,key);
+    assert.equal(g.settings.ledger.cursor[p.id],id);
+    g.move("visit");
+    assert.equal(g.revisits.length,1);
+    assert.equal(g.revisits[0].point.id,key);
+    g.configure({route:p.id});
+    g.move("review");
+    assert.ok(g.progress.visited.includes(id));
+    g.move(p.all.points.findIndex(t=>t.id===id));
+    g.rememberTask();
+    assert.equal(g.taskDestination.mark.id,id);
+    g.confirmComplete();
+    assert.equal(g.taskDestination,undefined);
+    assert.equal(g.revisits.length,0);
+    assert.deepEqual(Array.from(g.settings.ledger.confirmed),[key]);
+    await g.saving;
+    assert.equal(h.saved.length,0);
+    g.close();
+    checked++;
+  }
+  assert.equal(checked,17);
+});
+
+test("country switch protects a real legacy cursor in a separate copy even from a mid-action or partial old guide",async()=>{
+  for(const p of allMaps) {
+    const r=p.variants.find(v=>v.id===p.id+":complete")??p.all;
+    const t=r===allMaps[1].variants.find(v=>v.id.endsWith(":complete")) ? r.points.find(p=>p.id===4739) :
+      r.points.slice(10).find(t=>t.script.via?.length);
+    const initial=fieldStart(r,t.id);
+    initial.ledger.visited.push(r.points[0].id);
+    initial.ledger.confirmed.push(r.points[1].id);
+    const h=harness(initial,allMaps),g=h.guide;
+    await g.start();
+    g.shiftAction(1);
+    await g.saving;
+    const saved=structuredClone(h.saved.at(-1)),count=h.saved.length;
+    assert.equal(g.protectLegacy,true);
+    const id=g.country.id;
+    assert.ok(await g.selectCountry(id));
+    assert.equal(g.inCopy,true);
+    assert.equal(g.route.id,p.collection.id);
+    assert.equal(g.route.points[g.progress.index].id,t.id);
+    assert.equal(g.checkpoint.index,1);
+    assert.equal(g.countryTotals.pending,1);
+    assert.equal(g.settings.ledger.cursor[r.id],t.id);
+    g.move("visit");
+    await g.saving;
+    assert.equal(h.saved.length,count);
+    assert.ok(await g.switchSave());
+    assert.equal(g.route.id,r.id);
+    assert.equal(g.checkpoint.index,1);
+    assert.deepEqual(structuredClone(h.saved.at(-1)),saved);
+    assert.ok(await g.switchSave());
+    assert.ok(g.settings.ledger.visited.includes(t.id));
+    g.close();
+  }
+});
+
+test("country transitions wait for confirmation, survive shutdown, keep pending and return to mine and relics",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  assert.deepEqual(Array.from(g.countries,c=>collection.totals(c,g.settings.ledger).total),[1032,2114,1534,2767,1759,1802]);
+  for (const c of g.countries.filter(c=>c.walks.length===2)) {
+    const [land,side]=c.walks;
+    const leave=side.mapId===9 ? [24961,90025500] : side.mapId===36 ? [82674,82939,82938,360084429] : [];
+    const todo=[...leave,side.points.at(-1).id];
+    const visited=[land.points[3].id];
+    const confirmed=[...land.points,...side.points].map(p=>p.id).filter(id=>!visited.includes(id)&&!todo.includes(id));
+    g.applySave({route:land.id,ledger:{confirmed,visited,cursor:{},reasons:{[visited[0]]:"coop"}}});
+    let transfers=0;
+    const order=[];
+    for(let i=0;i<35;i++){
+      const hand=g.crossingMap;
+      if (!hand && g.finished) break;
+      const before=g.countryTotals.open;
+      if (hand) {
+        transfers++;
+        assert.equal(g.route.mapId===side.mapId,hand.to===land.id);
+        g.continueMap("wrong");
+        assert.equal(g.crossingMap,hand);
+        g.move("visit",true);
+        assert.equal(g.countryTotals.open,before);
+      } else if(!g.checkpoint.via) order.push(g.route.points[g.progress.index].id);
+      g.confirmComplete();
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      if(hand) {
+        assert.equal(g.route.id,hand.to);
+        assert.equal(g.countryTotals.open,before);
+      }
+    }
+    assert.equal(transfers,side.mapId===9 ? 3 : side.mapId===36 ? 2 : 1);
+    if(side.mapId===9) assert.deepEqual(order.slice(0,2),[90025500,24961]);
+    if(side.mapId===36) assert.deepEqual(order.slice(-3),[82674,82939,82938]);
+    assert.equal(g.countryTotals.open,0);
+    assert.equal(g.countryTotals.pending,1);
+    assert.equal(g.revisits.length,1);
+    assert.match(g.revisits[0].detail,/双人/);
+    g.openRevisit(g.revisits[0].key);
+    assert.ok(g.progress.reviewing);
+    assert.equal(g.route.points[g.progress.index].id,visited[0]);
+    g.confirmComplete();
+    assert.equal(g.countryTotals.pending,0);
+    assert.equal(g.revisits.length,0);
+  }
+  g.close();
+});
+
+test("a return from another country still asks to switch charts until the player actually confirms", async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  for (const country of g.countries.filter(c=>c.walks.length===2)) {
+    const [land,side]=country.walks;
+    const last=land.points.at(-1).id;
+    const open=side.points[3].id;
+    const cursor={[land.id]:last,[side.id]:open};
+    const confirmed=land.points.slice(0,-1).map(p=>p.id);
+    // An old visit to the underground map must not cause an automatic
+    // switch, nor should we ask twice after actually changing charts.
+    g.applySave({route:side.id,ledger:{confirmed,visited:[],cursor}});
+    g.shiftAction(1);
+    const via=g.checkpoint.index;
+    g.configure({route:land.id});
+    for (let i=0;i<12 && !g.crossingMap;i++) g.confirmComplete();
+    assert.equal(g.crossingMap?.to,side.id);
+    for(const switched of [false,true]) {
+      if (switched) g.continueMap(side.id);
+      await g.selectCountry("guide:蒙德");
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      assert.ok(await g.selectCountry(country.id));
+      assert.equal(g.route.id,switched ? side.id : land.id,country.title);
+      assert.equal(g.crossingMap?.to,switched ? undefined : side.id);
+      if (switched) {
+        assert.equal(g.route.points[g.progress.index].id,open);
+        assert.equal(g.checkpoint.index,via);
+      }
+    }
+  }
+  g.close();
+});
+
+test("a border revisit keeps the active country and returns to its own cursor", async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  const [mond,ly]=allMaps.map(p=>p.collection);
+  const border=ly.points.filter(p=>mond.points.some(m=>m.id===p.id)).map(p=>p.id);
+  assert.equal(border.length,24);
+  for (const [r,id] of [[ly,11569],[mond,7364]]) {
+    g.applySave({route:r.id,ledger:{confirmed:[],visited:border,cursor:{[r.id]:id}}});
+    assert.equal(g.revisits.length,24);
+    assert.ok(g.revisits.every(t=>t.route===r.id));
+    await g.openRevisit("p6451");
+    assert.equal(g.route.id,r.id);
+    assert.equal(g.route.points[g.progress.index].id,6451);
+    g.move("review");
+    assert.equal(g.route.points[g.progress.index].id,id);
+  }
+  g.close();
+});
+
+test("a deferred Nine Pillars segment never blocks the underground entrance or the optional barrel passage",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  const [surface,mine]=allMaps.slice(1,3).map(p=>p.collection);
+  const blocked=surface.points.filter(t=>t.sectionId===liyue.PILLARS).map(t=>t.id);
+  const last=mine.points.at(-1).id;
+  for (const state of ["through","postpone","recorded","pending"]) {
+    const todo=[...blocked,90025500,last];
+    if(state!=="recorded") todo.push(24961);
+    const visited=state==="pending"?[24961]:[];
+    const confirmed=[...surface.points,...mine.points].map(p=>p.id).filter(id=>!todo.includes(id));
+    const save={route:surface.id,ledger:{cursor:{[surface.id]:blocked[0]},confirmed,visited}};
+    g.applySave(save);
+    assert.equal(g.needsStones,true);
+    assert.equal(g.crossingMap,undefined);
+    g.leavePillars(false);
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.crossingMap?.to,mine.id,state);
+    assert.equal(g.pillarsDestination.id,blocked[0]);
+    assert.equal(g.countryTotals.open,todo.length-visited.length);
+    const arrivals=[];
+    for (let i=0;i<20;i++) {
+      if (!g.crossingMap && g.needsStones) break;
+      if (g.crossingMap?.optional && state==="postpone") g.postponePassage();
+      else {
+        if (!g.crossingMap && !g.checkpoint.via) arrivals.push(g.route.points[g.progress.index].id);
+        g.confirmComplete();
+      }
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+    }
+    assert.deepEqual(arrivals,state==="through"?[90025500,24961,last]:state==="postpone"?[90025500,last,24961]:[90025500,last]);
+    assert.equal(g.countryTotals.open,blocked.length);
+    assert.equal(g.countryTotals.pending,visited.length);
+    assert.equal(g.needsStones,true);
+    assert.equal(g.revisits.filter(row=>row.kind==="pillars").length,1);
+    assert.equal(g.route.id,surface.id);
+    assert.ok(!blocked.some(id=>g.settings.ledger.confirmed.includes(id)));
+  }
+  g.close();
+});
+
+test("a final automatic observation shows the next map and keeps undo, confirmation and pending distinct",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  for (const c of g.countries.filter(c=>c.walks.length===2)) {
+    const [land,side]=c.walks;
+    const last=land.points.at(-1).id;
+    const start={route:land.id,ledger:{cursor:{[land.id]:last},confirmed:land.points.slice(0,-1).map(t=>t.id),visited:[]}};
+    // Prerequisites already in the bag, only the last mainland stop remains.
+    start.ledger.confirmed.push(...side.points.slice(0,-1).map(t=>t.id));
+    g.applySave(start);
+    g.move("visit",true);
+    assert.equal(g.crossingMap.to,side.id);
+    assert.equal(g.countryTotals.pending,1);
+    g.correctLast(true);
+    assert.equal(g.crossingMap,undefined);
+    assert.equal(g.route.points[g.progress.index].id,last);
+    g.move("visit",true);
+    g.confirmComplete();
+    assert.equal(g.route.id,land.id);
+    assert.ok(g.settings.ledger.confirmed.includes(last));
+    assert.equal(g.countryTotals.pending,0);
+    g.confirmComplete();
+    assert.equal(g.route.id,side.id);
+    g.applySave(start);
+    g.move("visit",true);
+    g.continueMap(side.id);
+    assert.equal(g.route.id,side.id);
+    assert.equal(g.countryTotals.pending,1);
+    assert.equal(g.recentIndex,-1);
+    assert.equal(g.revisits[0].point.id,last);
+  }
+  g.close();
+});
+
+test("country revisits merge multiple worlds and a task detour without replacing the primary progress",async()=>{
+  const route=allMaps[0].collection;
+  const initial=fieldStart(route,7364);
+  initial.ledger.visited.push(50284,360084429,6451);
+  initial.inazumaReturns=[{route:route.id,id:7592},{route:allMaps[6].collection.id,id:50284}];
+  const h=harness(initial,allMaps),g=h.guide;
+  await g.start();
+  assert.equal(g.revisits.length,4);
+  g.shiftAction(1);
+  const mark=g.checkpoint.last;
+  g.openRevisit("p360084429");
+  assert.equal(g.route.mapId,36);
+  assert.equal(g.route.points[g.progress.index].id,360084429);
+  g.move("review");
+  await g.selectCountry("guide:蒙德");
+  assert.equal(g.route.points[g.progress.index].id,7364);
+  assert.equal(g.checkpoint.index,mark.via);
+  g.openRevisit("d7592");
+  assert.equal(g.mondStop.id,7592);
+  assert.equal(g.revisits.length,3);
+  assert.deepEqual([...g.settings.ledger.visited],initial.ledger.visited);
+  assert.equal(g.settings.ledger.confirmed.length,0);
+  g.close();
+});
 
 function oldWalk(plan, n=55) {
   const {id,points}=plan.all;
@@ -703,9 +2632,10 @@ test("a connected surface leg starts at the real last stop, survives a reload an
 });
 
 test("Sumeru passes only confirmed shared entrances and preserves the final cave or lift step on reload",async()=>{
-  const {plan,main}=sumeru();
-  assert.equal(sumeruLinks.passageLinks.size,9);
+  const {plan,main:complete,route}=sumeru();
+  assert.equal(sumeruLinks.passageLinks.size,15);
   for(const [target,from] of sumeruLinks.passageLinks) {
+    const main=[32875,38812].includes(target) ? route("rocks") : complete;
     const index=main.points.findIndex(p=>p.id===from);
     const next=main.points[index+1];
     assert.equal(next.id,target);
@@ -719,11 +2649,20 @@ test("Sumeru passes only confirmed shared entrances and preserves the final cave
     assert.equal(g.checkpoint.index,total-1);
     assert.equal(g.checkpoint.via.mode,"walk");
     assert.equal(g.checkpoint.via.name,next.script.via.at(-1).name);
+    assert.equal(plannedLeg(g.route,index+1,index,total-1).start.id,from);
+    const pin=main.points[index];
+    assert.equal(g.book.sample(g.route,g.progress,{x:pin.x,y:pin.y,span:120,score:.96,margin:.1},4000).frozen,false);
     assert.deepEqual([...g.settings.ledger.confirmed],[from]);
     const again=harness(structuredClone({...g.settings,checkpoints:g.book.data}),[plan]).guide;
     await again.start();
     assert.equal(again.checkpoint.index,total-1);
+    assert.equal(plannedLeg(again.route,index+1,-1,total-1).start.id,from);
     again.showReturn();
+    assert.deepEqual(plannedLeg(again.returning.view,0,-1,total-1).start,again.returning.steps[total-2]);
+    g.shiftAction(-1);
+    g.confirmComplete();
+    assert.equal(g.checkpoint.index,total-1);
+    assert.equal(plannedLeg(g.route,index+1,index,total-1).start.name,next.script.via.at(-2).name);
     assert.equal(again.returning.steps[0].mode,"teleport");
     assert.equal(again.returning.steps.length,total+1);
     again.finishReturn();
@@ -832,6 +2771,126 @@ test("Sumeru clipboard cross-map directions use mine landmarks, not the mine cur
     assert.equal(g.sumeruStop.id,28841);
     assert.equal(JSON.stringify(g.settings.ledger),previous);
     g.close();
+  }
+});
+
+test("Sumeru temporary trips preserve an in-progress cave, its warp and the original ledger",async()=>{
+  const {plan,main}=sumeru();
+  const h=harness({route:main.id,ledger:{cursor:{[main.id]:33502},confirmed:[41931,36732,36864],visited:[47092]}},[plan]);
+  const g=h.guide;
+  await g.start();
+  g.confirmComplete();
+  const stage=g.checkpoint.index, entrance=g.checkpoint.via.name, ledger=JSON.stringify(g.settings.ledger);
+  assert.equal(stage,1);
+  g.showSumeruTrip("partMissing");
+  g.showSumeruTrip("partHall",true);
+  assert.equal(g.returning,undefined);
+  const done=[];
+  for (const trip of [...trips.partTrips,...trips.utilityTrips]) {
+    const route=trips.sumeruSteps(plan,trip.key);
+    const alternative=trips.sumeruSteps(plan,trip.key,true);
+    g.showSumeruTrip(trip.key);
+    const opening=g.returning;
+    assert.equal(opening.errand.key,trip.key);
+    assert.equal(opening.trip,"sumeru");
+    assert.equal(opening.steps[0].mode,"teleport");
+    assert.equal(opening.steps.length,route.steps.length);
+    assert.equal(opening.errand.alternative,!!alternative);
+    g.showSumeruTrip("tree");
+    g.showSumeruTrip("invalid",true);
+    g.showSurfaceEntrance();
+    g.move("visit");
+    assert.equal(g.returning,opening);
+    if (alternative) {
+      if (opening.end>0) {
+        g.returnStep(1);
+        g.showSumeruTrip(trip.key,true);
+        assert.equal(g.returning.index,1);
+        g.returnStep(-1);
+      }
+      g.showSumeruTrip(trip.key,true);
+      assert.equal(g.returning.errand.alternative,false);
+      assert.equal(g.returning.steps.length,alternative.steps.length);
+      assert.equal(g.returning.steps[0].mode,"teleport");
+      assert.equal(g.returning.view.start.layer,0);
+      assert.equal(g.returning.steps.at(-1).x,opening.steps.at(-1).x);
+      assert.equal(g.returning.steps.at(-1).y,opening.steps.at(-1).y);
+    }
+    const n=g.returning.end;
+    for(let i=0;i<n;i++) g.confirmComplete();
+    assert.deepEqual([...g.settings.sumeruDone],done);
+    if (trips.partTrips.includes(trip)) {
+      done.push(trip.key);
+      g.configure({sumeruDone:[...done]});
+      assert.equal(g.returning.index,n);
+    }
+    g.confirmComplete();
+    assert.equal(g.returning.errand,undefined);
+    assert.equal(g.returning.steps[1].name,entrance);
+    g.finishReturn();
+    assert.equal(g.sumeruStop.id,33502);
+    assert.equal(g.checkpoint.via.name,entrance);
+    assert.equal(g.checkpoint.index,stage);
+    assert.equal(JSON.stringify(g.settings.ledger),ledger);
+  }
+  await g.saving;
+  const reboot=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+  g.close();
+  await reboot.start();
+  assert.deepEqual([...reboot.settings.sumeruDone],done);
+  assert.equal(reboot.checkpoint.via.name,entrance);
+  assert.equal(reboot.sumeruStop.id,33502);
+  assert.equal(reboot.returning,undefined);
+  reboot.close();
+});
+
+test("stone detours retry only the chosen glyph, preserve the main cave and never restore an obelisk automatically",async()=>{
+  const {plan,main,route}=sumeru(),stones=route("stones");
+  for (const [id,ids] of sumeruLinks.stoneSets) {
+    const h=harness({route:main.id,ledger:{cursor:{[main.id]:33502,[stones.id]:id},
+      confirmed:[ids[1]],visited:[ids[0],47092],reasons:{[ids[0]]:"height",47092:"coop"}}},[plan]);
+    const g=h.guide;
+    await g.start();
+    g.confirmComplete();
+    const cave=g.checkpoint.via.name;
+    g.configure({route:stones.id});
+    assert.equal(g.sumeruStop.id,id);
+    assert.ok(!g.fieldSource(ids[1],true));
+    assert.ok(!g.fieldSource(ids[0]));
+    assert.ok(g.fieldSource(ids[0],true).pending);
+    g.leaveField(ids[0],47092);
+    assert.equal(g.sumeruStop.id,id);
+    g.leaveField(ids[0],ids[0]);
+    assert.equal(g.sumeruStop.id,ids[0]);
+    assert.equal(g.obeliskReturn.point.id,id);
+    assert.equal(g.route.id,main.id);
+    assert.deepEqual([...g.settings.ledger.visited],[47092]);
+    assert.equal(g.settings.ledger.reasons[47092],"coop");
+    for(let j=0;j<10 && g.checkpoint.via;j++) g.confirmComplete();
+    assert.equal(g.checkpoint.via,null);
+    g.confirmComplete();
+    assert.match(g.detour.hint,/回尖碑/);
+    g.showSumeruTrip("partTomb");
+    assert.equal(g.obeliskReturn,undefined);
+    g.finishReturn();
+    await g.saving;
+    const r=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+    g.close();
+    await r.start();
+    const saved=r.obeliskReturn;
+    assert.equal(saved.point.id,id);
+    r.returnToField(saved.mark,{onSite:true});
+    assert.equal(r.route.id,main.id);
+    r.returnToField(saved.mark);
+    assert.equal(r.route.id,stones.id);
+    assert.equal(r.sumeruStop.id,id);
+    assert.equal(r.checkpoint.via.mode,"teleport");
+    assert.deepEqual([...r.settings.ledger.confirmed].sort(),ids.slice(0,2).sort());
+    assert.equal(r.fieldDestinations.length,0);
+    r.configure({route:main.id});
+    assert.equal(r.sumeruStop.id,33502);
+    assert.equal(r.checkpoint.via.name,cave);
+    r.close();
   }
 });
 
@@ -960,7 +3019,7 @@ test("camp, co-op, rain and mailbox can be deferred from the field and resumed f
   r.close();
 });
 
-test("all 318 deferrable Sumeru chapters and an earlier island reminder survive saving and changing maps",async()=>{
+test("all 319 deferrable Sumeru chapters and an earlier island reminder survive saving and changing maps",async()=>{
   const {main,plan}=sumeru(),[island]=inazumaMaps();
   const h=harness({route:island.main.id},[plan,island.plan]),g=h.guide;
   await g.start();
@@ -973,7 +3032,7 @@ test("all 318 deferrable Sumeru chapters and an earlier island reminder survive 
     assert.ok(ids.length<main.points.length);
     g.leaveField();
   }
-  assert.equal(ids.length,318);
+  assert.equal(ids.length,319);
   await g.saving;
   const r=harness(structuredClone(h.saved.at(-1)),[plan,island.plan]).guide;
   g.close();
@@ -985,7 +3044,7 @@ test("all 318 deferrable Sumeru chapters and an earlier island reminder survive 
   r.returnToField(rows.at(-1).mark);
   assert.equal(r.fieldStop.id,ids[0]);
   assert.equal(r.checkpoint.via.mode,"teleport");
-  assert.equal(r.fieldDestinations.length,317);
+  assert.equal(r.fieldDestinations.length,ids.length-1);
   r.close();
 });
 
@@ -1272,6 +3331,360 @@ test("deferred flowers and Chouji's first chest are accessible after leaving the
   r.close();
 });
 
+test("Araumi and three trial islands can be approached from an unlocked side without claiming landmarks",async()=>{
+  const [island,deep]=inazumaMaps();
+  const starts=new Map([[47990,12735],[70021593,70021577],[70021594,70021589],[70021592,70021584]]);
+  let seen=new Set(),count=0;
+  for (const {plan,main} of [island,deep]) {
+    const g=harness({route:main.id},[plan]).guide;
+    await g.start();
+    for(const route of plan.variants) for(const [index,p] of route.points.entries()){
+      if(!starts.has(p.anchor.id)) continue;
+      count++;
+      seen.add(p.anchor.id);
+      g.configure({route:route.id});
+      g.move(index);
+      const old=JSON.stringify(g.settings.ledger);
+      const saved=g.checkpoint.index;
+      const path=g.surfaceEntrance;
+      assert.ok(path);
+      const a=main.points.find(t=>t.anchor.id===starts.get(p.anchor.id)).anchor;
+      assert.deepEqual([path[0].x,path[0].y],[a.x,a.y]);
+      assert.equal(path.at(-1).mode,route.mapId===7 ? "portal":"walk");
+      assert.equal(path.length,route.mapId===7 ? 3:5);
+      g.showSurfaceEntrance();
+      assert.equal(g.returning.trip,"entrance");
+      assert.equal(g.returning.view.mapId,route.mapId);
+      g.confirmComplete();g.finishReturn();
+      assert.equal(g.checkpoint.index,saved);
+      g.showReturn();g.showSurfaceEntrance();
+      assert.equal(g.returning.trip,"entrance");
+      assert.equal(g.returning.steps[path.length-1].x,p.anchor.x);
+      const n=g.returning.end+1;
+      for(let j=0;j<n;j++)g.confirmComplete();
+      assert.equal(g.returning,undefined);
+      assert.equal(g.inazumaStop.id,p.id);
+      assert.equal(g.checkpoint.index,1);
+      assert.equal(JSON.stringify(g.settings.ledger),old);
+    }
+    g.close();
+  }
+  assert.deepEqual(seen,new Set(starts.keys()));
+  assert.ok(count>=40);
+});
+
+test("all five library trips keep both maps' progress intact and never tick the book",async()=>{
+  const [island,deep]=inazumaMaps();
+  const h=harness({route:deep.main.id,ledger:{cursor:{[island.main.id]:13760,[deep.main.id]:70021595},
+    confirmed:[70021737,70022358],visited:[70021687,12843]},inazumaDone:["cycle","bookLight"]},[island.plan,deep.plan]);
+  const g=h.guide;
+  await g.start();
+  while(g.checkpoint.via) g.confirmComplete();
+  const state=()=>JSON.stringify([g.route.id,g.settings.ledger,g.settings.inazumaDone,g.settings.inazumaReturns,
+    g.checkpoint.index,g.inazumaStop.id,g.settings.taskReturn]);
+  const saved=state();
+  g.showBook("bad");assert.equal(g.returning,undefined);
+  for(const {key,name} of [...inazumaProgress.books,{key:"library",name:"龙蛇藏归辑录 · 绘真"}]){
+    for(const abort of [true,false]){
+      g.showBook(key);
+      const path=g.returning;
+      assert.equal(path.trip,"book");
+      assert.equal(path.title,name);
+      const expectSite=key==="bookDragon" ? 15145 : key==="library" ? 70022370 : key==="bookLab" ? 70022364 : null;
+      if (expectSite) {
+        const site=(key==="bookDragon" ? island : deep).plan.references.get(expectSite);
+        assert.ok(path.steps.some(s=>s.x===site.x && s.y===site.y));
+        if(key==="bookLab") assert.deepEqual(Array.from(path.steps.slice(1),s=>s.name),
+          ["蛇回捷径","研究所 · 宫地","研究所 · 冰碑"]);
+      }
+      assert.equal(path.view.mapId,key==="bookDragon"?2:7);
+      assert.equal(g.displayAnchors,key==="bookDragon"?island.plan.anchors:deep.plan.anchors);
+      assert.equal(path.steps[0].mode,"teleport");
+      assert.ok(path.steps.every(v=>v.manual && v.tip && Number.isFinite(v.x+v.y)));
+      g.move("collect");g.move("visit");
+      g.returnStep(1);g.returnStep(-1);
+      if(abort) g.finishReturn();
+      else {
+        for(let i=0;i<=path.end;i++)g.confirmComplete();
+        assert.equal(g.returning.trip,undefined);
+        assert.equal(g.returning.view.mapId,7);
+        assert.equal(g.returning.steps.at(-1).x,g.inazumaStop.x);
+        g.finishReturn();
+      }
+      assert.equal(g.returning,undefined);
+      assert.equal(state(),saved);
+    }
+  }
+  g.configure({route:island.main.id});
+  g.showBook("bookDragon");
+  assert.equal(g.returning,undefined);
+  assert.equal(g.inazumaStop.id,13760);
+  g.close();
+});
+
+test("first water level crates can be borrowed in order, then restored through a restart",async()=>{
+  const [island]=inazumaMaps();
+  const {main,plan}=island,crates=island.route("crates");
+  const h=harness({route:main.id,ledger:{cursor:{[main.id]:17756,[crates.id]:crates.points[3].id}}},[plan]);
+  const g=h.guide;
+  await g.start();
+  assert.match(g.departureReminder,/木匣/);
+  g.leaveField(68272,undefined,true);
+  assert.equal(g.inazumaStop.id,17756);
+  while(g.checkpoint.via) g.confirmComplete();
+  g.leaveField(68272,undefined,true);
+  assert.equal(g.inazumaStop.id,68272);
+  assert.equal(g.checkpoint.via,null);
+  g.confirmComplete();
+  await g.saving;
+  const r=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+  g.close();await r.start();
+  assert.equal(r.settings.inazumaTrip.route,crates.id);
+  for(const id of [68273,68270,68271]){
+    assert.equal(r.inazumaStop.id,id);
+    assert.equal(r.poolReturn,undefined);
+    assert.equal(r.checkpoint.via,null);
+    r.confirmComplete();
+  }
+  assert.equal(r.poolReturn.id,17756);
+  assert.match(r.cues.detour,/四只木匣已收/);
+  r.returnToField(r.poolReturn,{onSite:true});
+  assert.equal(r.route.id,main.id);
+  assert.equal(r.checkpoint.via,null);
+  assert.equal(r.inazumaStop.id,17756);
+  assert.equal(r.settings.ledger.cursor[crates.id],crates.points[3].id);
+  assert.deepEqual([...r.settings.ledger.confirmed],inazumaProgress.poolCrates);
+  r.showReturn();
+  assert.equal(r.returning.steps[0].mode,"teleport");
+  r.finishReturn();r.move(main.points.findIndex(p=>p.id===17756));
+  assert.doesNotMatch(r.departureReminder ?? "",/木匣/);
+  assert.equal(r.fieldSource(68272,true),undefined);
+  r.close();
+});
+
+test("a skipped pool crate remains pending and never prompts a second drain",async()=>{
+  const [island]=inazumaMaps(), {main,plan}=island;
+  const occupied=inazumaProgress.poolCrates.slice(0,-1);
+  const id=inazumaProgress.poolCrates.at(-1);
+  const g=harness({route:main.id,ledger:{confirmed:occupied,cursor:{[main.id]:17756}}},[plan]).guide;
+  await g.start();
+  g.leaveField(id);
+  while(g.checkpoint.via)g.confirmComplete();
+  g.move("visit");
+  assert.match(g.cues.detour,/待核.*先别开闸/);
+  g.returnToField(g.poolReturn,{onSite:true});
+  assert.equal(g.cues.detour,undefined);
+  assert.ok(g.fieldSource(id,true).pending);
+  assert.equal(g.fieldSource(id),undefined);
+  assert.deepEqual([...g.settings.ledger.confirmed],occupied);
+  g.close();
+});
+
+test("all island links work in reverse even from a walk that omits the source, without consuming pending notes",async()=>{
+  let links=0,subset=0;
+  for(const {main,plan} of inazumaMaps()) {
+    const g=harness({},[plan]).guide;
+    await g.start();
+    for(const source of main.points.filter(p=>p.script.relatedId)) {
+      const at=source.script.relatedId;
+      const route=plan.variants.find(r=>r.points.some(p=>p.id===at)&&!r.points.some(p=>p.id===source.id)) ?? main;
+      if(route!==main) subset++;
+      const ledger={cursor:{[route.id]:at},confirmed:[],visited:[source.id],reasons:{[source.id]:"key"}};
+      // The last Kito visit is only offered after the earlier meetings.
+      if(source.id===19409) ledger.confirmed=inazumaProgress.kitoMeetings.slice(0,-1);
+      g.applySave({route:route.id,ledger});
+      assert.ok(g.islandSources.some(p=>p.id===source.id),source.id);
+      assert.equal(g.fieldSource(source.id),undefined);
+      const dest=g.fieldSource(source.id,true);
+      assert.equal(dest.target,source.id);
+      assert.ok(dest.pending && !dest.nearby);
+      g.showCheckedSource(source.id,at);
+      g.leaveField(source.id,at);
+      g.leaveField(source.id);
+      assert.equal(g.returning,undefined);
+      assert.equal(g.fieldStop.id,at);
+      assert.equal(g.settings.ledger.reasons[source.id],"key");
+      g.leaveField(source.id,source.id);
+      assert.equal(g.fieldStop.id,source.id);
+      assert.equal(g.route.id,main.id);
+      assert.deepEqual([...g.settings.ledger.visited],[]);
+      assert.ok(!g.settings.ledger.confirmed.includes(at));
+      assert.equal(g.fieldDestinations[0].mark.id,at);
+      links++;
+    }
+    g.close();
+  }
+  assert.equal(links,81);
+  assert.ok(subset>0);
+});
+
+test("nearby island checks require explicit on-site intent, keep the borrowed main cursor and never award the linked item",async()=>{
+  let count=0;
+  for(const {main,plan} of inazumaMaps()) {
+    const g=harness({},[plan]).guide;
+    await g.start();
+    for(const [i,source] of main.points.entries()) {
+      if(!source.script.relatedId) continue;
+      const at=source.script.relatedId;
+      const route=plan.variants.find(r=>r!==main && r.id!==main.id && r.points.some(p=>p.id===at)) ?? main;
+      const saved=main.points[0].id;
+      g.applySave({route:route.id,ledger:{cursor:{[main.id]:saved,[route.id]:at}}});
+      while(g.checkpoint.via)g.confirmComplete();
+      const nearby=g.fieldSource(source.id)?.nearby;
+      g.leaveField(source.id,undefined,true);
+      if(!nearby) {
+        assert.equal(g.fieldStop.id,at);
+        assert.equal(g.fieldDestinations.length,0);
+        continue;
+      }
+      assert.notEqual(route.id,main.id);
+      assert.equal(main.points[i+1].id,at);
+      assert.equal(g.fieldStop.id,source.id);
+      assert.equal(g.checkpoint.via,null);
+      assert.equal(g.localReturn,undefined);
+      g.confirmComplete();
+      assert.equal(g.localReturn.id,at);
+      assert.match(g.cues.detour,/奖励仍需单独确认/);
+      g.returnToField(g.localReturn,{onSite:true});
+      assert.equal(g.route.id,route.id);
+      assert.equal(g.fieldStop.id,at);
+      assert.equal(g.checkpoint.via,null);
+      assert.equal(g.settings.ledger.cursor[main.id],saved);
+      assert.deepEqual([...g.settings.ledger.confirmed],[source.id]);
+      assert.equal(g.fieldDestinations.length,0);
+      count++;
+    }
+    g.close();
+  }
+  assert.equal(count,7);
+});
+
+test("checked sources are read-only directions even on locked underground entries and an interrupted detour",async()=>{
+  const [,deep]=inazumaMaps(),su=sumeru();
+  const keys=deep.route("keys"),seals=deep.route("seals");
+  const glyph=Array.from(keys.points.filter(p=>p.name.endsWith("Ⅰ")),p=>p.id);
+  const at=70022738,from=deep.main.id;
+  const h=harness({route:from,ledger:{cursor:{[from]:at,[keys.id]:keys.points[0].id,[seals.id]:seals.points.at(-1).id},
+    confirmed:glyph,visited:[]}},[deep.plan,su.plan]),g=h.guide;
+  await g.start();
+  assert.ok(g.missingKeys.length && g.missingKeys.every(p=>!p.name.endsWith("Ⅰ")));
+  assert.deepEqual(Array.from(g.checkedKeys,p=>p.id).sort(),[...glyph].sort());
+  const id=g.checkedKeys.at(-1).id;
+  g.showCheckedSource(id,at+1);
+  g.showCheckedSource(g.missingKeys[0].id,at);
+  assert.equal(g.returning,undefined);
+  g.leaveField(70022237);
+  const mark=g.fieldDestinations[0].mark;
+  const snapshot=JSON.stringify(g.settings);
+  const original=g.checkpoint.index;
+  g.showCheckedSource(id,70022237);
+  assert.equal(g.returning.trip,"recheck");
+  assert.equal(g.returning.view.points[0].id,id);
+  g.move("collect");
+  g.leaveField();
+  g.returnToField(mark);
+  assert.equal(g.fieldStop.id,70022237);
+  while(g.returning?.trip==="recheck")g.confirmComplete();
+  assert.equal(g.returning.view.points[0].id,70022237);
+  g.finishReturn();
+  assert.equal(g.checkpoint.index,original);
+  assert.equal(JSON.stringify(g.settings),snapshot);
+  g.showCheckedSource(id,70022237);
+  await g.saving;
+  const r=harness(structuredClone(h.saved.at(-1)),[deep.plan,su.plan]).guide;
+  await r.start();
+  assert.equal(r.returning,undefined);
+  assert.equal(r.fieldStop.id,70022237);
+  r.returnToField(r.fieldDestinations[0].mark);
+  assert.equal(r.fieldStop.id,at);
+  assert.deepEqual([...r.settings.ledger.confirmed].sort(),glyph.sort());
+  assert.equal(r.settings.ledger.cursor[seals.id],seals.points.at(-1).id);
+  assert.equal(r.settings.ledger.cursor[keys.id],keys.points[0].id);
+  g.close();
+  const route=su.main.id;
+  r.applySave({route,ledger:{cursor:{[route]:29088},confirmed:[33505],visited:[33507],reasons:{33507:"key"}}});
+  const state=JSON.stringify(r.settings);
+  r.showCheckedSource(id,29088);
+  r.showCheckedSource(33507,29088);
+  assert.equal(r.returning,undefined);
+  r.showCheckedSource(33505,29088);
+  assert.equal(r.returning.view.points[0].id,33505);
+  const surface=r.surfaceEntrance;
+  assert.ok(surface?.length>2);
+  r.showSurfaceEntrance();
+  assert.equal(r.returning.trip,"recheck");
+  assert.equal(r.returning.steps[0].x,surface[0].x);
+  assert.equal(r.returning.steps[r.returning.end].x,su.main.points.find(p=>p.id===33505).x);
+  while(r.returning?.trip)r.confirmComplete();
+  assert.equal(r.returning.view.points[0].id,29088);
+  r.finishReturn();
+  assert.equal(JSON.stringify(r.settings),state);
+  r.close();
+});
+
+test("keys are offered by actual glyph and a nested trip restores existing key and seal cursors",async()=>{
+  const [,deep]=inazumaMaps();
+  const {main,plan}=deep, seals=deep.route("seals"),keys=deep.route("keys");
+  const at=70022738;
+  const keyCursor=keys.points.at(-2).id,sealCursor=seals.points.at(-1).id;
+  const h=harness({route:main.id,ledger:{cursor:{[main.id]:at,[keys.id]:keyCursor,[seals.id]:sealCursor}}},[plan]);
+  const g=h.guide;await g.start();
+  g.leaveField(70022251);
+  assert.equal(g.route.id,seals.id);
+  const glyph=g.inazumaStop.name.slice(-1);
+  assert.ok(g.missingKeys.length>1);
+  assert.ok(g.missingKeys.every(k=>k.name==="键纹"+glyph));
+  assert.equal(g.fieldSource(keys.points.find(p=>!p.name.endsWith(glyph)).id),undefined);
+  const id=g.missingKeys[0].id;
+  g.leaveField(id,undefined,true);
+  assert.equal(g.route.id,seals.id);
+  g.leaveField(id);
+  assert.equal(g.inazumaStop.id,id);
+  assert.equal(g.route.id,keys.id);
+  assert.equal(g.settings.ledger.cursor[seals.id],sealCursor);
+  assert.equal(g.keyReturn.point.id,70022251);
+  assert.equal(g.cues.detour,undefined);
+  while(g.checkpoint.via)g.confirmComplete();
+  g.confirmComplete();
+  assert.match(g.cues.detour,/键纹.*回去解印/);
+  h.clock(108000);h.tick();
+  assert.equal(g.cues.detour,undefined);
+  assert.equal(g.keyReturn.point.id,70022251);
+  await g.saving;
+  const r=harness(structuredClone(h.saved.at(-1)),[plan]).guide;
+  g.close();await r.start();
+  assert.equal(r.settings.inazumaTrip.route,keys.id);
+  assert.equal(r.keyReturn.point.id,70022251);
+  assert.equal(r.cues.detour,undefined);
+  assert.deepEqual(Array.from(r.fieldDestinations,d=>d.mark.id),[70022251,at]);
+  r.returnToField(r.fieldDestinations[0].mark);
+  assert.equal(r.settings.inazumaTrip.route,seals.id);
+  assert.equal(r.settings.ledger.cursor[keys.id],keyCursor);
+  assert.ok(r.missingKeys.every(p=>p.id!==id));
+  assert.equal(r.inazumaStop.id,70022251);
+  assert.deepEqual([...r.settings.ledger.confirmed],[id]);
+  r.returnToField(r.fieldDestinations[0].mark);
+  assert.equal(r.inazumaStop.id,at);
+  assert.equal(r.settings.ledger.cursor[seals.id],sealCursor);
+  assert.equal(r.settings.inazumaTrip,undefined);
+  assert.equal(r.confirmedLabel,"已收 1");
+  r.close();
+});
+
+test("both walks report checks and rewards separately regardless of current marker",async()=>{
+  for(const {main,plan} of inazumaMaps()){
+    const [a,b]=main.points.filter(p=>p.script.field==="check");
+    const [c,d]=main.points.filter(p=>p.script.field==="collect");
+    const g=harness({route:main.id,ledger:{confirmed:[a.id,c.id,12345678]}},[plan]).guide;
+    await g.start();
+    for(const p of [b,d]) {
+      g.move(main.points.indexOf(p));
+      assert.equal(g.confirmedLabel,"已收 1 · 已核 1");
+    }
+    g.close();
+  }
+});
+
 test("all 19 seal groups offer an explicit local return only after the last seal",async()=>{
   const [,deep]=inazumaMaps();
   const seals=deep.route("seals");
@@ -1292,6 +3705,7 @@ test("all 19 seal groups offer an explicit local return only after the last seal
       g.confirmComplete();
     }
     assert.equal(g.sealReturn.id,reward);
+    assert.match(g.cues.detour,/本组已核齐/);
     g.returnToField(mark,{onSite:true});
     assert.equal(g.inazumaStop.id,reward);
     assert.equal(g.checkpoint.via,null);

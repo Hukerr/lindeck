@@ -8,9 +8,20 @@ import * as planner from "../src/planner.ts";
 import * as liyue from "../src/liyueTour.ts";
 import * as routes from "../src/routes.ts";
 import * as smart from "../src/smartRoute.ts";
+import * as collection from "../src/collection.ts";
+import * as journey from "../src/journey.ts";
 import * as visits from "../src/inazumaVisits.ts";
+import * as inazumaProgress from "../src/inazumaProgress.ts";
+import * as fontaineProgress from "../src/fontaineProgress.ts";
 import * as sumeruProgress from "../src/sumeruProgress.ts";
 import { addSumeruWalks } from "./sumeru.mjs";
+import * as mondLinks from "../src/mondLinks.ts";
+import * as mondProgress from "../src/mondProgress.ts";
+import { mondPlan } from "./mond.mjs";
+import * as natlanLinks from "../src/natlanLinks.ts";
+import * as natlanProgress from "../src/natlanProgress.ts";
+import { natlanPlan } from "./natlan.mjs";
+import { fontainePlan } from "./fontaine.mjs";
 import { addWalks } from "./inazuma.mjs";
 
 // Load the real plan factory and UI without starting Steam or registering a plugin.
@@ -18,12 +29,15 @@ const read=name=>readFileSync(new URL("../src/"+name,import.meta.url),"utf8");
 const jsx=(type,props)=>({type,props});
 const mods={
   "./courses":courses, "./planner":planner, "./liyueTour":liyue, "./routes":routes,
-  "./smartRoute":smart, "./inazumaVisits":visits, "./sumeruProgress":sumeruProgress, "./inazumaWalk":{addInazumaWalks:addWalks},
+  "./inazumaProgress":inazumaProgress,
+  "./smartRoute":smart, "./collection":collection, "./inazumaVisits":visits, "./sumeruProgress":sumeruProgress, "./inazumaWalk":{addInazumaWalks:addWalks},
   "@decky/api":{definePlugin:()=>{}}, "@decky/ui":{DialogButton:"button",DropdownItem:"select"},
   "react/jsx-runtime":{jsx,jsxs:jsx}, "react-icons/fa":{}, "./AtlasMap":{AtlasMap:"map"},
-  "./sumeruWalk":{addSumeruWalks}, "./SumeruPanel":{}, "./FieldPanel":{}, "./QuestPanel":{},
+  "./MondPanel":{},"./mondLinks":mondLinks,"./mondProgress":mondProgress,"./mondWalk":{mondPlan},
+  "./NatlanPanel":{},"./natlanLinks":natlanLinks,"./natlanProgress":natlanProgress,"./natlanWalk":{natlanPlan},
+  "./FontainePanel":{},"./fontaineProgress":fontaineProgress,"./fontaineWalk":{fontainePlan}, "./sumeruWalk":{addSumeruWalks}, "./SumeruPanel":{}, "./FieldPanel":{}, "./QuestPanel":{},
   "./InazumaPanel":{}, "./LiyuePanel":{}, "./SmartRoutes":{}, "./guide":{},
-  "./journey":{reviewNotes:{}}, "./Controls":{}, "./TaskReturn":{}, "./hud":{},
+  "./journey":journey, "./Controls":{}, "./TaskReturn":{}, "./hud":{},
 };
 function compile(name,append="") {
   const exports={};
@@ -61,6 +75,27 @@ function checkGroups(sections) {
       assert.ok(rows.every((r,i)=>!i || rows[i-1].part<=r.part),group.label);
   }
 }
+test("all atlas and guide pins in the six countries resolve to a single itinerary without requiring specialist choices",()=>{
+  const cs=collection.countries(plans);
+  assert.equal(cs.length,6);
+  const all=new Set(cs.flatMap(c=>c.walks.flatMap(r=>r.points.map(p=>p.id))));
+  const regions=new Set(cs.flatMap(c=>c.plans.map(p=>p.nation)));
+  const known=new Set(plans.filter(p=>regions.has(p.nation)).flatMap(p=>[p.all,...p.variants??[],...p.sections])
+    .flatMap(r=>r.points.map(t=>t.id)));
+  assert.equal(all.size,10984);
+  assert.equal(known.size,11001);
+  assert.deepEqual(new Set([...known].map(journey.ledgerId)),all);
+  const aliases=new Set([...known].filter(k=>!all.has(k)).map(journey.ledgerId));
+  assert.equal(aliases.size,17);
+  for(const plan of plans.filter(p=>p.kind==="mixed")) {
+    const joined=currentSections(plan.all,plan.all,aliases,plan);
+    const single=singleSections(plan,aliases);
+    const covered=plan.all.points.filter(t=>aliases.has(journey.ledgerId(t.id))).length;
+    assert.equal(joined.reduce((n,s)=>n+s.reached,0),covered);
+    assert.equal(single.reduce((n,s)=>n+s.reached,0),covered);
+  }
+});
+
 test("Sumeru shows each of the seventeen specialist walks once and keeps the old route separate",()=>{
   const plan=plans.find(p=>p.id===smart.SUMERU);
   const {sumeruGroups}=mods["./routeMenu"];
@@ -71,6 +106,60 @@ test("Sumeru shows each of the seventeen specialist walks once and keeps the old
   assert.deepEqual([...ids].sort(),[...plan.variants].map(v=>v.id).filter(id=>!/:zone:|:complete$|:added$/.test(id)).sort());
   assert.equal(plan.all.id,smart.SUMERU);
   assert.ok(!ids.includes(plan.all.id));
+});
+
+test("Fontaine's five submenus cover all twenty specialist walks and the separate sea belongs under Fontaine",()=>{
+  const land=plans.find(p=>p.id===smart.FONTAINE),sea=plans.find(p=>p.id===smart.OLD_SEA);
+  const {fontaineGroups,walkName}=mods["./routeMenu"];
+  const ids=fontaineGroups.flatMap(g=>g.keys.map(k=>land.id+":"+k));
+  assert.equal(fontaineGroups.length,5);
+  assert.equal(new Set(ids).size,20);
+  assert.deepEqual([...ids].sort(),[...land.variants].map(v=>v.id).filter(id=>!/:zone:|:complete$|:added$/.test(id)).sort());
+  assert.equal(regionOf(sea),land.id);
+  assert.equal(walkName(land,land.all),"旧版连跑");
+  assert.equal(walkName(sea,sea.all),"旧日之海连跑");
+  assert.equal(sea.variants.filter(v=>!v.id.includes(":zone:")).length,9);
+  assert.equal(smart.supportsSwitch(sea.id),false);
+});
+
+test("Natlan and Sacred Mountain show all specialties exactly once, without moving video or smart routes",()=>{
+  const land=plans.find(p=>p.id===smart.NATLAN),mountain=plans.find(p=>p.id===smart.SACRED_MOUNTAIN);
+  const {natlanGroups,mountainGroups,walkName}=mods["./routeMenu"];
+  for(const [plan,groups,n] of [[land,natlanGroups,31],[mountain,mountainGroups,13]]) {
+    const ids=groups.flatMap(g=>g.keys.map(k=>plan.id+":"+k));
+    assert.equal(new Set(ids).size,n);
+    assert.deepEqual([...ids].sort(),[...plan.variants].map(v=>v.id).filter(id=>!/:zone:|:complete$|:added$/.test(id)).sort());
+    assert.equal(regionOf(plan),land.id);
+    assert.equal(smart.supportsSwitch(plan.id),plan===land);
+  }
+  assert.equal(walkName(land,land.all),"旧版连跑");
+  assert.equal(walkName(mountain,mountain.all),"远古圣山连跑");
+});
+
+test("Mondstadt offers the complete run, mountain, plains and all 27 specialties without moving P1–43",()=>{
+  const {mondGroups,walkName}=mods["./routeMenu"];
+  const p=plans.find(p=>p.id==="guide:蒙德");
+  const ids=mondGroups.flatMap(g=>g.keys.map(k=>p.id+":"+k));
+  const other=["complete","lowlands","snow","added"].map(k=>p.id+":"+k);
+  assert.equal(new Set(ids).size,27);
+  assert.equal(p.variants.filter(r=>r.id.includes(":zone:")).length,12);
+  assert.deepEqual([...ids,...other].sort(),Array.from(p.variants,r=>r.id).filter(id=>!id.includes(":zone:")).sort());
+  assert.equal(p.sections.length,43);
+  assert.ok(smart.supportsSwitch(p.id));
+  assert.equal(walkName(p,p.all),"旧版连跑");
+  for(const r of p.variants) assert.equal(walkName(p,r),r.area);
+});
+
+test("all regions share room for one deferred return per independent field marker",()=>{
+  const walks=plans.flatMap(p=>[p.all,...(p.variants??[])])
+    .filter(r=>/^guide:(蒙德|稻妻|渊下宫|须弥|枫丹|旧日之海|纳塔|远古圣山):field:/.test(r.points[0].sectionId));
+  const raw=walks.flatMap(r=>r.points.map(p=>({route:r.id,id:p.id})));
+  const expected=Array.from(new Set(raw.map(m=>m.id)));
+  const saved=inazumaProgress.savedReturns(raw);
+  assert.equal(walks.length,185);
+  assert.equal(expected.length,8894);
+  assert.deepEqual(saved.map(m=>m.id),expected);
+  assert.deepEqual(inazumaProgress.savedReturns([...saved,{route:walks[0].id,id:999999999}]),saved);
 });
 
 test("all menu entries use real indices, with distinct chapter, floor and point labels",()=>{
@@ -149,7 +238,23 @@ function controls(node) {
   if (typeof node.type==="function") return controls(node.type(node.props));
   return ["button","select","map"].includes(node.type) ? [node.props] : controls(node.props.children);
 }
-test("large deferred lists page by region without hiding a stop or moving the player",()=>{
+test("the quick return from key or crate hunting never silently credits a marker",()=>{
+  const {FieldNext}=compile("FieldPanel.tsx");
+  const events=[],back=(...args)=>events.push(args);
+  const key={mark:{id:70022251},point:{script:{no:"封锁点Ⅱ 1"}}};
+  const mark={id:17756};
+  const [returnKey]=controls(FieldNext({guide:{keyReturn:key,returnToField:back}}));
+  const [returnPool]=controls(FieldNext({guide:{poolReturn:mark,returnToField:back,settings:{ledger:{visited:[68272]}}}}));
+  assert.equal(events.length,0);
+  returnKey.onClick();
+  assert.equal(events[0][0],key.mark);
+  assert.equal(events[0].length,1);
+  returnPool.onClick();
+  assert.equal(events[1][0],mark);
+  assert.equal(events[1][1].onSite,true);
+});
+
+function withMenuState() {
   const previous=mods.react;
   const state=[];
   let hook=0;
@@ -157,16 +262,51 @@ test("large deferred lists page by region without hiding a stop or moving the pl
     const i=hook++;
     return [state[i]??value,v=>{state[i]=v;}];
   }};
-  let ReturnList;
-  try { ({ReturnList}=compile("FieldPanel.tsx")); } finally { mods.react=previous; }
+  try {
+    const components=compile("FieldPanel.tsx");
+    return (component,props)=>{hook=0;return controls(components[component](props));};
+  } finally { mods.react=previous; }
+}
+
+test("a full glyph page starts with the local tablet and retains every other checked location exactly once",()=>{
+  const render=withMenuState();
+  const plan=plans.find(p=>p.id===smart.SUMERU);
+  const main=plan.variants.find(r=>r.id.endsWith(":complete"));
+  const ids=Array.from(main.points.filter(p=>p.name==="圣章石").slice(0,24),p=>p.id);
+  assert.equal(ids.length,24);
+  const at=36985,events=[];
+  const guide={fieldStop:{id:at},progress:{},plan,settings:{ledger:{confirmed:ids,visited:[]}},
+    checkedSource:id=>main.points.find(p=>p.id===id),
+    showCheckedSource:(...args)=>events.push(args)};
+  const menu=()=>render("CheckedSources",{guide,ids,preferred:[ids[13]],kind:"同纹石"});
+  const [toggle]=menu();toggle.onClick();
+  const [,range,pins]=menu();
+  assert.equal(range.rgOptions.length,3);
+  assert.equal(pins.selectedOption,ids[13]);
+  assert.match(pins.rgOptions[0].label,/本组/);
+  const shown=[];
+  for(const page of range.rgOptions) {
+    range.onChange(page);
+    const select=menu()[2];
+    for(const option of select.rgOptions) {
+      shown.push(option.data);
+      select.onChange(option);
+      menu().at(-1).onClick();
+    }
+  }
+  assert.deepEqual(shown,[ids[13],...ids.filter(id=>id!==ids[13])]);
+  assert.deepEqual(events,shown.map(id=>[id,at]));
+  guide.progress.reviewing=true;
+  assert.equal(menu().length,0);
+});
+
+test("large deferred lists page by region without hiding a stop or moving the player",()=>{
+  const render=withMenuState();
   const {variants}=plans.find(p=>p.id===smart.SUMERU);
   const main=variants.find(r=>r.id===smart.SUMERU+":complete");
   const rows=Array.from(main.points.filter(p=>p.script.via.length).slice(0,-1).reverse(),point=>({point}));
   const before=rows.map(r=>r.point.id);
-  const menu=()=>{
-    hook=0;
-    return controls(ReturnList({rows,render:({point})=>jsx("button",{id:point.id})}));
-  };
+  const menu=()=>render("ReturnList",{rows,render:({point})=>jsx("button",{id:point.id})});
   const [filter,page]=menu();
   assert.equal(filter.rgOptions.length,5);
   assert.equal(page.rgOptions.length,40);

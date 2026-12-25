@@ -45,7 +45,7 @@ export const CHENYU_ITEMS = [
 
 export type PillarsMark = {route:string; id:number};
 export function validPillarsMark(mark?:PillarsMark) {
-  return mark && [TOUR,VIDEO,LIYUE,PILLARS,COMPLETE].includes(mark.route) && Number.isSafeInteger(mark.id)
+  return mark && [TOUR,VIDEO,LIYUE,PILLARS,COMPLETE,LIYUE+":collect"].includes(mark.route) && Number.isSafeInteger(mark.id)
     ? {route:mark.route,id:mark.id} : undefined;
 }
 

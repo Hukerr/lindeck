@@ -3,6 +3,34 @@ import test from "node:test";
 import { migrate, nearestOpen, resume, update, Arrival, correctVisit, upcoming, NearbyStart } from "../src/journey.ts";
 import { routes } from "../src/routes.ts";
 
+test("moving rewards retain one credit, tentative note and raw cursor across atlas and country walks",()=>{
+  const raw={id:"raw",points:[{id:72095},{id:72094},{id:13},{id:96886},{id:95633}]};
+  const route={id:"merged",points:[{id:72094},{id:13},{id:530},{id:54078}]};
+  const log=migrate([raw,route],{confirmed:[95633,54078],visited:[72095,72094,54078,96886],
+    reasons:{72094:"terrain",72095:"key",96886:"quest",54078:"day"},cursor:{raw:72095}});
+  assert.deepEqual(log.confirmed,[54078]);
+  assert.deepEqual(log.visited,[72094,530]);
+  assert.deepEqual(log.reasons,{72094:"terrain",530:"quest"});
+  assert.equal(log.cursor.raw,72095);
+  assert.deepEqual(resume(route,log).visited,[72094,530]);
+  assert.deepEqual(resume(raw,log).visited,[72095,72094,96886]);
+  const s=resume(raw,log,true);
+  assert.equal(s.index,0);
+  assert.deepEqual(upcoming(raw,s,false),[3]);
+  const corrected=correctVisit(raw,resume(raw,log),log,0,false);
+  assert.deepEqual(corrected.ledger.confirmed,[54078,72094]);
+  assert.deepEqual(corrected.ledger.reasons,{530:"quest"});
+  const after=update(raw,s,log,"collect");
+  assert.equal(after.progress.index,3);
+  assert.deepEqual(after.ledger,corrected.ledger);
+  const retry=update(raw,after.progress,after.ledger,"retry");
+  assert.equal(retry.ledger.reasons,undefined);
+  assert.equal(resume(route,retry.ledger).index,1);
+  const cleared=update(raw,retry.progress,retry.ledger,"reset").ledger;
+  assert.deepEqual(cleared.confirmed,[]);
+  assert.deepEqual(cleared.visited,[]);
+});
+
 test("route changes share confirmed ids, retain unrelated progress and resume by id", () => {
   const route = routes[0];
   const part = {...route,id:"part",points:route.points.slice(0,2)};

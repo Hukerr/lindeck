@@ -93,13 +93,13 @@ export function LiyueNotice({guide}:{guide:Guide}) {
     const count=eyes?.points.filter(p=>done.has(p.id)).length ?? 0;
     const review=eyes?.points.filter(p=>pending.has(p.id)).length ?? 0;
     const canCheck=eyes && count<eyes.points.length;
-    const canDefer=guide.afterPillars>=0;
+    const canDefer=guide.canDeferPillars;
     return <>
       <PanelSectionRow><div style={{...note,color:"#ffdb95"}}>
         <div style={{fontSize:16,fontWeight:600,marginBottom:3}}>靖世九柱 · 箱 954–964</div>
         <div>璃月神像升到十级需供奉 130 颗，另有 1 颗多余。请在游戏中核对九颗追叙之石，已嵌入的也算。</div>
         {eyes && <div>岩神瞳已确认 {count}/{eyes.points.length} · 待核 {review}</div>}
-        <div>自动切点已停。{canDefer ? "暂缓不会改动本段记录。" : "可到「路线」选择其他分段。"}</div>
+        <div>自动切点已停。{canDefer ? "暂缓不会改动本段记录。" : "可从「地区」进入更多功能选择分段。"}</div>
       </div></PanelSectionRow>
       <PanelSectionRow><DialogButton style={active} preferredFocus
         onClick={()=>guide.configure({pillarsReady:true,pillarsReturn:undefined})}>已备齐，继续九柱</DialogButton></PanelSectionRow>

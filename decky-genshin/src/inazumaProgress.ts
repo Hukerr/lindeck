@@ -26,7 +26,7 @@ export const prerequisites = [
 export const books=[
   {key:"bookDragon",name:"常世国龙蛇传",ids:[70021637],tip:"出发前可在稻妻城八重堂购买。已有这本书就不用再回城。"},
   {key:"bookLight",name:"光昼影底集",ids:[70021680,70026452],tip:"大日御舆密室切常夜激活墙上图案。去蛇心祭坛按墙上三角数从少到多穿门，开箱取书。"},
-  {key:"bookSun",name:"日月前事",ids:[70023431,70023430],tip:"常夜在大日御舆下方的悬空牢接「安提戈努斯」。去蛇心之地南岛找安贞，击败遗迹守卫后调查原地。"},
+  {key:"bookSun",name:"日月前事",ids:[70023430,70023431],tip:"常夜先与大仓、大岛交谈。去蛇心南岛找安贞，捡核心启动守卫，调查守卫原先坐的位置，再向安贞回报。"},
   {key:"bookLab",name:"深海龙蜥实验记录",ids:[70022358],tip:"从大日御舆北面乘蛇回捷径去研究所。找宫地接「三色档案」，开冰碑的门，击败龙蜥后调查。"},
   {key:"bookWater",name:"白夜国地理水文考",ids:[70021687,70021653],tip:"完成伊达两座迷宫，交两份认可状，进常夜灵庙密室开书箱。"},
 ];
@@ -35,10 +35,20 @@ export const books=[
 // before the first one, especially Chouji in Inazuma City. Offer a detour
 // to an actual source marker, never assume that a quest was completed.
 export const followUps=[
+  {at:[16318],source:16319,label:"东北侧的雷灵"},
+  {at:[12670],source:26714,label:"空中的继电石"},
+  {at:[19544],source:19415,label:"千来神祠找音乃"},
+  {at:[19559],source:19413,label:"伊部的钓鱼点"},
+  {at:[19558],source:19412,label:"蛎罗的藏宝线索"},
+  {at:[19561],source:19414,label:"找岻伽拼藏宝图"},
+  {at:[19560],source:19408,label:"找知世点雷石"},
+  {at:[70021606,70022742],source:70022752,label:"西侧巨石下的洞口"},
+  {at:[70022905],source:70023075,label:"两支火把的密室"},
+  {at:[70022903,70021754],source:70022751,label:"入口的三盏吊灯"},
   {at:[14028],source:14027,label:"踏鞴砂找长次"},
   {at:[14468],source:14026,label:"保本家门口的竹篮"},
   {at:[14494],source:13904,label:"蛇神之首的异人龛"},
-  {at:[17740,17756],source:17618,label:"小卷首日占卜地点"},
+  {at:[17740,17744,17756],source:17618,label:"小卷首日占卜地点"},
   {at:[19241,19236,19237],source:19219,label:"知比山地下宝珠壁画"},
   {at:[14545],source:14512,label:"花圃第一箱"},
   {at:[14546],source:14545,label:"花圃第二箱"},
@@ -48,6 +58,23 @@ export const followUps=[
   {at:[70022300],source:70021694,label:"中庭的法师箱"},
   {at:[70022301],source:70021692,label:"三枚键纹解锁的箱子"},
 ];
+
+// Only contiguous interactions at the same obstacle are safe shortcuts.
+// Proximity alone cannot tell two heights or the sides of a locked door apart.
+const besideReward=new Set([14600,14601,14029,17301,16346,19191,70022356]);
+export function islandPair(source:PlannedPoint|undefined,reward:PlannedPoint) {
+  return !!source && besideReward.has(source.id) && source.script?.relatedId===reward.id &&
+    source.layer===reward.layer && source.sectionId===reward.sectionId &&
+    source.script.entrance===reward.script?.entrance &&
+    Math.hypot(source.x-reward.x,source.y-reward.y)<=12;
+}
+
+export const libraryIds=[70021734,70021595,70022333];
+export const poolCrates=[68272,68273,68270,68271];
+
+export function beforeDrain(p:PlannedPoint) {
+  return p.id===17756 || (p.sectionId==="guide:稻妻:field:68272" && !poolCrates.includes(p.id));
+}
 
 export function earlierVisit(id:number) {
   return followUps.find(lead=>lead.at.includes(id));
@@ -89,8 +116,9 @@ export const sealGroups: {reward:number; night:number[]; day:number[]; tip:strin
 // Share the same departure checks across island, special and catch-up
 // walks, even if the original first point isn't present in the subset.
 const departureChecks=[
+  {key:"",sections:[17997,68272],hint:"水月池第一次降水后，先捞四只木匣。第二次排水后可能消失。"},
   {key:"permit",sections:[13296,12272],hint:"离岛未放行，先做「离岛逃离计划」和「千里之信」。"},
-  {key:"lens",sections:[12827,12744,12598,14030,14195,13365],hint:"出发前带上留念镜。「祭神奏上」途中到鸣神大社领取。"},
+  {key:"lens",sections:[12827,12744,12598,14030,14195,13365],hint:"带上留念镜。「祭神奏上」途中到鸣神大社领取。"},
   {key:"seed17",sections:[14030,15874,68272],hint:"本段有中阶结界。神樱未到 17 级可先跑其余点。"},
   {key:"furnace",sections:[12890,12227],hint:"炉心有屏障时，先到九条阵屋接「踏鞴物语」，用三座崩炮破障。"},
   {key:"rain",sections:[13663,12360],hint:"雷雨妨碍解谜时，找梶接「远吕羽氏遗事」，修复镇物。"},
@@ -106,10 +134,11 @@ const departureChecks=[
   {key:"trials",sections:[24435,24437,22105],hint:"先在常夜到蛇心之地接「厄瑞玻斯的秘密」，按分段提示上岛。"},
 ];
 
-export function departureHint(point:PlannedPoint,done:string[]) {
+export function departureHint(point:PlannedPoint,done:string[],confirmed:number[]=[]) {
   if (!isInazumaField(point)) return;
   const section=Number(point.sectionId.split(":").pop());
   return departureChecks.find(c=>c.sections.includes(section) && !done.includes(c.key) &&
+    (c.key!=="" || !poolCrates.every(id=>confirmed.includes(id))) &&
     !(c.key==="seed17" && done.includes("seed37")))?.hint;
 }
 
@@ -123,6 +152,24 @@ export function sealNeeds(points:PlannedPoint[],confirmed:number[]) {
     counts.set(glyph,(counts.get(glyph) ?? 0)+1);
   }
   return [..."ⅠⅡⅢⅣⅤ"].filter(k=>counts.has(k)).map(k=>k+"×"+counts.get(k)).join("、");
+}
+
+// Suggest only the missing glyphs from this seal or its reward group.
+// This is a list of unconfirmed locations, never an inventory estimate.
+export function keySources(current:PlannedPoint,keys:PlannedPoint[],seals:PlannedPoint[],
+    confirmed:number[],pending:number[],done:string[],includeChecked=false) {
+  const group=sealGroups.find(g=>g.reward===current.id);
+  const needed=group ? [...group.day,...group.night] : [current.id];
+  const glyphs=new Set(seals.filter(s=>needed.includes(s.id) && !confirmed.includes(s.id)).map(s=>s.name.slice(-1)));
+  if (!glyphs.size) return [];
+  const score=(p:PlannedPoint)=>{
+    const unavailable=(libraryIds.includes(p.id) && !done.includes("mirror")) ||
+      (p.anchor.id>=70021592 && !done.includes("trials"));
+    return Number(pending.includes(p.id))*20000+Number(unavailable)*10000+
+      Math.hypot(p.x-current.x,p.y-current.y);
+  };
+  return keys.filter(p=>glyphs.has(p.name.slice(-1)) && (includeChecked || !confirmed.includes(p.id)))
+    .sort((a,b)=>score(a)-score(b));
 }
 
 export function sealPhase(id:number) {
@@ -164,25 +211,26 @@ export function savedSupplies(value:unknown) {
 // These are only reminders. Validate the actual route and point on use,
 // since the inactive resume card only loads one route.
 export type FieldMark={route:string;id:number;borrowed?:true};
+export const canBorrow=(id:string)=>/^guide:(蒙德:complete|稻妻:(complete|crates)|须弥:complete|枫丹:complete|旧日之海|纳塔:(complete|totems)|远古圣山|渊下宫:(complete|seals|keys))$/.test(id);
 // One reminder per public target, even across specialist walks. The old
 // 256-row cutoff was smaller than Sumeru's main walk alone (319 chapters).
-const maxReturns=1008+127+340+59+2202+500+65;
+const maxReturns=1008+127+340+59+2202+500+65+1533+226+1630+172+1032;
 export function savedReturns(value:unknown):FieldMark[] {
   if (!Array.isArray(value)) return [];
   const result:FieldMark[]=[],seen=new Set<number>();
   for (const mark of value) {
     if (typeof mark?.route!=="string" || mark.route.length>64 ||
-        !/^guide:(稻妻|渊下宫|须弥):/.test(mark.route) || !Number.isSafeInteger(mark.id) ||
+        !/^guide:(?:(蒙德|稻妻|渊下宫|须弥|枫丹|纳塔):|(旧日之海|远古圣山)(?::|$))/.test(mark.route) || !Number.isSafeInteger(mark.id) ||
         mark.id<=0 || seen.has(mark.id)) continue;
     seen.add(mark.id);
-    const borrowed=mark.borrowed===true && /^guide:((稻妻|须弥):complete|渊下宫:(complete|seals))$/.test(mark.route);
+    const borrowed=mark.borrowed===true && canBorrow(mark.route);
     result.push(borrowed ? {route:mark.route,id:mark.id,borrowed:true} : {route:mark.route,id:mark.id});
     if (result.length>=maxReturns) break;
   }
   return result;
 }
 
-const multiDay=new Set([14512,14545,14546,14027,14028,14026,13904,14494,14468,17618,17740,17756,17797,19410,23044]);
+const multiDay=new Set([14512,14545,14546,14027,14028,14026,13904,14494,14468,17618,17740,17744,17756,17797,14449,19410,23044]);
 const supplyGates=new Set(supplies.flatMap(group=>group.uses));
 const sealRewards=new Set(sealGroups.map(g=>g.reward));
 

@@ -4,7 +4,7 @@ import { DialogButton, DropdownItem, Focusable, Navigation, PanelSection, PanelS
 import { FaMapMarkedAlt } from "react-icons/fa";
 import { Guide } from "./guide";
 import { QuestPanel } from "./QuestPanel";
-import { isReviewNote, reviewNotes, type ReviewNote } from "./journey";
+import { isReviewNote, ledgerId, reviewNotes, type ReviewNote } from "./journey";
 import { CalibrationPanel, SettingsPanel } from "./Controls";
 import { routes } from "./routes";
 import { buildPlans, guideSources, type MapData, type Plan } from "./planner";
@@ -28,6 +28,11 @@ import { addInazumaWalks } from "./inazumaWalk";
 import sumeru from "./sumeru.json";
 import { addSumeruWalks } from "./sumeruWalk";
 import fontaine from "./fontaine.json";
+import { fontainePlan } from "./fontaineWalk";
+import { mondPlan } from "./mondWalk";
+import { MondNotice } from "./MondPanel";
+import { natlanPlan } from "./natlanWalk";
+import { NatlanNotice } from "./NatlanPanel";
 import nodkrai from "./nodkrai.json";
 import snezhnaya from "./snezhnaya.json";
 import enkanomiya from "./enkanomiya.json";
@@ -42,6 +47,7 @@ import { liyueWalks } from "./liyueTour";
 import { supportsSwitch } from "./smartRoute";
 import { InazumaNotice } from "./InazumaPanel";
 import { FieldDefer, FieldNext, FieldReturns } from "./FieldPanel";
+import { FontaineNotice } from "./FontainePanel";
 import { SumeruNotice } from "./SumeruPanel";
 import { addFieldWalks, withLiyueExtras } from "./liyueField";
 import { LiyueNotice } from "./LiyuePanel";
@@ -84,6 +90,13 @@ function Panel({ guide }: { guide: Guide }) {
   const plan = guide.plan;
   const variant=plan?.variants?.find(v=>v.id===route.id);
   const continuous=route.id===plan?.id || !!variant;
+  const stats=guide.countryTotals;
+  const country=guide.country;
+  const total=stats?.total ?? route.points.length;
+  const marked=stats ? stats.collected+stats.checked : collected.length;
+  const waiting=stats?.pending ?? visited.length;
+  const nextMap=guide.crossingMap;
+  const canJoin=country && !stats && !s.inazumaTrip && !reviewing && (route.id===plan?.id || route.id===plan?.id+":complete");
   const needStones=guide.needsStones;
   const region = guide.regional;
   const pin = region?.points[index];
@@ -91,15 +104,15 @@ function Panel({ guide }: { guide: Guide }) {
   const leg=legFor(route,index,from,stage.index);
   const { target, start, teleport } = leg;
   const floorManual = !stage.via && (route.mapId===9 || !!pin?.layer);
-  const manual = stage.rewardOnly || needStones || floorManual || (!stage.via && !!script?.field) || !s.auto || (s.careful && (stage.via ? stage.via.manual : script?.manual));
+  const manual = stage.rewardOnly || stage.confirmTransfer || needStones || floorManual || (!stage.via && !!script?.field) || !s.auto || (s.careful && (stage.via ? stage.via.manual : script?.manual));
   const reward = script && nextReward(script,stage.index);
   const headingUp=guide.located && guide.heading!=null;
   const done = collected.includes(target.id);
   const pending = visited.includes(target.id);
   const checking = script?.field==="check";
-  const relatedLabel=script?.relatedId && guide.fieldStop ?
-    plan?.variants?.find(r=>r.id===plan.id+":complete")?.points.find(p=>p.id===script.relatedId)?.script?.no : undefined;
-  const reason = pending ? s.ledger.reasons?.[target.id] : undefined;
+  const relatedLabel=script?.relatedId && (stats || guide.fieldStop) ?
+    (stats ? plan?.collection : plan?.mapId===34 ? plan.all : plan?.variants?.find(r=>r.id===plan.id+":complete"))?.points.find(p=>p.id===script.relatedId)?.script?.no : undefined;
+  const reason = pending ? s.ledger.reasons?.[ledgerId(target.id)] : undefined;
   const visual = guide.tracking;
   const calibrating=adjust && visual && visible;
   useEffect(()=>{
@@ -148,9 +161,10 @@ function Panel({ guide }: { guide: Guide }) {
     <Focusable flow-children="row" style={{...row,width:"100%"}}>
       {(["跟跑","路线","任务","设置"] as const).map(name=><DialogButton key={name}
         style={{...half,...(page===name && {background:"#274c58",color:"#a5ffeb",boxShadow:"inset 0 -3px #60d6b9"})}}
-        onClick={()=>open(name)}>{name}</DialogButton>)}
+        onClick={()=>open(name)}>{name==="路线" ? "地区" : name}</DialogButton>)}
     </Focusable>
   </PanelSectionRow>;
+  const showRevisits=()=>{open("路线");pushPage({kind:"revisits"});};
   const status=visual ? guide.located ? (headingUp ? "实时跟随 · 朝前" : "实时跟随 · 北向上")
     : guide.trackingStatus || "正在定位…" : guide.starting ? "定位准备中" : "路线预览";
   const title=script ? pin?.chapter?.name ?? route.area : route.id===plan?.id ? plan.label : route.area;
@@ -158,19 +172,20 @@ function Panel({ guide }: { guide: Guide }) {
     {guide.inCopy && <div style={{color:"#9feddf",marginBottom:4}}>换线副本 · 原存档保留</div>}
     <div style={{...row,justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
       <span style={{color:"#f3f7fd",fontSize:15,fontWeight:600}}>{title}</span>
-      <span style={{flexShrink:0,color:"#9feddf",fontVariantNumeric:"tabular-nums"}}>{index+1} / {route.points.length}</span>
+      <span style={{flexShrink:0,color:"#9feddf",fontVariantNumeric:"tabular-nums"}}>{stats ? marked : index+1} / {total}</span>
     </div>
     <div style={{display:"flex",height:4,background:"#425363",borderRadius:4,overflow:"hidden"}}>
-      <div style={{width:(100*collected.length/route.points.length)+"%",background:"#67dec3"}}/>
-      <div style={{width:(100*visited.length/route.points.length)+"%",background:"#f9ce7b"}}/>
+      <div style={{width:(100*marked/total)+"%",background:"#67dec3"}}/>
+      <div style={{width:(100*waiting/total)+"%",background:"#f9ce7b"}}/>
     </div>
     <div style={{...row,justifyContent:"space-between",marginTop:4,flexWrap:"wrap",rowGap:0}}>
       <span style={{color:"#8ee8d7"}}>{guide.confirmedLabel}</span>
-      <span style={{color:visited.length ? "#ffda90" : undefined}}>待核 {visited.length}</span>
-      <span>{variant?.area ?? (plan?.nation ?? "")+(script ? (continuous ? plan && supportsSwitch(plan.id) ? " · 旧版连跑" : " · 攻略连跑" : " · 单段") : "")}</span>
+      <span style={{color:waiting ? "#ffda90" : undefined}}>待核 {waiting}</span>
+      <span>{stats ? country?.title+" · 全收集" : variant?.area ?? (route.mapId===34 || route.mapId===36 ? route.area : (plan?.nation ?? "")+(script ? (continuous ? plan && supportsSwitch(plan.id) ? " · 旧版连跑" : " · 攻略连跑" : " · 单段") : ""))}</span>
     </div>
   </div>;
   const warnings=<>
+    {guide.switchError && <PanelSectionRow><div style={{...small,color:"#ffbf79"}}>{guide.switchError}</div></PanelSectionRow>}
     {guide.error && <PanelSectionRow>
       <div style={{...small,color:"#ffcd8a"}}>{guide.error}</div>
       <DialogButton onClick={()=>guide.redraw()}>重试浮窗</DialogButton>
@@ -212,8 +227,37 @@ function Panel({ guide }: { guide: Guide }) {
       </PanelSection>
     </Focusable>
   );
+  const correction=recentIndex>=0 && <PanelSectionRow>
+    <div style={{width:"100%"}}>
+      <div style={{...small,color:"#ffde91",marginBottom:5}}>刚到过 {recentLabel} · {route.points[recentIndex].name}</div>
+      <Focusable flow-children="row" style={row}>
+        <DialogButton style={half} onClick={()=>guide.correctLast(true)}>撤回切点</DialogButton>
+        <DialogButton style={half} onClick={()=>guide.correctLast(false)}>补记已收</DialogButton>
+      </Focusable>
+    </div>
+  </PanelSectionRow>;
+  if (nextMap) return <PanelSection>
+    {tabs}
+    {warnings}
+    <PanelSectionRow><div style={{...small,width:"100%"}}>
+      <div style={{fontSize:17,fontWeight:600,color:"#92f4df",marginBottom:6}}>下一站 · {nextMap.label}</div>
+      <div style={{fontSize:15,color:"#fff",lineHeight:"22px"}}>{nextMap.hint}</div>
+      <div style={{marginTop:7}}>{country?.title} · 余 {stats?.open} 处{waiting ? " · 待核 "+waiting : ""}</div>
+    </div></PanelSectionRow>
+    {correction}
+    <PanelSectionRow><DialogButton preferredFocus style={primary} onClick={()=>{guide.continueMap(nextMap.to);backToGame();}}>
+      {recentIndex>=0 ? "已切图，上一站留待核对" : "已切图，继续跑图"}
+    </DialogButton></PanelSectionRow>
+    {nextMap.optional && <PanelSectionRow><DialogButton onClick={()=>guide.postponePassage()}>稍后进密道，先跑矿区</DialogButton></PanelSectionRow>}
+    <PanelSectionRow><DialogButton onClick={()=>open("路线")}>暂不切图，保留断点</DialogButton></PanelSectionRow>
+    <PanelSectionRow><DialogButton onClick={()=>guide.turnOff()}>关闭跑图助手</DialogButton></PanelSectionRow>
+  </PanelSection>;
   const showSteps=script && pin && !stage.rewardOnly && !guide.finished && !needStones;
   const hasMap=!!guide.preview || (visual && visible);
+  const departure=showSteps ? guide.departureReminder : undefined;
+  // The live race clock and daily hand-in each have their own panel.
+  // Do not leave a second, stale countdown above the ticking one.
+  const visitPanel=guide.natlanStop && (pin?.id===82665 || pin?.id===72845);
   const actions=showSteps && (stage.total>0 || (!done && !pending)) && (
     <Focusable flow-children="row" style={{...row,marginTop:4,width:"100%"}}>
       {stage.total>0 && <DialogButton style={half} disabled={!stage.index}
@@ -230,10 +274,20 @@ function Panel({ guide }: { guide: Guide }) {
   return (
     <PanelSection>
       {tabs}
+      {canJoin && country && <PanelSectionRow>
+        <DialogButton preferredFocus={!visual} style={{...primary,whiteSpace:"normal",height:"auto"}} onClick={async()=>{
+          if (!await guide.selectCountry(country.id) || !guide.recognized) return;
+          if (!guide.tracking) startRun();
+          else backToGame();
+        }}>
+          <div>接着全收集 · {country.title}</div>
+          <div style={{fontSize:12}}>{guide.protectLegacy ? "保留原档，从副本接着跑" : guide.hasCopy && !guide.inCopy ? "沿用当前原档进度" : "已确认的不再跑，待核保留"}</div>
+        </DialogButton>
+      </PanelSectionRow>}
       <PanelSectionRow>
         <Focusable flow-children="row" style={{...row,width:"100%"}}>
-          {guide.recognized && !visual && <DialogButton style={primary} preferredFocus disabled={guide.starting}
-            onClick={()=>startRun()}>{guide.starting ? "正在开启…" : "开始跟跑"}</DialogButton>}
+          {guide.recognized && !visual && <DialogButton style={canJoin ? half : primary} preferredFocus={!canJoin} disabled={guide.starting}
+            onClick={()=>startRun()}>{guide.starting ? "正在开启…" : stats ? marked+waiting ? "继续跑图" : "开始跑图" : canJoin ? "沿原路线跑" : "开始跟跑"}</DialogButton>}
           {visual && !s.auto && <DialogButton style={half} onClick={()=>Navigation.CloseSideMenus?.()}>回到游戏</DialogButton>}
           {visual && s.auto && <DialogButton style={guide.paused ? primary : half}
             disabled={reviewing || guide.finished} onClick={()=>guide.togglePause()}>
@@ -250,6 +304,7 @@ function Panel({ guide }: { guide: Guide }) {
       {s.taskReturn && <TaskActions guide={guide}/>}
       <LiyueNotice guide={guide}/>
       <FieldNext guide={guide}/>
+      {stats && !reviewing && waiting>0 && <PanelSectionRow><DialogButton onClick={showRevisits}>待回访{waiting ? " · 本地区待核 "+waiting+" 处" : ""}</DialogButton></PanelSectionRow>}
       <PanelSectionRow>
         <div style={{width:"100%",...small}}>
           {progress}
@@ -287,9 +342,10 @@ function Panel({ guide }: { guide: Guide }) {
           {!hasMap && <div style={{color:"#80efdc",fontSize:14}}>{reward?.no} · {target.name}</div>}
           {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t)}
             {script.joined && " · 顺路收集"}</div>}
-          {guide.departureReminder && !(hasMap && guide.sumeruStop) &&
-            <div style={{color:"#8ee8d7"}}>出发前 · {guide.departureReminder}</div>}
-          {pin.chapter?.note && <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
+          {departure && !visitPanel && !(hasMap && guide.sumeruStop) &&
+            <div style={{color:"#8ee8d7"}}>出发前 · {departure}</div>}
+          {pin.chapter?.note && pin.chapter.note!==departure && !((guide.mondStop || guide.fontaineStop || guide.natlanStop) && stage.via && pin.chapter.note===target.tip) &&
+            <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
           {(!hasMap || floorManual || script.field) && !(hasMap && guide.sumeruStop && stage.via) && <div style={{color:"#fff"}}>
             {script.field && !stage.via ? target.name+" · " : ""}{target.tip}
           </div>}
@@ -297,7 +353,8 @@ function Panel({ guide }: { guide: Guide }) {
           {stage.frozen && <div style={{color:"#ffdb95"}}>偏离路线，已保留断点。返回原路后继续。</div>}
           {!visual && actions}
           {manual && !done && !pending && <div style={{color:"#ffdb95"}}>
-            {floorManual ? route.mapId===9 ? "矿区只定位平面位置，核实上下层后手动确认。" : "地下或水下目标需要你确认，定位只参考平面位置。" :
+            {floorManual ? route.mapId===9 ? "矿区只定位平面位置，核实上下层后手动确认。" : pin.layer===4 ? "高空目标请核对平台高度，定位只参考平面位置。" : "地下或水下目标需要你确认，定位只参考平面位置。" :
+              stage.confirmTransfer ? "出入口在地图上很近。确认已通过后，点「完成这一步」。" :
               stage.via?.t!=null ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。`
                 : stage.via ? "完成提示中的动作后，点「完成这一步」。" : checking ? "核对后确认，仅标记这一项。" : "拿到目标后点「确认完成」。"}
           </div>}
@@ -306,25 +363,21 @@ function Panel({ guide }: { guide: Guide }) {
       {guide.fieldStop && <FieldReturns guide={guide}/>}
       {guide.inazumaStop && <InazumaNotice guide={guide}/>}
       {guide.sumeruStop && <SumeruNotice guide={guide}/>}
-      {recentIndex>=0 && <PanelSectionRow>
-        <div style={{width:"100%"}}>
-          <div style={{...small,color:"#ffde91",marginBottom:5}}>刚到过 {recentLabel} · {route.points[recentIndex].name}</div>
-          <Focusable flow-children="row" style={row}>
-            <DialogButton style={half} onClick={()=>guide.correctLast(true)}>撤回切点</DialogButton>
-            <DialogButton style={half} onClick={()=>guide.correctLast(false)}>补记已收</DialogButton>
-          </Focusable>
-        </div>
-      </PanelSectionRow>}
+      {guide.mondStop && <MondNotice key={pin?.id} guide={guide}/>}
+      {guide.natlanStop && <NatlanNotice key={pin?.id} guide={guide}/>}
+      {guide.fontaineStop && <FontaineNotice key={target.id} guide={guide}/>}
+      {correction}
       {(!script || !!countdown || reviewing || guide.finished) && <PanelSectionRow>
         <div style={{width:"100%",...small}}>
           {!script && teleport && !guide.located && <div>建议传送 · {start.name}</div>}
           {!script && pin?.chapter?.note && <div>{pin.chapter.note}</div>}
           <div style={{color:"#ffdf9c"}}>{countdown ? "到达附近 · "+countdown+" 秒后切点" :
-            guide.finished ? visited.length ? "路线已走完，可复核尚未确认的点。" : "本线已全部确认。" :
+            guide.finished ? stats ? waiting ? "全境已走完，仍有 "+waiting+" 处待核。可打开待回访逐项检查。" : "本地区已收录的目标均已确认。" :
+            visited.length ? "路线已走完，可复核尚未确认的点。" : "本线已全部确认。" :
             reviewing ? "只复核待核的点，确认后回到原进度。" : floorManual ? "定位只参考平面位置，核实上下层后手动确认。" : "自动切点只记待核，拿到后可手动确认。"}</div>
         </div>
       </PanelSectionRow>}
-      {(visited.length > 0 || reviewing) && <PanelSectionRow>
+      {((!stats && visited.length > 0) || reviewing) && <PanelSectionRow>
         <DialogButton onClick={() => guide.move("review")}>{reviewing ? "返回原进度" : "只看待核的 " + visited.length + " 个点"}</DialogButton>
       </PanelSectionRow>}
       {pending && script && <PanelSectionRow>
@@ -350,7 +403,7 @@ function Panel({ guide }: { guide: Guide }) {
             else guide.move("collect");
             if(!done && !reviewing) backToGame();
           }}>
-          {done ? (checking ? "撤销该点的核对标记" : "撤销该点的收集标记") : recentIndex>=0 ? "确认刚到过 · "+recentLabel : checking ? "确认已核对该标记" : "确认第 " + (index+1) + " 点已收集"}
+          {done ? (checking ? "撤销该点的核对标记" : "撤销该点的收集标记") : recentIndex>=0 ? "确认刚到过 · "+recentLabel : checking ? "确认已核对该标记" : script ? "确认完成 · "+script.no : "确认第 " + (index+1) + " 点已收集"}
         </DialogButton>
       </PanelSectionRow>}
       <PanelSectionRow>
@@ -398,7 +451,7 @@ function createPlans(only?: string) {
   // map-7 chapter belonging after the surface 稻妻 source.
   if (!only || (guided && (!key[1] || key[1]==="蒙德"))) {
     const md = [...cape,...valley,...mondstadt,...islands,...starfell,...highlands,...crown,...mondExtra].sort((a,b)=>a.page-b.page);
-    result.push(guidedPlan(plans,"蒙德",md as ChapterData[]));
+    result.push(mondPlan(plans.find(p=>p.nation==="蒙德" && p.kind==="mixed")!,guidedPlan(plans,"蒙德",md as ChapterData[])));
   }
   if (!only || (guided && (!key[1] || key[1]==="璃月"))) {
     const ly = [...[...treasure,...harbor].sort((a,b)=>a.page-b.page),...liyue,...oculusChapters(oculiOrder,oculiTips as Parameters<typeof oculusChapters>[1])];
@@ -422,10 +475,18 @@ function createPlans(only?: string) {
       plans.find(p=>p.nation==="须弥" && p.kind==="mixed")!));
   }
   if (!only || (guided && (!key[1] || key[1]==="枫丹"))) {
-    result.push(guidedPlan(plans,"枫丹",fontaine as ChapterData[]));
+    result.push(fontainePlan(plans.find(p=>p.nation==="枫丹" && p.kind==="mixed")!,
+      guidedPlan(plans,"枫丹",fontaine as ChapterData[])));
+  }
+  if (!only || (guided && (!key[1] || key[1]==="旧日之海"))) {
+    result.push(fontainePlan());
   }
   if (!only || (guided && (!key[1] || key[1]==="纳塔"))) {
-    result.push(guidedPlan(plans,"纳塔",natlan as ChapterData[]));
+    result.push(natlanPlan(plans.find(p=>p.nation==="纳塔" && p.kind==="mixed")!,
+      guidedPlan(plans,"纳塔",natlan as ChapterData[])));
+  }
+  if (!only || (guided && (!key[1] || key[1]==="远古圣山"))) {
+    result.push(natlanPlan());
   }
   if (!only || (guided && (!key[1] || key[1]==="挪德卡莱"))) {
     result.push(guidedPlan(plans,"挪德卡莱",nodkrai as ChapterData[]));

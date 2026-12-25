@@ -9,7 +9,7 @@ import { sumeruStages, zones, passages } from "../src/sumeruStages.ts";
 import { obelisks, stoneTypes, sumeruTips } from "../src/sumeruTips.ts";
 import {
   requirementsAt, mechanisms, companions, locks, pictures, room, latePictures,
-  pieces, devices, chessPrizes, slates, spirits, buds, localPair, localSource, sourcePages,
+  pieces, devices, chessPrizes, slates, spirits, buds, localPair, localSource, sourcePages, stoneSets,
 } from "../src/sumeruLinks.ts";
 
 const {plan,main,route,original,source}=sumeru();
@@ -36,8 +36,8 @@ test("Sumeru keeps the old chapters and coordinates, adds each distinct public m
   assert.equal(main.points[0].id,28835);
   assert.equal(plan.variants.length,23);
   assert.equal(main.points.length,2202);
-  assert.equal(groups(main).size,319);
-  assert.equal(main.points.filter(p=>p.layer).length,819);
+  assert.equal(groups(main).size,320);
+  assert.equal(main.points.filter(p=>p.layer).length,820);
   assert.equal(all.length,2767);
   assert.equal(pins.size,all.length);
   assert.equal(source.all.points.length,1954);
@@ -57,7 +57,7 @@ test("Sumeru keeps the old chapters and coordinates, adds each distinct public m
   assert.equal(walk[details.match.newStop-1],details.anchor);
   const parts=zones.map(zone=>route("zone:"+zone));
   assert.deepEqual(parts.map(r=>r.points.length),[819,557,473,353]);
-  assert.deepEqual(parts.map(r=>groups(r).size),[101,86,77,55]);
+  assert.deepEqual(parts.map(r=>groups(r).size),[101,87,77,55]);
   assert.deepEqual(parts.flatMap(ids),walk);
 });
 
@@ -103,7 +103,7 @@ test("all projections keep ordinals, manually confirmed stops and the approach t
       for (const [n,id] of path.entries()) {
         const v=via[n+1];
         assert.deepEqual([v.x,v.y],marks.get(id));
-        assert.equal(v.name,passages[id]);
+        assert.equal(v.name,id===39266 ? passages[id]+(p.id===39277 ? " · 上楼" : " · 左侧下行") : passages[id]);
         assert.equal(v.mode,"walk");
         assert.ok(v.manual && v.neededFor.includes(p.id));
         assert.equal(v.t,undefined);
@@ -218,7 +218,7 @@ test("return navigation replays shared entrances even at an interior target in a
 });
 
 test("all linked sources exist, actions never claim their rewards and all non-fungible dependencies come first",()=>{
-  assert.equal(main.points.filter(p=>p.script.field==="check").length,192);
+  assert.equal(main.points.filter(p=>p.script.field==="check").length,189);
   for (const [a,b] of [...mechanisms,...companions]) {
     before(a,b);
     assert.equal(pins.get(a).script.relatedId,b);
@@ -480,6 +480,46 @@ test("the one-mora mounds and Tanit storeroom signs distinguish neighbouring che
   assert.ok(w.x<n.x && w.x<s.x && e.x>n.x && e.x>s.x);
 });
 
+test("desert and forest encounters retain their own rewards, rooms and prerequisites",()=>{
+  sequence([37105,39278,39276,39277]);
+  const top=pins.get(39277);
+  assert.notEqual(top.sectionId,pins.get(39276).sectionId);
+  assert.match(top.chapter.name,/顶层/);
+  assert.equal(top.script.via.length,2);
+  for (const room of [37105,39278,39276]) assert.match(pins.get(room).chapter.name,/下层/);
+  sequence([37000,37130,37067,37035,36870]);
+  assert.deepEqual(needs(37130)[0].ids,[37000]);
+  assert.deepEqual(needs(36733)[0].ids,[37020,37021]);
+  assert.deepEqual(needs(42174)[0].ids,[42173,42175]);
+  sequence([29335,33502,28960,28765,28795]);
+  assert.ok([33502,28960,28765].every(id=>needs(28795).some(n=>n.ids.includes(id))));
+  const seal=pins.get(41934);
+  assert.equal(seal.layer,1);
+  assert.equal(seal.sectionId,pins.get(42060).sectionId);
+  assert.equal(seal.script.no,"圣章石 69");
+  assert.equal(route("stones").points.find(p=>p.id===41934).layer,1);
+});
+
+test("the three drum chests, three jumping rewards and center chest are seven separate collections",()=>{
+  const drums=[46903,46904,46905], jumps=[47012,46853,46852];
+  assert.deepEqual(needs(46856).map(n=>n.ids),[drums,jumps]);
+  for (const id of [...drums,...jumps,46856]) {
+    assert.equal(pins.get(id).script.field,"collect");
+    assert.equal(pins.get(id).chapter.gate,undefined);
+    assert.match(pins.get(id).tip,/箱/);
+  }
+  const patterns=["1、4、6、7","1、3、5、7","3、6"];
+  for(const [i,id] of jumps.entries()) {
+    const drumTip=pins.get(drums[i]).tip, jumpTip=pins.get(id).tip;
+    assert.ok(drumTip.includes(patterns[i]) && jumpTip.includes(patterns[i]));
+    assert.match(drumTip,i===2 ? /其余每圈普攻/ : /只在第/);
+    assert.match(jumpTip,i===2 ? /越过/ : /只踩/);
+    assert.equal(walk[walk.indexOf(id)-1],drums[i]);
+    assert.deepEqual(needs(id)[0].ids,[drums[i]]);
+    assert.equal(pins.get(id).script.relatedId,46856);
+  }
+});
+
 test("long source lists keep every outstanding pin accessible without hiding pending retries",()=>{
   const friends=needs(28787).at(-1).ids;
   const pages=sourcePages(friends,main.points,pins.get(28787),[friends[0]],[friends[1]],false);
@@ -495,6 +535,28 @@ test("long source lists keep every outstanding pin accessible without hiding pen
   assert.equal(all[0].access,0);
   assert.equal(all[0].area,0);
   assert.deepEqual(sourcePages(stones,main.points,target,stones,[],true),[]);
+});
+
+test("18 recommended sets cover all 108 stones exactly once without hiding alternative glyphs",()=>{
+  assert.equal(stoneSets.size,18);
+  assert.deepEqual([...stoneSets.values()].flat().sort((a,b)=>a-b),Object.keys(stoneTypes).map(Number));
+  for (const [id,set] of stoneSets) {
+    assert.equal(set.length,6);
+    assert.deepEqual(set.map(n=>stoneTypes[n]).sort(),obelisks[id].split(" ").sort());
+    for (const need of needs(id)) {
+      const primary=need.ids.filter(n=>set.includes(n));
+      assert.ok(primary.length>0);
+      assert.deepEqual([...need.suggested].sort(),[...primary].sort());
+      const list=(confirmed,visited)=>sourcePages(need.ids,main.points,pins.get(id),confirmed,visited,true).flatMap(p=>p.items);
+      const free=list([],[]);
+      assert.equal(free.length,need.ids.length);
+      assert.ok(free.slice(0,primary.length).every(row=>primary.includes(row.data)&&row.suggested));
+      assert.ok(list(primary,[]).every(row=>!row.suggested && !primary.includes(row.data)));
+      const mixed=list([],primary);
+      assert.ok(mixed.slice(-primary.length).every(row=>row.suggested && row.pending));
+      assert.ok(mixed.slice(0,-primary.length).every(row=>!row.pending));
+    }
+  }
 });
 
 test("each obelisk can be paid in order by exact type and the stone walk balances at both deserts",()=>{

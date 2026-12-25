@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { DialogButton, Focusable, PanelSectionRow, ToggleField } from "@decky/ui";
+import { DialogButton, DropdownItem, Focusable, PanelSectionRow, ToggleField } from "@decky/ui";
 import type { Guide } from "./guide";
+import { CheckedSources } from "./FieldPanel";
+import { mapDirection } from "./returnPath";
 import { ENKANOMIYA } from "./smartRoute";
-import { books, earlierVisit, prerequisites, sealGroups, sealNeeds, sealPhase, supplies } from "./inazumaProgress";
+import { beforeDrain, books, earlierVisit, libraryIds, poolCrates, prerequisites, sealGroups, sealNeeds, sealPhase, supplies } from "./inazumaProgress";
 import { savedVisits, visitAt, visits } from "./inazumaVisits";
 
 const note={fontSize:13,lineHeight:"19px",color:"#cbdce8",width:"100%"};
@@ -36,7 +38,8 @@ function Prerequisite({guide,item}:{guide:Guide;item:typeof prerequisites[number
 }
 
 function BookNotes({guide,at}:{guide:Guide;at?:number}) {
-  const all=!at || at===70021734 || at===70021595 || at===70022333;
+  const [open,setOpen]=useState(false);
+  const all=!at || libraryIds.includes(at) || at===70021637;
   const shown=all ? books : books.filter(b=>b.ids.includes(at));
   if (!shown.length) return null;
   const count=books.filter(b=>guide.settings.inazumaDone.includes(b.key)).length;
@@ -45,7 +48,21 @@ function BookNotes({guide,at}:{guide:Guide;at?:number}) {
       <div style={{color:"#ffdb95"}}>龙蛇藏归辑录 · 已记 {count}/5 本</div>
       {all ? "找齐五本后，交给绘真并放回书架，再穿过镜子。" : "拿到书后再勾选，确认沿途点位不会自动记书。"}
     </div></PanelSectionRow>
-    {shown.map(item=><Prerequisite key={item.key} guide={guide} item={item}/>)}
+    {all && !!at && <PanelSectionRow><DialogButton style={button} onClick={()=>setOpen(!open)}>
+      {open ? "收起五本书" : "查看缺书和取书路线"}
+    </DialogButton></PanelSectionRow>}
+    {all && (!at || open) && guide.canFindBook && <PanelSectionRow>
+      <DialogButton style={button} onClick={()=>guide.showBook("library")}>
+        {count===5 ? "交书" : "接任务或交书"} · 去二楼找绘真
+      </DialogButton>
+    </PanelSectionRow>}
+    {(!at || !all || open) && shown.map(item=><div key={item.key}>
+      <Prerequisite guide={guide} item={item}/>
+      {guide.canFindBook && !guide.settings.inazumaDone.includes(item.key) &&
+        <PanelSectionRow><DialogButton style={{...button,whiteSpace:"normal"}} onClick={()=>guide.showBook(item.key)}>
+          {item.key==="bookDragon" ? "去稻妻城买书" : "带我去找"} · {item.name}
+        </DialogButton></PanelSectionRow>}
+    </div>)}
   </>;
 }
 
@@ -132,6 +149,108 @@ export function InazumaNotes({guide,depths}:{guide:Guide;depths:boolean}) {
   </>;
 }
 
+function FindKey({guide}:{guide:Guide}) {
+  const [glyph,setGlyph]=useState("");
+  const [index,setIndex]=useState(0);
+  const choices=guide.missingKeys;
+  const checked=guide.checkedKeys;
+  // A group can still need glyph I even if every I was checked on another
+  // trip and only glyph II has unvisited points. Keep both types reachable.
+  const types=[...new Set([...choices,...checked].map(p=>p.name.slice(-1)))].sort();
+  if (!types.length) return null;
+  const matches=choices.filter(p=>p.name.endsWith(glyph));
+  const n=index<matches.length ? index : 0;
+  const point=glyph ? matches[n] : undefined;
+  const pending=point && guide.settings.ledger.visited.includes(point.id);
+  return <>
+    <PanelSectionRow><DialogButton style={button} onClick={()=>{
+      setGlyph(glyph ? "" : choices[0]?.name.slice(-1) ?? types[0]);setIndex(0);
+    }}>{glyph ? "收起补键纹" : choices.length ? "缺键纹？找同形未收点" : "缺键纹？回查同形点"}</DialogButton></PanelSectionRow>
+    {glyph && types.length>1 && <PanelSectionRow>
+      <Focusable flow-children="row" style={row}>
+        {types.map(k=><DialogButton key={k} style={{...button,background:k===glyph ? "#087562" : undefined}}
+          onClick={()=>{setGlyph(k);setIndex(0);}}>{k}</DialogButton>)}
+      </Focusable>
+    </PanelSectionRow>}
+    {glyph && !point && <PanelSectionRow><div style={note}>
+      键纹{glyph}的点位均已确认。已拿过的可能已经用掉，先看背包。
+    </div></PanelSectionRow>}
+    {point && <>
+      <PanelSectionRow><div style={note}>
+        <div style={{color:"#ffdb95"}}>{point.name} · 候选 {n+1}/{matches.length} {pending ? " · 待核" : ""}</div>
+        <div>{point.chapter?.name} · 从当前点{mapDirection(guide.inazumaStop!,point)}</div>
+        <div>{point.tip}</div>
+      </div></PanelSectionRow>
+      <PanelSectionRow><Focusable flow-children="row" style={row}>
+        <DialogButton style={{...button,flex:2,whiteSpace:"normal"}} onClick={()=>guide.leaveField(point.id,pending ? point.id : undefined)}>
+          {pending ? "移回未到，复核此处" : "保留这里，去取"+glyph}
+        </DialogButton>
+        {matches.length>1 && <DialogButton style={button} onClick={()=>setIndex((n+1)%matches.length)}>换一处</DialogButton>}
+      </Focusable></PanelSectionRow>
+    </>}
+    {glyph && <CheckedSources key={glyph} guide={guide} kind={"键纹"+glyph} ids={checked.filter(p=>p.name.endsWith(glyph)).map(p=>p.id)}/>}
+  </>;
+}
+
+function PoolWarning({guide}:{guide:Guide}) {
+  const {confirmed,visited}=guide.settings.ledger;
+  const left=poolCrates.filter(id=>!confirmed.includes(id));
+  if (!left.length) return null;
+  const id=left.find(n=>!visited.includes(n)) ?? left[0];
+  const dest=guide.fieldSource(id,true);
+  if (!dest) return null;
+  return <PanelSectionRow><div style={note}>
+    <div style={{color:"#ffdb95"}}>第二次排水前 · 水道木匣已收 {4-left.length}/4</div>
+    <div>第一次降水后先游进水道，捞完再开上层闸门。已排干可留待核。</div>
+    <DialogButton style={{...button,width:"100%",whiteSpace:"normal"}} onClick={()=>guide.leaveField(id,dest.pending ? id : undefined,dest.nearby)}>
+      {dest.pending ? "移回未到，复核木匣" : dest.nearby ? "我在水月池，直接捞木匣" : "先去找木匣，保留这里"}
+    </DialogButton>
+  </div></PanelSectionRow>;
+}
+
+// Some rewards depend on multiple switches or Seelies. Follow the order
+// on the main walk and keep pending records out of the default selection.
+function Mechanisms({guide}:{guide:Guide}) {
+  const [open,setOpen]=useState(false);
+  const [pin,setPin]=useState<number>();
+  const {confirmed,visited}=guide.settings.ledger;
+  const point=guide.inazumaStop!;
+  const lead=earlierVisit(point.id)?.source;
+  const sources=guide.islandSources.filter(p=>p.id!==lead &&
+    !supplies.some(g=>g.uses.includes(point.id) && g.items.some(([id])=>id===p.id)));
+  if (!sources.length || guide.progress.reviewing || guide.finished ||
+      confirmed.includes(point.id) || visited.includes(point.id)) return null;
+  const left=sources.filter(p=>!confirmed.includes(p.id))
+    .sort((a,b)=>Number(visited.includes(a.id))-Number(visited.includes(b.id)));
+  const target=left.find(p=>p.id===pin) ?? left[0];
+  const dest=target && guide.fieldSource(target.id,true);
+  const actual=dest?.route.points[dest.index];
+  if (!left.length) return <CheckedSources guide={guide} ids={sources.map(p=>p.id)}/>;
+  return <>
+    <PanelSectionRow><DialogButton style={{...button,whiteSpace:"normal"}} onClick={()=>setOpen(!open)}>
+      <div>{open ? "收起关联步骤" : "找关联步骤"} · 已记 {sources.length-left.length}/{sources.length}</div>
+      <div style={{fontSize:12,color:"#a2dede"}}>{dest && dest.meeting>=0 ? "木户与木奈第 "+(dest.meeting+1)+" 次对话" : actual?.script?.no} · {dest?.pending ? "待核" : actual?.chapter?.name}</div>
+    </DialogButton></PanelSectionRow>
+    {open && dest && actual && <>
+      {left.length>1 && <PanelSectionRow>
+        <DropdownItem label="去找哪一处" layout="below" selectedOption={target.id}
+          rgOptions={left.map(p=>({data:p.id,label:(visited.includes(p.id) ? "待核 · " : "")+p.script!.no+" · "+p.chapter!.name}))}
+          onChange={({data})=>setPin(data)}/>
+      </PanelSectionRow>}
+      <PanelSectionRow><div style={note}>
+        <div style={{color:"#a2dede"}}>{dest.nearby ? "从当前点"+mapDirection(point,actual) : "起点 · "+actual.anchor.name}</div>
+        <div>{actual.tip}</div>
+      </div></PanelSectionRow>
+      {dest.nearby && <PanelSectionRow><DialogButton style={{...button,background:"#087562",color:"white"}}
+        onClick={()=>guide.leaveField(target.id,undefined,true)}>我在现场，先核对旁边的点</DialogButton></PanelSectionRow>}
+      <PanelSectionRow><DialogButton style={button} onClick={()=>guide.leaveField(target.id,dest.pending ? dest.target : undefined)}>
+        {dest.pending ? "移回未到，复核这一点" : dest.nearby ? "从锚点重新指路" : "先去找，保留这里"}
+      </DialogButton></PanelSectionRow>
+      <CheckedSources guide={guide} ids={sources.map(p=>p.id)}/>
+    </>}
+  </>;
+}
+
 // Avoid a questionnaire on the first run. Only show supplies relevant to
 // the current marker, with the full checklist at the corresponding gate.
 export function InazumaNotice({guide}:{guide:Guide}) {
@@ -156,7 +275,13 @@ export function InazumaNotice({guide}:{guide:Guide}) {
   const next=phase && !guide.progress.reviewing ? guide.progress.ahead?.[0] : undefined;
   const nextPhase=next!==undefined ? sealPhase(guide.route.points[next].id) : undefined;
   const pending=open && ledger.visited.includes(open.id);
+  const entrance=guide.checkpoint.via?.mode==="teleport" && guide.surfaceEntrance;
   return <>
+    {entrance && <PanelSectionRow><DialogButton style={{...button,whiteSpace:"normal"}} onClick={()=>guide.showSurfaceEntrance()}>
+      <div>{guide.route.mapId===7 ? "岛上锚点没开，先找冥鱼" : "荒海锚点没开，从地表走"}</div>
+      <div style={{fontSize:12}}>从{entrance[0].name}出发</div>
+    </DialogButton></PanelSectionRow>}
+    {beforeDrain(point) && <PoolWarning guide={guide}/>}
     {visit && !guide.finished && <VisitCard guide={guide} visit={visit} here/>}
     {lead && earlier && <PanelSectionRow>
       <DialogButton style={button}
@@ -165,7 +290,9 @@ export function InazumaNotice({guide}:{guide:Guide}) {
         <div style={{fontSize:13}}>{lead.label} · 保留这里</div>
       </DialogButton>
     </PanelSectionRow>}
-    {!guide.finished && guide.route.mapId===7 && <BookNotes guide={guide} at={point.id}/>}
+    {!guide.finished && guide.route.mapId===7 && <BookNotes key={point.id} guide={guide} at={point.id}/>}
+    <Mechanisms key={point.id} guide={guide}/>
+    {lead && <CheckedSources key={"lead"+point.id} guide={guide} ids={[lead.source]}/>}
     {group && !guide.finished && <>
       <PanelSectionRow><div style={note}>
         <div style={{color:"#ffdb95"}}>{group.name} · 已记 {group.items.filter(([id])=>inazumaItems.includes(id)).length}/{group.items.length}</div>
@@ -175,6 +302,7 @@ export function InazumaNotice({guide}:{guide:Guide}) {
           "勾选只记备忘，点位仍需单独确认。"}
       </div></PanelSectionRow>
       {items.map(([id,label])=><Supply key={id} guide={guide} id={id} label={label} jump={gate}/>)}
+      {gate && <CheckedSources key={point.id} guide={guide} ids={items.map(([id])=>id)}/>}
     </>}
     {seals && !guide.finished && <PanelSectionRow>
       <div style={note}>
@@ -191,5 +319,8 @@ export function InazumaNotice({guide}:{guide:Guide}) {
         </DialogButton>}
       </div>
     </PanelSectionRow>}
+    {seals?.reward===point.id && <CheckedSources key={"seal"+point.id} guide={guide} kind="封锁点" ids={ids}/>}
+    {seals && !guide.finished && !guide.progress.reviewing && needs && !ledger.confirmed.includes(point.id) &&
+      !ledger.visited.includes(point.id) && <FindKey key={point.id} guide={guide}/>}
   </>;
 }

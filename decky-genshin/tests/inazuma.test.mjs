@@ -11,8 +11,8 @@ const ids=r=>Array.from(r.points,p=>p.id);
 const xy=p=>[p.x,p.y];
 
 for (const [context,more,count,stages,optional,old,lower,checks] of [
-  [surface,extra.islands,1008,114,"crates",673,103,78],
-  [depths,extra.depths,340,39,"seals",81,23,33],
+  [surface,extra.islands,1008,114,"crates",673,121,81],
+  [depths,extra.depths,340,39,"seals",81,42,36],
 ]) {
   const {source,original,plan,map,main,route}=context;
   test(plan.nation+" covers the base map once and isolates helpers, optional targets and the video",()=>{
@@ -44,7 +44,7 @@ for (const [context,more,count,stages,optional,old,lower,checks] of [
       assert.ok(p.tip && !p.tip.includes("undefined"));
       assert.equal(p.script.manual,true);
       const check=p.script.relatedId || p.name==="幻影" || p.name.startsWith("封锁点") ||
-        [13772,14599,91887,14144,14146,14145,17272,70023429,70023134].includes(p.id);
+        [13772,14518,14599,91887,14144,14146,14145,17272,70023429,70023134,70022358].includes(p.id);
       assert.equal(p.script.field,check ? "check" : "collect");
       if (p.script.relatedId) {
         assert.ok(targets.has(p.script.relatedId));
@@ -195,7 +195,22 @@ test("bookkeeping never points to an unrelated lock or claims an earlier reward"
   assert.deepEqual(savedReturns({}),[]);
   const cross={...mark,route:surface.main.id.replace(":complete",":added")};
   assert.deepEqual(savedReturns([null,{...mark,id:-5},mark,cross]),[mark]);
-  assert.equal(savedReturns(Array.from({length:5000},(_,id)=>({...mark,id:id+1}))).length,4301);
+  assert.deepEqual(savedReturns([cross,mark]),[cross]);
+});
+
+test("every marker has a custom cue or a seal-group instruction, including all floating crates",()=>{
+  const points=[...surface.main.points,...surface.route("crates").points,...depths.main.points,...depths.route("seals").points];
+  const generated=new Set(sealGroups.flatMap(g=>[g.reward,...g.day,...g.night]));
+  const hand=points.filter(p=>!generated.has(p.id));
+  assert.equal(hand.length,1456);
+  assert.deepEqual(new Set(Object.keys(inazumaTips).map(Number)),new Set(hand.map(p=>p.id)));
+  for (const p of hand) assert.ok(p.tip.startsWith(inazumaTips[p.id]),String(p.id));
+  const byId=new Map(points.map(p=>[p.id,p]));
+  for(const id of [70021606,70022742,70023430,70023431,70021737,70021653,70021687,12841])
+    assert.equal(byId.get(id).layer,1);
+  assert.equal(byId.get(12848).layer,2);
+  assert.equal(byId.get(14518).script.field,"check");
+  assert.match(byId.get(17317).tip,/半路.*补/);
 });
 
 test("first-time instructions survive island and collectible projections without becoming a quest gate",()=>{
@@ -235,7 +250,7 @@ test("first-time instructions survive island and collectible projections without
 });
 
 test("multi-day records only accept explicit, bounded steps and cannot conflate separate rewards",()=>{
-  assert.equal(visits.length,10);
+  assert.equal(visits.length,11);
   const all=visits.flatMap(v=>v.ids);
   assert.equal(new Set(all).size,all.length);
   for (const v of visits) for (const id of v.ids) {
@@ -315,6 +330,11 @@ test("linked puzzles, multi-day requests and apparitions are visited in prerequi
   order(surface.main,[14512,14545,14546]);
   order(surface.main,[14599,14029,91887,14144,14145,13885]);
   order(surface.main,[16388,16379,16327,16324,17537,17535]);
+  order(surface.main,[26714,12670]);
+  order(surface.main,[16319,16318]);
+  order(surface.main,[19415,19544]);
+  order(depths.main,[70022752,70021606,70022742]);
+  order(depths.main,[70023430,70023431]);
   order(surface.main,[17360,16366]);
   order(surface.main,[16408,16136,16801]);
   order(surface.main,[17230,47781,17348,17369,15846]);
@@ -356,7 +376,7 @@ test("linked puzzles, multi-day requests and apparitions are visited in prerequi
   assert.ok(children.every(p=>p.name==="幻影" && inazumaTips[p.id]));
   order(depths.main,[70023179,...children.map(p=>p.id)]);
   order(depths.main,[70023185,70024435,70024436,70024437,70024438,70024434]);
-  for (const [map,refCount] of [[extra.islands,246],[extra.depths,77]]) {
+  for (const [map,refCount] of [[extra.islands,247],[extra.depths,79]]) {
     assert.equal(new Set(map.references.map(([id])=>id)).size,refCount);
   }
 });

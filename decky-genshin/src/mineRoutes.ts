@@ -436,6 +436,47 @@ export function minePlan(source: FieldSource): Plan {
   const ores=build(ORE,"流明石原矿","原矿","共三份，按任务进度领取或调查，使用过的也可确认。",subset(p=>p.name==="流明石原矿"));
   const rewards=build(CAVERNS,"地下宝箱与解谜","探查","含机关和仙灵，多个标记可能指向同一处奖励。",subset(p=>p.category!=="extra"));
   const caches=build(CACHES,"石堆藏物箱","石堆","单独记录 28 个石堆，不计入矿区连跑或晶石。",cacheStages);
-  return {id:MINE,nation:"地下矿区",mapId:9,kind:"guided",label:"地下矿区 · 地图指引",
+  // Each insertion follows an accessible ledge, not the closest XY pin.
+  // Descend after the high bridge, keep purple walls for level six, and
+  // visit the south bell's lower cache only after fighting the husks.
+  const after:Record<number,number[]>={
+    25489:[26103],25411:[26120],26470:[26495],25401:[26496],25498:[26476],
+    25518:[26507],25418:[26123],25531:[26508],25430:[26509],
+    25477:[26494],25540:[26497],25469:[26504,26102],25557:[26506,26503],
+    25453:[26505],25549:[26474],25367:[26501],25547:[26500],
+    25545:[26473],25437:[26498,26499],25945:[26475],25552:[26502],
+    25383:[26548],25340:[26472],
+  };
+  const directions:Record<number,string>={
+    26502:"沿同一条水道继续往东到通道最底部，调查石堆。拿完传回巨渊深处锚点。",
+    26495:"留在压力板这层，先找附近的石堆。",
+    26476:"沿上层湖边往南飞到悬桥高度，捡完回洞口。别降到水泽。",
+    26496:"从木台沿瀑布往西到下面的石堆，再回瀑布西侧开挑战。",
+    26494:"先别爬断台。沿这层检查两座岩碑所在的房间。",
+    26504:"从倒悬锚点往下走一层，检查台沿。",
+    26506:"从粗树枝回倒塔上层，检查塔顶底座内沿。",
+    26508:"下断桥时靠桥底一侧找石堆，再去桥边凹洞。",
+    26474:"从营地向下滑翔，看洞口下方的中层平台。再沿树根登顶。",
+    26475:"在通往新营地的西隧道里找石堆。拿到再进西边的门。",
+  };
+  const byId=new Map(caches.points.map(p=>[p.id-90_000_000,p]));
+  const points=all.points.flatMap(p=>{
+    const added=(after[p.id-90_000_000] ?? []).map(key=>{
+      const cache=byId.get(key)!;
+      const tip=directions[key] ?? cache.tip;
+      return {...cache,anchor:p.anchor,sectionId:p.sectionId,chapter:p.chapter,tip,
+        script:{...cache.script!,tip,via:[]}};
+    });
+    // North of the camp the road turns back to the waypoint before the
+    // mushroom descent. Retain its own restart, not a climb from the floor.
+    if (p.id===90_025_553) {
+      const warp=all.points.find(t=>t.id===90_025_552)!.script!.via!;
+      return [{...p,sectionId:p.sectionId+":west",script:{...p.script!,via:warp}},...added];
+    }
+    if (p.id===90_025_549) return [byId.get(26117)!,byId.get(26517)!,p,...added];
+    return [p,...added];
+  });
+  const collection={...all,id:MINE+":collect",area:"地下矿区 · 全收集",points};
+  return {id:MINE,nation:"地下矿区",mapId:9,kind:"guided",label:"地下矿区 · 地图指引",collection,
     anchors:source.anchors,all,sections:[],variants:[crystals,ores,rewards,caches]};
 }
