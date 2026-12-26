@@ -49,6 +49,7 @@ export function TaskActions({guide}:{guide:Guide}) {
 export function ReturnPanel({guide,path,warnings}:{guide:Guide;path:ReturnPath;warnings:ReactNode}) {
   const {index,steps,end}=path;
   const step=steps[index], last=index===end;
+  const story=path.view.points[0].north?.story;
   const saved=guide.taskDestination;
   const mark=saved?.route.id===guide.route.id && saved.index===guide.progress.index ? saved.mark : guide.checkpoint.last;
   const seed=path.trip==="seed", entrance=path.trip==="entrance", city=path.trip==="riddle";
@@ -68,8 +69,8 @@ export function ReturnPanel({guide,path,warnings}:{guide:Guide;path:ReturnPath;w
   };
   const viaSource=quartz && path.view.points[0].id!==guide.mondStop?.id;
   const site=quartz && last && iceSite(path.view.points[0].id);
-  const next=(camp || viaSource) && last ? "查看回原点的路" : oculus || quartz ? (last ? "回到跟跑，手动确认" : "看下一步") : ability ? (last ? "已返回，继续跟跑" : index===1 ? "已借力，带我回去" : "我已在目标附近") : (book || errand || recheck) && last ? "查看回原点的路" : city && last ? "回到原断点" : city && index===4 ? "已取第三张" : last && seed ? "查看回须弥的路" : last ? step.mode==="teleport" && !guide.needsStones ? "已传送，继续跟跑" : "已到，继续跟跑" :
-    index===0 && path.passage ? "已过密道" : step.mode==="teleport" ? "已传送" : step.mode==="portal" ? guide.natlanStop ? "已通过，下一步" : step.portalCue==="穿过池底漩涡" ? "已穿过漩涡" : "已过传送门" : "已到，下一步";
+  const next=story ? "回到剧情核对" : (camp || viaSource) && last ? "查看回原点的路" : oculus || quartz ? (last ? "回到跟跑，手动确认" : "看下一步") : ability ? (last ? "已返回，继续跟跑" : index===1 ? "已借力，带我回去" : "我已在目标附近") : (book || errand || recheck) && last ? "查看回原点的路" : city && last ? "回到原断点" : city && index===4 ? "已取第三张" : last && seed ? "查看回须弥的路" : last ? step.mode==="teleport" && !guide.needsStones ? "已传送，继续跟跑" : "已到，继续跟跑" :
+    index===0 && path.passage ? "已过密道" : step.mode==="teleport" ? "已传送" : step.mode==="portal" ? guide.natlanStop || guide.northStop || step.requireCrossing ? "已通过，下一步" : step.portalCue==="穿过池底漩涡" ? "已穿过漩涡" : "已过传送门" : "已到，下一步";
   return <Focusable flow-children="column" onCancelActionDescription="退出返程" onCancelButton={event=>{
     event.preventDefault();event.stopPropagation();guide.finishReturn();
   }}>
@@ -85,15 +86,15 @@ export function ReturnPanel({guide,path,warnings}:{guide:Guide;path:ReturnPath;w
           {errand?.alternative && index===0 && <DialogButton style={{...button,width:"100%",marginBottom:6,whiteSpace:"normal"}}
             onClick={()=>guide.showSumeruTrip(errand.key,true)}>地下锚点没开，从地表走</DialogButton>}
           {guide.surfaceEntrance && <DialogButton style={{...button,width:"100%",marginBottom:6,whiteSpace:"normal"}}
-            onClick={()=>guide.showSurfaceEntrance()}>{path.view.mapId===36 || guide.mondStop ? "未解锁，改从"+guide.surfaceEntrance[0].name+"出发" : island ? "岛上锚点没开，先找冥鱼" : guide.fontaineStop || guide.natlanStop ? "锚点没开，先找入口" : "地下锚点没开，从地表走"}</DialogButton>}
+            onClick={()=>guide.showSurfaceEntrance()}>{path.view.mapId===36 || guide.mondStop || guide.northStop ? "未解锁，改从"+guide.surfaceEntrance[0].name+"出发" : island ? "岛上锚点没开，先找冥鱼" : guide.fontaineStop || guide.natlanStop ? "锚点没开，先找入口" : "地下锚点没开，从地表走"}</DialogButton>}
           {index>0 && <div style={{marginBottom:5}}>{returnDirection(steps[index-1],step)} · 从上一步算起</div>}
-          {guide.recognized && !guide.tracking &&
+          {!story && guide.recognized && !guide.tracking &&
             <DialogButton style={{...main,width:"100%",marginBottom:6}} preferredFocus disabled={guide.starting}
               onClick={()=>{guide.begin();resume();}}>{guide.starting ? "正在开启…" : temporary ? "开启临时导航" : "开启返程导航"}</DialogButton>}
-          {guide.tracking && <div style={{marginBottom:4,color:"#94eee1"}}>{guide.located ? "已定位 · 收起侧栏看返程浮窗" : guide.trackingStatus || "正在定位…"} </div>}
-          <AtlasMap route={path.view} index={0} collected={path.progress.collected} visited={path.progress.visited}
+          {!story && guide.tracking && <div style={{marginBottom:4,color:"#94eee1"}}>{guide.located ? "已定位 · 收起侧栏看返程浮窗" : guide.trackingStatus || "正在定位…"} </div>}
+          {!story && <AtlasMap route={path.view} index={0} collected={path.progress.collected} visited={path.progress.visited}
             online={guide.settings.online} returning={path} stage={index} bookmark={bookmark}
-            fix={guide.position} heading={guide.heading} onSelect={()=>{}}/>
+            fix={guide.position} heading={guide.heading} onSelect={()=>{}}/>}
         </div>
       </PanelSectionRow>
       {last && camp && <MondMemo guide={guide} id={camp}/>}
@@ -116,13 +117,13 @@ export function ReturnPanel({guide,path,warnings}:{guide:Guide;path:ReturnPath;w
       </PanelSectionRow>
       <PanelSectionRow>
         <div style={text}>
-          {steps.map((s,i)=><div key={i} style={{borderLeft:"3px solid "+(i===index ? "#ffda77" : "#446070"),
+          {!story && steps.map((s,i)=><div key={i} style={{borderLeft:"3px solid "+(i===index ? "#ffda77" : "#446070"),
             marginBottom:5,paddingLeft:7,color:i===index ? "#ffda77" : i>end ? "#a6bccc" : "#f3f6f9"}}>
             <div>{i+1}. {s.name}{i===end ? temporary ? " · 目的地" : " · 返回点" : ""}</div>
             <div style={{fontSize:12}}>{i>end ? "后续 · " : ""}{(quartz || oculus) && !i ? "先到这里" : ability && !i ? "从原目标附近出发" : returnDirection(steps[i-1],s)}</div>
           </div>)}
           {path.floor && <div style={{color:"#ffda88"}}>{path.floor}目标，请按入口提示核对高低层。</div>}
-          <div>{camp ? "对话后可手动记下进度。最后一步可查看回原点的路，沿途收集另行确认。" : quartz ? "最后一步可手动记下启动状态。退出保留原断点，宝箱和玉髓要另行确认。" : oculus ? "只指路。沿途的箱子、机关和神瞳仍需在各自的跟跑点确认。" : ability ? "借力后按原路返回。到达目标还需手动确认。" : recheck ? "仅指路，已确认记录和原断点保留。最后一步可查看回去的路。" : errand ? "只指路。不会代记收集、背包或手记，原断点保留。" : book ? "拿书后手动勾选。指路不登记沿途的宝箱或机关。" : city ? "只带路。回原断点后按实际进度确认。学者的后续任务要等服务器次日刷新。" : seed ? "只带路，不改两边的进度。开箱后核对背包，最后一步会切回须弥地图。" :
+          <div>{story ? "请跟随剧情进入。地图标记不能确定秘境内部的位置。" : camp ? "对话后可手动记下进度。最后一步可查看回原点的路，沿途收集另行确认。" : quartz ? "最后一步可手动记下启动状态。退出保留原断点，宝箱和玉髓要另行确认。" : oculus ? "只指路。沿途的箱子、机关和神瞳仍需在各自的跟跑点确认。" : ability ? "借力后按原路返回。到达目标还需手动确认。" : recheck ? "仅指路，已确认记录和原断点保留。最后一步可查看回去的路。" : errand ? "只指路。不会代记收集、背包或手记，原断点保留。" : book ? "拿书后手动勾选。指路不登记沿途的宝箱或机关。" : city ? "只带路。回原断点后按实际进度确认。学者的后续任务要等服务器次日刷新。" : seed ? "只带路，不改两边的进度。开箱后核对背包，最后一步会切回须弥地图。" :
             entrance && island ? "先切常夜，从蛇心祭坛锚点向东到楼梯边找乌帽子，接「厄瑞玻斯的秘密」。穿过传送门后再确认登岛。" :
             entrance ? "未解锁的门先做对应任务。到达锚点后再确认，指路不登记收集。" :
             "返程手动切步，不登记收集或待核。距离按地图格估算。"}</div>

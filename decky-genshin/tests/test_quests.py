@@ -129,6 +129,27 @@ class Recognition(unittest.TestCase):
         self.assertTrue(any(q.get("paths") and q["kind"]=="邀约" for q in updated))
         self.assertFalse(r["steps"])
 
+    def test_route_chapters_use_exact_headings_and_keep_other_acts_out_of_ocr(self):
+        db = self.db
+        self.assertEqual(db.related(["盐"]), [])
+        self.assertEqual(db.related(["！？"]), [])
+        self.assertEqual([a["story"] for a in db.related(["望月·第一幕"])], [76132])
+        self.assertEqual([a["story"] for a in db.related(["望月·第二幕"])], [76062, 76127, 76133])
+        self.assertEqual([a["story"] for a in db.related(["望月者计划"])], [76131, 76143])
+        self.assertTrue(all(a["kind"] == "世界" for a in db.related(["月浴之渊"])))
+        self.assertEqual(len(db.related(["月浴之渊"])), 5)
+        self.assertEqual(len(db.related(["古老的颜色"])), 3)
+        self.assertEqual(len(db.related(["流灰之国的迷旅人"], size=100)),
+                         sum(r.get("part", "").startswith("流灰之国的迷旅人·") for r in db.rows))
+        merged = ["盐花", "月浴之渊", "盐花", "山中之物"]
+        hits = db.related(merged, size=20)
+        self.assertEqual(len(hits), 11)
+        self.assertEqual(hits, db.related(merged, size=8)+db.related(merged, offset=8))
+        self.assertNotIn(data.normalize("盐花"), db.titles)
+        # Even a new catalog row cannot add a different trigger or loose prefix.
+        new = Index([dict(hits[-1], name="盐花之后"), dict(hits[1], name="新线索")], data.normalize)
+        self.assertEqual([r["name"] for r in new.related(["盐花"])], ["新线索"])
+
     def test_manual_catalog_filter_and_variant_labels_are_stable_across_pages(self):
         kinds = {r["kind"] for r in self.db.rows}
         for kind in kinds:
@@ -184,6 +205,43 @@ class Recognition(unittest.TestCase):
                     hits[mode] += 1
         self.assertGreaterEqual(hits[0], 10500)
         self.assertGreaterEqual(hits[1], 16000)
+
+    def test_catalog_detail_with_chapter_and_part_cannot_jump_to_a_sibling(self):
+        for row in self.db.rows:
+            headers = [row[k] for k in ("part", "chapter", "name") if row.get(k)]
+            for step, target in enumerate(row["steps"]):
+                self.t.reset()
+                result = self.stable(*headers, target, page=True)
+                if result["state"] == "active":
+                    for key in ("name", "story", "feed", "wiki", "obc"):
+                        self.assertEqual(result.get(key), row.get(key))
+                    self.assertIn(result["step"], (-1, step))
+                else:
+                    self.assertNotIn("name", result)
+
+    def test_conflicting_headings_never_choose_an_unrelated_quest_or_carry_old_evidence(self):
+        for headings in [("维摩庄的孩子", "盐花"), ("慈盐之末", "盐花"),
+                         ("深锁之迹", "望月·第二幕"), ("先驱", "望月·第一幕", "望月·第二幕")]:
+            self.t.reset()
+            self.stable("深锁之迹", page=True)
+            result = self.stable(*headings, "一同前往地中之盐", page=True)
+            self.assertEqual(result["state"], "ambiguous", headings)
+            self.assertNotIn("name", result)
+            self.assertEqual(self.stable("与众人交谈")["state"], "ambiguous")
+        self.assertEqual(self.stable("先驱", "望月·第一幕", "返回大厅", page=True)["story"], 76132)
+        self.assertEqual(self.stable("望月·第二幕", "先驱", "救出黑蛋", page=True)["story"], 76127)
+        self.assertEqual(self.stable("碑铭的研究", "调查索希标记的愚人众营地", "前往主营地", page=True)["step"], 3)
+        self.assertEqual(self.stable("宝藏归离", "其一", "与索拉雅对话", page=True)["story"], 21022)
+        self.assertEqual(self.stable("宝藏归离", "其二", "与索拉雅对话", page=True)["story"], 21004)
+
+    def test_inconsistent_distances_hide_the_arrow_even_for_a_known_target(self):
+        for lines in [("38m", "80m"), ("38m", "38米")]:
+            result = self.stable("收集柴禾", *lines, direction="画面右侧 →")
+            self.assertEqual(result["state"], "active")
+            self.assertFalse(result["direction"])
+            self.assertNotIn("metres", result)
+        self.assertFalse(self.see("收集柴禾", "31m", direction="画面右侧 →")["direction"])
+        self.assertEqual(self.see("收集柴禾", "29m", direction="画面右侧 →")["metres"], 29)
 
     def test_current_counter_controls_the_step_and_never_invents_zero(self):
         for n in (0, 2, 5):

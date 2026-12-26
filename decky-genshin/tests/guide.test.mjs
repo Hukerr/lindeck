@@ -8,10 +8,13 @@ import * as vision from "../src/vision.ts";
 import * as journey from "../src/journey.ts";
 import * as smartRoute from "../src/smartRoute.ts";
 import * as collection from "../src/collection.ts";
+import * as questLinks from "../src/questLinks.ts";
 import { sumeru } from "./sumeru.mjs";
 import * as mondProgress from "../src/mondProgress.ts";
 import * as mondLinks from "../src/mondLinks.ts";
 import { mond } from "./mond.mjs";
+import * as northProgress from "../src/northProgress.ts";
+import { northern } from "./north.mjs";
 import * as natlanProgress from "../src/natlanProgress.ts";
 import * as natlanLinks from "../src/natlanLinks.ts";
 import { both as natlanMaps } from "./natlan.mjs";
@@ -77,9 +80,9 @@ function harness(initial = {}, plans = [], home, smart=null) {
     "./courses": {approachAfterSkip, nextReward},
     "./liyueTour": liyue,
     "./journey": journey,
-    "./smartRoute": smartRoute, "./collection":collection,
+    "./smartRoute": smartRoute, "./collection":collection, "./questLinks":questLinks,
     "./mondProgress":mondProgress,"./mondLinks":mondLinks,
-    "./natlanProgress":natlanProgress, "./natlanLinks":natlanLinks,
+    "./northProgress":northProgress, "./natlanProgress":natlanProgress, "./natlanLinks":natlanLinks,
     "./fontaineProgress":fontaineProgress, "./fontaineLinks":fontaineLinks, "./fontaineAbilities":fontaineAbilities,
     "./sumeruProgress":sumeruProgress, "./sumeruTrips":trips, "./sumeruLinks":sumeruLinks, "./sumeruTips":sumeruTips,
     "./inazumaProgress": inazumaProgress,
@@ -554,7 +557,7 @@ test("close preempts a blocked writer and cancels a pending start even after a f
 const dataFile=name=>JSON.parse(readFileSync(new URL("../src/"+name+".json",import.meta.url),"utf8"));
 const fields={"./courses":courses,"./chasmSurface":chasm,"./liyueTour":liyue,
   "./liyueExtras.json":{default:dataFile("liyueExtras")}};
-for (const name of ["fieldWalk","liyueField","mineRoutes"]) {
+for (const name of ["fieldWalk","liyueStashes","liyueField","mineRoutes"]) {
   const exports=fields["./"+name]={};
   vm.runInNewContext(compile("../src/"+name+".ts"),{exports,require:id=>fields[id]});
 }
@@ -568,7 +571,288 @@ const natlanWorlds=natlanMaps();
 const natlanPlans=natlanWorlds.map(d=>d.plan);
 const natlanRuns=d=>d.plan.mapId===36 ? [d.main,...d.plan.variants] : d.plan.variants;
 const mondWorld=mond();
+const northWorlds=northern();
+const northPlans=northWorlds.map(d=>d.plan);
+const nodWorlds=northWorlds.slice(0,2);
+const snow=northWorlds[2],temple=northWorlds[3];
+for(const region of [snow,nodWorlds[0]])
+test(region.book.name+" protects every old cursor when choosing country and can switch back intact",async()=>{
+  const {plan,all}=region;
+  for (let i=0;i<plan.all.points.length;i++) {
+    const saved=oldWalk(plan,i);
+    const {ledger}=saved;
+    ledger.visited=ledger.confirmed.splice(Math.max(0,i-4));
+    const h=harness(saved,northPlans),g=h.guide;
+    await g.start();
+    assert.equal(g.route.id,plan.id);
+    assert.ok(await g.selectCountry(plan.id));
+    assert.equal(g.route.id,all.id);
+    assert.equal(g.northStop.id,plan.all.points[i].id);
+    assert.equal(g.countryTotals.pending,Math.min(i,4));
+    assert.equal(g.inCopy,true);
+    g.configure({northCounts:{fruit:18},northDone:["霜月/first"]});
+    await g.saving;
+    assert.equal(h.saved.length,0);
+    assert.ok(await g.switchSave());
+    assert.equal(g.route.id,plan.id);
+    assert.equal(g.progress.index,i);
+    assert.equal(g.settings.northCounts.fruit,undefined);
+    assert.ok(await g.switchSave());
+    assert.equal(g.settings.northCounts.fruit,18);
+    g.close();
+  }
+});
+
+test("northern video counters are replay windows, never a replacement for an atlas ID or its saved step",()=>{
+  let played=0,checks=0,discs=0,auto=0,missing=0,shared=0;
+  for (const {plan,old,all} of [nodWorlds[0],snow]) {
+    const file=dataFile(plan===snow.plan ? "snezhnaya" : "nodkrai");
+    const field=new Map(all.points.map(p=>[p.id,p]));
+    for (const page of file) {
+      const refs=[...page.stops,...page.unresolved].sort((a,b)=>Number(a.no.split(" ")[1])-Number(b.no.split(" ")[1]));
+      const counts=new Map();
+      let last=0;
+      for (const row of refs) {
+        assert.equal(row.counter?.length,2,page.id+" "+row.no);
+        const [low,high]=row.counter;
+        assert.ok(Number.isInteger(low) && Number.isInteger(high) && high>low && low>=last);
+        last=low;
+        counts.set(low,(counts.get(low) ?? 0)+1);
+      }
+      for(const row of page.unresolved) {
+        missing++;
+        if(counts.get(row.counter[0])>1)shared++;
+      }
+    }
+    for (const [ri,r] of [plan.all,...plan.sections].entries()) {
+      const before=[old.all,...old.sections][ri];
+      assert.equal(r.id,before.id);
+      for(const [i,p] of r.points.entries()) {
+        const raw=before.points[i],src=field.get(p.id);
+        assert.equal(p.id,raw.id);
+        assert.equal(checkpoints.checkpointRevision(p),checkpoints.checkpointRevision(raw));
+        assert.equal(p.script.t,p.chapter.counter[0]);
+        assert.equal(p.tip,src.tip);
+        assert.equal(p.script.tip,src.tip);
+        assert.equal(p.script.field==="check",src.script.field==="check");
+        if (p.chapter.counter[0]>raw.script.t || raw.script.t>p.chapter.counter[1]) assert.ok(p.script.manual);
+        if(!ri)continue;
+        played++;
+        if (!p.script.manual) auto++;
+        if(p.script.field==="check") checks++;
+        if(p.name==="旋曜玉帛") {
+          discs++;
+          assert.ok(p.script.manual);
+          assert.match(p.script.no,/玉帛/);
+          assert.doesNotMatch(p.script.no,/箱/);
+        }
+      }
+    }
+  }
+  assert.deepEqual([played,missing,shared,checks,discs,auto],[193,269,42,4,3,48]);
+  const s=snow.plan.sections.find(r=>r.points[0].chapter.part===16).points;
+  const p=s.find(x=>x.id===106751);
+  assert.deepEqual([...p.chapter.counter],[73,78]);
+  assert.match(p.chapter.note,/灵龛/);
+  assert.equal(courses.reference(p.chapter.bvid,16,p.script.t,p.chapter.counter[1]),"至冬7.2宝箱 P16 · 01:13–01:18");
+  assert.equal(courses.reference(p.chapter.bvid,16,55),"至冬7.2宝箱 P16 · 00:55");
+  const [plant]=snow.plan.sections.find(r=>r.points[0].chapter.part===19).points;
+  assert.match(plant.script.no,/析晶植被/);
+  assert.match(plant.chapter.note,/地灵龛/);
+});
+
+test("northern video copies carry a verified teleport across renamed and shared anchors without skipping a new door",async()=>{
+  for (const mode of ["collect","continue"]) {
+    let shared=0,restart=0,door=0,inherited=0,noWarp=0;
+    for(const {plan} of [nodWorlds[0],snow]) {
+      for (const [i,p] of plan.all.points.entries()) {
+        const h=harness(oldWalk(plan,i),northPlans),g=h.guide;
+        await g.start();
+        // Reloading halfway through an episode can attach a shared warp
+        // from an earlier point. Check the live step, not only the script.
+        if(!g.checkpoint.via) { noWarp++; g.close(); continue; }
+        assert.equal(g.checkpoint.via.mode,"teleport");
+        g.shiftAction(1);
+        await g.saving;
+        assert.equal(g.checkpoint.index,1);
+        const writes=h.saved.length;
+        assert.ok(mode==="collect" ? await g.selectCountry(plan.id) : await g.switchSave("continue",plan.id));
+        const expected=g.northStop.anchor.id===p.anchor.id ? 1 : 0;
+        if(expected) {
+          shared++;
+          if(!p.script.via.length)inherited++;
+        } else restart++;
+        const state=()=>[g.northStop.id,g.checkpoint.index,g.settings.ledger.confirmed.length];
+        assert.deepEqual(state(),[p.id,expected,i],mode+" "+p.id);
+        if(!expected)assert.equal(g.checkpoint.via?.mode,"teleport");
+        if(p.id===106883) {assert.equal(g.checkpoint.via?.name,"支流影域出口");door++;}
+        g.configure({auto:false});
+        await g.saving;
+        assert.equal(h.saved.length,writes);
+        assert.ok(await g.switchSave());
+        assert.equal(g.checkpoint.index,1);
+        assert.ok(await g.switchSave());
+        assert.deepEqual(state(),[p.id,expected,i]);
+        g.close();
+      }
+    }
+    assert.deepEqual([shared,restart,door,inherited,noWarp],[56,87,1,32,24]);
+  }
+});
+
+test("an invalid shared video step never bypasses the new northern entrance",async()=>{
+  const {plan}=nodWorlds[0];
+  const old=oldWalk(plan,plan.all.points.findIndex(p=>p.id===93058));
+  const h=harness(old,northPlans);
+  await h.guide.start();
+  h.guide.shiftAction(1);
+  await h.guide.saving;
+  const original=h.saved.at(-1);
+  assert.equal(original.checkpoints.latest[0].viaFrom,94569);
+  h.guide.close();
+  for(const mode of ["collect","continue"]) {
+    for(const change of [{signature:"00000000"},{viaFrom:undefined},{viaFrom:999999},{viaStart:1},{via:0}]) {
+      const stale=structuredClone(original);
+      Object.assign(stale.checkpoints.latest[0],change);
+      const copy=harness(stale,northPlans),g=copy.guide;
+      await g.start();
+      assert.ok(mode==="collect" ? await g.selectCountry(plan.id) : await g.switchSave("continue",plan.id));
+      assert.equal(g.northStop.id,93058);
+      assert.equal(g.checkpoint.via?.mode,"teleport");
+      assert.equal(g.checkpoint.index,0);
+      assert.deepEqual([...g.settings.ledger.confirmed],old.ledger.confirmed);
+      assert.equal(copy.saved.length,0);
+      g.close();
+    }
+  }
+});
+
+test("Nod-Krai can put only the remaining story checks aside without ever pointing outside the instance",async()=>{
+  const {all}=nodWorlds[0],moon=nodWorlds[1].all;
+  const story=all.points.filter(p=>p.north.story);
+  assert.equal(story.length,10);
+  for (const p of story) {
+    assert.equal(p.script.field,"check");
+    assert.equal(p.script.via.length,0);
+    const group=story.filter(i=>p.sectionId===i.sectionId).map(i=>i.id);
+    const initial=fieldStart(all,p.id),{ledger}=initial;
+    const [done,prior]=group.filter(k=>k!==p.id);
+    ledger.confirmed=[done];ledger.visited=[prior];ledger.reasons={[prior]:"skip"};
+    const h=harness(initial,northPlans),g=h.guide;
+    await g.start();
+    assert.equal(g.northStop.id,p.id);
+    g.showReturn();
+    assert.deepEqual(Array.from(g.returning.steps,t=>t.mode),["walk"]);
+    g.deferStory(p.id);
+    assert.equal(g.countryTotals.pending,1);
+    g.finishReturn();
+    g.deferStory(done);
+    assert.equal(g.countryTotals.pending,1);
+    g.deferStory(p.id);
+    assert.ok(!group.includes(g.northStop.id));
+    g.configure({route:moon.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.revisits.length,group.length-1);
+    assert.equal(g.countryTotals.checked,1);
+    assert.equal(g.countryTotals.collected,0);
+    assert.equal(g.settings.ledger.reasons[prior],"skip");
+    assert.equal(g.settings.ledger.reasons[p.id],"quest");
+    await g.openRevisit("p"+p.id);
+    assert.equal(g.northStop.id,p.id);
+    assert.ok(g.progress.reviewing);
+    g.confirmComplete();
+    assert.equal(g.countryTotals.checked,2);
+    assert.equal(g.countryTotals.pending,group.length-2);
+    g.close();
+  }
+});
+
+test("Nod-Krai handoff waits for map 40, keeper notes never award loot and a vault can be reopened from the moon",async()=>{
+  const [land,moon]=nodWorlds.map(w=>w.all);
+  const saved=fieldStart(land,89171);
+  saved.northCounts={"89171":2,"89172":4,fruit:-5,bounties:1};
+  const h=harness(saved,northPlans),g=h.guide;
+  await g.start();
+  assert.deepEqual(structuredClone(g.settings.northCounts),{"89171":2,bounties:1});
+  assert.match(northProgress.northHint(g.northStop,g.settings),/随机/);
+  g.deferVisit(89171);
+  assert.equal(g.revisits[0].key,"d89171");
+  g.configure({route:moon.id});
+  await g.saving;
+  g.applySave(structuredClone(h.saved.at(-1)));
+  await g.openRevisit("d89171");
+  assert.equal(g.northStop.id,89171);
+  g.configure({northCounts:{89171:3}});
+  assert.equal(g.countryTotals.collected,0);
+  assert.equal(g.countryTotals.checked,0);
+  saved.ledger.confirmed=land.points.map(p=>p.id);
+  g.applySave(saved);
+  assert.equal(g.route.mapId,2);
+  assert.match(g.crossingMap.hint,/先驱/);
+  g.continueMap("wrong");
+  assert.equal(g.route.mapId,2);
+  g.confirmComplete();
+  await g.saving;
+  g.applySave(structuredClone(h.saved.at(-1)));
+  assert.equal(g.route.mapId,40);
+  assert.equal(g.northStop.id,moon.points[0].id);
+  assert.equal(g.countryTotals.open,555);
+  g.close();
+});
+
+test("Snezhnaya holes still need entry after a confirmed approach, and reloading never credits wing drops",async()=>{
+  const h=harness({},northPlans),g=h.guide;
+  await g.start();
+  for(const id of [101946,101947,101948,101949,101950]) {
+    const route=snow.all,i=route.points.findIndex(p=>p.id===id);
+    g.applySave(fieldStart(route,id));
+    while(g.checkpoint.via) g.confirmComplete();
+    g.confirmComplete();
+    assert.equal(g.fieldStop.id,route.points[i+1].id);
+    assert.equal(g.checkpoint.via.mode,"portal");
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.checkpoint.confirmTransfer,true);
+    assert.equal(g.checkpoint.via.mode,"portal");
+    g.confirmComplete();
+    assert.equal(g.checkpoint.via,null);
+    assert.deepEqual([...g.settings.ledger.confirmed],[id]);
+    g.applySave(fieldStart(route,id));
+    g.move("visit");
+    assert.equal(g.checkpoint.via.mode,"teleport");
+  }
+  g.close();
+});
+
+test("Snezhnaya residual scent is local to each vault, survives a revisit and never consumes the next walk",async()=>{
+  const h=harness({},northPlans),g=h.guide;
+  await g.start();
+  for(const id of [101943,101944,101945,107103,107104]) {
+    g.applySave({...fieldStart(snow.all,id),northCounts:{[id]:2,fruit:12}});
+    assert.match(northProgress.northHint(g.northStop,g.settings),/残香之引.*2.*3/);
+    const key=(id===107103 ? "p" : "d")+id;
+    g.deferVisit(id);
+    assert.equal(g.revisits[0]?.key,key,String(id));
+    if (id===107103) assert.equal(g.settings.ledger.reasons[id],"key");
+    g.configure({route:nodWorlds[1].all.id});
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    await g.openRevisit(key);
+    assert.equal(g.northStop.id,id);
+    g.configure({northCounts:{...g.settings.northCounts,[id]:3}});
+    assert.match(northProgress.northHint(g.northStop,g.settings),/已记够/);
+    assert.equal(g.settings.northCounts.fruit,12);
+    assert.equal(g.countryTotals.collected,0);
+    assert.equal(g.countryTotals.checked,0);
+  }
+  g.close();
+});
+
 const walkSuites=[
+  {name:"Temple",worlds:[temple],plans:northPlans,runs:d=>d.routes,entries:19,skipped:88},
+  {name:"Snezhnaya",worlds:[snow],plans:[...northPlans,natlanWorlds[1].plan],runs:d=>d.routes,entries:38,skipped:349},
+  {name:"Nod-Krai",worlds:nodWorlds,plans:northPlans,runs:d=>d.routes,entries:36,skipped:423},
   {name:"Mondstadt",worlds:[mondWorld],plans:[mondWorld.plan,natlanWorlds[1].plan],
     runs:world=>world.plan.variants,entries:10,skipped:271},
   {name:"Fontaine",worlds:fontaineWorlds,plans:fontainePlans,runs:fontaineRuns,entries:28,skipped:268},
@@ -1191,6 +1475,18 @@ test("Natlan hands off only a shared approach and keeps the remaining passage af
 });
 
 for(const {name,plans,runs,links,homes,totals} of [
+  {name:"Nod-Krai",plans:northPlans,runs:nodWorlds.flatMap(d=>d.routes),
+    links:new Map(nodWorlds.flatMap(d=>d.all.points.map(p=>[p.id,p.north.need]))),
+    homes:nodWorlds.flatMap(d=>[d.main,d.route("stashes")].map(r=>[r,r.points[0].id])),
+    totals:[724,355,281,290,433,380,60]},
+  {name:"Snezhnaya",plans:northPlans,runs:snow.routes,
+    links:new Map(snow.all.points.map(p=>[p.id,p.north.need])),
+    homes:[snow.main,snow.route("stashes")].map(r=>[r,r.points[0].id]),
+    totals:[599,199,118,5]},
+  {name:"Temple",plans:northPlans,runs:temple.routes,
+    links:new Map(temple.all.points.map(p=>[p.id,p.north.need])),
+    homes:[temple.main,temple.route("stashes")].map(r=>[r,r.points[0].id]),
+    totals:[195,20,16]},
   {name:"Natlan",plans:natlanPlans,runs:natlanWorlds.flatMap(natlanRuns),links:natlanLinks.natlanNeeds,
     homes:[[natlanWorlds[0].main,72094],[natlanWorlds[1].main,360084404],[natlanWorlds[0].route("totems"),74422]],
     totals:[966,432,224,22]},
@@ -1575,6 +1871,23 @@ for(const {name,worlds,plans,runs,entries} of walkSuites) test(name+" first visi
   let count=0;
   for(const d of worlds) for(const [id,steps] of d.plan.entrances) {
     const r=runs(d).find(r=>r.points.some(p=>p.anchor.id===id));
+    if (!r && d.book) {
+      // The first landing is a story transfer. Only the following
+      // suspended-rock waypoint starts a collectible chapter.
+      const dest=d.all.points.find(p=>d.plan.entrances.get(p.anchor.id)?.[0].name===steps.at(-1).name);
+      assert.ok(dest,"unreachable approach "+id);
+      g.applySave(fieldStart(d.all,dest.id));
+      g.showSurfaceEntrance();
+      assert.equal(g.returning.view.start.id,id);
+      g.showSurfaceEntrance();
+      assert.equal(g.returning.steps[0].name,steps[0].name);
+      while(g.returning) g.confirmComplete();
+      assert.equal(g.fieldStop.id,dest.id);
+      assert.equal(g.checkpoint.index,1);
+      assert.equal(g.settings.ledger.confirmed.length,0);
+      count++;
+      continue;
+    }
     const p=r.points.find(t=>t.anchor.id===id);
     g.applySave(fieldStart(r,p.id));
     const ledger=JSON.stringify(g.settings.ledger);
@@ -1704,7 +2017,7 @@ for(const {name,worlds,plans,runs,skipped} of walkSuites) test(name+" task retur
       for(let j=0;j<k;j++)g.confirmComplete();
       g.move("visit");
       g.rememberTask();
-      g.configure({route:(route.mapId===2 ? sea : land).main.id});
+      g.configure({route:(route.mapId===2 ? sea : route.mapId===37 ? snow : land).main.id});
       await g.saving;
       g.applySave(structuredClone(h.saved.at(-1)));
       g.showReturn(true);
@@ -2137,7 +2450,373 @@ function liyuePlan() {
 
 const allMaps=[mondWorld.plan,liyuePlan(),
   fields["./mineRoutes"].minePlan(guideSources(dataFile("chasm"),["地下矿区"])[0]),
-  ...inazumaMaps().map(x=>x.plan),sumeru().plan,...fontainePlans,...natlanPlans];
+  ...inazumaMaps().map(x=>x.plan),sumeru().plan,...fontainePlans,...natlanPlans,...northPlans];
+
+test("entrance and return previews use their own map landmark even after a mid-chapter warp",()=>{
+  let expanded=0;
+  for (const m of allMaps) {
+    const walk=m.collection;
+    for (const [i,p] of walk.points.entries()) {
+      if (p.north?.story) continue;
+      for (let j=0;j<=(p.script.via?.length??0);j++){
+        const path=returnGuide.returnPath(walk,i,j,m,allMaps);
+        if(path.passage) continue;
+        const s=path.view.start;
+        const warp=m.anchors.find(a=>a.x===s.x&&a.y===s.y);
+        if (warp) assert.equal(s.id,warp.id,m.nation+" "+p.id+" "+j);
+        else assert.ok(m.id==="guide:璃月" && [7173,7215,7121,7218,7190,7114].includes(s.id),p.id+" "+s.name);
+        const entry=m.entrances?.get(s.id);
+        if(!entry)continue;
+        const branch=returnGuide.fromSurface(path,entry,m.anchors);
+        assert.ok(branch,m.nation+" "+p.id+" "+s.id);
+        const start=branch.view.start;
+        const source=m.anchors.find(a=>a.x===start.x&&a.y===start.y);
+        assert.equal(source?.id,start.id,String(p.id));
+        assert.equal(source.layer,start.layer);
+        assert.equal(start.name,entry[0].name);
+        assert.equal(branch.view.points[0].anchor,start);
+        assert.equal(branch.steps[branch.end],path.end ? path.steps[path.end] : entry[entry.length-1]);
+        expanded++;
+      }
+    }
+  }
+  assert.ok(expanded>3200);
+});
+
+test("Chenyu first entrances and old Liyue cave returns keep the actual door and never grant the reward",async()=>{
+  const m=allMaps[1],r=m.collection,g=harness({},allMaps).guide;
+  await g.start();
+  for(const [id,anchor,first,door] of [[67081,64832,64831,"漩涡"],[65484,66979,64840,"王山厅"],[64855,64849,64826,"锦落庭"]]) {
+    g.applySave(fieldStart(r,id));
+    assert.equal(g.checkpoint.via.mode,"teleport");
+    assert.match(g.surfaceEntrance[1].name,new RegExp(door));
+    g.showReturn();
+    assert.equal(g.returning.view.start.id,anchor);
+    g.showSurfaceEntrance();
+    assert.equal(g.returning.view.start.id,first);
+    assert.equal(g.surfaceEntrance,undefined);
+    g.finishReturn();
+    assert.equal(g.checkpoint.index,0);
+    g.showSurfaceEntrance();
+    while(g.returning)g.returnStep(1);
+    assert.equal(g.checkpoint.index,1);
+    assert.equal(g.regional.points[g.progress.index].id,id);
+    assert.equal(g.settings.ledger.confirmed.length,0);
+    assert.equal(g.settings.ledger.visited.length,0);
+  }
+  const back=id=>{
+    const i=r.points.findIndex(p=>p.id===id);
+    const path=returnGuide.returnPath(r,i,r.points[i].script.via.length,m,allMaps);
+    return path.steps.map(s=>s.name).join(" ");
+  };
+  for (const id of [1133,2135,3924,3929,1124,3930,2134,267,1145]) assert.match(back(id),/瀑布入口 石门/);
+  for (const id of [64976,64773]) assert.match(back(id),/伏仙洞/);
+  for (const id of [64947,67669,66981,64882,65061]) assert.match(back(id),/黄琮墟/);
+  for (const id of [64998,65080,64904,64796]) assert.doesNotMatch(back(id),/王山厅/);
+  assert.match(back(64950),/王山厅/);
+  assert.match(back(64905),/王山厅.*密阁/);
+  for(const [id,domain] of [[192,7173],[4890,7215],[5222,7218],[2186,7190],[1942,7114]]){
+    const i=r.points.findIndex(p=>p.id===id);
+    assert.equal(returnGuide.returnPath(r,i,0,m,allMaps).view.start.id,domain);
+  }
+  g.close();
+});
+
+test("every shrine identifies its local key before walking or warping, and skips keep the key note",async()=>{
+  const g=harness({},allMaps).guide;
+  await g.start();
+  let count=0;
+  for(const {collection} of allMaps) for(const p of collection.points) {
+    if(!p.name.endsWith("灵龛")) continue;
+    g.applySave(fieldStart(collection,p.id));
+    assert.ok(g.departureReminder?.includes(p.name+"之钥"),p.id+" "+g.departureReminder);
+    g.move("visit");
+    assert.equal(g.settings.ledger.reasons[p.id],"key",String(p.id));
+    count++;
+  }
+  assert.equal(count,77);
+  g.close();
+});
+
+test("locked Salt and mine groups park only untouched stops and cannot consume a stale click",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  for(const [plan,id,count,note,re] of [
+    [1,11569,3,"quest",/深锁之迹/],[2,90025504,3,"path",/藏宝图/],
+    [2,90026468,15,"key",/6 级/],[2,90025360,3,"key",/九颗/],
+  ]) {
+    const route=allMaps[plan].collection;
+    const save=fieldStart(route,id),ids=liyue.liyueObstacle(id).ids;
+    assert.equal(ids.length,count);
+    for(const k of [0,1,2]) {
+      const s=structuredClone(save);
+      if(k===1) s.ledger.confirmed=[ids[1]];
+      if(k===2) Object.assign(s.ledger,{visited:[ids[1]],reasons:{[ids[1]]:"coop"}});
+      g.applySave(s);
+      assert.match(g.departureReminder,re);
+      const batch=g.lockedGroup;
+      assert.equal(batch.ids.length,count-(k?1:0));
+      g.showReturn();
+      g.deferLocked(route.id,id);
+      assert.equal(g.settings.ledger.visited.length,k===2?1:0);
+      g.finishReturn();
+      g.deferLocked("another",id);
+      g.deferLocked(route.id,id+1);
+      assert.equal(g.lockedGroup.at,id);
+      g.deferLocked(route.id,id);
+      g.deferLocked(route.id,id);
+      await g.saving;
+      g.applySave(structuredClone(h.saved.at(-1)));
+      assert.deepEqual([...g.settings.ledger.confirmed],k===1?[ids[1]]:[]);
+      assert.equal(g.settings.ledger.visited.length,count-(k===1?1:0));
+      assert.ok(!ids.includes(g.route.points[g.progress.index].id));
+      for(const target of ids) assert.equal(g.settings.ledger.reasons[target],
+        target===ids[1] && k ? (k===2?"coop":undefined) : note);
+    }
+  }
+  g.close();
+});
+
+test("collection shortcuts start only on a fresh confirmation and retain the full warp after a skip",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  for (const [from,to] of [[29146,28789],[74941,53303],[340068888,340068786],
+    [74995,72026],[82883,82659],[106321,106625]]) {
+    const r=allMaps.find(m=>m.collection.points.some(t=>t.id===from)).collection;
+    const i=r.points.findIndex(t=>t.id===from);
+    assert.equal(r.points[i+1].id,to);
+    const start=fieldStart(r,from);
+    g.applySave(structuredClone(start));
+    while(g.checkpoint.via)g.confirmComplete();
+    g.confirmComplete();
+    await g.saving;
+    for (const reload of [false,true]){
+      if(reload)g.applySave(structuredClone(h.saved.at(-1)));
+      assert.equal(g.route.points[g.progress.index].id,to);
+      assert.equal(g.checkpoint.index,1,String(to));
+      assert.ok(!g.checkpoint.via);
+      assert.deepEqual([...g.settings.ledger.confirmed],[from]);
+    }
+    g.showReturn();
+    assert.equal(g.returning.steps[0].mode,"teleport");
+    g.finishReturn();
+    g.applySave(structuredClone(start));
+    g.move("visit");
+    assert.equal(g.checkpoint.via?.mode,"teleport",String(to));
+    g.applySave(fieldStart(r,to));
+    assert.equal(g.checkpoint.via?.mode,"teleport",String(to));
+  }
+  g.close();
+});
+
+test("shoreline crates, stone piles and the cavern entrance precede the long outward leg",()=>{
+  for (const seq of [[65178,65441,65177,65489],[65471,65394,65393,65392,65077],
+      [1946,6381,2095],[65162,64872],[64807,65453,65495],[88949,88328,88950],[88469,88378,88559],[88210,88429,88329],
+      [31154,30625,30627],[46407,47093],[41897,42047],[28798,30560]]) {
+    const r=allMaps.find(m=>m.collection.points.some(t=>t.id===seq[0])).collection;
+    const at=r.points.findIndex(t=>t.id===seq[0]);
+    assert.deepEqual(Array.from(r.points.slice(at,at+seq.length),p=>p.id),seq);
+  }
+});
+
+test("Liyue pickups keep independent returns, require a fresh predecessor and never add credits on a restart",async()=>{
+  const plan=allMaps[1], h=harness({},allMaps), g=h.guide;
+  await g.start();
+  const pins=new Map(dataFile("liyueExtras").stashes.map(r=>[r[0],r]));
+  const side=plan.variants.find(r=>r.id===plan.id+":stashes");
+  assert.equal(side.points.length,238);
+  const ids=new Set();
+  let cave=0;
+  for(const [i,p] of plan.collection.points.entries()) {
+    if (!pins.has(p.id)) continue;
+    const prior=plan.collection.points[i-1], key=p.id;
+    const [id,x,y,tag,layer,floor]=pins.get(key);
+    assert.deepEqual([p.x,p.y,p.layer,p.script.pickupAfter],[x,y,layer,prior.id]);
+    assert.equal(side.points[ids.size].id,id);
+    ids.add(id);
+    const start=fieldStart(plan.collection,prior.id);
+    g.applySave(structuredClone(start));
+    while(g.checkpoint.via) g.confirmComplete();
+    g.confirmComplete();
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+    assert.equal(g.route.points[g.progress.index].id,key,String(key));
+    assert.equal(g.checkpoint.index,p.script.via.length,String(key));
+    assert.deepEqual([...g.settings.ledger.confirmed],[prior.id]);
+    g.showReturn();
+    assert.equal(g.returning.steps[0].mode,"teleport");
+    assert.equal(g.returning.steps.length,p.script.via.length+1,String(key));
+    if(floor) {
+      cave++;
+      if([148,153,156].includes(floor)) assert.equal(g.returning.steps[1].mode,"walk");
+    }
+    g.finishReturn();
+    g.applySave(start);
+    g.move("visit");
+    assert.equal(g.route.points[g.progress.index].id,key);
+    assert.equal(g.checkpoint.via?.mode,"teleport",String(key));
+    assert.deepEqual([...g.settings.ledger.visited],[prior.id]);
+    assert.deepEqual([...g.settings.ledger.confirmed],[]);
+    g.applySave(fieldStart(side,key));
+    assert.equal(g.checkpoint.via?.mode,"teleport",String(key));
+  }
+  assert.deepEqual([ids.size,cave],[238,21]);
+  g.close();
+});
+
+test("local quest headings resolve against the shipped catalog and every chart exposes relevant hints",()=>{
+  const rows=JSON.parse(readFileSync(new URL("../quests.json",import.meta.url))).rows;
+  const {headings,routeQuests,matchesRoute}=questLinks;
+  const terms=new Set();
+  for (const {id,collection} of allMaps) {
+    const area=id.slice(6),hits=[];
+    for (const [name] of headings[area]) assert.ok(rows.some(entry=>matchesRoute([name],entry)),area+" "+name);
+    for (const p of collection.points) {
+      const keys=routeQuests(area,p,area==="璃月" || area==="地下矿区" ? liyue.liyueDeparture(p) : inazumaProgress.departureHint(p,[]));
+      assert.equal(new Set(keys).size,keys.length);
+      if(keys.length) hits.push(p.id);
+      for(const key of keys) {
+        assert.ok(key && key.length<=60);
+        terms.add(key);
+      }
+      if([11569,11511,11510].includes(p.id)) assert.deepEqual(keys,["深锁之迹","盐花"]);
+      if(p.id===90025500) assert.deepEqual(keys,["九霄之石悬残片","层岩巨渊深游记"]);
+      if(p.id===90025482) assert.equal(keys[0],"方入巨渊初探勘");
+      if(p.id===64855) assert.ok(keys.includes("赤望所居，锦落云程"));
+      if(p.id===17797) assert.ok(keys.includes("寝子是只猫·神社食谱"));
+      if(p.id===400099525) assert.deepEqual(keys,["星空访客"]);
+      if(p.id===33409) assert.equal(keys[0],"迷失的孩子");
+      if(p.id===7364) assert.deepEqual(keys,["山中之物"]);
+      if(p.id===99249) assert.deepEqual(keys,["望月·第一幕"]);
+      if(p.id===400100372) assert.deepEqual(keys,["望月·第二幕"]);
+      if(p.id===400099927) assert.deepEqual(keys,[]);
+    }
+    assert.ok(hits.length>0,id);
+  }
+  assert.ok(terms.size>280);
+  assert.equal(matchesRoute(["望月·第一幕"],rows.find(r=>r.story===76127)),false);
+  assert.equal(matchesRoute(["望月·第一幕"],rows.find(r=>r.story===76132)),true);
+  assert.equal(matchesRoute(["月浴之渊"],{name:"月浴之渊",kind:"活动"}),false);
+  assert.equal(matchesRoute(["盐花"],{name:"盐花之后",kind:"世界"}),false);
+  assert.deepEqual(routeQuests("纳塔",{script:{},tip:"深渊法师、月花、圣山"}),[]);
+});
+
+test("unlock quests return to the map prompt, never to an already finished chest or the destination automatically",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  h.rpc.stop_capture=async()=>{};
+  const rows=JSON.parse(readFileSync(new URL("../quests.json",import.meta.url))).rows;
+  const first={7:"止水之潘",9:"巧瞒七星解磐键",34:"佩特莉可的阴霾",36:"纳华钦之跃",40:"望月·第一幕"};
+  const existing={route:allMaps[0].collection.id,id:7364,via:0,at:9000};
+  const pairs=g.countries.filter(c=>c.walks.length===2);
+  assert.equal(pairs.length,5);
+  for (const {walks:[land,side]} of pairs) {
+    const confirmed=land.points.slice(1).map(p=>p.id),visited=[land.points[0].id];
+    g.applySave({route:land.id,taskReturn:existing,ledger:{confirmed,visited,cursor:{}}});
+    const store=JSON.stringify(g.settings),writes=h.saved.length;
+    const stop=g.questStop;
+    assert.equal(stop?.handoff,side.id);
+    assert.equal(stop.terms[0],first[side.mapId]);
+    for(const term of stop.terms)assert.ok(rows.some(r=>questLinks.matchesRoute([term],r)),term);
+    if(side.mapId===40)assert.deepEqual(rows.filter(r=>questLinks.matchesRoute(stop.terms,r)).map(r=>r.part),["望月·第一幕"]);
+    const entry=rows.find(r=>questLinks.matchesRoute(stop.terms,r));
+    g.setPanelOpen(true);
+    assert.ok(g.startQuest({entry,step:0,follow:false}));
+    assert.equal(g.crossingMap,undefined);
+    assert.equal(g.questStop.handoff,side.id);
+    assert.equal(g.returnFromQuest(stop.route,stop.id,stop.via,"wrong"),false);
+    assert.equal(g.returnFromQuest(stop.route,stop.id,stop.via),false);
+    g.continueMap(side.id);
+    assert.equal(g.route.id,land.id);
+    assert.ok(g.quest);
+    assert.ok(g.returnFromQuest(stop.route,stop.id,stop.via,side.id));
+    assert.equal(g.quest,undefined);
+    assert.equal(g.returning,undefined);
+    assert.equal(g.crossingMap.to,side.id);
+    await flush();
+    assert.equal(JSON.stringify(g.settings),store);
+    assert.equal(h.saved.length,writes);
+    g.continueMap(side.id);
+    assert.equal(g.route.id,side.id);
+    await g.saving;
+  }
+  g.close();
+});
+
+test("a deferred Salt chest can look up its quest and return without replacing the live cursor",async()=>{
+  const h=harness({},allMaps),g=h.guide,walk=allMaps[1].collection;
+  h.rpc.stop_capture=async()=>{};
+  await g.start();
+  g.applySave(fieldStart(walk,11569));
+  g.deferLocked(walk.id,11569);
+  await g.saving;
+  const active=g.route.points[g.progress.index].id;
+  const mark=g.revisits.find(row=>row.point.id===11569);
+  await g.openRevisit(mark.key);
+  await g.saving;
+  assert.ok(g.progress.reviewing);
+  const before=JSON.stringify(g.settings),writes=h.saved.length;
+  const stop=g.questStop;
+  assert.equal(stop?.terms[0],"深锁之迹");
+  assert.equal(stop.id,11569);
+  g.setPanelOpen(true);
+  assert.ok(g.startQuest({entry:{kind:"传说",name:stop.terms[0],steps:["一同前往地中之盐"]},step:0,follow:false}));
+  assert.ok(g.returnFromQuest(stop.route,stop.id,stop.via));
+  assert.equal(g.returning.view.points[0].id,11569);
+  assert.ok(g.returning.steps.some(v=>v.name.includes("盐封")));
+  while(g.returning) g.returnStep(1);
+  await g.saving;
+  assert.equal(JSON.stringify(g.settings),before);
+  assert.equal(h.saved.length,writes);
+  assert.ok(g.progress.reviewing);
+  g.move("review");
+  assert.equal(g.route.points[g.progress.index].id,active);
+  assert.equal(g.settings.ledger.reasons[11569],"quest");
+  assert.equal(g.settings.ledger.confirmed.length,0);
+  g.close();
+});
+
+test("route quest guidance returns to the suspended step without touching another task flag or the ledger",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  const existing={route:allMaps[0].collection.id,id:7364,via:0,at:9000};
+  h.rpc.stop_capture=async()=>{};
+  for (const id of [11569,64855,90025500,17797,33409,82664,90959,99249,400100372,370096675,101874]) {
+    const r=allMaps.find(m=>m.collection.points.some(p=>p.id===id)).collection;
+    g.applySave({route:r.id,taskReturn:existing,ledger:{confirmed:[],visited:[6451],cursor:{[r.id]:id},reasons:{6451:"coop"}}});
+    if (g.checkpoint.via) g.shiftAction(1);
+    await flush();
+    const {terms,route,via}=g.questStop;
+    assert.ok(terms.length>0,id);
+    const store=JSON.stringify(g.settings),writes=h.saved.length;
+    g.setPanelOpen(true);
+    assert.ok(g.startQuest({entry:{kind:"世界",name:terms[0],steps:["跟随指引"]},step:0,follow:false}));
+    // Late callbacks from the walk must not consume a portal or rewind
+    // a saved action while quest guidance owns the overlay.
+    g.shiftAction(-1);
+    assert.equal(g.checkpoint.index,via);
+    g.confirmComplete();
+    assert.equal(g.checkpoint.index,via);
+    assert.equal(g.returnFromQuest(route,id,via+1),false);
+    assert.equal(g.returnFromQuest(route,id+1,via),false);
+    assert.equal(g.returnFromQuest("other",id,via),false);
+    assert.ok(g.quest);
+    g.showReturn(true);
+    assert.equal(g.returning,undefined);
+    assert.ok(g.returnFromQuest(route,id,via));
+    assert.equal(g.quest,undefined);
+    assert.equal(g.returning.view.points[0].id,id);
+    assert.equal(g.questStop,undefined);
+    g.finishReturn(false);
+    await flush();
+    assert.equal(g.questStop.id,id);
+    assert.equal(g.checkpoint.index,via);
+    assert.equal(g.taskDestination.mark.id,7364);
+    assert.equal(JSON.stringify(g.settings),store);
+    assert.equal(h.saved.length,writes);
+  }
+  g.close();
+});
 
 test("country walks include the complete union, prerequisite order and spendable glyphs, without double credits",()=>{
   const unique=new Set(),extra=new Set(),check=new Set();
@@ -2174,7 +2853,7 @@ test("country walks include the complete union, prerequisite order and spendable
     if (p.id==="guide:须弥") assert.equal(at(30585),at(28839)+1);
     if (p.id==="guide:枫丹") assert.equal(at(55036),at(53963)+1);
   }
-  assert.deepEqual([unique.size,extra.size,check.size],[10984,1613,122]);
+  assert.deepEqual([unique.size,extra.size,check.size],[14240,2334,122]);
 });
 
 test("revisiting a legacy observation can enter a full country without changing the original file",async()=>{
@@ -2281,7 +2960,7 @@ test("country switch protects a real legacy cursor in a separate copy even from 
 test("country transitions wait for confirmation, survive shutdown, keep pending and return to mine and relics",async()=>{
   const h=harness({},allMaps),g=h.guide;
   await g.start();
-  assert.deepEqual(Array.from(g.countries,c=>collection.totals(c,g.settings.ledger).total),[1032,2114,1534,2767,1759,1802]);
+  assert.deepEqual(Array.from(g.countries,c=>collection.totals(c,g.settings.ledger).total),[1032,2352,1534,2767,1759,1802,1616,1141,261]);
   for (const c of g.countries.filter(c=>c.walks.length===2)) {
     const [land,side]=c.walks;
     const leave=side.mapId===9 ? [24961,90025500] : side.mapId===36 ? [82674,82939,82938,360084429] : [];
@@ -2362,6 +3041,37 @@ test("a return from another country still asks to switch charts until the player
   g.close();
 });
 
+test("Temple remains optional when returning to a completed Mondstadt and protecting an older save",async()=>{
+  const mond=allMaps[0],ids=mond.collection.points.map(p=>p.id);
+  const legacy=oldWalk(mond,75);
+  const h=harness(legacy,allMaps),g=h.guide;
+  await g.start();
+  assert.ok(await g.selectCountry(temple.plan.id));
+  assert.equal(g.copySource,mond.id);
+  assert.equal(g.countryTotals.total,261);
+  assert.equal(g.route.mapId,37);
+  g.confirmComplete();
+  const home=g.northStop.id;
+  await g.saving;
+  assert.ok(await g.switchSave());
+  assert.equal(g.route.id,mond.id);
+  assert.equal(g.progress.index,75);
+  assert.ok(await g.switchSave());
+  assert.equal(g.northStop.id,home);
+  assert.equal(g.checkpoint.index,1);
+  assert.equal(h.saved.length,0);
+  g.applySave({route:mond.collection.id,ledger:{confirmed:ids,visited:[],cursor:{}}});
+  assert.equal(g.countryTotals.open,0);
+  assert.equal(g.crossingMap,undefined);
+  assert.ok(await g.selectCountry(temple.plan.id));
+  assert.equal(g.countryTotals.open,261);
+  assert.ok(await g.selectCountry(mond.id));
+  assert.equal(g.countryTotals.total,1032);
+  assert.equal(g.countryTotals.open,0);
+  assert.equal(g.crossingMap,undefined);
+  g.close();
+});
+
 test("a border revisit keeps the active country and returns to its own cursor", async()=>{
   const h=harness({},allMaps),g=h.guide;
   await g.start();
@@ -2377,6 +3087,83 @@ test("a border revisit keeps the active country and returns to its own cursor", 
     assert.equal(g.route.points[g.progress.index].id,6451);
     g.move("review");
     assert.equal(g.route.points[g.progress.index].id,id);
+  }
+  g.close();
+});
+
+test("older Liyue cellar saves can finish their mine detour before picking up the new surface stashes",async()=>{
+  const h=harness({},allMaps),g=h.guide;
+  await g.start();
+  const [land,mine]=allMaps.slice(1,3).map(p=>p.collection);
+  const original=land.points.filter(p=>p.script.pickupAfter===undefined).map(p=>p.id);
+  const extra=land.points.filter(p=>p.script.pickupAfter!==undefined).map(p=>p.id);
+  const last=mine.points.at(-1).id;
+  const inMine=mine.points.map(p=>p.id).filter(id=>id!==90025500 && id!==last);
+  const load=async()=>{
+    await g.saving;
+    g.applySave(structuredClone(h.saved.at(-1)));
+  };
+  const read=()=>g.route.points[g.progress.index].id;
+  const before={route:land.id,auto:false,pillarsReady:true,ledger:{
+    confirmed:[...original.filter(id=>id!==24961),...inMine],visited:[],
+    cursor:{[land.id]:24961,[mine.id]:90025500}}};
+  for (const mode of ["detour","stay","oldReturn","postpone"]) {
+    g.applySave(structuredClone(before));
+    assert.equal(read(),24961);
+    assert.equal(g.crossingMap?.to,mine.id,mode);
+    g.confirmComplete();
+    await load();
+    assert.equal(read(),90025500);
+    while(g.checkpoint.via) g.confirmComplete();
+    g.confirmComplete();
+    await load();
+    assert.equal(g.crossingMap?.target,24961);
+    if (mode==="postpone") {
+      g.postponePassage();
+      while(g.checkpoint.via) g.confirmComplete();
+      g.confirmComplete();
+      await load();
+      assert.equal(g.crossingMap?.target,24961);
+    }
+    g.confirmComplete();
+    await load();
+    assert.equal(read(),24961);
+    assert.equal(g.crossingMap,undefined);
+    if(mode==="oldReturn"){
+      const v=structuredClone(before);
+      v.ledger.confirmed.push(90025500,24961);
+      v.ledger.cursor[mine.id]=last;
+      g.applySave(v);
+    } else {
+      g.confirmComplete();
+      await load();
+    }
+    assert.equal(read(),extra[0]);
+    if(mode!=="postpone") {
+      assert.equal(g.crossingMap?.to,mine.id,mode);
+      assert.equal(g.crossingMap.optional,true);
+      if(mode==="stay"){
+        g.postponePassage();
+        await load();
+        assert.equal(g.crossingMap,undefined);
+        assert.equal(read(),extra[0]);
+        assert.equal(g.countryTotals.open,239);
+        continue;
+      }
+      g.confirmComplete();
+      await load();
+      assert.equal(read(),last);
+      while(g.checkpoint.via) g.confirmComplete();
+      g.confirmComplete();
+      assert.equal(g.crossingMap?.to,land.id);
+      g.confirmComplete();
+      await load();
+    }
+    assert.equal(g.crossingMap,undefined);
+    assert.equal(read(),extra[0]);
+    assert.equal(g.countryTotals.open,238);
+    assert.ok(!g.settings.ledger.confirmed.some(id=>extra.includes(id)));
+    assert.equal(g.settings.ledger.visited.length,0);
   }
   g.close();
 });

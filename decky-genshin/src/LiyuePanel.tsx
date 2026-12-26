@@ -115,6 +115,8 @@ export function LiyueNotice({guide}:{guide:Guide}) {
   const items=reviewing ? [] : CHENYU_ITEMS.filter(item=>item.id===point.id || item.needed.includes(point.id));
   return <>
     <ContinueWalk guide={guide}/>
+    {guide.surfaceEntrance && <PanelSectionRow><DialogButton style={button}
+      onClick={()=>guide.showSurfaceEntrance()}>地下锚点没开，从地表走</DialogButton></PanelSectionRow>}
     {!reviewing && <Offerings guide={guide} at={point.id}/>}
     {back && <PanelSectionRow>
       <DialogButton onClick={()=>guide.returnToPillars()}>返回靖世九柱</DialogButton>

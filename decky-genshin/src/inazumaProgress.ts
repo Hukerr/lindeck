@@ -119,6 +119,7 @@ const departureChecks=[
   {key:"",sections:[17997,68272],hint:"水月池第一次降水后，先捞四只木匣。第二次排水后可能消失。"},
   {key:"permit",sections:[13296,12272],hint:"离岛未放行，先做「离岛逃离计划」和「千里之信」。"},
   {key:"lens",sections:[12827,12744,12598,14030,14195,13365],hint:"带上留念镜。「祭神奏上」途中到鸣神大社领取。"},
+  {key:"seed37",sections:[13365],hint:"本段有上阶结界。神樱 37 级后仍要携带雷种子，其余点可先收。"},
   {key:"seed17",sections:[14030,15874,68272],hint:"本段有中阶结界。神樱未到 17 级可先跑其余点。"},
   {key:"furnace",sections:[12890,12227],hint:"炉心有屏障时，先到九条阵屋接「踏鞴物语」，用三座崩炮破障。"},
   {key:"rain",sections:[13663,12360],hint:"雷雨妨碍解谜时，找梶接「远吕羽氏遗事」，修复镇物。"},
@@ -137,9 +138,11 @@ const departureChecks=[
 export function departureHint(point:PlannedPoint,done:string[],confirmed:number[]=[]) {
   if (!isInazumaField(point)) return;
   const section=Number(point.sectionId.split(":").pop());
-  return departureChecks.find(c=>c.sections.includes(section) && !done.includes(c.key) &&
+  const checks=departureChecks.filter(c=>c.sections.includes(section) && !done.includes(c.key) &&
     (c.key!=="" || !poolCrates.every(id=>confirmed.includes(id))) &&
-    !(c.key==="seed17" && done.includes("seed37")))?.hint;
+    !(c.key==="seed17" && done.includes("seed37")));
+  if (checks[0]?.key==="lens" && checks[1]?.key==="seed37") return "带留念镜。上阶结界需神樱 37 级并携带雷种子，未达可先收其他点。";
+  return checks[0]?.hint;
 }
 
 // Count only outstanding seals by their actual glyph. A confirmed pickup
@@ -211,16 +214,16 @@ export function savedSupplies(value:unknown) {
 // These are only reminders. Validate the actual route and point on use,
 // since the inactive resume card only loads one route.
 export type FieldMark={route:string;id:number;borrowed?:true};
-export const canBorrow=(id:string)=>/^guide:(蒙德:complete|稻妻:(complete|crates)|须弥:complete|枫丹:complete|旧日之海|纳塔:(complete|totems)|远古圣山|渊下宫:(complete|seals|keys))$/.test(id);
+export const canBorrow=(id:string)=>/^guide:(蒙德:complete|稻妻:(complete|crates)|须弥:complete|枫丹:complete|旧日之海|纳塔:(complete|totems)|远古圣山|(挪德卡莱|至冬):(complete|stashes)|霜月|空之神殿(:stashes)?|渊下宫:(complete|seals|keys))$/.test(id);
 // One reminder per public target, even across specialist walks. The old
 // 256-row cutoff was smaller than Sumeru's main walk alone (319 chapters).
-const maxReturns=1008+127+340+59+2202+500+65+1533+226+1630+172+1032;
+const maxReturns=1008+127+340+59+2202+500+65+1533+226+1630+172+1032+1061+555+1141+261;
 export function savedReturns(value:unknown):FieldMark[] {
   if (!Array.isArray(value)) return [];
   const result:FieldMark[]=[],seen=new Set<number>();
   for (const mark of value) {
     if (typeof mark?.route!=="string" || mark.route.length>64 ||
-        !/^guide:(?:(蒙德|稻妻|渊下宫|须弥|枫丹|纳塔):|(旧日之海|远古圣山)(?::|$))/.test(mark.route) || !Number.isSafeInteger(mark.id) ||
+        !/^guide:(?:(蒙德|稻妻|渊下宫|须弥|枫丹|纳塔|挪德卡莱|至冬):|(旧日之海|远古圣山|霜月|空之神殿)(?::|$))/.test(mark.route) || !Number.isSafeInteger(mark.id) ||
         mark.id<=0 || seen.has(mark.id)) continue;
     seen.add(mark.id);
     const borrowed=mark.borrowed===true && canBorrow(mark.route);

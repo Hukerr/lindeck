@@ -1,11 +1,11 @@
 import type { Plan, PlannedPoint, PlannedRoute, Script, Target } from "./planner";
 import type { Via } from "./checkpoints";
 
-export type Stop = Script & { id:number; finish?:{x:number;y:number}; region?:string; repeat?:boolean; quality?:number; distance?:number };
+export type Stop = Script & { id:number; counter?:[number,number]; finish?:{x:number;y:number}; region?:string; repeat?:boolean; quality?:number; distance?:number };
 export type ChapterData = {
   id:string; title:string; bvid:string; page:number; anchor:number; region?:string;
   origin?:{x:number;y:number;name:string}; note?:string; sourceNote?:string;
-  unresolved?:{no:string;t?:number;reason:string}[]; stops:Stop[];
+  unresolved?:{no:string;t?:number|null;counter?:[number,number];reason:string}[]; stops:Stop[];
 };
 type Oculi = Pick<ChapterData,"page"|"anchor"|"origin"|"note"|"title"> & { order:number[][] };
 
@@ -20,10 +20,11 @@ const series:Record<string,string> = {
   BV1gNZMYREG8:"纳塔5.5宝箱", BV1qprpBcEZN:"挪德卡莱月四宝箱", BV1PyxQ6sEbH:"至冬7.2宝箱",
 };
 
-export function reference(bvid:string, page:number, seconds?:number) {
+export function reference(bvid:string, page:number, seconds?:number, until?:number) {
   const part = (series[bvid] ?? bvid)+" P"+page;
   if (seconds==null) return part;
-  return part+" · "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+  const clock=(t:number)=>String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0");
+  return part+" · "+clock(seconds)+(until!=null && until>seconds ? "–"+clock(until) : "");
 }
 
 // For a puzzle with several chests and one atlas ID, show the next numbered
@@ -140,10 +141,15 @@ export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterD
           tip:"传送到"+start.name+"，到达后继续。"});
       }
       for (const [j,step] of via.entries()) via[j]=guideTeleport(step,region.mapId);
-      const manual=stop.manual ?? (stop.t==null || pin.category==="oculus" || pin.category==="puzzle" || !!pin.layer);
+      // A sampled counter brackets a replay, never a coordinate. Preserve
+      // the old timestamp as evidence, and flag jumps spanning several rewards.
+      const low=stop.counter?.[0];
+      const shared=low!=null && (row.stops.some(other=>other!==stop && other.counter?.[0]===low) ||
+        row.unresolved?.some(other=>other.counter?.[0]===low));
+      const manual=shared || (stop.manual ?? (stop.t==null || pin.category==="oculus" || pin.category==="puzzle" || !!pin.layer));
       const script:Script={no:stop.no,tip:stop.tip,t:stop.t,via,manual};
       const point={...pin,...stop.finish,tip:stop.tip,anchor:start,sectionId,script,
-        chapter:{name:row.title,order,bvid:row.bvid,part:row.page,note:row.note}};
+        chapter:{name:row.title,order,bvid:row.bvid,part:row.page,note:row.note,counter:stop.counter}};
       // A second video can show the same puzzle. Keep both standalone
       // approaches, but count its atlas ID once on the continuous walk.
       if (!stop.repeat) continuous.push(point);
@@ -162,7 +168,7 @@ export function guidedPlan(plans:GuideSource[], nation:string, chapters:ChapterD
 export function approachAfterSkip(route:PlannedRoute, index:number, first:number, checked:Set<number>, viaStart=0) {
   const point=route.points[index];
   const script=point.script;
-  if (!script || first<0 || first>=index || route.points[first].sectionId!==point.sectionId) return route;
+  if (!script || script.pickupAfter!==undefined || first<0 || first>=index || route.points[first].sectionId!==point.sectionId) return route;
   const prefix:Via[]=[];
   const remaining=new Set<number>();
   for (let i=index;i<route.points.length && route.points[i].sectionId===point.sectionId;i++) {
@@ -171,6 +177,7 @@ export function approachAfterSkip(route:PlannedRoute, index:number, first:number
   }
   let warp:Via|undefined;
   for (let i=first;i<index;i++) {
+    if (route.points[i].script?.pickupAfter!==undefined) continue;
     const steps=route.points[i].script?.via ?? [];
     // A manual skip may happen halfway through the first approach.
     for (const v of i===first ? steps.slice(viaStart) : steps) {

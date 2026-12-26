@@ -1,6 +1,10 @@
 import type { Ledger } from "./journey";
 import type { PlannedPoint, PlannedRoute } from "./planner";
 
+export const SNEZHNAYA = "guide:至冬";
+export const NOD = "guide:挪德卡莱";
+export const TEMPLE = "guide:空之神殿";
+export const MOON = "guide:霜月";
 export const MONDSTADT = "guide:蒙德";
 export const NATLAN = "guide:纳塔";
 export const SACRED_MOUNTAIN = "guide:远古圣山";
@@ -10,7 +14,7 @@ export const SUMERU = "guide:须弥";
 export const INAZUMA = "guide:稻妻";
 export const ENKANOMIYA = "guide:渊下宫";
 export const switchNames:Readonly<Record<string,string>> = {
-  [MONDSTADT]:"蒙德与雪山连跑", "guide:璃月":"地表全收", [INAZUMA]:"稻妻六岛连跑", [ENKANOMIYA]:"渊下宫连跑", [SUMERU]:"须弥四区连跑", [FONTAINE]:"枫丹八区连跑", [NATLAN]:"纳塔九区连跑",
+  [SNEZHNAYA]:"至冬七区连跑", [NOD]:"挪德卡莱七区连跑", [MONDSTADT]:"蒙德与雪山连跑", "guide:璃月":"地表全收", [INAZUMA]:"稻妻六岛连跑", [ENKANOMIYA]:"渊下宫连跑", [SUMERU]:"须弥四区连跑", [FONTAINE]:"枫丹八区连跑", [NATLAN]:"纳塔九区连跑",
 };
 export function supportsSwitch(id:string) {
   return typeof id==="string" && Object.prototype.hasOwnProperty.call(switchNames,id);

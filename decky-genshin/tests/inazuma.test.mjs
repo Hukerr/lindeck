@@ -237,6 +237,10 @@ test("first-time instructions survive island and collectible projections without
     assert.match(departureHint(pin,[]),words);
     assert.equal(departureHint(pin,[flag]),undefined);
   }
+  const high=byId(surface.main,13365);
+  assert.match(departureHint(high,[]),/留念镜.*37/);
+  assert.match(departureHint(high,["lens","seed17"]),/37/);
+  assert.equal(departureHint(high,["lens","seed37"]),undefined);
   const araumi=byId(surface.main,14030);
   assert.match(departureHint(araumi,[]),/留念镜/);
   assert.match(departureHint(araumi,["lens"]),/17/);

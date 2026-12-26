@@ -35,6 +35,8 @@ TILES_BY_MAP = {
     9: "https://act-webstatic.mihoyo.com/ys-map-op/map/9",
     34: "https://act-webstatic.mihoyo.com/ys-map-op/map/34",
     36: "https://act-webstatic.mihoyo.com/ys-map-op/map/36",
+    37: "https://act-webstatic.mihoyo.com/ys-map-op/map/37",
+    40: "https://act-webstatic.mihoyo.com/ys-map-op/map/40",
 }
 POSITIONS = ("right", "center", "left")
 SIZES = ("small", "large")
@@ -55,7 +57,10 @@ ENKANOMIYA_META = ("2d0a83cf40ca8f5a2ef0b1a5199fc407", 1849, 1779, 4096, 4096)
 CHASM_META = ("96733f1194aed673f3cdafee4f56b2d2", 2016, 1956, 4096, 4096)
 SEA_META = ("9af6a4747bab91f96c598f8e8a9b7ce5", 2144, 2140, 4096, 4096)
 MOUNTAIN_META = ("bb19ccbed47e8d9dca730050219d0b90", 2200, 1823, 4096, 4096)
-MAP_META = {2: ATLAS_META, 7: ENKANOMIYA_META, 9: CHASM_META, 34: SEA_META, 36: MOUNTAIN_META}
+TEMPLE_META = ("03b79379a7f32cee23e5fed9e6a41e38", 1515, 1416, 3072, 3072)
+MOON_META = ("ddd32df1233f47e4f6dd5bbf7294112f", 2617, 4155, 10240, 8192)
+MAP_META = {2: ATLAS_META, 7: ENKANOMIYA_META, 9: CHASM_META, 34: SEA_META,
+            36: MOUNTAIN_META, 37: TEMPLE_META, 40: MOON_META}
 MAP_ERRORS = (OSError, HTTPException, ValueError, KeyError, TypeError, RecursionError)
 
 
@@ -80,7 +85,7 @@ def _map_ssl_context():
 
 
 def _read(url: str, limit: int) -> bytes:
-    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.15.0"})
+    req = Request(url, headers={"Referer": "https://act.mihoyo.com/", "User-Agent": "LinDeckGenshinRoutes/0.18.1"})
     with urlopen(req, timeout=4, context=_map_ssl_context()) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -97,7 +102,7 @@ def _checked_meta(version, ox, oy, width, height):
 
 
 def _geometry(map_id=2):
-    if map_id in (7, 9, 34, 36):
+    if map_id != 2 and map_id in MAP_META:
         return MAP_META[map_id]
     if map_id != 2:
         raise ValueError("地图 ID 不受支持")
@@ -128,7 +133,7 @@ def _region(meta, x, y, span, detail=False, *, overview=False, map_id=2):
     version, ox, oy, width, height = meta
     # At most 2×2 tiles for the HUD or 3×3 for local registration and overviews.
     resolution = 512 if overview or detail is True else 256
-    level = min(MAX_OVERVIEW_LEVEL, max(0, math.ceil(math.log2(span / resolution))))
+    level = min({37: 2, 40: 3}.get(map_id, MAX_OVERVIEW_LEVEL), max(0, math.ceil(math.log2(span / resolution))))
     side = 256 * (2 ** level)
     left, top = x + ox - span / 2, y + oy - span / 2
     if not overview and (left < 0 or top < 0 or left + span > width or top + span > height):
@@ -336,7 +341,8 @@ def _save(path: Path, data):
 
 def _check_smart(data):
     if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
-            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫", "guide:须弥", "guide:枫丹", "guide:纳塔", "guide:蒙德")
+            or data.get("source", "guide:璃月") not in ("guide:璃月", "guide:稻妻", "guide:渊下宫", "guide:须弥", "guide:枫丹", "guide:纳塔", "guide:蒙德",
+                                                    "guide:挪德卡莱", "guide:至冬")
             or type(data.get("active")) is not bool or "anchor" not in data
             or not (data["anchor"] is None or type(data["anchor"]) is int)
             or not isinstance(data.get("state"), dict)):
@@ -943,13 +949,19 @@ class Plugin:
         except (ImportError, *MAP_ERRORS, AttributeError, IndexError):
             return {"ok": False, "error": "未能更新，原任务库仍可用" if update else "本地任务库加载失败"}
 
-    async def quest_search(self, text, offset=0, kind=""):
+    async def quest_search(self, text, offset=0, kind="", topics=None):
         # Read-only reference lookup. It cannot set a tracking candidate.
         if (not isinstance(text, str) or len(text) > 60 or type(offset) is not int
                 or not 0 <= offset <= 24000 or not isinstance(kind, str) or len(kind) > 80):
             return []
+        if topics is not None and (text or kind or not isinstance(topics, list) or not 1 <= len(topics) <= 8 or
+                                   not all(isinstance(v, str) and 0 < len(v) <= 60 for v in topics)):
+            return []
         _, tracker = await self._quests()
-        rows = await asyncio.to_thread(tracker.db.search, text, offset, 9, kind)
+        if topics is not None:
+            rows = await asyncio.to_thread(tracker.db.related, topics, offset)
+        else:
+            rows = await asyncio.to_thread(tracker.db.search, text, offset, 9, kind)
         # A fixed card can provide the same action hints without taking a
         # screenshot. Keep this extra payload out of the repeated camera RPC.
         action = _quest_module("quest_notes").action_tip

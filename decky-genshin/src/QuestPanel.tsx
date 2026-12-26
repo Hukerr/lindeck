@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DialogButton, DropdownItem, Focusable, Navigation, TextField } from "@decky/ui";
 import type { Guide } from "./guide";
+import { matchesRoute } from "./questLinks";
 import { library, search, references, title, details, stepNumber, sameQuest, pinLength, type Entry, type Library, type Reading, type QuestPin } from "./quests";
 
 const text={fontSize:13,lineHeight:"19px",color:"#c9d9e6",overflowWrap:"anywhere" as const};
@@ -152,11 +153,14 @@ function Current({r}:{r:Reading}) {
   </div>;
 }
 
-export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
+export function QuestPanel({guide,back,resume,linked}:{guide:Guide;back:()=>void;resume:()=>void;linked:boolean}) {
+  const stop=guide.questStop;
+  const key=stop?.terms.join("|") || "";
   const [info,setInfo]=useState<Library>();
   const [problem,setProblem]=useState("");
   const [pending,setPending]=useState(true);
-  const [catalog,setCatalog]=useState<"manual"|"read">();
+  const [catalog,setCatalog]=useState<"manual"|"read"|"route"|undefined>(linked && key ? "route" : undefined);
+  const related=catalog==="route";
   const [kind,setKind]=useState("");
   const [startError,setStartError]=useState("");
   const [expanded,setExpanded]=useState(false);
@@ -185,10 +189,11 @@ export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
     if (!catalog) return;
     let cancelled=false;
     setMatches(undefined);setQueryError(false);
-    const timer=setTimeout(()=>void search(query.trim(),offset,kind).then(
+    const timer=setTimeout(()=>void (catalog==="route" ? search("",offset,"",key.split("|")) :
+      search(query.trim(),offset,kind)).then(
       list=>{if(!cancelled) setMatches(list);},()=>{if(!cancelled) setQueryError(true);}),150);
     return ()=>{cancelled=true;clearTimeout(timer);};
-  },[query,catalog,offset,info,kind]);
+  },[query,catalog,offset,info,kind,key]);
   const session=guide.quest;
   const current=session?.reading;
   const pin=session?.pin;
@@ -210,17 +215,23 @@ export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
     setStartError("");
     setExpanded(false);
     if (entry) setEntry(undefined);
-    else if (catalog) setCatalog(undefined);
+    else if (related && linked && !session) resume();
+    else if (catalog) {setCatalog(undefined);setOffset(0);}
     else back();
   };
   const manual=catalog==="manual";
+  const relevant=!!(stop && (pin || current?.state==="active" && hasEntry(current)) && recent && matchesRoute(stop.terms,recent));
+  const goBack=()=>{
+    if (stop && guide.returnFromQuest(stop.route,stop.id,stop.via,stop.handoff)) resume();
+    else setStartError("跟跑位置已变动，请回跟跑页核对。");
+  };
   const picking=manual || !!entry?.pick;
   return <Focusable flow-children="column" style={{...text,width:"100%"}} onCancelButton={e=>{
     e.stopPropagation();e.preventDefault();pop();
   }} onCancelActionDescription="返回">
     {startError && <div style={alert}>{startError}</div>}
     {entry ? <>
-      <DialogButton style={action} preferredFocus onClick={pop}>{manual?"返回选任务":catalog?"返回任务库":"返回实时指引"}</DialogButton>
+      <DialogButton style={action} preferredFocus onClick={pop}>{related?"返回相关任务":manual?"返回选任务":catalog?"返回任务库":"返回实时指引"}</DialogButton>
       {entry.item.paths?.length ? <>
         {!guide.recognized && <div style={alert}>可离线查阅。进入原神后可固定到浮窗。</div>}
         <Walk entry={entry.item} active={entry.step} selected={entry.path} guide={guide}
@@ -237,8 +248,13 @@ export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
         <Walk entry={entry.item} active={entry.step} guide={guide} picker={picking && guide.recognized}/>}
       </>}
     </> : catalog ? <>
-      <DialogButton style={action} onClick={pop}>返回实时指引</DialogButton>
-      {manual ? <div style={{margin:"8px 0"}}>
+      <DialogButton style={action} onClick={pop}>{related && linked && !session ? "返回跟跑" : "返回实时指引"}</DialogButton>
+      {related ? <div style={card}>
+        <div style={accent}>跟跑 · {stop?.name}</div>
+        <div style={label}>{stop?.terms.join(" · ")}</div>
+        <div>依据当前路线提示列出。查阅不读画面，不会确认收集。</div>
+        {problem && <div style={alert}>{problem}</div>}
+      </div> : manual ? <div style={{margin:"8px 0"}}>
         <div style={label}>手动选任务</div>
         <div>可以只选类型，也可以搜任务名、人物、地点或邀约结局。</div>
         {problem && <div style={alert}>{problem}</div>}
@@ -261,20 +277,22 @@ export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
           {pending?"正在读取…":!info?"重试加载":info.pending?"继续更新任务库":"联网检查更新"}</DialogButton>
         <div style={{marginTop:4}}>更新会读取米游社、哔哩哔哩百科和 Project Amber 的公开资料。查阅不会改变识别。</div>
       </div>}
-      {!!info?.kinds?.length && <DropdownItem label="任务类型" layout="below" selectedOption={kind}
+      {!related && !!info?.kinds?.length && <DropdownItem label="任务类型" layout="below" selectedOption={kind}
         rgOptions={["",...info.kinds].map(data=>({data,label:data || "全部类型"}))}
         onChange={({data})=>{setKind(data);setOffset(0);}}/>}
-      <TextField label={manual?"搜索（可选）":"本地查阅"} placeholder="任务名、人物、结局或目标" value={query}
-        onChange={e=>{setQuery(e.target.value.slice(0,60));setOffset(0);}} />
+      {!related && <TextField label={manual?"搜索（可选）":"本地查阅"} placeholder="任务名、人物、结局或目标" value={query}
+        onChange={e=>{setQuery(e.target.value.slice(0,60));setOffset(0);}} />}
       {queryError ? <div style={alert}>查询失败，请重试。</div> : matches===undefined ? <div>正在查找…</div> :
-        !matches.length ? <div>没有找到，试试更短的关键词。</div> :
+        !matches.length ? <div>{related ? "本地库暂无对应章节，可查阅完整任务库。" : "没有找到，试试更短的关键词。"}</div> :
         matches.slice(0,8).map((r,i)=><DialogButton key={offset+i} style={{...action,textAlign:"left",padding:"7px 9px"}}
           onClick={()=>{
             const same=recent && sameQuest(r,recent) && (r.matchPath==null || r.matchPath===pin?.path);
             setEntry({item:r,step:same?active:undefined,path:same?pin?.path:undefined});
           }}>
-          <div>{r.name}</div>
+          <div>{r.name}{related && recent && sameQuest(r,recent) && (pin || current?.state==="active") ? " · 当前指引" : ""}</div>
           {r.choice && <div style={{...accent,fontSize:13}}>{r.choice}</div>}
+          {related && !r.choice && !!r.steps.length &&
+            matches.some(x=>x!==r && x.name===r.name) && <div style={{...accent,fontSize:13}}>开头 · {r.steps[0]}</div>}
           {r.matchPath!=null && r.paths?.[r.matchPath]?.label && <div style={accent}>{r.paths[r.matchPath].label}</div>}
           <div style={{fontSize:12,color:"#bfdae4"}}>{[meta(r),guideLabel(r)].filter(Boolean).join(" · ")}</div>
         </DialogButton>)}
@@ -282,6 +300,10 @@ export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
         <DialogButton style={half} disabled={!offset} onClick={()=>setOffset(offset-8)}>上一页</DialogButton>
         <DialogButton style={half} disabled={matches.length<=8} onClick={()=>setOffset(offset+8)}>下一页</DialogButton>
       </Focusable>}
+      {related && <>
+        {guide.recognized && !session && <DialogButton style={action} onClick={()=>start()}>直接自动识别当前任务</DialogButton>}
+        <DialogButton style={action} onClick={()=>{setOffset(0);setKind("");setQuery("");setCatalog("read");}}>查阅完整任务库</DialogButton>
+      </>}
     </> : <>
       {!session || session.error ? <>
         <div style={card}>
@@ -316,6 +338,13 @@ export function QuestPanel({guide,back}:{guide:Guide;back:()=>void}) {
         {recent && <DialogButton style={action} onClick={()=>setEntry({item:recent,step:active,path:pin?.path,pick:!!pin})}>
           {recent.paths && recent.paths.length>1 ? recent.kind==="邀约"?"查看攻略或换结局":"查看攻略或换分支" : pin?"查看步骤与攻略":current?.name ? "查看流程与攻略" : "上次识别 · "+recent.name}</DialogButton>}
       </>}
+      {stop && (!!key || session) && <div style={card}>
+        <div style={accent}>{relevant ? "当前任务与跟跑提示相关" : "跑图断点"}</div>
+        <div>{stop.name} · {stop.action}</div>
+        {session && <DialogButton style={action} onClick={goBack}>{stop.handoff ? "停止指引，回到切图提示" : "停止指引，带我回跑图点"}</DialogButton>}
+        {!!key && <DialogButton style={action} onClick={()=>{setOffset(0);setCatalog("route");}}>
+          查相关任务 · {stop.terms[0]}{stop.terms.length>1 ? " 等" : ""}</DialogButton>}
+      </div>}
       <DialogButton style={action} onClick={()=>setCatalog("manual")}>{pin?"换一条任务":"手动选任务"}</DialogButton>
       {session && <DialogButton style={action} onClick={()=>guide.endQuest()}>停止任务指引</DialogButton>}
       <DialogButton style={action} onClick={()=>setCatalog("read")}>查阅任务库{info?" · "+info.records+" 条":""}</DialogButton>

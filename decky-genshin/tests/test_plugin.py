@@ -119,6 +119,48 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, wrong), [])
             request.assert_not_called()
 
+    async def test_moon_and_temple_keep_separate_cache_and_stop_at_the_last_published_level(self):
+        widget = main.Plugin()
+        widget._maps = asyncio.Semaphore(1)
+        for mid, meta, last in [(37, main.TEMPLE_META, "N2"), (40, main.MOON_META, "N3")]:
+            with patch.object(main, "_tile", return_value=WEBP) as request:
+                self.assertEqual(main._cache_directory(mid).name, f"map-{mid}")
+                self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, mid), [])
+                await widget.set_map_online(True)
+                tiles = await widget.map_tiles(0, 0, 512, True, True, mid)
+                self.assertTrue(tiles)
+                self.assertTrue(all(f"/map/{mid}/{meta[0]}" in c.args[0] for c in request.call_args_list))
+                request.reset_mock()
+                self.assertTrue(await widget.overview_tiles(0, 0, 8192, True, mid))
+                self.assertTrue(request.called)
+                self.assertTrue(all(last in c.args[0] for c in request.call_args_list))
+                await widget.set_map_online(False)
+                request.reset_mock()
+                self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, mid), tiles)
+                self.assertEqual(await widget.map_tiles(0, 0, 512, True, False, str(mid)), [])
+                request.assert_not_called()
+
+    def test_northern_copies_keep_original_bytes_even_after_switching_to_sky_maps(self):
+        for nation in ["挪德卡莱", "至冬"]:
+            with tempfile.TemporaryDirectory() as folder:
+                original = Path(folder) / "progress.json"
+                path = original.with_name("progress-smart.json")
+                source = "guide:" + nation
+                anchor = 88198 if nation == "挪德卡莱" else 100740
+                ledger = {"confirmed": [], "visited": [anchor], "cursor": {source: anchor}}
+                main._save(original, {"route": source, "ledger": ledger})
+                before = original.read_bytes()
+                state = {"route": source+":collect", "ledger": ledger, "northCounts": {"101945": 2}}
+                data = {"version": 1, "active": True, "state": state, "anchor": anchor, "source": source}
+                main._write_smart(path, data, None)
+                for key in ["guide:霜月", "guide:空之神殿"]:
+                    state.update(route=key + ":collect")
+                    main._write_smart(path, data, True)
+                    with self.assertRaises(ValueError):
+                        main._write_smart(path, dict(data, source=key), True)
+                    self.assertEqual(main._read_smart(path), data)
+                self.assertEqual(original.read_bytes(), before)
+
     async def test_online_map_without_login_or_custom_url_and_offline_fallback(self):
         widget = main.Plugin()
         widget._maps = asyncio.Semaphore(1)
@@ -832,6 +874,13 @@ class CaptureRpcTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(info["ok"])
             self.assertIn("传说", info["kinds"])
             self.assertTrue(await self.plugin.quest_search("钟离"))
+            linked = await self.plugin.quest_search("", 0, "", ["盐花"])
+            self.assertEqual([r["story"] for r in linked], list(range(11020, 11025)))
+            self.assertIn("南 → 东", linked[2]["tips"][5])
+            self.assertIn("交谈", linked[2]["actions"][1])
+            for bad in ("盐花", {}, [], [""], [True], ["盐花"] * 9, ["x" * 61]):
+                self.assertEqual(await self.plugin.quest_search("", 0, "", bad), [])
+            self.assertEqual(await self.plugin.quest_search("无关", 0, "", ["盐花"]), [])
             self.assertFalse(await self.plugin.quest_search("钟离", 0, []))
             self.assertFalse(await self.plugin.quest_search("深锁之迹", 0, "世界"))
             manual, = await self.plugin.quest_search("深锁之迹", 0, "传说")

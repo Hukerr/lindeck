@@ -1,5 +1,6 @@
 """Rebuild the small, public Liyue supplements independently of the video guides."""
 
+import argparse
 from collections import Counter
 import json
 from pathlib import Path
@@ -18,9 +19,17 @@ def surface():
     areas, regions = partition_index(fetch("locations"), {2: "璃月"})
     ids = {row[0] for row in original["points"]}
     labels = {184: "老石", 554: "苍灵鲤"}
-    points = []
+    points, stashes = [], []
     for pin in fetch("pins"):
         label = pin["label_id"]
+        if label in (129, 359) and pin["display_state"] == 1 and pin["area_id"] == 2:
+            i = pin["id"]
+            if i in ids:
+                raise ValueError(f"Duplicate Liyue stash {i}")
+            ids.add(i)
+            floor = (pin.get("point_group") or {}).get("floor_id", 0)
+            stashes.append([i, coord(pin["x_pos"]), coord(pin["y_pos"]), label, pin["icon_sign"], floor])
+            continue
         if label not in labels or pin["display_state"] != 1:
             continue
         i = pin["id"]
@@ -32,7 +41,11 @@ def surface():
         points.append([i, x, y, 130 if label == 184 else area.id, label, pin["icon_sign"]])
     if Counter(row[4] for row in points) != {184: 9, 554: 50}:
         raise ValueError("Review changed counts for Archaic Stone and Spirit Carp")
-    return dict(mapId=2, mapVersion=original["mapVersion"],
+    if (Counter(row[3] for row in stashes) != {129: 117, 359: 121} or
+            Counter(row[5] for row in stashes) != {0: 217, 148: 2, 150: 7, 153: 3, 154: 4, 156: 5}):
+        raise ValueError("Review Liyue shoreline, Chasm and Chenyu stash entrances")
+    # Separate from the raw atlas so its existing sections and indices stay stable.
+    return dict(mapId=2, mapVersion=original["mapVersion"], stashes=sorted(stashes),
                 labels=[[i, "extra", name] for i, name in labels.items()], points=sorted(points))
 
 
@@ -99,11 +112,18 @@ def mine():
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
     data = {"liyueExtras": surface(), "chasm": mine()}
     for name, snapshot in data.items():
         target = SRC / f"{name}.json"
-        target.write_bytes(encode(snapshot))
-        print(target, snapshot["mapVersion"], len(snapshot["points"]))
+        if args.check:
+            if json.loads(target.read_bytes()) != snapshot:
+                raise ValueError(f"Public data changed for {name}")
+        else:
+            target.write_bytes(encode(snapshot))
+        print(target, snapshot["mapVersion"], len(snapshot["points"]), len(snapshot.get("stashes", [])))
 
 
 if __name__ == "__main__":

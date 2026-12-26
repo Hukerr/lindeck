@@ -4,12 +4,12 @@ import type { Fix, XY } from "./vision";
 
 // Intermediate instructions never enter the atlas ledger. A return to the
 // same coordinates after another action is identified by its ordinal.
-export type Via = XY & { name: string; tip: string; checkpointName?: string; warpPin?: XY; portalCue?: string; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
+export type Via = XY & { name: string; tip: string; checkpointName?: string; warpPin?: XY; portalCue?: string; requireCrossing?: boolean; t?: number; manual?: boolean; neededFor?: number[]; mode?: "walk" | "glide" | "teleport" | "portal" };
 export type RetiredDetour = { entrance: string; stop: Via };
 type ScriptPoint = Point & {
   anchor?: XY;
   sectionId?: string;
-  script?: { no: string; t?: number; tip: string; field?: "check" | "collect"; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string; walkStage?: number; retiredDetour?: RetiredDetour };
+  script?: { pickupAfter?: number; no: string; checkpointNo?: string; t?: number; tip: string; field?: "check" | "collect"; via?: readonly Via[]; viaFrom?: number; viaStart?: number; entrance?: string; walkStage?: number; retiredDetour?: RetiredDetour };
 };
 
 export type Checkpoint = {
@@ -71,7 +71,8 @@ function revision(point: ScriptPoint) {
   // A normal step inside an Inazuma cave has no local via. Its entrance
   // may still have moved since the last version. An inherited approach
   // already includes the full waypoint geometry in its own signature.
-  const {no,entrance,via}=point.script;
+  const {entrance,via}=point.script;
+  const no=point.script.checkpointNo ?? point.script.no;
   const label=entrance && !via?.length ? [no,entrance] : no;
   const text = JSON.stringify([point.x, point.y, label,
     point.script.via?.map(p => {
@@ -96,7 +97,7 @@ export function matchesApproach(point:ScriptPoint, c:Checkpoint) {
 // Other regions can interleave unrelated tasks or change puzzle order
 // behind the same doorway. Keep their existing restart rule.
 function sharedEntrance(point:ScriptPoint,v:Via) {
-  return !!point.sectionId && /^guide:(蒙德|须弥|枫丹|旧日之海|纳塔|远古圣山):field:/.test(point.sectionId) &&
+  return !!point.sectionId && (point.script?.pickupAfter!==undefined || /^guide:(蒙德|须弥|枫丹|旧日之海|纳塔|远古圣山|挪德卡莱|霜月|至冬|空之神殿):field:/.test(point.sectionId)) &&
     v.mode==="walk" && v.neededFor?.includes(point.id);
 }
 
@@ -210,7 +211,7 @@ export class Checkpoints {
     // A 2D fix can belong to either floor where the transfer zones
     // overlap. Even fast tracking cannot establish that the player crossed.
     const prior=steps[index-1];
-    const confirmTransfer=via?.mode==="portal" && !!via.manual && !!prior && distance(prior,via)<=2*transportRadius;
+    const confirmTransfer=via?.mode==="portal" && !!via.manual && (!!via.requireCrossing || (!!prior && distance(prior,via)<=2*transportRadius));
     return {via,index,total:steps.length,frozen,advanced:false,changed:false,status,last,confirmTransfer};
   }
 
@@ -394,7 +395,7 @@ export class Checkpoints {
     // The scripted arrival above a portal proves it was already traversed.
     // A manual on-site return cannot make that assumption.
     const crossed=stage!==undefined && script.walkStage===stage && !!script.viaFrom &&
-      /^guide:(纳塔|远古圣山):field:/.test(point.sectionId ?? "");
+      /^guide:(纳塔|远古圣山|挪德卡莱|霜月|至冬|空之神殿):field:/.test(point.sectionId ?? "");
     if (script.via?.slice(0,stage ?? total).some(v=>v.t!=null ||
         (!(crossed && v.mode==="portal" && v.neededFor?.includes(point.id)) &&
         (v.mode!=="teleport" && v.name!=="洞口" && v.name!=="蛇回捷径" && !sharedEntrance(point,v))))) return;

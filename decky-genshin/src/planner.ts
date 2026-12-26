@@ -1,5 +1,6 @@
 // Pure planning for independent public map snapshots. All coordinates are in
 // the map's zero-zoom plane: east is +x and south is +y. No network or game I/O.
+import type { NorthStop } from "./northTypes";
 import type { RetiredDetour, Via } from "./checkpoints";
 type Single = "chest" | "oculus" | "puzzle";
 export type Category = Single | "extra";
@@ -20,8 +21,12 @@ export type Script = {
   no: string; t?: number; tip: string; via?: Via[]; manual?: boolean; joined?: boolean; viaFrom?: number; viaStart?: number;
   field?: "collect" | "check"; relatedId?: number; entrance?: string; reentry?: Via; walkStage?: number;
   retiredDetour?: RetiredDetour;
+  // Keep the old video label in checkpoint signatures after correcting the item type.
+  checkpointNo?: string;
+  // A pickup carries its own restart instructions inside an older video section.
+  pickupAfter?: number;
 };
-export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; chapter?: Chapter; script?: Script };
+export type PlannedPoint = Target & { anchor: Anchor; sectionId: string; north?:NorthStop; chapter?: Chapter; script?: Script };
 export type PlannedRoute = {
   id: string; area: string; kind: string; start: Anchor; points: PlannedPoint[]; mapId?: number;
 };
@@ -180,7 +185,7 @@ function orderWalk(points: PlannedPoint[], first: number) {
 // Region-level cross references to the creator's public chapter index.
 // These are not video point numbers. The actual walk uses our own map IDs,
 // clustering, distance and floor constraints, independent of video playback.
-type Chapter = { name:string; order:number; gate?:string; bvid?:string; part?:number; end?:number; note?:string };
+type Chapter = { name:string; order:number; counter?:[number,number]; gate?:string; bvid?:string; part?:number; end?:number; note?:string };
 const MOND = "BV1cE4m197fY";
 const chapter = (name:string, part:number, end=part, note?:string):Chapter =>
   ({name,order:part,bvid:MOND,part,end,note});
@@ -329,7 +334,7 @@ function makePlan(nation: string, kind: keyof typeof categories, pins: Target[],
 }
 
 function groupAtlas(data: MapData, include?: (nation: string) => boolean) {
-  if (data.mapId !== 2 && data.mapId !== 7 && data.mapId !== 9 && data.mapId !== 34 && data.mapId !== 36) throw Error("路线地图 ID 不受支持");
+  if (data.mapId !== 2 && data.mapId !== 7 && data.mapId !== 9 && data.mapId !== 34 && data.mapId !== 36 && data.mapId !== 37 && data.mapId !== 40) throw Error("路线地图 ID 不受支持");
   const mapId = data.mapId;
   const areas = new Map(data.areas.map(row => [row[0], row]));
   const labels = new Map(data.labels.map(row => [row[0], row]));

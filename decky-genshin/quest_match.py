@@ -87,6 +87,24 @@ class Index:
                 for j in range(len(key)-1):
                     self.grams[key[j:j+2]].add(key)
 
+    def related(self, topics, offset=0, size=9):
+        # Route hints use exact catalog headings only. Chapter titles may
+        # also be event names. Keep these candidates out of OCR's indexes.
+        keys = list(dict.fromkeys(filter(None, map(self.normalize, topics))))
+        if not keys:
+            return []
+        hits = []
+        for row in self.options:
+            if row["kind"] not in ("世界", "魔神", "传说", "隐藏", "部族", "伴月", "冰宫密令"):
+                continue
+            part = row.get("part", "")
+            labels = {self.normalize(s) for s in (row["name"], row.get("chapter", ""), part, part.split("·")[0])}
+            rank = next((i for i, k in enumerate(keys) if k in labels), None)
+            if rank is not None:
+                hits.append((rank, row))
+        hits.sort(key=lambda h: h[0])
+        return [row for _, row in hits[offset:offset+size]]
+
     def search(self, text, offset=0, size=20, kind=""):
         pool = [r for r in self.options if r["kind"] == kind] if kind else self.options
         key = self.normalize(text)
@@ -162,23 +180,26 @@ class Tracker:
     def _read(self, frame):
         page = bool(frame.get("page"))
         words = [(self.db.normalize(t), score) for t, score in frame["lines"] if score >= .72]
-        titles = set()
-        chapters = set()
+        headings = {}
         banner = page or any("追踪" in t or t == "新任务" for t, _ in words)
         lines = []
         for text, score in words:
             if len(text) < 2 or "点击追踪" in text or "追踪目标" in text or text in ("新任务", "任务奖励"):
                 continue
             if score >= .82:
-                titles.update(self.db.titles.get(text, ()))
-                chapters.update(self.db.chapters.get(text, ()))
+                rows = self.db.titles.get(text, set()) | self.db.chapters.get(text, set())
+                if rows:
+                    headings[text] = rows
             lines.append(text)
-        if len(titles) > 1 and titles & chapters:
-            # A chapter heading can identify which of two quests with the
-            # same name is open, even when their current text is identical.
-            titles.intersection_update(chapters)
+        # A single label can be both a chapter and a quest. Different
+        # labels on the same detail panel must describe the same record.
+        scope = set.intersection(*headings.values()) if headings else set()
+        if headings and not scope:
+            self.current = None
+            self.menu_hint.clear()
+            return None, True
         if frame.get("page") == "hint":
-            self.menu_hint = titles or chapters
+            self.menu_hint = scope
             self.current = None
             self.menu_until = self.observed + 15
             return None, False
@@ -195,17 +216,15 @@ class Tracker:
         if not found and (not actions or not banner):
             found = [key for key in lines if key in self.db.actions]
         if not found:
-            ids = titles or chapters
             if page:
                 self.menu_hint.clear()
                 self.current = None
-            if banner and len(ids) == 1:
-                return (next(iter(ids)), -1, ""), False
-            return None, bool(banner or len(ids) > 1)
+            if banner and len(scope) == 1:
+                return (next(iter(scope)), -1, ""), False
+            return None, bool(banner or len(scope) > 1)
         # When several objectives are visible, prefer an exact match to
         # the tracked title. Do not pick the longest of unrelated objectives.
         if len(set(found)) > 1:
-            scope = titles or chapters
             candidates = [v for v in found if any(i in scope for i, _ in self.db.actions[v])]
             found = candidates or found
             longest = max(found, key=len)
@@ -214,8 +233,10 @@ class Tracker:
         key = max(found, key=len)
         pairs = self.db.actions[key]
         matching = {i for i, _ in pairs}
-        explicit = titles & matching or chapters & matching
-        if (titles or chapters) and not explicit and (banner or page or len(lines) > 1):
+        explicit = scope & matching
+        if scope and not explicit and (banner or len(lines) > 1):
+            self.current = None
+            self.menu_hint.clear()
             return None, True
         # A passive menu preview is evidence for the very next HUD only.
         # It cannot override a different explicit title or a later quest.
@@ -274,7 +295,8 @@ class Tracker:
         direction = frame.get("direction", "")
         lines = [text for text, score in frame["lines"] if score >= .78]
         area = any("任务区" in s for s in lines)
-        if direction not in DIRS or area or frame.get("page"):
+        distances = [int(m[1]) for line in lines if (m := METRES.fullmatch(line.strip()))]
+        if direction not in DIRS or area or frame.get("page") or len(distances) > 1:
             direction = ""
         arrow = direction if direction and direction == self.arrow and self.last == pick else ""
         self.arrow = direction
@@ -289,7 +311,6 @@ class Tracker:
             # Allow only a verified moving marker and numeric distance here.
             # Do not expose the unread text or attribute it to the last quest.
             if direction and not ambiguous:
-                distances = [int(m[1]) for line in lines if (m := METRES.fullmatch(line.strip()))]
                 labels = [self.db.normalize(line) for line in lines if not METRES.fullmatch(line.strip())]
                 if len(distances) == 1 and len(labels) == 1 and len(labels[0]) >= 4:
                     self.marker_key = labels[0]
@@ -331,8 +352,6 @@ class Tracker:
         count = progress(lines)
         if count:
             result["count"] = f"{count[0]}/{count[1]}"
-        for line in lines:
-            distance = METRES.fullmatch(line.strip())
-            if distance and not area and not frame.get("page"):
-                result["metres"] = int(distance[1])
+        if len(distances) == 1 and not area and not frame.get("page"):
+            result["metres"] = distances[0]
         return result

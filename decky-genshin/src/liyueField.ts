@@ -4,6 +4,8 @@ import { ADDED, COMPLETE, LIYUE, TOUR } from "./liyueTour";
 import { approachAfterSkip } from "./courses";
 import { stoneStages, surfaceStages } from "./chasmSurface";
 import extras from "./liyueExtras.json";
+import { addStashes } from "./liyueStashes";
+import type { Via } from "./checkpoints";
 
 export function withLiyueExtras(atlas: MapData): MapData {
   if (atlas.mapId !== extras.mapId || atlas.mapVersion !== extras.mapVersion)
@@ -346,6 +348,31 @@ function collectLiyue(tour:PlannedRoute,combined:PlannedRoute,linked:PlannedRout
   return {...combined,id:LIYUE+":collect",area:"璃月地表 · 全收集",points};
 }
 
+// The river whirlpool is temporary and the summit gate changes scenes.
+// Show these only at the player's request, never on an ordinary return.
+function chenyuEntrances(source:FieldSource) {
+  const doors=new Map<number,Via[]>();
+  function add(from:number,to:number,tip:string,via:Via[],last:string) {
+    const start=source.anchors.find(a=>a.id===from),end=source.anchors.find(a=>a.id===to);
+    if (!start || !end) throw Error("沉玉谷入口缺少锚点 "+to);
+    doors.set(to,[{name:start.name,x:start.x,y:start.y,mode:"teleport",tip},
+      ...via,{x:end.x,y:end.y,mode:"walk",name:end.name,manual:true,tip:last}]);
+  }
+  add(64831,64832,"传到宝玦口地表。首次跟「采撷掇拾，沉玉浮琼」调查两座石龛，回玉玦下用仙力。",
+    [{x:-3103.75,y:368.25,mode:"walk",manual:true,name:"沉珑渊 · 河面漩涡",tip:"往东南下到河面。漩涡只在任务阶段出现，已解锁就从地下地图直传，别在河里找洞。"},
+     {x:-3045.25,y:414.25,mode:"portal",manual:true,requireCrossing:true,name:"沉珑渊府",portalCue:"跳入任务漩涡",tip:"跳进漩涡，画面切到沉珑渊府后再继续。"}],
+    "沿任务路线进洞，先点亮地下锚点。下次从地下层直接传送。");
+  add(64840,66979,"传到灵濛山西侧地表锚点，先跟「哐哐锵锵王山行」找黄三爷开门。",
+    [{x:-2836.5,y:238.25,mode:"walk",manual:true,name:"王山厅正门",tip:"从西向东走到正门，沿石阶下到正堂。跟任务开藏书阁的门。"},
+     {x:-2801.62,y:176,mode:"walk",manual:true,name:"古华书架",tip:"「古华书剑谱」用元素视野看书卷和书格颜色，用仙力把书放进同色格，查看机关让水位降低。"}],
+    "跟「秘谷侠隐」沿退水后的台阶下行，到圆盘前先开密阁锚点。");
+  add(64826,64849,"先完成「沉玉祝珑」，把游戏内时间调到一天后，跟「赤望所居，锦落云程」回赤望台。",
+    [{x:-3494.25,y:872.5,mode:"walk",manual:true,name:"锦落庭 · 山顶入口",tip:"从东侧锚点往西南登上赤望台顶，找灵渊。跟任务借金鲤进入玉玦，别从山腰往下跳。"},
+     {x:-3533.5,y:800.88,mode:"portal",manual:true,requireCrossing:true,name:"进入锦落庭",portalCue:"随金鲤穿过玉玦",tip:"等场景切换到锦落庭，再沿水路前进。"}],
+    "到供奉苍灵鲤的地下区域，点亮赤望台地下锚点。");
+  return doors;
+}
+
 export function addFieldWalks(plan: Plan, source: FieldSource): Plan {
   const build = fieldBuilder(source);
   const tour = plan.variants!.find(v => v.id === TOUR)!;
@@ -376,5 +403,6 @@ export function addFieldWalks(plan: Plan, source: FieldSource): Plan {
     return [{...stop, script:{...stop.script, viaFrom:undefined}}];
   });
   const additions = {...combined, id:ADDED, area:"璃月仅跑新增", points:added, start:added[0].anchor};
-  return {...plan,collection:collectLiyue(tour,combined,linked),variants:[...plan.variants!,combined,...surface,linked,additions]};
+  const {collection,stashes}=addStashes(collectLiyue(tour,combined,linked),source);
+  return {...plan,collection,entrances:chenyuEntrances(source),variants:[...plan.variants!,combined,...surface,linked,additions,stashes]};
 }

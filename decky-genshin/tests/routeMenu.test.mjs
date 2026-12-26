@@ -19,6 +19,7 @@ import * as mondLinks from "../src/mondLinks.ts";
 import * as mondProgress from "../src/mondProgress.ts";
 import { mondPlan } from "./mond.mjs";
 import * as natlanLinks from "../src/natlanLinks.ts";
+import * as northProgress from "../src/northProgress.ts";
 import * as natlanProgress from "../src/natlanProgress.ts";
 import { natlanPlan } from "./natlan.mjs";
 import { fontainePlan } from "./fontaine.mjs";
@@ -31,27 +32,28 @@ const mods={
   "./courses":courses, "./planner":planner, "./liyueTour":liyue, "./routes":routes,
   "./inazumaProgress":inazumaProgress,
   "./smartRoute":smart, "./collection":collection, "./inazumaVisits":visits, "./sumeruProgress":sumeruProgress, "./inazumaWalk":{addInazumaWalks:addWalks},
-  "@decky/api":{definePlugin:()=>{}}, "@decky/ui":{DialogButton:"button",DropdownItem:"select"},
+  "@decky/api":{definePlugin:()=>{},callable:()=>()=>{}}, "./compass":{font:size=>size+"px"}, "./vision":{}, "@decky/ui":{DialogButton:"button",DropdownItem:"select"},
   "react/jsx-runtime":{jsx,jsxs:jsx}, "react-icons/fa":{}, "./AtlasMap":{AtlasMap:"map"},
+  "./NorthPanel":{},"./northProgress":northProgress,
   "./MondPanel":{},"./mondLinks":mondLinks,"./mondProgress":mondProgress,"./mondWalk":{mondPlan},
   "./NatlanPanel":{},"./natlanLinks":natlanLinks,"./natlanProgress":natlanProgress,"./natlanWalk":{natlanPlan},
   "./FontainePanel":{},"./fontaineProgress":fontaineProgress,"./fontaineWalk":{fontainePlan}, "./sumeruWalk":{addSumeruWalks}, "./SumeruPanel":{}, "./FieldPanel":{}, "./QuestPanel":{},
   "./InazumaPanel":{}, "./LiyuePanel":{}, "./SmartRoutes":{}, "./guide":{},
   "./journey":journey, "./Controls":{}, "./TaskReturn":{}, "./hud":{},
 };
-function compile(name,append="") {
+function compile(name,append="",imports=mods) {
   const exports={};
   const js=ts.transpileModule(read(name)+append,{fileName:name,compilerOptions:{
     target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,
   }}).outputText;
   vm.runInNewContext(js,{exports,require:id=>{
     if (id.endsWith(".json")) return {default:JSON.parse(read(id))};
-    assert.ok(id in mods,"Missing test module "+id);
-    return mods[id];
+    assert.ok(id in imports,"Missing test module "+id);
+    return imports[id];
   }},{filename:name});
   return exports;
 }
-for (const name of ["fieldWalk","chasmSurface","mineRoutes","liyueField","routeMenu"])
+for (const name of ["puzzleHelp","northWalk","nodBook","moonBook","snowBook","templeBook","fieldWalk","chasmSurface","mineRoutes","liyueStashes","liyueField","routeMenu"])
   mods["./"+name]=compile(name+".ts");
 const {sectionGroups,currentSections,singleSections,regionOf,pointLabel,shortWalkMap}=mods["./routeMenu"];
 // The pickers hold a local selection until the explicit action button.
@@ -62,6 +64,69 @@ mods["./RoutePicker"]=compile("RoutePicker.tsx");
 const plans=compile("index.tsx","\nexport {createPlans};").createPlans();
 const ly=plans.find(p=>p.id===liyue.LIYUE);
 const seen=new Set(ly.all.points.slice(0,75).map(p=>p.id));
+
+test("mechanism help is local to the puzzle, and timers are visible before the first jump",()=>{
+  const {puzzleHelp}=mods["./puzzleHelp"];
+  const points=new Map(plans.flatMap(p=>p.collection?.points??[]).map(p=>[p.id,p]));
+  for (const [id,term] of [[429,"外圈"],[65217,"小炉"],[15698,"尖角"],[37008,"光束"],[54172,"取能"],[72004,"涂鸦"],[88596,"月灵"],[107137,"裂口"],[370096725,"小右"]]) {
+    const note=puzzleHelp(points.get(id));
+    assert.ok(note?.join("").includes(term),String(id));
+  }
+  assert.equal(puzzleHelp(points.get(11569)),undefined);
+  for(const [id,term] of [[65076,"7秒"],[65067,"90秒"],[65041,"18桶"],[65062,"90秒"],[1970,"60秒"],[1997,"20秒"]]){
+    const p=points.get(id);
+    assert.ok(p.script.via.some(v=>v.mode!=="teleport"&&v.tip.includes(term)),String(id));
+  }
+  assert.match(points.get(65043).tip,/120秒.*16.*4.*4/);
+  for (const id of [65073,29132]) assert.match(points.get(id).tip,/30秒.*5/);
+});
+
+test("the panel keeps prerequisites visible once when the map is missing, interrupted or showing a warp",()=>{
+  const ui={...mods,react:{useState:s=>[s,()=>{}],useReducer:()=>[0,()=>{}],useEffect:()=>{}},
+    "@decky/api":{...mods["@decky/api"],useQuickAccessVisible:()=>true},"./hud":compile("hud.ts")};
+  const {Panel}=compile("index.tsx","\nexport {Panel};",ui);
+  const route=ly.collection, index=route.points.findIndex(p=>p.id===11569), via=route.points[index].script.via;
+  const reminder=liyue.liyueDeparture(route.points[index]);
+  const guide={plan:ly,regional:route,route,ready:true,game:{id:0},settings:{ledger:{}},
+    progress:{index,from:-1,visited:[],collected:[]},checkpoint:{index:0,total:via.length,via:via[0]},
+    departureReminder:reminder,recentIndex:-1};
+  function visible(node){
+    if(Array.isArray(node)) return node.map(visible).join("");
+    if(typeof node==="string") return node;
+    if(node?.type==="img") return node.props.alt??"";
+    if(node?.type==="canvas") return node.props["aria-label"]??"";
+    return node?.props ? visible(node.props.children) : "";
+  }
+  for(const state of [{},{preview:"preview"},{tracking:true},{tracking:true,saveError:"写入失败"},
+      {preview:"preview",detourReminder:"刚完成前置"},{tracking:true,checkpoint:{index:via.length,total:via.length}}]){
+    const text=visible(Panel({guide:{...guide,...state}}));
+    assert.equal(text.split(reminder).length,2);
+    assert.equal(text.includes("出发前 · "),!state.preview && !state.tracking ||
+      !!(state.saveError||state.detourReminder||state.checkpoint));
+    assert.match(text,/岸/);
+  }
+});
+
+test("long instructions fit the three-line HUD on the complete walks and their variants",()=>{
+  const {instruction}=compile("hud.ts","\nexport {instruction};");
+  const labels=[],bad=[],tips=new Map();
+  const ctx={fillText:(s,x,y)=>labels.push([s,y]), measureText:s=>({
+    width:Array.from(s).reduce((w,c)=>w+(c.charCodeAt(0)<128 ? 0.6 : 1),0)*parseInt(ctx.font,10)
+  })};
+  for(const plan of plans) for(const route of [plan.all,...plan.variants??[],plan.collection]) {
+    if (!route) continue;
+    for(const p of route.points) for(const text of [p.tip,p.script?.tip,...p.script?.via?.map(v=>v.tip)??[]])
+      if (text && (text.length>36 || text.includes("\n"))) tips.set(text,p.id);
+  }
+  assert.ok(tips.size>200);
+  for(const [text,id] of tips) {
+    labels.length=0;
+    instruction(ctx,text);
+    if (labels.length>3 || labels.some(([,y])=>y<292 || y>335) ||
+        labels.map(([s])=>s).join("")!==text.replaceAll("\n","")) bad.push([id,text]);
+  }
+  assert.deepEqual(bad,[]);
+});
 
 function checkGroups(sections) {
   const groups=sectionGroups(sections);
@@ -75,15 +140,19 @@ function checkGroups(sections) {
       assert.ok(rows.every((r,i)=>!i || rows[i-1].part<=r.part),group.label);
   }
 }
-test("all atlas and guide pins in the six countries resolve to a single itinerary without requiring specialist choices",()=>{
+test("all atlas and guide pins in the supported countries resolve to a single itinerary without requiring specialist choices",()=>{
   const cs=collection.countries(plans);
-  assert.equal(cs.length,6);
+  assert.equal(cs.length,8);
   const all=new Set(cs.flatMap(c=>c.walks.flatMap(r=>r.points.map(p=>p.id))));
   const regions=new Set(cs.flatMap(c=>c.plans.map(p=>p.nation)));
   const known=new Set(plans.filter(p=>regions.has(p.nation)).flatMap(p=>[p.all,...p.variants??[],...p.sections])
     .flatMap(r=>r.points.map(t=>t.id)));
-  assert.equal(all.size,10984);
-  assert.equal(known.size,11001);
+  assert.equal(all.size,13979);
+  const independent=plans.find(p=>p.id===smart.TEMPLE);
+  assert.equal(regionOf(independent),smart.MONDSTADT);
+  assert.equal(independent.collection.points.length,261);
+  assert.ok(independent.collection.points.every(p=>!all.has(p.id) && p.id>=370000000));
+  assert.equal(known.size,13996);
   assert.deepEqual(new Set([...known].map(journey.ledgerId)),all);
   const aliases=new Set([...known].filter(k=>!all.has(k)).map(journey.ledgerId));
   assert.equal(aliases.size,17);
@@ -136,6 +205,17 @@ test("Natlan and Sacred Mountain show all specialties exactly once, without movi
   assert.equal(walkName(mountain,mountain.all),"远古圣山连跑");
 });
 
+test("Nod-Krai and the moon show every specialty once, without a duplicate country",()=>{
+  const {nodGroups,moonGroups,snowGroups}=mods["./routeMenu"];
+  for (const [id,groups] of [[smart.NOD,nodGroups],[smart.MOON,moonGroups],[smart.SNEZHNAYA,snowGroups]]) {
+    const d=plans.find(p=>p.id===id);
+    const keys=groups.flatMap(g=>g.keys.map(k=>id+":"+k));
+    assert.equal(regionOf(d),id===smart.SNEZHNAYA ? id : smart.NOD);
+    assert.equal(new Set(keys).size,keys.length);
+    assert.deepEqual([...keys].sort(),Array.from(d.variants,r=>r.id).filter(s=>!/:zone:|:(complete|added)$/.test(s)).sort());
+  }
+});
+
 test("Mondstadt offers the complete run, mountain, plains and all 27 specialties without moving P1–43",()=>{
   const {mondGroups,walkName}=mods["./routeMenu"];
   const p=plans.find(p=>p.id==="guide:蒙德");
@@ -152,12 +232,12 @@ test("Mondstadt offers the complete run, mountain, plains and all 27 specialties
 
 test("all regions share room for one deferred return per independent field marker",()=>{
   const walks=plans.flatMap(p=>[p.all,...(p.variants??[])])
-    .filter(r=>/^guide:(蒙德|稻妻|渊下宫|须弥|枫丹|旧日之海|纳塔|远古圣山):field:/.test(r.points[0].sectionId));
+    .filter(r=>/^guide:(蒙德|稻妻|渊下宫|须弥|枫丹|旧日之海|纳塔|远古圣山|挪德卡莱|霜月|至冬|空之神殿):field:/.test(r.points[0].sectionId));
   const raw=walks.flatMap(r=>r.points.map(p=>({route:r.id,id:p.id})));
   const expected=Array.from(new Set(raw.map(m=>m.id)));
   const saved=inazumaProgress.savedReturns(raw);
-  assert.equal(walks.length,185);
-  assert.equal(expected.length,8894);
+  assert.equal(walks.length,269);
+  assert.equal(expected.length,11912);
   assert.deepEqual(saved.map(m=>m.id),expected);
   assert.deepEqual(inazumaProgress.savedReturns([...saved,{route:walks[0].id,id:999999999}]),saved);
 });

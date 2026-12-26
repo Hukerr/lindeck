@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.33",
+    app_version: "0.9.34",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.33";
+  const latest = "0.9.34";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 原神跑图助手支持六国全收集`,
-    "- 升级后请到「游戏专区 → 原神」更新跑图助手 0.15.0，按提示重启 Decky。",
-    "- 在「地区」选一次国家，之后点「继续跑图」。旧档可点「接着全收集」，专项、分区和原片保留在「更多功能」。",
-    "- 藏物箱和机关核对沿途完成。独立地图按提示切图，暂缓或跳过的目标可在「待回访」中找回。",
+    `### LinDeck v${latest} 原神跑图助手新增北方路线和沿途任务指引`,
+    "- 升级后请到「游戏专区 → 原神」更新跑图助手 0.18.1，按提示重启 Decky。",
+    "- 在「地区」可选挪德卡莱与霜月、至冬。空之神殿从「更多功能 → 蒙德」进入，璃月沿途新增 238 处木匣与石堆。",
+    "- 遇到封印可查相关任务，遇到机关可展开操作步骤。缺少条件先暂缓，之后从「地区 → 待回访」继续。",
   ].join("\n");
 
   return {
-    current_version: "0.9.33",
+    current_version: "0.9.34",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

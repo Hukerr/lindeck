@@ -5,7 +5,7 @@ fn main() {
     bundle_embedded_i18n_packs();
     bundle_genshin_plugin(
         "decky-genshin",
-        "LinDeckGenshinRoutes-0.15.0.zip",
+        "LinDeckGenshinRoutes-0.18.1.zip",
         "lindeck-genshin.zip",
     );
     bundle_genshin_plugin(

@@ -240,18 +240,22 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const stage=cues?.stage, path=cues?.returning;
   const transfer=cues?.crossingMap;
   // No target or line may bridge two unrelated coordinate systems.
-  if (transfer) {
-    const correction=cues.recent>=0;
+  const story=pin.north?.story ? pin.north.gate : undefined;
+  if (transfer || story) {
+    const correction=(cues?.recent ?? -1)>=0;
+    const title=transfer ? "切图 · "+transfer.label : story![0];
+    const action=transfer ? "到达后确认，继续跑图" : "随剧情核对 · "+pin.script!.no;
+    const hint=transfer ? transfer.hint : pin.tip;
     const card=(c:CanvasRenderingContext2D)=>{
       c.beginPath();c.roundRect(1,233,238,106,13);
       c.fillStyle="#081825f7";c.fill();
       c.textAlign="left";c.fillStyle="#7cf3df";c.font=font(17,700);
-      c.fillText("切图 · "+transfer.label,11,255,218);
+      c.fillText(title,11,255,218);
       c.fillStyle="#ffdb74";c.font=font(13,600);
-      c.fillText(cues.unsaved ? "进度未保存，请打开侧栏" : correction ? "上一站待核 · 确认键补记已收" : "到达后确认，继续跑图",11,274,218);
-      instruction(c,transfer.hint);
+      c.fillText(cues?.unsaved ? "进度未保存，请打开侧栏" : correction ? "上一站待核 · 确认键补记已收" : action,11,274,218);
+      instruction(c,hint);
     };
-    if (layers) layers.stamp("map"+transfer.label+transfer.hint+String(cues.unsaved)+correction,{x:120,y:286},240,108,card,0,2);
+    if (layers) layers.stamp("map"+title+hint+action+String(cues?.unsaved)+correction,{x:120,y:286},240,108,card,0,2);
     else card(ctx);
     return;
   }
@@ -314,7 +318,7 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
   const message=cues?.needsStones ? "等待核对" : finished && cues?.countryPending!==undefined ?
     cues.countryPending ? "待核 "+cues.countryPending : "全境已确认" : finished ? (collected.length===route.points.length ? (pin.sectionId?.includes(":field:") ? "本线已确认" : checking ? "本线已核对" : "本线已收齐") : "已走完 · 待核 "+visited.length)
     : done ? (checking ? "已核对" : "已收集") : countdown ? countdown+" 秒后切换" : cue;
-  const title=path ? (path.errand ? path.errand.label+" " : path.trip==="camp" ? "营地 " : path.trip==="quartz" ? "红石 " : path.trip==="oculus" ? "取瞳 " : path.trip==="ability" ? "借力 " : path.trip==="recheck" ? "回查 " : path.trip==="seed" ? "取种 " : path.trip==="riddle" ? "纸条 " : path.trip==="book" ? "找书 " : path.trip==="entrance" ? (path.view.mapId===7 ? "登岛 " : path.view.mapId===34 || path.view.mapId===36 || /^guide:(蒙德|枫丹|纳塔):field:/.test(pin.sectionId ?? "") ? "入口 " : "进洞 ") : "返程 ")+(path.index+1)+"/"+(path.end+1) : pin.script?.field && !via && route.mapId===9 ? pin.name.replace("的宝箱","箱")+" "+(index+1) : reward ? reward.no.replace(/^箱 /,"宝箱 ").replace(" · 主线核对"," · 主线") : target.name;
+  const title=path ? (path.errand ? path.errand.label+" " : path.trip==="camp" ? "营地 " : path.trip==="quartz" ? "红石 " : path.trip==="oculus" ? "取瞳 " : path.trip==="ability" ? "借力 " : path.trip==="recheck" ? "回查 " : path.trip==="seed" ? "取种 " : path.trip==="riddle" ? "纸条 " : path.trip==="book" ? "找书 " : path.trip==="entrance" ? (path.view.mapId===7 ? "登岛 " : path.view.mapId===34 || path.view.mapId===36 || /^guide:(蒙德|枫丹|纳塔|挪德卡莱|霜月|至冬|空之神殿):field:/.test(pin.sectionId ?? "") ? "入口 " : "进洞 ") : "返程 ")+(path.index+1)+"/"+(path.end+1) : pin.script?.field && !via && route.mapId===9 ? pin.name.replace("的宝箱","箱")+" "+(index+1) : reward ? reward.no.replace(/^箱 /,"宝箱 ").replace(" · 主线核对"," · 主线") : target.name;
   const preview=!searching && cues?.manualPreview ? "定位未开 · 开始跟跑" :
     transport || crossing ? "目的地 · 北向上" : "路线预览 · 北向上";
   const state=progress.reviewing ? (cues?.reviewNote ? "复核 · "+cues.reviewNote : "复核") : cues?.paused ? "切点暂停" :
@@ -332,7 +336,7 @@ function draw(context:CanvasRenderingContext2D|null,layers:Layers|undefined,
     : tag+place);
   const showAnchor=leg.teleport && (!fix || distance>140) && !finished;
   const next=countdown && progress.ahead?.length ? legFor(route,progress.ahead[0],index) : null;
-  const outgoing=!next ? "" : next.crossing ? "乘风场进入空中传送门" : next.teleport ? "建议传送 · "+next.start.name
+  const outgoing=!next ? "" : next.crossing ? (route as PlannedRoute).points[progress.ahead![0]].script?.via?.[0]?.portalCue ?? "乘风场进入空中传送门" : next.teleport ? "建议传送 · "+next.start.name
     : next.distance<4 ? "同一位置，留意高差" : "往"+next.direction+"约"+next.distance+"格";
   const hint=cues?.unsaved ? "进度保存失败，请检查本机存储。"
     : path ? target.tip

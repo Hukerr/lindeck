@@ -14,6 +14,22 @@ const sharedEntrances = new Map<number, string>([
   [67669,"地下水路出口"], [66981,"南岸洞口"],
 ]);
 
+// These old videos start at a domain landing. Keep the landing for the
+// live fix and expose the actual map pin instead of the fallback statue.
+const liyueDomains=new Map<string,[number,number,number,string]>([
+  ["-333.6,1584.4",[7173,-335,1600,"震雷连山密宫"]],
+  ["214,2615",[7215,219,2609,"孤云凌霄之处"]],
+  ["214.3,2615.3",[7215,219,2609,"孤云凌霄之处"]],
+  ["-1139,633",[7121,-1142.5,632,"无妄引咎密宫"]],
+  ["-1002,3230",[7218,-1004.5,3227,"黄金屋"]],
+  ["-924,1934",[7190,-927.5,1936.5,"墟散人离之处"]],
+  ["-2187,1030",[7114,-2174,1032,"华池岩岫"]],
+]);
+const chiCave=new Set([1133,2135,3924,3929,1124,3930,2134,267,1145,3931]);
+const outsideHall=new Set([64998,65080,64904,64796]);
+const innerHall=new Set([64974,64982,64809,65138,65126,64905,64851,65124,65090]);
+const yellowRuins=new Set([64947,67669,66981,64882,65061]);
+
 const floors = ["","地下","水下","水下洞穴","高空"];
 const directions = ["东","东南","南","西南","西","西北","北","东北"];
 
@@ -50,16 +66,22 @@ function approach(route:Route,index:number,stage:number,plan?:Plan) {
   const points=(route as PlannedRoute).points;
   const point=points[index];
   const own=point.script?.via ?? [];
+  if (point.north?.story) {
+    return {steps:[] as Via[],end:0,sign:point,name:"随剧情进入秘境",landmark:undefined,
+      passage:false,reward:undefined,includeTarget:true,note:point.north.gate?.[1],tip:point.tip,layer:0};
+  }
   const active=own[stage];
   const actions:Via[]=[];
   if (point.script) {
     let first=index;
-    while (first>0 && points[first-1].sectionId===point.sectionId) first--;
+    while (point.script.pickupAfter===undefined && first>0 && points[first-1].sectionId===point.sectionId) first--;
     for(let i=first;i<index;i++) {
       const earlier=points[i];
+      if (earlier.script?.pickupAfter!==undefined) continue;
       for(const v of earlier.script?.via ?? []) {
         if (v.t==null && (v.mode==="teleport" || v.mode==="portal" ||
             v.neededFor?.includes(point.id) || sharedEntrances.get(earlier.id)===v.name ||
+            (earlier.id===1133 && v.name==="石门") ||
             (point.script.viaFrom && own.includes(v)))) actions.push(v);
       }
     }
@@ -70,6 +92,7 @@ function approach(route:Route,index:number,stage:number,plan?:Plan) {
   const at=active ? actions.indexOf(active) : actions.length;
   const anchor=point.anchor ?? route.start;
   const passage=point.anchor?.kind==="passage";
+  const chi=point.sectionId==="guide:璃月:ly-box-50" && chiCave.has(point.id);
   let start:Via|undefined;
   const prefix:Via[]=[];
   for(let i=0;i<at;i++) {
@@ -78,7 +101,8 @@ function approach(route:Route,index:number,stage:number,plan?:Plan) {
       start=v;
       prefix.length=0;
     } else if (v.t==null && (!v.neededFor || v.neededFor.includes(point.id) ||
-               v.mode==="portal" || actions[i+1]?.mode==="portal")) {
+               v.mode==="portal" || actions[i+1]?.mode==="portal" ||
+               (chi && (v.name==="瀑布入口" || v.name==="石门")))) {
       prefix.push(v);
     }
   }
@@ -93,17 +117,34 @@ function approach(route:Route,index:number,stage:number,plan?:Plan) {
     const head=base?.points[0].script?.via?.[0];
     if (head?.mode==="teleport") start=head;
   }
+  if (point.sectionId==="guide:璃月:ly-valley-11" && outsideHall.has(point.id)) {
+    const door=prefix.findIndex(v=>v.name==="王山厅入口");
+    if (door>=0) prefix.splice(door,1);
+    const outside=plan?.anchors.find(a=>a.id===64831);
+    if (outside && active?.mode!=="teleport") start={...outside,mode:"teleport"};
+  }
   const origin:Via=start ?? {x:anchor.x,y:anchor.y,mode:passage ? "walk" : "teleport",
     name:anchor.name,tip:anchor.tip};
-  const sign=origin.warpPin ?? origin;
-  const landmark=plan?.anchors.find(a=>Math.hypot(a.x-sign.x,a.y-sign.y)<1);
+  const pin=origin.warpPin ?? origin;
+  const domain=plan?.id==="guide:璃月" && !passage && liyueDomains.get(pin.x+","+pin.y);
+  const sign=domain ? {x:domain[1],y:domain[2]} : pin;
+  const landmark=domain ? {...anchor,...sign,id:domain[0],name:domain[3],layer:0,kind:"waypoint" as const}
+    : plan?.anchors.find(a=>Math.hypot(a.x-sign.x,a.y-sign.y)<1);
   // The atlas numbers Enkanomiya anchors by latitude. Field walks name
   // the same pins after their landmarks, which players can find in game.
-  const fieldName=(route.mapId===7 || route.mapId===34 || route.mapId===36 || /^guide:(蒙德|须弥|枫丹|纳塔):field:/.test(point.sectionId)) && point.script?.field && landmark?.id===anchor.id ? anchor.name : undefined;
+  const fieldName=(route.mapId===7 || route.mapId===34 || route.mapId===36 || /^guide:(蒙德|须弥|枫丹|纳塔|挪德卡莱|霜月|至冬|空之神殿):field:/.test(point.sectionId)) && point.script?.field && landmark?.id===anchor.id ? anchor.name : undefined;
   const name=passage ? "跨图密道" : fieldName ?? landmark?.name ?? origin.name;
   const region=[...new Set([plan?.nation,landmark?.area ?? point.area].filter(Boolean))].join(" · ");
-  const first:Via={...origin,name,tip:passage ? point.chapter?.note ?? point.tip :
+  const first:Via={...origin,name,warpPin:domain ? sign : origin.warpPin,tip:passage ? point.chapter?.note ?? point.tip :
     (region ? region+"。 " : "")+"打开游戏地图，传送到"+name+"。"};
+  // Return-only directions must not alter old chapter signatures. Keep
+  // any confirmed transfer as the first action, and resume at the real gate.
+  if (point.sectionId==="guide:璃月:ly-valley-6" && [64976,64773].includes(point.id))
+    prefix.unshift({x:-2356.75,y:693,name:"伏仙洞入口",mode:"walk",tip:"从锚点往东过树根。清掉洞口氲气，带上灵枢庭古树的树枝，再进洞找破罐。"});
+  if (point.sectionId==="guide:璃月:ly-valley-22" && yellowRuins.has(point.id))
+    prefix.unshift({x:-3102,y:543,name:"黄琮墟北洞口",mode:"walk",tip:"从锚点向东到河边，贴水面走右侧山洞，进洞后往东南找遗迹守卫。"});
+  if (point.sectionId==="guide:璃月:ly-valley-11" && innerHall.has(point.id))
+    prefix.splice(prefix[0]?.name==="王山厅入口" ? 1 : 0,0,{x:-2801.62,y:176,name:"王山厅密阁",mode:"walk",tip:"从正堂下到水池，沿任务进藏书阁。把古华书卷按颜色放回书格，降水后沿台阶走。"});
   const steps=[first,...prefix];
   const reward=own.slice(stage).find(v=>v.t!=null);
   for(let i=at;i<actions.length;i++) {
@@ -162,7 +203,7 @@ export function returnPath(route:Route,index:number,stage:number,plan?:Plan,guid
   // Expose a one-point view to the existing HUD. It is not registered as a
   // route and cannot acquire a ledger entry, cursor or checkpoint.
   const dest=steps[steps.length-1];
-  const displayAnchor={...anchor,...point.anchor,x:sign.x,y:sign.y,name,place:name,
+  const displayAnchor={...anchor,...landmark,x:sign.x,y:sign.y,name,place:name,
     area:point.area ?? route.area,layer:landmark?.layer ?? 0,kind:passage ? "passage" as const : landmark?.kind ?? "waypoint" as const};
   const view:PlannedRoute={
     id:"return/"+route.id+"/"+point.id+"/"+stage,kind:route.kind,mapId:route.mapId,
@@ -345,25 +386,27 @@ export function sidePath(path:ReturnPath,trip:NonNullable<ReturnPath["trip"]>,
 // and destination. Reaching a waypoint by foot can acknowledge that
 // waypoint, but never an interaction or reward at the same coordinates.
 export function fromSurface(path:ReturnPath,walk:Via[],anchors?:readonly Anchor[]):ReturnPath|undefined {
-  const mountain=path.view.mapId===36;
+  const north=!!path.view.points[0].north;
+  const mountain=path.view.mapId===36 || north;
   const nested=mountain || !!path.view.points[0].sectionId?.startsWith("guide:蒙德:field:");
   const last=walk[walk.length-1], original=path.steps[0];
   if (path.index || (path.trip && path.trip!=="recheck" && !(nested && (path.trip==="entrance" || path.trip==="camp"))) ||
       walk.length<(mountain ? 2 : 3) || walk[0].mode!=="teleport" ||
-      original.mode!=="teleport" || (last?.mode!=="walk" && !((path.view.mapId===7 || path.view.mapId===34 || path.view.mapId===36 || path.view.points[0].sectionId?.startsWith("guide:纳塔:field:")) && last?.mode==="portal")) ||
+      original.mode!=="teleport" || (last?.mode!=="walk" && !((north || path.view.mapId===7 || path.view.mapId===34 || path.view.mapId===36 || path.view.points[0].sectionId?.startsWith("guide:纳塔:field:")) && last?.mode==="portal")) ||
       last.x!==original.x || last.y!==original.y) return;
   const steps=[...walk,...path.steps.slice(1)];
   const {view}=path;
   const {name,x,y}=steps[0];
   // Entering the Dragon's Residence can require another locked waypoint.
   // Preserve the origin's ID and floor for a second explicit request.
-  const origin=nested ? anchors?.find(a=>a.x===x && a.y===y && a.name===name) : undefined;
+  const pin=steps[0].warpPin ?? steps[0];
+  const origin=anchors?.find(a=>a.x===pin.x && a.y===pin.y && (!nested || a.name===name));
   // The camp is also a later destination after investigating the wind
   // or the summit. Only an already-expanded approach can form a cycle.
   const nextWarp=path.trip==="camp" ? path.steps.findIndex((s,i)=>i>0 && s.mode==="teleport") : -1;
   const approach=nextWarp<0 ? path.steps : path.steps.slice(0,nextWarp);
   if (nested && anchors && (!origin || approach.some(s=>s.x===x && s.y===y && s.name===name))) return;
-  const start=origin ?? {...view.start,x,y,layer:0,name,place:name};
+  const start=origin ? {...origin,name,place:name} : {...view.start,x,y,layer:0,name,place:name};
   const point={...view.points[0],anchor:start,script:{no:path.label,tip:steps[steps.length-1].tip,via:steps,manual:true}};
   return {...path,steps,trip:path.trip ?? "entrance",end:path.end+walk.length-1,
     view:{...view,id:"entrance/"+view.id,start,points:[point]}};

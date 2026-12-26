@@ -5,7 +5,7 @@ import { Arrival, NearbyStart, correctVisit, migrate, ledgerId, isReviewNote, ne
 import type { Plan, PlannedPoint, PlannedRoute } from "./planner";
 import { countries, totals, handoff, tunnel, cellar, type Country } from "./collection";
 import { approachAfterSkip, nextReward } from "./courses";
-import { CHENYU_ITEMS, LIYUE, OFFERINGS, GEO, PILLARS, nextOutsidePillars, skipNote, validPillarsMark, type PillarsMark } from "./liyueTour";
+import { CHENYU_ITEMS, LIYUE, OFFERINGS, GEO, PILLARS, nextOutsidePillars, liyueObstacle, liyueDeparture, skipNote, validPillarsMark, type PillarsMark } from "./liyueTour";
 import { savedVisits, visitAt, type VisitLog } from "./inazumaVisits";
 import { beforeDrain, books, canBorrow, departureHint, earlierVisit, inazumaReview, isInazumaField, islandPair,
   keySources, kitoMeetings, poolCrates, savedPrerequisites, savedReturns, savedSupplies, sealGroups, supplies, type FieldMark } from "./inazumaProgress";
@@ -20,11 +20,13 @@ import { isMondField, mondCopyStage, mondSwordApproach, mondNeeds, mondBeside, n
 import { mondDeparture, mondReview, mondVisit, savedMond, mondCount, quartzSteps, campSteps, type CampKey } from "./mondProgress";
 import { isNatlanField, mountainOffset, natlanLaunch, natlanNeeds, natlanBeside, nextNatlanPassage, totems } from "./natlanLinks";
 import { natlanDeparture, natlanReview, natlanVisit, savedNatlan, savedTerrain, ringCounts } from "./natlanProgress";
-import { MONDSTADT, ENKANOMIYA, INAZUMA, SUMERU, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN, compareWalks, supportsSwitch, type SwitchMode } from "./smartRoute";
+import { besideNorth, nextNorth, northHint, northItem, northReview, savedNorth, type Notes } from "./northProgress";
+import { TEMPLE, SNEZHNAYA, NOD, MOON, MONDSTADT, ENKANOMIYA, INAZUMA, SUMERU, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN, compareWalks, supportsSwitch, type SwitchMode } from "./smartRoute";
 import { Layers, type Scene } from "./layers";
 import { compose, mapImages, paint, paintPanel, setMapOnline, transparentFrame, type NavigationFrame } from "./hud";
 import { Tracking } from "./tracking";
 import { QuestSession, validPin, type QuestPin } from "./quests";
+import { routeQuests } from "./questLinks";
 import { alignedCrop, calibration, type Calibration, type XY } from "./vision";
 import { calibrationOffset } from "./heading";
 import { BackKeys, BACK_BUTTONS, defaultBackBindings, normalizeBackBindings, type BackBindings, type BackButton } from "./backkeys";
@@ -61,18 +63,33 @@ function endExcursion(settings:Settings,book:CheckpointData) {
 }
 
 function isField(p:PlannedPoint) {
-  return isInazumaField(p) || isSumeruField(p) || isFontaineField(p) || isNatlanField(p) || isMondField(p);
+  return !!p.north || isInazumaField(p) || isSumeruField(p) || isFontaineField(p) || isNatlanField(p) || isMondField(p);
 }
+// Inserted field stops can end one section immediately beside the next.
+// Keep the signed approach for jumps, other variants and unconfirmed visits.
+const collectionJoins=new Map<number,number>([
+  [28789,29146], [53303,74941], [340068786,340068888], [72026,74995], [82659,82883],
+]);
 // Reuse viaFrom to identify a confirmed approach on foot. Rebuild it only
 // when the same two markers are still neighbours on this exact walk. The
 // original anchor stays available for return navigation and manual jumps.
 function walkingApproach(route:PlannedRoute,index:number,from:number) {
   const point=route.points[index], prior=route.points[index-1];
   const script=point.script;
+  const beside=route.id.endsWith(":collect") && collectionJoins.get(point.id)===from &&
+    prior?.layer===point.layer && prior?.anchor.id===point.anchor.id &&
+    !!script?.entrance && (prior?.script?.entrance===script.entrance ||
+      (point.id===28789 && script.entrance==="28701" && prior?.script?.entrance==="28701/30412")) &&
+    script.via?.length===1 && script.via[0].mode==="teleport";
+  if (script && (script.pickupAfter===from || beside) && prior?.id===from) {
+    const points=route.points.slice();
+    points[index]={...point,script:{...script,viaFrom:from,walkStage:script.via!.length}};
+    return {...route,points};
+  }
   const fontaine=isFontaineField(point), natlan=isNatlanField(point), mond=isMondField(point);
-  if (!prior || prior.id!==from || !script || (!fontaine && !natlan && !mond && !isSumeruField(point))) return;
-  const walkStage=mond ? nextMondPassage(prior,point) : natlan ? nextNatlanPassage(prior,point) : fontaine ? nextFontainePassage(prior,point) : nextPassage(prior,point);
-  if (walkStage===undefined && (mond || fontaine || natlan || prior.layer || point.layer ||
+  if (!prior || prior.id!==from || !script || (!point.north && !fontaine && !natlan && !mond && !isSumeruField(point))) return;
+  const walkStage=point.north ? nextNorth(prior,point) : mond ? nextMondPassage(prior,point) : natlan ? nextNatlanPassage(prior,point) : fontaine ? nextFontainePassage(prior,point) : nextPassage(prior,point);
+  if (walkStage===undefined && (point.north || mond || fontaine || natlan || prior.layer || point.layer ||
       (surfaceLinks.get(point.id) ?? stashLinks.get(point.id))!==from || script.via?.length!==1 || script.via[0].mode!=="teleport")) return;
   // A passage keeps the full approach for Back / return navigation. Only
   // the remaining walk starts at the previous stop rather than the warp.
@@ -95,7 +112,7 @@ function localApproach(route:PlannedRoute,index:number,confirmed:number[],visite
   return {...route,points};
 }
 
-type Settings = {
+type Settings = Notes & {
   route: string; ledger: Ledger; position: Position; size: Size;
   auto: boolean; careful: boolean; dwell: number; bindings: BackBindings; bindingVersion: 2; autoReturn: boolean;
   opacity: number; online: boolean; enabled: boolean; off: boolean; buttons: boolean; binding: number;
@@ -179,6 +196,7 @@ function restore(saved: Saved, choices: Route[]): Settings {
     pillarsReady:saved.pillarsReady===true, pillarsReturn:validPillarsMark(saved.pillarsReturn),
     fontaineDone:savedFontaine(saved.fontaineDone), earlierTerrain:terrainState(saved.earlierTerrain),
     feeding:Number.isInteger(saved.feeding) && saved.feeding!>=0 && saved.feeding!<=5 ? saved.feeding! : 0,
+    ...savedNorth(saved),
     mondDone:savedMond(saved.mondDone), mondFox:mondCount(saved.mondFox,5), mondSeals:mondCount(saved.mondSeals,2),
     natlanDone:savedNatlan(saved.natlanDone), natlanBefore:savedTerrain(saved.natlanBefore),
     natlanOre:[1,2,3,4].includes(saved.natlanOre!) ? saved.natlanOre! : 0,
@@ -278,6 +296,10 @@ export class Guide {
     this.byRoute.clear();
     this.plans = plans;
     this.countries=countries(plans);
+    // The Temple has its own total. Entering it never reopens a finished
+    // Mondstadt run or changes the order of the main country buttons.
+    const temple=plans.find(p=>p.id===TEMPLE);
+    if (temple?.collection) this.countries.push({id:TEMPLE,title:temple.nation,plans:[temple],walks:[temple.collection]});
     this.summary=this.transition=undefined;
     this.choices = plans.flatMap(p => [p.all, ...(p.collection ? [p.collection] : []), ...(p.variants ?? []), ...p.sections] as Route[]).concat(routes);
     for (const route of this.choices) this.lookup.set(route.id,route);
@@ -393,6 +415,36 @@ export class Guide {
   // Capture consent and images are session-only. Stable route bookmarks
   // can contain a local map position, never a frame or a heading.
   private tracker?: Tracking;
+  // The current route is already a durable checkpoint. A quest only borrows
+  // the overlay, even when a different task-return flag has been saved.
+  get questStop() {
+    if (!this.ready || this.switching || this.disposed || this.settings.off || this.returning ||
+        !this.guided) return;
+    const p=this.regional?.points[this.progress.index];
+    // Review borrows the pending reward. Its quest must lead back to this
+    // marker without moving the active route cursor or clearing the reason.
+    if (!p || (this.progress.reviewing && !this.progress.visited.includes(p.id))) return;
+    const next=this.pendingCrossing;
+    if (next) return {route:this.route.id,id:p.id,via:this.checkpoint.index,handoff:next.to,
+      terms:next.quests ?? [],name:"切图 · "+next.label,action:next.hint};
+    if (this.finished || !p.script || this.progress.collected.includes(p.id)) return;
+    const stage=this.checkpoint;
+    const reminder=this.plan?.id===LIYUE || this.route.mapId===9 ? liyueDeparture(p) : departureHint(p,[]);
+    const terms=routeQuests(this.plan!.id.slice(6),p,reminder);
+    return {route:this.route.id,id:p.id,via:stage.index,terms,
+      name:(p.chapter?.name ?? p.area)+" · "+nextReward(p.script,stage.index).no,
+      action:stage.via?.name ?? p.name};
+  }
+
+  returnFromQuest(route:string,id:number,via:number,handoff?:string) {
+    const current=this.questStop;
+    if (!current || current.route!==route || current.id!==id || current.via!==via || current.handoff!==handoff) return false;
+    this.endQuest();
+    if (handoff) return this.crossingMap?.to===handoff;
+    this.showReturn();
+    return !!this.returning;
+  }
+
   quest?: QuestSession;
   startQuest(pin?:QuestPin) {
     if (!this.ready || this.disposed || this.switching || this.returning || this.settings.off ||
@@ -510,14 +562,19 @@ export class Guide {
     return this.summary.value;
   }
   get crossingMap() {
-    if (!this.collecting || this.progress.reviewing || this.returning || this.quest) return;
+    return this.quest ? undefined : this.pendingCrossing;
+  }
+  // While a quest owns the overlay, keep the pending crossing available
+  // for lookup and return only. No input may actually switch the chart.
+  private get pendingCrossing() {
+    if (!this.collecting || this.progress.reviewing || this.returning) return;
     const country=this.country;
     if (!country || country.walks.length<2) return;
     const {route,ledger}=this.settings;
     const passage=!!this.settings.minePassage;
     const point=this.route.points[this.progress.index].id;
     const deferred=!this.settings.pillarsReady && this.settings.pillarsReturn?.route===LIYUE+":collect" ? PILLARS : undefined;
-    if (!this.finished && !passage && point!==cellar && ![82674,82939,82938].includes(point) &&
+    if (!this.finished && !passage && point!==cellar && ledger.cursor[route]!==cellar && ![82674,82939,82938].includes(point) &&
         !(deferred && this.needsStones)) return;
     const prev=this.transition;
     if (!prev || prev.ledger!==ledger || prev.route!==route || prev.point!==point || prev.passage!==passage || prev.deferred!==deferred)
@@ -593,6 +650,16 @@ export class Guide {
       const p=candidate.points[index];
       const next={...carry,viaFrom:p.script?.viaFrom,viaStart:p.script?.viaStart};
       if (matchesApproach(p,next)) return next;
+      // Video labels differ from the new chapter names. The same signed
+      // warp can now belong to an earlier stash. Carry just that action,
+      // leaving any new cave entrance or portal for explicit confirmation.
+      if (p.north && (from.id===NOD || from.id===SNEZHNAYA) && !mark.viaStart &&
+          mark.via===1 && old.script.via?.length===1 && old.anchor.id===p.anchor.id) {
+        const before=old.script.via[0],after=p.script?.via?.[0];
+        if (before.mode==="teleport" && after?.mode==="teleport" &&
+            before.x===after.x && before.y===after.y)
+          return {...next,signature:checkpointRevision(p)};
+      }
     }
     return;
   }
@@ -606,6 +673,9 @@ export class Guide {
 
   private collectionCopy(source:string):SmartSave|undefined {
     const country=this.countries.find(c=>c.id===source);
+    // Reuse Mondstadt as the legacy backup source. The copy itself
+    // still starts in the independent plan selected by the player.
+    if (source===TEMPLE) source=MONDSTADT;
     if (!country || !supportsSwitch(source) || !this.protectLegacy) return;
     const state=this.countryState(country);
     const anchor=this.smartPreview(source)?.anchor ?? null;
@@ -639,11 +709,16 @@ export class Guide {
     if (!route) return;
     const ledger=this.settings.ledger;
     const target=next.target;
+    const resume=next.optional && !target ? this.route.points[this.progress.index].id : undefined;
     this.configure({route:route.id,minePassage:undefined,
-      ledger:target ? {...ledger,cursor:{...ledger.cursor,[route.id]:target}} : ledger});
+      ledger:target ? {...ledger,cursor:{...ledger.cursor,[route.id]:target}} :
+        resume ? {...ledger,cursor:{...ledger.cursor,[this.route.id]:resume}} : ledger});
   }
   postponePassage() {
-    if (this.crossingMap?.optional) this.configure({minePassage:undefined});
+    const next=this.crossingMap;
+    if (!next?.optional) return;
+    if (next.target===cellar) this.configure({minePassage:undefined});
+    else this.move(this.progress.index);
   }
 
   // Merge by map marker. A saved excursion can refer to the same reward as
@@ -751,7 +826,7 @@ export class Guide {
   private get displayProgress() { return this.returning?.progress ?? this.progress; }
 
   showReturn(saved=false) {
-    if (!this.ready || this.disposed || this.settings.off || this.switching || this.returning) return;
+    if (!this.ready || this.disposed || this.settings.off || this.switching || this.returning || this.quest) return;
     if (saved) {
       const dest=this.taskDestination;
       if (!dest) return;
@@ -768,12 +843,17 @@ export class Guide {
   }
 
   get surfaceEntrance() {
-    const p=this.fieldStop;
     const path=this.returning;
-    if (!p || this.finished || this.progress.reviewing || path?.index) return;
-    if (path?.trip && path.trip!=="recheck" && !(path.trip==="entrance" && (path.view.mapId===36 || isMondField(p))) && !(path.trip==="camp" && isMondField(p))) return;
-    const anchor=path?.view.start ?? p.anchor;
-    const walk=this.displayPlan?.entrances?.get(anchor.id);
+    const chenyu=this.plan?.id===LIYUE;
+    const p=chenyu ? this.regional?.points[this.progress.index] : this.fieldStop;
+    if (!p || p.north?.story || this.finished || this.quest || this.progress.reviewing || path?.index) return;
+    if (path?.trip && path.trip!=="recheck" && !(path.trip==="entrance" && (path.view.mapId===36 || p.north || isMondField(p))) && !(path.trip==="camp" && isMondField(p))) return;
+    // A Liyue video chapter can switch warps midway, e.g. to Chiwang Terrace.
+    const via=this.checkpoint.via;
+    if (chenyu && !path && via?.mode!=="teleport") return;
+    const pin=via?.warpPin ?? via;
+    const anchor=path?.view.start ?? (chenyu && pin ? this.plan?.anchors.find(a=>a.x===pin.x && a.y===pin.y) : p.anchor);
+    const walk=anchor && this.displayPlan?.entrances?.get(anchor.id);
     return walk && (!path || (walk[0].x!==path.steps[0].x || walk[0].y!==path.steps[0].y)) ? walk : undefined;
   }
 
@@ -1031,6 +1111,10 @@ export class Guide {
     const point=this.regional?.points[this.progress.index];
     return point && isField(point) ? point : undefined;
   }
+  get northStop() {
+    const p=this.regional?.points[this.progress.index];
+    return p?.north ? p : undefined;
+  }
   get mondStop() {
     const p=this.regional?.points[this.progress.index];
     return p && isMondField(p) ? p : undefined;
@@ -1065,7 +1149,8 @@ export class Guide {
     const {collected}=this.progress;
     const total=this.countryTotals;
     if (total) return "已收 "+total.collected+(total.checked ? " · 已核 "+total.checked : "");
-    if (this.mondStop || this.inazumaStop || this.fontaineStop || this.natlanStop) {
+    if (this.northStop || this.mondStop || this.inazumaStop || this.fontaineStop || this.natlanStop ||
+        this.regional?.points[0]?.chapter?.counter) {
       const seen=new Set(collected);
       const checks=this.regional!.points.reduce((n,p)=>n+Number(p.script?.field==="check" && seen.has(p.id)),0);
       if (this.route.id===ENKANOMIYA+":seals") return "已核 "+checks;
@@ -1087,22 +1172,74 @@ export class Guide {
   }
   get departureReminder() {
     if (!this.guided || this.returning || this.progress.reviewing || this.finished) return;
+    const current=this.regional?.points[this.progress.index];
+    const via=this.checkpoint.via;
+    if (current?.name.endsWith("灵龛") && (!via || via.mode==="teleport"))
+      return "查背包里的"+current.name+"之钥。缺钥匙先留这一处，已开门直接取箱。";
+    if (current && (this.plan?.id===LIYUE || this.route.mapId===9)) {
+      if (via && via.mode!=="teleport") return;
+      return liyueDeparture(current);
+    }
     const point=this.fieldStop;
-    if (point && this.checkpoint.via?.mode==="teleport")
-      return isMondField(point) ? mondDeparture(point,this.settings) :
+    if (point && via?.mode==="teleport")
+      return point.north ? northHint(point,this.settings) : isMondField(point) ? mondDeparture(point,this.settings) :
         isNatlanField(point) ? natlanDeparture(point,this.settings.natlanDone,this.settings.natlanBefore,this.settings) :
         isFontaineField(point) ? fontaineDeparture(point,this.settings.fontaineDone,this.settings.earlierTerrain) :
         isSumeruField(point) ? sumeruDeparture(point,this.settings.sumeruDone) :
         departureHint(point,this.settings.inazumaDone,this.settings.ledger.confirmed);
     return undefined;
   }
-  // The three flower rewards are adjacent in space, but collecting all
-  // three takes three days. Keep the first unfinished one for the return
-  // and continue at the next unrelated point instead of skipping the area.
+  // A story instance can close permanently. Only park remaining checks
+  // from this instance, including when the player entered midway.
+  get remainingStory() {
+    const p=this.northStop;
+    if (!p?.north?.story || this.progress.reviewing || this.finished || this.returning) return [];
+    const {confirmed,visited}=this.settings.ledger;
+    const seen=new Set([...confirmed,...visited]);
+    if (seen.has(p.id)) return [];
+    return this.regional!.points.filter(t=>t.north?.story && t.sectionId===p.sectionId && !seen.has(t.id)).map(t=>t.id);
+  }
+  deferStory(at:number) {
+    if (!this.ready || this.disposed || this.switching || this.settings.off || this.quest || at!==this.northStop?.id) return;
+    const ids=this.remainingStory;
+    if (ids.includes(at)) this.parkBatch(at,ids,"quest");
+  }
+  get lockedGroup() {
+    if (this.returning || this.quest || this.progress.reviewing || this.finished || this.settings.off) return;
+    if (!this.guided || (this.plan?.id!==LIYUE && this.route.mapId!==9)) return;
+    const route=this.regional;
+    if (!route) return;
+    const at=route.points[this.progress.index].id, obstacle=liyueObstacle(at);
+    if (!obstacle) return;
+    const {confirmed,visited}=this.settings.ledger;
+    if (confirmed.includes(at) || visited.includes(at)) return;
+    const ids=obstacle.ids.filter(id=>!confirmed.includes(id) && !visited.includes(id) && route.points.some(p=>p.id===id));
+    if (ids.length>1) return {at,route:route.id,ids,name:obstacle.name,note:obstacle.note};
+    return;
+  }
+  deferLocked(route:string,at:number) {
+    if (!this.ready || this.disposed || this.switching) return;
+    const batch=this.lockedGroup;
+    if (batch?.route===route && batch.at===at) this.parkBatch(at,batch.ids,batch.note);
+  }
+  private parkBatch(at:number,ids:number[],note:ReviewNote) {
+    // Put the other untouched markers in the same pending queue before
+    // advancing once. Preserve earlier confirmations and custom reasons.
+    const {ledger,inazumaReturns}=this.settings;
+    const rest=ids.filter(id=>id!==at);
+    const reasons={...ledger.reasons};
+    for (const id of rest) reasons[id]=note;
+    this.settings={...this.settings,ledger:{...ledger,visited:[...ledger.visited,...rest],reasons},
+      inazumaReturns:inazumaReturns.filter(m=>!ids.includes(m.id))};
+    this.progress={...this.progress,visited:[...this.progress.visited,...rest]};
+    this.move("visit");
+  }
+  // Multiple adjacent rewards may take several days. Continue at the
+  // first unrelated stop without crediting later rewards in the group.
   get nextAfterVisit() {
     const point=this.fieldStop;
     if (!point || this.progress.reviewing || this.finished || this.returning) return;
-    const visit=isMondField(point) ? mondVisit(point.id) : isNatlanField(point) ? natlanVisit(point.id) : isFontaineField(point) ? fontaineVisit(point.id) : isSumeruField(point) ? sumeruVisit(point.id) : visitAt(point.id);
+    const visit=point.north ? (northItem(point) ? {ids:[point.id]} : undefined) : isMondField(point) ? mondVisit(point.id) : isNatlanField(point) ? natlanVisit(point.id) : isFontaineField(point) ? fontaineVisit(point.id) : isSumeruField(point) ? sumeruVisit(point.id) : visitAt(point.id);
     if (!visit || ("reminderOnly" in visit && visit.reminderOnly)) return;
     const {index,collected,visited}=this.progress;
     const seen=new Set([...collected,...visited]);
@@ -1130,7 +1267,14 @@ export class Guide {
   deferVisit(id:number) {
     if (!this.ready || this.disposed || this.switching || this.settings.off) return;
     const point=this.fieldStop, next=this.nextAfterVisit;
-    if (!point || point.id!==id || !next) return;
+    if (!point || point.id!==id || this.quest || this.progress.reviewing || this.finished || this.returning) return;
+    // The final vault cannot borrow a later cursor. Keep a pending marker
+    // instead, so closing the walk or changing country never loses it.
+    if (!next) {
+      if (point.north && northItem(point) && !this.progress.collected.includes(id) &&
+          !this.progress.visited.includes(id)) this.move("visit");
+      return;
+    }
     this.markField(id);
     const walking=point.sectionId===next.point.sectionId && !this.checkpoint.via;
     this.move(next.index,false,walking ? this.progress.index : undefined);
@@ -1210,12 +1354,14 @@ export class Guide {
     const isSeal=seal && (seal.day.includes(id) || seal.night.includes(id));
     const isKey=!!this.inazumaStop && this.availableKeys(checked).some(key=>key.id===id);
     const isCrate=beforeDrain(point) && poolCrates.includes(id);
-    const allowed=isMondField(point) ? this.mondNeed?.ids.includes(id) : isNatlanField(point) ? this.natlanNeed?.ids.includes(id) : isFontaineField(point) ? this.fontaineNeed?.ids.includes(id) : isSumeruField(point) ? this.sumeruNeeds.some(g=>g.ids.includes(id)) :
+    const allowed=point.north ? point.north.need?.ids.includes(id) : isMondField(point) ? this.mondNeed?.ids.includes(id) : isNatlanField(point) ? this.natlanNeed?.ids.includes(id) : isFontaineField(point) ? this.fontaineNeed?.ids.includes(id) : isSumeruField(point) ? this.sumeruNeeds.some(g=>g.ids.includes(id)) :
       isSeal || isKey || isCrate || this.islandSources.some(p=>p.id===id) ||
       earlierVisit(point.id)?.source===id || supplies.some(g=>g.uses.includes(point.id) && g.items.some(([key])=>key===id));
     if (!allowed || point.id===id) return;
     const suffix=isSeal ? ":seals" : isKey ? ":keys" : isCrate ? ":crates" : ":complete";
-    const route=isNatlanField(point) ? this.lookup.get(id>mountainOffset ? SACRED_MOUNTAIN :
+    const route=point.north ? (plan.variants?.find(v=>v.id===plan.id+":complete") ?? plan.all).points.some(p=>p.id===id)
+      ? plan.variants?.find(v=>v.id===plan.id+":complete") ?? plan.all : plan.variants?.find(v=>v.id===plan.id+":stashes") :
+      isNatlanField(point) ? this.lookup.get(id>mountainOffset ? SACRED_MOUNTAIN :
       NATLAN+(totems.includes(id) ? ":totems" : ":complete")) as PlannedRoute|undefined :
       isFontaineField(point) ? fieldMain(plan) : plan.variants?.find(r=>r.id===plan.id+suffix);
     if (!route) return;
@@ -1227,6 +1373,7 @@ export class Guide {
     const nearby=!pending && !this.checkpoint.via && index>=0 && (
       isSeal ? route.points[index].sectionId===point.sectionId :
       isCrate ? route.points[index].anchor.id===point.anchor.id :
+      point.north ? route.points[index+1]?.id===point.id && besideNorth(route.points[index],point) :
       isMondField(point) ? route.points[index+1]?.id===point.id && mondBeside(route.points[index],point) :
       isNatlanField(point) ? route.mapId===plan.mapId && route.points[index+1]?.id===point.id && natlanBeside(route.points[index],point) :
       isFontaineField(point) ? route.points[index+1]?.id===point.id && besideReward(route.points[index],point) :
@@ -1264,14 +1411,14 @@ export class Guide {
   // The map picker can show saved detours even while another region or
   // an older video-based route is active. The follow panel stays local.
   returnsFor(planId:string) {
-    if (![MONDSTADT,INAZUMA,ENKANOMIYA,SUMERU,FONTAINE,OLD_SEA,NATLAN,SACRED_MOUNTAIN].includes(planId) || !this.settings.inazumaReturns.length) return [];
+    if (![TEMPLE,SNEZHNAYA,NOD,MOON,MONDSTADT,INAZUMA,ENKANOMIYA,SUMERU,FONTAINE,OLD_SEA,NATLAN,SACRED_MOUNTAIN].includes(planId) || !this.settings.inazumaReturns.length) return [];
     const plan=this.byRoute.get(planId);
     if (!plan) return [];
     const {confirmed,visited}=this.settings.ledger;
     const seen=new Set([...confirmed,...visited]);
     const variants=new Map(plan.variants?.map(r=>[r.id,r]));
     if (plan.collection) variants.set(plan.collection.id,plan.collection);
-    if (planId===OLD_SEA || planId===SACRED_MOUNTAIN) variants.set(planId,plan.all);
+    if (planId===TEMPLE || planId===MOON || planId===OLD_SEA || planId===SACRED_MOUNTAIN) variants.set(planId,plan.all);
     return this.settings.inazumaReturns.flatMap(mark=>{
       const route=variants.get(mark.route);
       if (!route || seen.has(mark.id)) return [];
@@ -1331,11 +1478,11 @@ export class Guide {
   // The return may still start with a mandatory portal or a lower room.
   get natlanLocal() { return this.natlanStop ? this.linkedLocal : undefined; }
   get linkedLocal() {
-    const point=this.mondStop ?? this.natlanStop, trip=this.settings.inazumaTrip;
+    const point=this.northStop ?? this.mondStop ?? this.natlanStop, trip=this.settings.inazumaTrip;
     if (!point || !trip || trip.route!==this.route.id || this.progress.reviewing || this.returning ||
         this.quest || this.finished) return;
     const prior=this.regional?.points[this.progress.index-1];
-    if (!prior || !(this.mondNeed ?? this.natlanNeed)?.ids.includes(prior.id) ||
+    if (!prior || !(point.north?.need ?? this.mondNeed ?? this.natlanNeed)?.ids.includes(prior.id) ||
         !this.settings.ledger.confirmed.includes(prior.id)) return;
     const dest=this.fieldDestinations.find(d=>d.point.id===point.id && d.route.mapId===this.route.mapId);
     if (!dest || dest.point.sectionId!==point.sectionId || dest.point.anchor.id!==point.anchor.id ||
@@ -1345,7 +1492,7 @@ export class Guide {
     if (prior.sectionId===point.sectionId) {
       if (script.via?.length || prior.script?.entrance!==script.entrance) return;
     } else {
-      const joined=(isMondField(point) ? nextMondPassage : nextNatlanPassage)(prior,dest.point);
+      const joined=(point.north ? nextNorth : isMondField(point) ? nextMondPassage : nextNatlanPassage)(prior,dest.point);
       if (joined===undefined || script.viaFrom!==prior.id || script.walkStage!==joined ||
           this.checkpoint.index!==joined) return;
       stage=joined;
@@ -1358,17 +1505,17 @@ export class Guide {
   // ahead of unrelated walks. A pending totem never counts as confirmed.
   get natlanReturn() { return this.natlanStop ? this.linkedReturn : undefined; }
   get linkedReturn() {
-    const point=this.mondStop ?? this.natlanStop;
+    const point=this.northStop ?? this.mondStop ?? this.natlanStop;
     if (!point || !this.settings.inazumaTrip || this.progress.reviewing || this.returning || this.quest) return;
     const mark=this.settings.inazumaReturns[0];
-    const need=mark && (isMondField(point) ? mondNeeds : natlanNeeds).get(mark.id);
-    if (!need || !need.ids.every(id=>this.settings.ledger.confirmed.includes(id)) ||
+    const dest=mark && this.fieldDestinations.find(d=>d.mark===mark);
+    const need=dest?.point.north?.need ?? (mark && (isMondField(point) ? mondNeeds : natlanNeeds).get(mark.id));
+    if (!need || need.ids.filter(id=>this.settings.ledger.confirmed.includes(id)).length<(dest?.point.north?.need?.count ?? need.ids.length) ||
         !this.route.points.some(p=>need.ids.includes(p.id))) return;
-    const dest=this.fieldDestinations.find(d=>d.mark===mark);
     return dest && dest.point.id!==point.id ? dest : undefined;
   }
   get localReturn() {
-    if (this.natlanStop || this.mondStop) return this.linkedLocal?.mark;
+    if (this.northStop || this.natlanStop || this.mondStop) return this.linkedLocal?.mark;
     const point=this.fontaineStop ?? this.inazumaStop;
     if (!point) return this.sumeruReturn;
     if (this.settings.inazumaTrip?.route!==(this.plan?.id===OLD_SEA || this.plan?.id===SACRED_MOUNTAIN ? this.plan.id : this.plan?.id+":complete") ||
@@ -1392,6 +1539,7 @@ export class Guide {
   // The next point can be on a different island. Remind players using
   // grips before they leave, without permanently hiding that point's cue.
   private detour?: {hint:string;until:number};
+  get detourReminder() { return this.detour?.hint; }
   private detourCue(point:PlannedPoint,ledger:Ledger) {
     const parent=this.settings.inazumaReturns[0];
     if (!parent) return;
@@ -1399,7 +1547,8 @@ export class Guide {
     if (pattern && obelisks[parent.id]?.split(" ").includes(pattern) &&
         ledger.confirmed.includes(point.id) && this.obeliskReturn)
       return "已记「"+pattern+"」。打开侧栏可回尖碑，缺几枚请以背包为准。";
-    if ((point.script?.relatedId===parent.id || needs.get(parent.id)?.ids.includes(point.id) || natlanNeeds.get(parent.id)?.ids.includes(point.id) || mondNeeds.get(parent.id)?.ids.includes(point.id)) && ledger.confirmed.includes(point.id) &&
+    if (((point.north && this.fieldDestinations.find(d=>d.mark===parent)?.point.north?.need?.ids.includes(point.id)) ||
+        point.script?.relatedId===parent.id || needs.get(parent.id)?.ids.includes(point.id) || natlanNeeds.get(parent.id)?.ids.includes(point.id) || mondNeeds.get(parent.id)?.ids.includes(point.id)) && ledger.confirmed.includes(point.id) &&
         this.fieldDestinations.some(d=>d.mark===parent))
       return "这一步已记。可从侧栏返回原点，奖励仍需单独确认。";
     if (!this.settings.inazumaTrip) return;
@@ -1508,6 +1657,7 @@ export class Guide {
   private jumpToRoute(route:Route,index:number,{restart:resetStage,borrow,retry,onSite,stage,record}:{
     restart?:boolean;borrow?:boolean;retry?:boolean;onSite?:boolean;stage?:number;record?:Checkpoint;
   }={}) {
+    if (this.quest) return;
     // Set route + cursor together. A transient focus on the default target
     // would replace the restored via before the second render.
     // A normal bookmark can end a detour on the very same route. Restore
@@ -1538,7 +1688,7 @@ export class Guide {
     if (restart && this.canTrack) this.setTracking(true,restart.nearby,restart.paused);
   }
   shiftAction(delta:1|-1) {
-    if (this.returning) return;
+    if (this.returning || this.quest) return;
     if (!this.ready || this.disposed || this.switching || this.settings.off || !this.guided || this.progress.reviewing || this.needsStones) return;
     if (!this.book.shift(this.route,this.progress,delta,Date.now()).advanced) return;
     this.keys.clear();
@@ -1551,6 +1701,7 @@ export class Guide {
     this.redraw();
   }
   confirmComplete() {
+    if (this.quest) return;
     if (this.returning) return this.returnStep(1);
     if (!this.ready || this.disposed || this.settings.off) return;
     if (this.crossingMap) {
@@ -1686,10 +1837,15 @@ export class Guide {
     if (!target || (mode==="added" && !plan.addedOpen)) return;
     const cursor={...ledger.cursor,[complete]:plan.next.id,[route]:target.id};
     const stage=checkpoints.latest.find(c=>c.route===source && c.id===target.id);
-    // Checkpoints.current also checks the new action signature. Never carry
-    // an approach inherited from a different sequence of skipped stops.
-    let carry=stage && !stage.viaFrom && !checkpoints.latest.some(c=>c.route===route && c.id===target.id)
-      ? {...stage,route} : undefined;
+    // Never copy the old skip owner into a new sequence. For northern
+    // episodes, reconstruct and validate both approaches before rebinding.
+    let carry:Checkpoint|undefined;
+    if (stage && !checkpoints.latest.some(c=>c.route===route && c.id===target.id)) {
+      if (route===complete && (source===NOD || source===SNEZHNAYA)) {
+        const video=this.byRoute.get(source)!.all;
+        carry=this.collectionMark(walk,video,video.points.findIndex(p=>p.id===target.id),target,stage,ledger);
+      } else if (!stage.viaFrom) carry={...stage,route};
+    }
     if (carry && source===MONDSTADT && route===complete && !matchesApproach(target,carry)) {
       const video=this.byRoute.get(source)!.all;
       const i=video.points.findIndex(p=>p.id===target.id);
@@ -2163,7 +2319,7 @@ export class Guide {
       ? (BACK_BUTTONS.find(b=>this.settings.bindings[b.id]==="confirm") ??
          BACK_BUTTONS.find(b=>this.settings.bindings[b.id]==="confirmRecent"))?.id
       : undefined;
-    return { crossingMap:this.crossingMap, countryPending:this.countryTotals?.pending, reviewNote:note && reviewNotes[note], returning:this.returning, departure:this.departureReminder, detour:this.detour?.hint,
+    return { crossingMap:this.crossingMap, countryPending:this.countryTotals?.pending, reviewNote:note && reviewNotes[note], returning:this.returning, departure:this.departureReminder, detour:this.detourReminder,
       stage:this.returning ? returnStage(this.returning) : this.guided ? this.checkpoint : undefined, careful:this.settings.careful, auto:this.settings.auto,
       paused:this.autoPaused && !this.returning, nearby:this.nearMode, recent, recentKey, needsStones:!this.returning && this.needsStones,
       unsaved:Boolean(this.saveError),
@@ -2238,10 +2394,17 @@ export class Guide {
         this.settings={...this.settings,pillarsReady:false,pillarsReturn:undefined};
     }
     const point=this.regional?.points[previous];
-    const note=action==="visit" && !automatic ? mondReview(point) ?? natlanReview(point) ?? fontaineReview(point) ?? sumeruReview(point) ?? inazumaReview(point) ?? skipNote(route.points[previous].id,point) : undefined;
+    const note=action==="visit" && !automatic ? northReview(point) ?? mondReview(point) ?? natlanReview(point) ?? fontaineReview(point) ?? sumeruReview(point) ?? inazumaReview(point) ?? skipNote(route.points[previous].id,point) : undefined;
     const {ledger,progress} = update(route,this.progress,this.settings.ledger,action,this.nearMode,note);
     if (this.collecting && (point?.id===tunnel || action==="reset") && this.route.mapId===9)
       this.settings={...this.settings,minePassage:action==="collect" && !this.progress.reviewing || undefined};
+    // Retain the old end-of-surface cursor until the player accepts the
+    // return to the mine or chooses to start the newly added pickups.
+    if (this.collecting && point?.id===cellar && !this.progress.reviewing &&
+        (action==="collect" || action==="visit") && route.points[progress.index].id!==cellar &&
+        this.regional?.points[progress.index].script?.pickupAfter!==undefined &&
+        ledger.confirmed.includes(tunnel) && this.country?.walks[1] && ledger.cursor[this.country.walks[1].id])
+      ledger.cursor[route.id]=cellar;
     // A local detour can bypass tomorrow's rewards without leaving the area.
     if (walkFrom===previous && typeof action==="number") progress.from=walkFrom;
     const pinned=this.settings.taskReturn;
@@ -2259,7 +2422,7 @@ export class Guide {
     if (!automatic && action!=="visit" && action!=="collect") this.nearbyStart.pin();
     else this.nearbyStart.nextLeg();
     let direct:number|undefined;
-    if (point && (isMondField(point) || isSumeruField(point) || isFontaineField(point) || isNatlanField(point)) && progress.from===previous && !this.progress.reviewing) {
+    if (point && (isField(point) || this.regional?.points[progress.index].script?.pickupAfter===point.id) && progress.from===previous && !this.progress.reviewing) {
       const next=this.regional!.points[progress.index];
       // When all intermediate markers have been checked in a different
       // walk, use the same start as a direct jump to this distant pin.

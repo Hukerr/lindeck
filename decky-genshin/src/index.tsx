@@ -31,6 +31,12 @@ import fontaine from "./fontaine.json";
 import { fontainePlan } from "./fontaineWalk";
 import { mondPlan } from "./mondWalk";
 import { MondNotice } from "./MondPanel";
+import { NorthNotice } from "./NorthPanel";
+import { northPlan } from "./northWalk";
+import { nodBook } from "./nodBook";
+import { moonBook } from "./moonBook";
+import { templeBook } from "./templeBook";
+import { snowBook } from "./snowBook";
 import { natlanPlan } from "./natlanWalk";
 import { NatlanNotice } from "./NatlanPanel";
 import nodkrai from "./nodkrai.json";
@@ -41,6 +47,7 @@ import { minePlan } from "./mineRoutes";
 import enkanomiyaGuide from "./enkanomiyaGuide.json";
 import { legFor } from "./hud";
 import { RoutePicker } from "./RoutePicker";
+import { puzzleHelp } from "./puzzleHelp";
 import type { RoutePage } from "./routeMenu";
 import { ReturnPanel, TaskActions } from "./TaskReturn";
 import { liyueWalks } from "./liyueTour";
@@ -59,9 +66,20 @@ const half = { flex: 1, minWidth: 0, fontSize: 14, padding: "8px 4px" };
 const primary = { ...half, background:"#087562", color:"#fff" };
 const row = { display: "flex", gap: 6 };
 
+function PuzzleSteps({steps}:{steps:readonly string[]}) {
+  const [expanded,setExpanded]=useState(false);
+  return <PanelSectionRow><div style={{width:"100%"}}>
+    <DialogButton style={{...half,width:"100%"}} onClick={()=>setExpanded(v=>!v)}>
+      {expanded ? "收起机关操作" : "查看机关操作"}
+    </DialogButton>
+    {expanded && steps.map((line,i)=><div key={i} style={{...small,marginTop:6}}>{i+1}. {line}</div>)}
+  </div></PanelSectionRow>;
+}
+
 function Panel({ guide }: { guide: Guide }) {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [page, setPage] = useState<"跟跑" | "路线" | "任务" | "设置">(guide.quest ? "任务" : "跟跑");
+  const [linked,setLinked]=useState(false);
   const choose=page==="路线";
   const [path,setPath]=useState<RoutePage[]>([]);
   const popPage=()=>setPath(p=>p.slice(0,-1));
@@ -70,7 +88,8 @@ function Panel({ guide }: { guide: Guide }) {
     setPath(p=>[...p,next]);
   };
   const [adjust, setAdjust] = useState(false);
-  const open=(next:typeof page) => {
+  const open=(next:typeof page,related=false) => {
+    setLinked(related);
     if (next!=="任务" && guide.quest) guide.endQuest();
     setAdjust(false);
     setPath([]);
@@ -181,7 +200,7 @@ function Panel({ guide }: { guide: Guide }) {
     <div style={{...row,justifyContent:"space-between",marginTop:4,flexWrap:"wrap",rowGap:0}}>
       <span style={{color:"#8ee8d7"}}>{guide.confirmedLabel}</span>
       <span style={{color:waiting ? "#ffda90" : undefined}}>待核 {waiting}</span>
-      <span>{stats ? country?.title+" · 全收集" : variant?.area ?? (route.mapId===34 || route.mapId===36 ? route.area : (plan?.nation ?? "")+(script ? (continuous ? plan && supportsSwitch(plan.id) ? " · 旧版连跑" : " · 攻略连跑" : " · 单段") : ""))}</span>
+      <span>{stats ? country?.title+" · 全收集" : variant?.area ?? (route.mapId===34 || route.mapId===36 || route.mapId===40 || route.mapId===37 ? route.area : (plan?.nation ?? "")+(script ? (continuous ? plan && supportsSwitch(plan.id) ? " · 旧版连跑" : " · 攻略连跑" : " · 单段") : ""))}</span>
     </div>
   </div>;
   const warnings=<>
@@ -200,7 +219,7 @@ function Panel({ guide }: { guide: Guide }) {
   if (page==="任务") return <PanelSection>
     {tabs}
     <PanelSectionRow>
-      <QuestPanel guide={guide} back={()=>guide.quest ? Navigation.CloseSideMenus?.() : open("跟跑")}/>
+      <QuestPanel guide={guide} linked={linked} resume={()=>open("跟跑")} back={()=>guide.quest ? Navigation.CloseSideMenus?.() : open("跟跑")}/>
     </PanelSectionRow>
   </PanelSection>;
   const align=()=>{
@@ -236,6 +255,9 @@ function Panel({ guide }: { guide: Guide }) {
       </Focusable>
     </div>
   </PanelSectionRow>;
+  const related=guide.questStop?.terms;
+  const lookup=related?.length ? <PanelSectionRow><DialogButton style={{...small,width:"100%",whiteSpace:"normal",height:"auto",padding:"8px 5px"}}
+    onClick={()=>open("任务",true)}>查相关任务 · {related[0]}{related.length>1 ? " 等" : ""}</DialogButton></PanelSectionRow> : null;
   if (nextMap) return <PanelSection>
     {tabs}
     {warnings}
@@ -248,13 +270,20 @@ function Panel({ guide }: { guide: Guide }) {
     <PanelSectionRow><DialogButton preferredFocus style={primary} onClick={()=>{guide.continueMap(nextMap.to);backToGame();}}>
       {recentIndex>=0 ? "已切图，上一站留待核对" : "已切图，继续跑图"}
     </DialogButton></PanelSectionRow>
-    {nextMap.optional && <PanelSectionRow><DialogButton onClick={()=>guide.postponePassage()}>稍后进密道，先跑矿区</DialogButton></PanelSectionRow>}
+    {lookup}
+    {nextMap.optional && <PanelSectionRow><DialogButton onClick={()=>guide.postponePassage()}>{nextMap.target ? "稍后进密道，先跑矿区" : "留在地表，先补藏物"}</DialogButton></PanelSectionRow>}
     <PanelSectionRow><DialogButton onClick={()=>open("路线")}>暂不切图，保留断点</DialogButton></PanelSectionRow>
     <PanelSectionRow><DialogButton onClick={()=>guide.turnOff()}>关闭跑图助手</DialogButton></PanelSectionRow>
   </PanelSection>;
   const showSteps=script && pin && !stage.rewardOnly && !guide.finished && !needStones;
+  const puzzle=pin && !stage.via && (showSteps || (pending && script)) ? puzzleHelp(pin) : undefined;
   const hasMap=!!guide.preview || (visual && visible);
   const departure=showSteps ? guide.departureReminder : undefined;
+  // A save warning or a completed detour temporarily takes the map card.
+  // Keep the prerequisite below it until the card can show it again.
+  const mapReminder=hasMap && teleport && !guide.saveError && !guide.detourReminder ? departure : undefined;
+  const mapLabel=(headingUp ? "角色朝前，地形随朝向旋转" : "当前路线，北向上")+(mapReminder ? "。"+mapReminder : "");
+  const locked=showSteps ? guide.lockedGroup : undefined;
   // The live race clock and daily hand-in each have their own panel.
   // Do not leave a second, stale countdown above the ticking one.
   const visitPanel=guide.natlanStop && (pin?.id===82665 || pin?.id===72845);
@@ -303,6 +332,7 @@ function Panel({ guide }: { guide: Guide }) {
       {warnings}
       {s.taskReturn && <TaskActions guide={guide}/>}
       <LiyueNotice guide={guide}/>
+      {!done && lookup}
       <FieldNext guide={guide}/>
       {stats && !reviewing && waiting>0 && <PanelSectionRow><DialogButton onClick={showRevisits}>待回访{waiting ? " · 本地区待核 "+waiting+" 处" : ""}</DialogButton></PanelSectionRow>}
       <PanelSectionRow>
@@ -319,10 +349,10 @@ function Panel({ guide }: { guide: Guide }) {
             <DialogButton style={primary} onClick={align}>校准小地图</DialogButton>
           </div>}
           {visual && visible ? <canvas width={360} height={510} ref={guide.attachPanel}
-            role="img" aria-label={headingUp ? "角色朝前，地形随朝向旋转" : "当前路线，北向上"}
+            role="img" aria-label={mapLabel}
             style={{width:"100%",maxWidth:216,display:"block",margin:"0 auto"}} /> :
             guide.preview && <img style={{width:"100%",maxWidth:216,display:"block",margin:"0 auto"}}
-              src={guide.preview} alt="当前路线，北向上" />}
+              src={guide.preview} alt={mapLabel} />}
           {visual && actions}
           {visual && guide.located && !manual && !guide.paused && !reviewing && !guide.finished &&
             <div style={{marginTop:5}}>收起侧栏后自动切点。</div>}
@@ -340,9 +370,9 @@ function Panel({ guide }: { guide: Guide }) {
       {showSteps && <PanelSectionRow>
         <div style={{width:"100%",...small}}>
           {!hasMap && <div style={{color:"#80efdc",fontSize:14}}>{reward?.no} · {target.name}</div>}
-          {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t)}
+          {pin.chapter?.bvid && pin.chapter.part && <div>影月月 · {reference(pin.chapter.bvid,pin.chapter.part,reward?.t,pin.chapter.counter?.[1])}
             {script.joined && " · 顺路收集"}</div>}
-          {departure && !visitPanel && !(hasMap && guide.sumeruStop) &&
+          {departure && !visitPanel && !mapReminder &&
             <div style={{color:"#8ee8d7"}}>出发前 · {departure}</div>}
           {pin.chapter?.note && pin.chapter.note!==departure && !((guide.mondStop || guide.fontaineStop || guide.natlanStop) && stage.via && pin.chapter.note===target.tip) &&
             <div style={{color:"#ffdb95"}}>{pin.chapter.note}</div>}
@@ -353,16 +383,21 @@ function Panel({ guide }: { guide: Guide }) {
           {stage.frozen && <div style={{color:"#ffdb95"}}>偏离路线，已保留断点。返回原路后继续。</div>}
           {!visual && actions}
           {manual && !done && !pending && <div style={{color:"#ffdb95"}}>
-            {floorManual ? route.mapId===9 ? "矿区只定位平面位置，核实上下层后手动确认。" : pin.layer===4 ? "高空目标请核对平台高度，定位只参考平面位置。" : "地下或水下目标需要你确认，定位只参考平面位置。" :
+            {guide.northStop?.north?.story ? "随剧情核对，离开前检查。地图位置不代表秘境内方向。" : floorManual ? route.mapId===9 ? "矿区只定位平面位置，核实上下层后手动确认。" : pin.layer===4 ? "高空目标请核对平台高度，定位只参考平面位置。" : "地下或水下目标需要你确认，定位只参考平面位置。" :
+              stage.via?.requireCrossing ? "在游戏中完成「"+stage.via.name+"」后，再点「完成这一步」。" :
               stage.confirmTransfer ? "出入口在地图上很近。确认已通过后，点「完成这一步」。" :
               stage.via?.t!=null ? `开箱后点「完成这一步」。整组随${script.no}登记，当前步骤会单独保存。`
                 : stage.via ? "完成提示中的动作后，点「完成这一步」。" : checking ? "核对后确认，仅标记这一项。" : "拿到目标后点「确认完成」。"}
           </div>}
         </div>
       </PanelSectionRow>}
+      {locked && <PanelSectionRow><DialogButton style={{width:"100%",whiteSpace:"normal",height:"auto"}}
+        onClick={()=>guide.deferLocked(locked.route,locked.at)}>{locked.name} · 暂缓这 {locked.ids.length} 处</DialogButton></PanelSectionRow>}
+      {puzzle && <PuzzleSteps key={route.id+":"+target.id} steps={puzzle}/>}
       {guide.fieldStop && <FieldReturns guide={guide}/>}
       {guide.inazumaStop && <InazumaNotice guide={guide}/>}
       {guide.sumeruStop && <SumeruNotice guide={guide}/>}
+      {guide.northStop && <NorthNotice key={pin?.id} guide={guide}/>}
       {guide.mondStop && <MondNotice key={pin?.id} guide={guide}/>}
       {guide.natlanStop && <NatlanNotice key={pin?.id} guide={guide}/>}
       {guide.fontaineStop && <FontaineNotice key={target.id} guide={guide}/>}
@@ -489,10 +524,18 @@ function createPlans(only?: string) {
     result.push(natlanPlan());
   }
   if (!only || (guided && (!key[1] || key[1]==="挪德卡莱"))) {
-    result.push(guidedPlan(plans,"挪德卡莱",nodkrai as ChapterData[]));
+    result.push(northPlan(nodBook,plans.find(p=>p.nation==="挪德卡莱" && p.kind==="mixed")!,
+      guidedPlan(plans,"挪德卡莱",nodkrai as ChapterData[])));
+  }
+  if (!only || (guided && (!key[1] || key[1]==="霜月"))) {
+    result.push(northPlan(moonBook));
+  }
+  if (!only || (guided && (!key[1] || key[1]==="空之神殿"))) {
+    result.push(northPlan(templeBook));
   }
   if (!only || (guided && (!key[1] || key[1]==="至冬"))) {
-    result.push(guidedPlan(plans,"至冬",snezhnaya as ChapterData[]));
+    result.push(northPlan(snowBook,plans.find(p=>p.nation==="至冬" && p.kind==="mixed")!,
+      guidedPlan(plans,"至冬",snezhnaya as ChapterData[])));
   }
   return result;
 }

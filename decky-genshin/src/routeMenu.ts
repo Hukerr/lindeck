@@ -4,10 +4,27 @@ import type { Route } from "./routes";
 import { ledgerId } from "./journey";
 import { LIYUE } from "./liyueTour";
 import { MINE } from "./mineRoutes";
-import { MONDSTADT, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN, supportsSwitch } from "./smartRoute";
+import { TEMPLE, NOD, MOON, MONDSTADT, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN, supportsSwitch } from "./smartRoute";
 
 // Browsing owns only the menu stack. No plan or cursor is applied until the
 // player picks a walk or explicitly jumps to a point.
+export const nodGroups=[
+  {title:"全境收集",hint:"月神瞳、灵龛、盈藏、玉帛和藏物箱",keys:["oculi","shrines","vaults","music","timed","remarkable","stashes"]},
+  {title:"月矩力与古月力",hint:"显像、盈月之镜、碑铭、识别卡和源珠",keys:["power","mirrors","inscriptions","parts","beads"]},
+  {title:"交付与委托",hint:"章鱼中士、旗舰酒馆、西格德与铁钱",keys:["fruit","bounty","sigurd","raven"]},
+  {title:"地下与剧情",hint:"绝海、避难所、前进站与限定秘境",keys:["sea","shelter","station","story"]},
+];
+export const moonGroups=[
+  {title:"月面收集",hint:"月神瞳、月灵龛、盈藏与藏物箱",keys:["oculi","shrines","vaults","music","timed","stashes"]},
+  {title:"古月力与换行站",hint:"源珠、终端、造像与质料库",keys:["beads","ancient","terminals","transport"]},
+  {title:"深入霜月",hint:"龙蛇、动力引擎与月之暗面",keys:["dragon","engine","dark"]},
+];
+export const snowGroups=[
+  {title:"全境收集",hint:"冰神瞳、灵龛、玉帛和藏物箱",keys:["oculi","shrines","music","remarkable","stashes"]},
+  {title:"影域与机关",hint:"翼滴、遗物宝库、灯晶、造物与挑战",keys:["wings","vaults","light","blueprints","seelies","timed"]},
+  {title:"山中之馆与白冕宫",hint:"挂画、天顶、小镇、礼堂和门扉",keys:["villa","town","white"]},
+  {title:"新基捷城与旧城",hint:"矿底、溶洞、圣原、镜宫",keys:["mine","grotto","valley","palace"]},
+];
 export const mondGroups=[
   {title:"全境收集",hint:"风神瞳、地灵龛、玉帛、仙灵、限时挑战",keys:["oculi","shrines","music","spirits","timed","remarkable"]},
   {title:"平原与海岛",hint:"剑冢、藏宝图、苗圃、跨海与传送门",keys:["swords","kaeya","garden","cape","isles"]},
@@ -60,6 +77,8 @@ export function walkName(plan:Plan|undefined,route:Route) {
   if (plan.collection?.id===route.id) return "全收集";
   if (route.id===plan.id) {
     if (supportsSwitch(plan.id)) return "旧版连跑";
+    if (plan.id===TEMPLE) return "神殿连跑";
+    if (plan.id===MOON) return "霜月连跑";
     if (plan.id===SACRED_MOUNTAIN) return "远古圣山连跑";
     if (plan.id===OLD_SEA) return "旧日之海连跑";
     if (plan.id===MINE) return "矿区连跑";
@@ -73,6 +92,8 @@ export function walkName(plan:Plan|undefined,route:Route) {
 }
 
 export function regionOf(plan?:Plan) {
+  if (plan?.id===TEMPLE) return MONDSTADT;
+  if (plan?.id===MOON) return NOD;
   if (plan?.id===SACRED_MOUNTAIN) return NATLAN;
   if (plan?.id===OLD_SEA) return FONTAINE;
   return plan?.mapId===9 || plan?.id===MINE ? LIYUE : "guide:"+plan?.nation;

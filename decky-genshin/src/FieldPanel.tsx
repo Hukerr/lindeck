@@ -8,7 +8,8 @@ import { natlanRevisit, natlanVisit, raceDelay, raceHint } from "./natlanProgres
 import { isNatlanField, natlanNeeds } from "./natlanLinks";
 import { fontaineVisit } from "./fontaineProgress";
 import { poolCrates } from "./inazumaProgress";
-import { MONDSTADT, ENKANOMIYA, INAZUMA, SUMERU, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN } from "./smartRoute";
+import { northHint } from "./northProgress";
+import { TEMPLE, SNEZHNAYA, NOD, MOON, MONDSTADT, ENKANOMIYA, INAZUMA, SUMERU, FONTAINE, OLD_SEA, NATLAN, SACRED_MOUNTAIN } from "./smartRoute";
 
 const note={fontSize:13,lineHeight:"19px",color:"#cbdce8",width:"100%"};
 
@@ -29,6 +30,10 @@ export function RaceClock({start}:{start:number}) {
 }
 
 export function ReturnNote({guide,point}:{guide:Guide;point:Destinations[number]["point"]}) {
+  if (point.north) {
+    const detail=northHint(point,guide.settings);
+    return detail ? <div style={{fontSize:12,color:"#ffdb95"}}>{detail}</div> : null;
+  }
   if (!isNatlanField(point) && !isMondField(point)) return null;
   const hint=isMondField(point) ? mondRevisit(point.id,guide.settings) : point.id===82665 ? <RaceClock start={guide.settings.natlanRace}/> :
     natlanRevisit(point.id,guide.settings,natlanNeeds.get(point.id)?.ids);
@@ -233,16 +238,16 @@ export function FieldNext({guide}:{guide:Guide}) {
     </DialogButton>
   </PanelSectionRow>;
   const plan=guide.plan;
-  if (guide.collecting || !guide.finished || !plan || ![MONDSTADT,INAZUMA,ENKANOMIYA,SUMERU,FONTAINE,OLD_SEA,NATLAN,SACRED_MOUNTAIN].includes(plan.id)) return null;
+  if (guide.collecting || !guide.finished || !plan || ![TEMPLE,SNEZHNAYA,NOD,MOON,MONDSTADT,INAZUMA,ENKANOMIYA,SUMERU,FONTAINE,OLD_SEA,NATLAN,SACRED_MOUNTAIN].includes(plan.id)) return null;
   const {confirmed,visited}=guide.settings.ledger;
   const seen=new Set([...confirmed,...visited]);
   const routes=plan.variants ?? [];
-  const prefix=plan.id+([MONDSTADT,SUMERU,FONTAINE,OLD_SEA,NATLAN,SACRED_MOUNTAIN].includes(plan.id) ? ":zone:" : ":island:");
+  const prefix=plan.id+([SNEZHNAYA,NOD,MOON,MONDSTADT,SUMERU,FONTAINE,OLD_SEA,NATLAN,SACRED_MOUNTAIN].includes(plan.id) ? ":zone:" : ":island:");
   const regions=routes.filter(r=>r.id.startsWith(prefix));
   const index=regions.findIndex(r=>r.id===guide.route.id);
   // Offer the next region, then any remaining main or optional points.
   // Crossing into map 7 always requires a separate explicit selection.
-  const next=[...(index<0 ? [] : regions.slice(index+1)),...(plan.id===OLD_SEA || plan.id===SACRED_MOUNTAIN ? [plan.all] : []),...routes.filter(r=>
+  const next=[...(index<0 ? [] : regions.slice(index+1)),...(plan.id===TEMPLE || plan.id===MOON || plan.id===OLD_SEA || plan.id===SACRED_MOUNTAIN ? [plan.all] : []),...routes.filter(r=>
     r.id===plan.id+":stashes" || r.id===plan.id+":complete" || r.id===plan.id+":rocks" || r.id===plan.id+":totems" || r.id===plan.id+":crates" || r.id===plan.id+":seals")];
   for (const r of next) {
     const left=r.points.filter(p=>!seen.has(p.id)).length;

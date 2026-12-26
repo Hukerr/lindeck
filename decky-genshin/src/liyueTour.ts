@@ -10,16 +10,55 @@ export const PILLARS = LIYUE + ":ly-box-77";
 export const COMPLETE = LIYUE + ":complete";
 export const ADDED = LIYUE + ":added";
 
+// Each group shares one entrance or item. Match by marker, including on
+// older walks and in the middle of a filtered one, never by a radius.
+type Obstacle={name:string; ids:readonly number[]; note:ReviewNote; hint:string};
+const blockers:Obstacle[]=[
+  {name:"盐封未解",ids:[11569,11511,11510],note:"quest",hint:"冒险等阶 40，钟离「盐花」推进到「深锁之迹」解除封印。已开可直接进。"},
+  {name:"未开密道",ids:[90025504,90025314,90025318],note:"path",hint:"先集齐两张藏宝图碎片，去地表营地烧开草垛，从帐篷暗门下去。"},
+  {name:"触媒未到 6 级",ids:[90026468,90025425,90025426,90025499,90025427,90025473,90025446,90025341,
+    90025340,90026472,90025542,90025346,90025530,90025431,90025434],note:"key",
+    hint:"这组要清二级淤泥。找瑾武把触媒升到 6 级，补充光能后再来。"},
+  {name:"渊青宝珠不足",ids:[90025360,90025361,90026478],note:"key",hint:"开门用九颗渊青宝珠，来自矿区九处黑蛇众。门已开可直接取三箱。"},
+];
+const barrierById=new Map(blockers.flatMap(b=>b.ids.map(id=>[id,b] as const)));
+export const liyueObstacle=(id:number)=>barrierById.get(id);
+
+export function liyueDeparture(p:PlannedPoint) {
+  const blocked=liyueObstacle(p.id);
+  if (blocked) return blocked.hint;
+  const chapter=p.chapter?.name ?? "";
+  if (p.id>=90000000 && p.id<100000000) {
+    if (p.id===90025482) return "跟「方入巨渊初探勘」到营地，先拿第一枚晶石再装备触媒。";
+    if (chapter.includes("密室回程")) return "先去巨蛇岩洞上层通道调查零件拿矿工的钥匙。带 2 级触媒。";
+    if (chapter.includes("开山炮") || chapter.includes("火药库"))
+      return "「九霄之石悬残片」要两把库房钥匙。解炮闩时高、中灯慢闪，低灯快闪。";
+    if (chapter.includes("钟楼")) return "「黑翳渐浓隐凶险」要敲两处遗迹的钟。先补光，带触媒清淤泥。";
+    if (chapter.includes("倒悬建筑")) return "跟「回响渊底的安魂曲」爬到倒悬遗迹，贴柱往上爬到出现交互。";
+    if (/北部栈道|高台 · 木梯|下方通道|水池和裂谷/.test(chapter) || p.tip.includes("黑泥"))
+      return "清一级淤泥需 2 级触媒。先补光，靠近涌口用纯光绽放，别站在黑泥里耗光。";
+  }
+  if (p.id===64855) return "完成「沉玉祝珑」，游戏内过一天再跟「赤望所居，锦落云程」上赤望台进锦落庭。";
+  if (chapter.startsWith("沉珑渊")) return "首次跟「采撷掇拾，沉玉浮琼」查两座石龛，回玉玦下用仙力。漩涡消失后传地下锚点。";
+  if (p.script?.pickupAfter!==undefined && p.layer) return p.chapter?.note;
+  if (p.id===6451) return "爱心岛需要两位玩家同时站进心形石圈。单人先留待回访。";
+  if (p.id===24963) return "核对「千年千岩」六件供物。缺共饮之杯先做「潜身敌营无人知」。";
+  if (p.id===24961) return "入口在地下矿区。在第二把火药库钥匙旁，调查酒桶背后的墙，穿过密道再对照地表位置。";
+  return undefined;
+}
+
 // Suggest a condition to check, never claim to know what is in the player's bag.
 const amber = new Set([26629,2744,43488,2754,2756,26628,26627,2746,26626,26625]);
 export function skipNote(id: number, point?: PlannedPoint): ReviewNote {
+  const obstacle=liyueObstacle(id);
+  if (obstacle) return obstacle.note;
   if (id===6451) return "coop";
   if (amber.has(id) || [26458,26459,26460].includes(id)) return "day";
-  if (point?.anchor.kind==="passage" || [24961,90025504,90025314,90025318].includes(id)) return "path";
+  if (point?.anchor.kind==="passage" || id===24961) return "path";
   if ((id>=333 && id<=342) || [24963,64898,64901,64902,90025320,90025480,90025559,90026699].includes(id)
       || CHENYU_ITEMS.some(item=>item.needed.includes(id))) return "key";
   if (point?.sectionId===PILLARS || [18261,6521,69703,69704,48003,107810,26513,64905,64899,64900].includes(id)) return "quest";
-  if (point?.chapter?.name.startsWith("六级触媒") || [90025360,90025361,90026478].includes(id)) return "key";
+  if (point?.script?.pickupAfter!==undefined && point.layer) return "quest";
   return "skip";
 }
 

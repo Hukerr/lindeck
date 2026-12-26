@@ -125,7 +125,11 @@ export function stateRun(points:PlannedPoint[],index:number,seen:Set<number>) {
 }
 export function sumeruDeparture(point:PlannedPoint,done:string[]) {
   const gate=atGate(point);
-  if (gate && !done.includes(gate.key)) return gate.tip;
+  if (gate && !done.includes(gate.key)) {
+    if (point.id===37048 || point.id===36951)
+      return "这扇门需"+(point.id===37048 ? "四" : "三")+"级权能。打开赤沙石板核对，缺权能跟「二重证据」找三处试炼。";
+    return gate.tip;
+  }
   const visit=sumeruVisit(point.id);
   if (visit?.reason==="coop") return visit.name+"需要两名玩家，单人可先留待回访。";
   if (visit?.reason==="dream") return stateTip(point.id);

@@ -16,6 +16,7 @@ import { both as fontaine } from "./fontaine.mjs";
 import { Checkpoints } from "../src/checkpoints.ts";
 import { mond } from "./mond.mjs";
 import { campSteps, quartzSteps, mondDeparture } from "../src/mondProgress.ts";
+import { northern } from "./north.mjs";
 import { both as natlan } from "./natlan.mjs";
 import { natlanLaunch } from "../src/natlanLinks.ts";
 import { natlanDeparture } from "../src/natlanProgress.ts";
@@ -392,8 +393,10 @@ test("a multi-reward quest shows the right chest and manual cue before recording
 test("turn, distance and manual action stay readable together with a three-line instruction",()=>{
   const {hud,labels}=renderer();
   const data=JSON.parse(readFileSync(new URL("../src/liyue.json",import.meta.url),"utf8"));
-  const route=guidedPlan(plans,"璃月",[data.find(r=>r.stops.some(s=>s.tip.length===46))]).all;
-  const index=route.points.findIndex(p=>p.script.tip.length===46);
+  // Use the moving censer, independent of the length of nearby challenge hints.
+  const route=guidedPlan(plans,"璃月",[data.find(r=>r.stops.some(s=>s.id===65208))]).all;
+  const index=route.points.findIndex(p=>p.id===65208);
+  assert.equal(route.points[index].script.tip.length,46);
   const pin=route.points[index], end=pin.script.finish ?? pin;
   const fix={x:end.x-50,y:end.y,span:300};
   const frame={chart:{...fix,span:1024,canvas:{}},fix,heading:0,status:"已定位"};
@@ -593,10 +596,13 @@ for (const [name,worlds,reminder,terrain,expected] of [
   assert.deepEqual([covered.size,visits,trips],expected);
 });
 
-test("location on a Natlan portal never hides the required action in the HUD or the return view",()=>{
+for(const [region,worlds,expected] of [
+  ["Natlan",natlan(),22],
+  ["Northern",northern().flatMap(d=>d.routes.map(main=>({main,plan:d.plan}))),334]
+]) test("location on a "+region+" portal never hides the required action in the HUD or the return view",()=>{
   const {hud,labels}=renderer();
   let count=0;
-  for (const {main,plan} of natlan()) for(const [index,p] of main.points.entries()) {
+  for (const {main,plan} of worlds) for(const [index,p] of main.points.entries()) {
     const steps=p.script.via;
     for(const [i,via] of steps.entries()) {
       if(via.mode!=="portal") continue;
@@ -620,7 +626,7 @@ test("location on a Natlan portal never hides the required action in the HUD or 
       }
     }
   }
-  assert.equal(count,22);
+  assert.equal(count,expected);
 });
 
 test("every surface-to-underground direction fits during a temporary trip",()=>{

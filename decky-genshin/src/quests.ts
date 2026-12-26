@@ -21,7 +21,7 @@ export type Reading = Partial<Entry> & {
 };
 type Reply = {ok:boolean; error?:string};
 export const library = callable<[boolean],Library>("quest_library");
-export const search = callable<[string,number,string],Entry[]>("quest_search");
+export const search = callable<[string,number,string,string[]?],Entry[]>("quest_search");
 const capture = callable<[number,number],Reading & Reply>("capture_quest");
 const stop = callable<[],void>("stop_capture");
 const hide = callable<[],void>("hide_overlay");

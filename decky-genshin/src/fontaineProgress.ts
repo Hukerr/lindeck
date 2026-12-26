@@ -108,6 +108,7 @@ export function fontaineDeparture(point:PlannedPoint,done:string[],earlier:strin
 export function fontaineReview(point?:PlannedPoint):ReviewNote|undefined {
   if (!point || !isFontaineField(point)) return;
   const gate=point.chapter?.gate;
+  if (point.name==="枫丹地灵龛") return "key";
   if (point.id===52152) return "coop";
   if (fontaineVisit(point.id)) return "day";
   if (gate==="tower" || gate==="towerDown" || gate==="lab") return "terrain";

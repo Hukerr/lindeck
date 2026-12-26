@@ -92,9 +92,9 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件。升级到 LinDeck v0.9.33 后，请到「游戏专区 → 原神」更新跑图助手 0.15.0，按提示重启 Decky。在「地区」选一次国家，下次点「继续跑图」。已有进度可点「接着全收集」。蒙德、璃月、稻妻、须弥、枫丹和纳塔沿途纳入藏物箱和机关核对，跨图时按提示确认。跳过或暂缓的目标在「待回访」中查看，分区、专项和原片在「更多功能」中保留。详见[六国全收集与旧档续跑](decky-genshin/README.md)。
-- **任务指引** 可以单独使用。在跑图助手的「任务」页点「开启自动指引」，收起侧栏后在本机识别游戏左侧的简中目标。也可以用「手动选任务」查隐藏任务、旅闻和邀约结局，选定起点后自己翻步。手动模式不读画面。内置 2,715 条记录，支持离线查阅和按需联网更新。详见[任务库说明](decky-genshin/QUESTS.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.33 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件。升级到 LinDeck v0.9.34 后，请到「游戏专区 → 原神」更新跑图助手 0.18.1，按提示重启 Decky。在「地区」选一次国家，下次点「继续跑图」。八国全收集已加入挪德卡莱与霜月、至冬，璃月沿途新增 238 处木匣与石堆。空之神殿从「地区 → 更多功能 → 蒙德」进入。有旧进度时可点「接着全收集」。详见[全收集与旧档续跑](decky-genshin/README.md)。
+- **任务指引** 可从「跟跑」或待回访的目标点开「查相关任务」。查完按 B 返回，做完前置可按原断点返程。侧栏还可展开机关操作步骤。「任务」页支持本机识别游戏左侧的简中目标，也可手动选任务和翻步。手动模式不读取画面。内置 2,715 条任务记录，支持离线查阅和按需联网更新。详见[任务库说明](decky-genshin/QUESTS.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.34 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -133,7 +133,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.33/LinDeck-0.9.33-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.34/LinDeck-0.9.34-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -142,7 +142,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.33/LinDeck-0.9.33-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.34/LinDeck-0.9.34-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
