@@ -158,7 +158,8 @@ def stage(root: Path) -> list[Path]:
 
 def current(release: dict, files: list[Path]) -> bool:
     """Do not touch either mirror on days with no release or metadata changes."""
-    if release.get("tag_name") != TAG or not release.get("prerelease"):
+    # GitCode may report prerelease=false even after accepting prerelease=true.
+    if release.get("tag_name") != TAG:
         return False
     if str(release.get("body") or "").replace("\r\n", "\n").strip() != files[1].read_text(encoding="utf-8").strip():
         return False
@@ -175,9 +176,11 @@ def publish_github(files: list[Path]) -> None:
     repo = ports.DEFAULT_GITHUB_REPO
     notes = files[1].read_text(encoding="utf-8")
     view = decky._run_gh(["api", f"repos/{repo}/releases/tags/{TAG}"], check=False)
-    if view.returncode == 0 and current(json.loads(view.stdout), files):
-        print("GitHub mirror already current")
-        return
+    if view.returncode == 0:
+        release = json.loads(view.stdout)
+        if release.get("prerelease") and current(release, files):
+            print("GitHub mirror already current")
+            return
     # Keep older versions for cache recovery. Publish the index strictly last.
     decky._sync_single_github_release(
         repo, TAG, TITLE, notes, files[:-1], os.getenv("GITHUB_SHA", ""), prune_extra_zips=False,
@@ -203,10 +206,10 @@ def publish_gitcode(files: list[Path]) -> None:
             raise RuntimeError(f"GitCode release verification returned HTTP {status}")
         return json.loads(body)
 
-    if current(fetch_release(initial=True), files):
-        print("GitCode mirror already current")
-        return
     try:
+        if current(fetch_release(initial=True), files):
+            print("GitCode mirror already current")
+            return
         release = decky.ensure_gitcode_prerelease(
             repo, TAG, token, files[1].read_text(encoding="utf-8"), TITLE,
         )

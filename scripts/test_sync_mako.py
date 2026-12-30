@@ -96,6 +96,8 @@ class MakoMirrorTests(unittest.TestCase):
                         "assets": [{"name": f.name, "digest": "sha256:" + mirror.decky.sha256_file(f),
                                     "size": f.stat().st_size} for f in files]}
         self.assertTrue(mirror.current(release_data, files))
+        release_data["prerelease"] = False  # GitCode API
+        self.assertTrue(mirror.current(release_data, files))
         release_data["assets"].pop()
         self.assertFalse(mirror.current(release_data, files))
 

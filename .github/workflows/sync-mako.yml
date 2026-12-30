@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check release selection and publication rules
-        run: python3 -m unittest scripts/test_sync_mako.py -v
+        run: python3 -m unittest scripts/test_sync_mako.py scripts.test_sync_decky_plugins.ChangelogAndGitCodeReleaseTests -v
       - name: Verify the original ZIP and publish the two mirrors
         env:
           GITHUB_TOKEN: ${{ github.token }}

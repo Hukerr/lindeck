@@ -1409,6 +1409,29 @@ class GitCodeResilienceTests(unittest.TestCase):
 
 
 class ChangelogAndGitCodeReleaseTests(unittest.TestCase):
+    def test_plugin_mirror_restores_stable_across_oldest_first_release_pages(self):
+        first = [{"tag_name": f"v0.8.{i}"} for i in range(100)]
+        last = [{"tag_name": "v0.9.34", "body": "keep notes", "name": "LinDeck v0.9.34"},
+                {"tag_name": "mako-decky", "prerelease": False},
+                {"tag_name": "v0.10.0", "prerelease": True}]
+        with mock.patch.object(sdp, "gitcode_api_request", side_effect=[
+            (200, '{"tag_name":"v0.9.10"}'), (200, json.dumps(first)), (200, json.dumps(last)),
+            (200, "{}"),
+        ]) as api:
+            sdp.restore_gitcode_latest_semver_release("alltogether/lindeck", "tok")
+        self.assertIn("&page=2", api.call_args_list[2].args[1])
+        self.assertEqual(api.call_args.args[0], "PATCH")
+        self.assertEqual(api.call_args.args[3], {**last[0], "prerelease": False})
+
+    def test_partial_release_list_must_never_move_latest(self):
+        first = (200, json.dumps([{"tag_name": f"v0.8.{i}"} for i in range(100)]))
+        for rest in ([first, (429, "")], [first, first], [(200, '[{"tag_name":"v0.9.10"}]')]):
+            with mock.patch.object(sdp, "gitcode_api_request", side_effect=[
+                (200, '{"tag_name":"v0.9.34"}'), *rest,
+            ]) as api, self.assertRaises(RuntimeError):
+                sdp.restore_gitcode_latest_semver_release("alltogether/lindeck", "tok")
+            self.assertTrue(all(call.args[0] == "GET" for call in api.call_args_list))
+
     def test_utf8_byte_limit_truncation_in_extract_changelog_and_sync_release(self) -> None:
         # 12,000 Chinese chars = 36,000 UTF-8 bytes (> 30 KiB, even though char count < 30,000!)
         long_zh = "中文安全加固更新说明，防止截断破坏编码。" * 600

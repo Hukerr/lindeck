@@ -4938,21 +4938,27 @@ def restore_gitcode_latest_semver_release(owner_repo: str, token: str) -> None:
             pass
 
     semver_re = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-    list_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases?per_page=30"
-    r_status, r_body = gitcode_api_request("GET", list_url, token)
-    if r_status != 200:
-        print(
-            f"[warn] Could not list GitCode releases to verify /releases/latest (HTTP {r_status}).",
-            file=sys.stderr,
-        )
-        return
-
-    try:
-        releases = json.loads(r_body)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(releases, list):
-        return
+    # GitCode returns oldest entries first. Never change latest using a partial
+    # list, including when a later page failed or the API ignored pagination.
+    releases = []
+    seen: set[str] = set()
+    page = 1
+    while True:
+        list_url = f"{GITCODE_API_BASE}/repos/{owner_repo}/releases?per_page=100&page={page}"
+        status, body = gitcode_api_request("GET", list_url, token)
+        if status != 200:
+            raise RuntimeError(f"Could not read GitCode release page {page}: HTTP {status}")
+        batch = json.loads(body)
+        if not isinstance(batch, list):
+            raise ValueError(f"Invalid GitCode release page {page}")
+        tags = {r.get("tag_name") for r in batch if isinstance(r, dict) and r.get("tag_name")}
+        if batch and not tags.difference(seen):
+            raise RuntimeError(f"GitCode returned a repeated release page {page}")
+        seen.update(tags)
+        releases.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
 
     best_tuple: tuple[int, int, int] | None = None
     best_rel: dict | None = None
@@ -4972,6 +4978,9 @@ def restore_gitcode_latest_semver_release(owner_repo: str, token: str) -> None:
         return
 
     best_tag = str(best_rel.get("tag_name") or "").strip()
+    current = semver_re.fullmatch(current_latest_tag)
+    if current and tuple(map(int, current.groups())) > best_tuple:
+        raise RuntimeError(f"Refusing to move GitCode latest from {current_latest_tag} to {best_tag}")
     if current_latest_tag == best_tag:
         print(f"GitCode /releases/latest already points to stable release '{best_tag}'.")
         return
@@ -4991,11 +5000,7 @@ def restore_gitcode_latest_semver_release(owner_repo: str, token: str) -> None:
             f"(was '{current_latest_tag}')."
         )
     else:
-        print(
-            f"[warn] Could not restore GitCode /releases/latest to '{best_tag}': "
-            f"HTTP {p_status} - {p_body[:200]}",
-            file=sys.stderr,
-        )
+        raise RuntimeError(f"Could not restore GitCode /releases/latest to '{best_tag}': HTTP {p_status}")
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
