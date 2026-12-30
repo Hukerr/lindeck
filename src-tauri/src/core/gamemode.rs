@@ -1,3 +1,5 @@
+pub mod mako;
+
 use crate::core::archive::compress_entries_windows_style;
 use crate::core::decky_diagnostics::{self, DeckyDiagnostics};
 #[cfg(target_os = "linux")]
@@ -8177,9 +8179,17 @@ pub fn set_decky_passwordless_mode(enable: bool) -> CoreResult<DeckyPasswordless
 
 #[cfg(target_os = "linux")]
 fn run_static_decky_helper(args: &[&str]) -> CoreResult<()> {
+    run_decky_install_helper(args, true)
+}
+
+#[cfg(target_os = "linux")]
+fn run_decky_install_helper(args: &[&str], interactive: bool) -> CoreResult<()> {
     let pw_status = inspect_decky_passwordless_status();
     if pw_status.enabled && !pw_status.needs_refresh {
         let mut cmd = host_command("pkexec");
+        if !interactive {
+            cmd.arg("--disable-internal-agent");
+        }
         cmd.arg(ROOT_DECKY_HELPER_PATH);
         for a in args {
             cmd.arg(a);
@@ -8196,6 +8206,9 @@ fn run_static_decky_helper(args: &[&str]) -> CoreResult<()> {
             }));
         }
         return Ok(());
+    }
+    if !interactive {
+        return Err(CoreError::CommandFailed("免密授权不可用，请手动更新。".into()));
     }
     let script = normalized_decky_helper_script();
     run_pkexec_stdin_script(

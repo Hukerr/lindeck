@@ -1968,6 +1968,18 @@ pub async fn create_app_desktop_shortcut(
 }
 
 #[tauri::command]
+pub async fn manage_mako(
+    state: State<'_, AppState>,
+    request: crate::core::gamemode::mako::Request,
+) -> Result<crate::core::gamemode::mako::Status, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || crate::core::gamemode::mako::run(&db, request))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
 pub async fn deploy_lsfg_vk_v2(
     state: State<'_, AppState>,
 ) -> Result<LsfgDeployResult, String> {

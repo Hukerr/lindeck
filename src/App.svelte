@@ -32,6 +32,7 @@
   import ReleaseNotesView from "./lib/components/ReleaseNotesView.svelte";
   import { themeStore, type ReadingScale } from "./lib/theme.svelte";
   import { toast } from "./lib/toast.svelte";
+  import { startMakoUpdates } from "./lib/mako.svelte";
   import type {
     AppSettings,
     EnvironmentInfo,
@@ -51,7 +52,7 @@
 
   let activeTab = $state<NavTab>("overview");
   let mainScrollEl = $state<HTMLElement | null>(null);
-  let appVersion = $state("0.9.34");
+  let appVersion = $state("0.9.35");
 
   $effect(() => {
     // Always reset main viewport scroll to top when switching top-level tabs
@@ -223,6 +224,8 @@
       bannerDismissed = true;
     }
   }
+
+  onMount(startMakoUpdates);
 
   onMount(async () => {
     try {

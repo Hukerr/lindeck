@@ -59,13 +59,38 @@
 - **全量分片国内镜像**：每周自动同步上游开源仓库并分片发布至 GitCode（`s1` / `s2` / `s3`）与 GitHub，全量附带 `PLUGINS_SHA256SUMS.txt` 与 `ATTRIBUTION.md`。支持中文外号秒搜（如「红酒杯」→ `Wine Cellar`、「小黄鸭」→ `Decky LSFG-VK`、「风灵月影」→ `CheatDeck`）与热门下载榜单，诚实标注插件运行时网络分级。
 - **安全一键汉化与无损还原**：内置 **30 套精选简体中文界面词典包**（支持云端热更新），通过 **5 路实测识别引擎**区分原生中文、Steam 原生词条、已汉化与纯英文，绝不误覆盖原生中文插件；JS 词法安全补丁器严守括号平衡与 RPC 调用完整性，支持安装自动汉化与一键无损回滚英文原版。
 - **SteamOS / Steam 更新后 7 项深度体检与无损恢复**：0-root 排查服务状态、`.cef-enable-remote-debugging`、端口占用、Steam Beta 频道与 Decky 分支匹配度、权限漂移与日志故障取证；提供**一键修复服务与 CEF**、**国内镜像无损修复/切换正式版与测试版**（完整保留已装插件与数据）以及**一键安全模式**。
-- **小黄鸭补帧专区 & 卡登录急救**：深度适配正版 `Lossless Scaling`（`Decky LSFG-VK v2.0`），支持离线部署 Vulkan 底层与清理旧版 v1 残留；内置 Steam 卡登录转圈 3 步脱困指南与 SSH 隔空逃生指引。
+- **登录急救**：内置 Steam 卡登录转圈的三步处理指南与 SSH 恢复指引。
 
 更新后整个插件入口消失时，打开 **游戏模式与插件 → 找回小插头**。先检查本机的 Steam 界面、菜单注册日志、后台服务、自启、调试标记和端口占用。新版模块界面配合 Decky Loader 4.0.0 或更新版本使用。联网检查后核对目标版本，安装时会备份设置并校验镜像。回到游戏模式按「…」查看入口。
 
 若插件加载失败或反复报错，先核对本次启动的报错名单，再选择「临时停用并重启 Decky」。LinDeck 会备份 `~/homebrew/settings/loader.json`，把确认的插件加入 Decky 停用列表，保留文件和配置。同一页面可还原本次操作，原先停用的项目不受影响。
 
 如果跑图助手已显示版本号，但重启时报 `Unsafe ~/homebrew/services directory ownership or permissions`，插件文件可能已经写入。在「游戏专区 → 原神」检查 Decky 修复方案。主程序通过校验时可离线修复服务目录，再到游戏模式确认助手是否出现。不要递归放宽整个 `homebrew` 的权限。
+
+### 游戏性能与画质
+
+在桌面模式打开 **游戏模式与插件 → 游戏性能与画质**。这里集中管理 MAKO 和小黄鸭。两套工具可分别安装，同一款游戏只开启一种补帧。切换前先关闭原工具的补帧和对应启动项，再重新启动游戏。
+
+**MAKO**
+
+1. 退出正在运行的游戏，确认 Decky 已启动。点 **一键安装**，LinDeck 从[国内镜像](https://gitcode.com/alltogether/lindeck/releases/tag/mako-decky)或[GitHub 备用镜像](https://github.com/Hukerr/lindeck/releases/tag/mako-decky)获取 MAKO Decky 正式版原包，校验 ZIP 和随包渲染器，安装面板、重启 Decky 并部署对应的 MAKO Renderer。独立版 Renderer 与插件共用文件，检测到独立安装时请在 MAKO 内管理。手动安装的面板需先确认交由 LinDeck 管理。
+2. 回到游戏模式按 **··· → Decky → MAKO → 使用说明 → 为游戏添加启动选项**。找到要使用的游戏并开启。已有复杂启动项时请按 MAKO 提示手动合并。LinDeck 不批量修改 Steam 启动项。
+3. 启动游戏并保存独立配置，在 MAKO 打开「启用帧生成（重启）」，重启游戏后在「实时状态」核对。日常使用可以关闭 LinDeck。详见[官方配置说明](https://github.com/eugeniosegala/MAKO/blob/main/plugin/docs/CONFIGURATION.md)。
+4. MAKO FG、内置缩放和滤镜无需购买小黄鸭。LSFG 和 LS1 需要本机正版 Lossless Scaling。MAKO FG 模型和着色器仅限非商业研究与教育用途，运行时另有许可。镜像原样保留作者署名、许可和第三方声明，详见[来源、代码和完整条款](https://gitcode.com/alltogether/lindeck/releases/download/mako-decky/ATTRIBUTION.md)。
+
+**MAKO 更新、回退与卸载**
+
+- [仓库同步任务](.github/workflows/sync-mako.yml)计划每天北京时间 05:17 运行，也可手动触发。它只从 [MAKO Releases](https://github.com/eugeniosegala/MAKO/releases) 选最新的 `plugin-vX.Y.Z` 正式版，核对原包 SHA-256、权限、随包渲染器和模型许可。两个仓库在 `mako-decky` 下先上传原包与声明，再更新 `mako.json`。不会单独同步 `render-v*`、测试版或小黄鸭的付费文件。
+- 客户端检查版本和下载 ZIP 时都先访问 LinDeck 的 GitCode。清单不可用、版本落后于本机已知记录、文件下载或校验失败时才尝试 LinDeck 的 GitHub 镜像。两边均失败时保留原安装。已校验的本机缓存和下载目录中的匹配文件可直接复用。
+- 面板已启用且打开「每日检查更新」时，LinDeck 在启动、回到前台和运行期间核对时间。距上次成功检查满 24 小时后查询镜像稳定版，失败后至少等待一小时再自动重试。点「检查更新」可立即查询，点「立即更新」手动安装。关闭 LinDeck 后没有后台检查服务。
+- 「空闲时自动安装」只作用于由 LinDeck 管理、面板和渲染器匹配的安装。检测到游戏运行、处于游戏模式或缺少有效的 Decky 免密授权时，更新包会留待稍后安装。无需开启免密即可手动授权。更新后请重启设备。
+- 下载较慢时，把与页面版本一致的官方 `MAKO-Decky-v版本号.zip` 原包放进 `~/Downloads` 或 `~/下载`，再次点击安装。首次离线可用 [MAKO-Decky-v5.9.0.zip](https://gitcode.com/alltogether/lindeck/releases/download/mako-decky/MAKO-Decky-v5.9.0.zip)。LinDeck 只复用通过大小和 SHA-256 校验的文件。
+- LinDeck 检查面板入口和 Vulkan 图层，并按随包清单核对渲染库、补帧程序和滤镜文件。文件缺失、内容损坏或版本不匹配时显示「待修复」，暂缓自动安装。点「修复」可按现有版本重新部署。更新前会核对上一版安装包。替换面板后部署失败时，LinDeck 会尝试恢复已管理的旧版。手动回退或安装中断后暂停自动安装，确认可用后再打开。
+- 先在 MAKO 中关闭各游戏的启动项，再从本页卸载面板与渲染器。保留游戏配置和共享 Flatpak 扩展。「已装管理与汉化」中的通用卸载只移除面板。
+
+**小黄鸭 LSFG-VK**
+
+使用本机 Steam 正版 Lossless Scaling。按页面指引安装面板，核对 `lsfg-vk` 测试分支和 `lsfg-vk.dll`，再部署或修复 v2.0 底层。小黄鸭沿用插件商店的 GitCode 和 GitHub 双源，可在本页手动更新面板。
 
 ### 掌机触屏键盘
 
@@ -92,9 +117,9 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件。升级到 LinDeck v0.9.34 后，请到「游戏专区 → 原神」更新跑图助手 0.18.1，按提示重启 Decky。在「地区」选一次国家，下次点「继续跑图」。八国全收集已加入挪德卡莱与霜月、至冬，璃月沿途新增 238 处木匣与石堆。空之神殿从「地区 → 更多功能 → 蒙德」进入。有旧进度时可点「接着全收集」。详见[全收集与旧档续跑](decky-genshin/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件。LinDeck v0.9.35 内置跑图助手 0.18.1。需要安装或升级时，请到「游戏专区 → 原神」操作，按提示重启 Decky。在「地区」选一次国家，下次点「继续跑图」。八国全收集已加入挪德卡莱与霜月、至冬，璃月沿途新增 238 处木匣与石堆。空之神殿从「地区 → 更多功能 → 蒙德」进入。有旧进度时可点「接着全收集」。详见[全收集与旧档续跑](decky-genshin/README.md)。
 - **任务指引** 可从「跟跑」或待回访的目标点开「查相关任务」。查完按 B 返回，做完前置可按原断点返程。侧栏还可展开机关操作步骤。「任务」页支持本机识别游戏左侧的简中目标，也可手动选任务和翻步。手动模式不读取画面。内置 2,715 条任务记录，支持离线查阅和按需联网更新。详见[任务库说明](decky-genshin/QUESTS.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.34 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.35 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -133,7 +158,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.34/LinDeck-0.9.34-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.35/LinDeck-0.9.35-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -142,7 +167,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.34/LinDeck-0.9.34-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.35/LinDeck-0.9.35-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

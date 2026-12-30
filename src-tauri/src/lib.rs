@@ -318,6 +318,7 @@ pub fn run() {
             commands::create_lindeck_desktop_shortcut,
             commands::remove_lindeck_desktop_shortcut,
             commands::create_app_desktop_shortcut,
+            commands::manage_mako,
             commands::deploy_lsfg_vk_v2,
             commands::set_decky_passwordless_mode,
             commands::localize_installed_plugins,

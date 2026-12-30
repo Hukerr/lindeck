@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import MakoPanel from "../components/MakoPanel.svelte";
+  import { mako } from "../mako.svelte";
   import { portal } from "../portal";
   import {
     AlertTriangle,
@@ -77,7 +79,7 @@
   } from "../gamemode_api";
   import { toast } from "../toast.svelte";
 
-  type GameModeSubTab = "store" | "installed" | "recovery_fix";
+  type GameModeSubTab = "store" | "installed" | "graphics" | "recovery_fix";
   type StoreCategoryFilter = "all" | "gameplay" | "appearance" | "performance" | "utility";
   type StoreSortMode = "recommended" | "downloads";
   type InstalledFilter = "all" | "enabled" | "disabled";
@@ -159,7 +161,7 @@
     restore: "恢复此前启用的插件",
     verify: "复检小插头",
   };
-  let recoveryBusy = $derived(Boolean(
+  let deckyBusy = $derived(Boolean(
     busyRecoveryAction || busyDeckyAction || busyCef || busyBatchUpdate || busyBackup ||
     installingPluginId || togglingPluginDir || uninstalling || importingZip || busyBatchI18n || busyI18nPluginDir
   ));
@@ -431,6 +433,20 @@
     runDiagnostics(false);
   });
 
+  let recoveryBusy = $derived(deckyBusy || !!mako.busy);
+  $effect(() => {
+    mako.pauseUpdates = !!(deckyBusy || deployingLsfg || busyPasswordless || recoveryPlan || uninstallTarget || showZipModal);
+    return () => { mako.pauseUpdates = false; };
+  });
+
+  let lastRevision = mako.revision;
+  $effect(() => {
+    if (mako.revision !== lastRevision) {
+      lastRevision = mako.revision;
+      void refreshDeckyEnv(true);
+    }
+  });
+
   function switchSubTab(next: GameModeSubTab) {
     recoveryPlan = null;
     subTab = next;
@@ -458,7 +474,7 @@
   }
 
   async function handleDeployLsfgVkV2() {
-    if (deployingLsfg) return;
+    if (deployingLsfg || mako.busy) return;
     deployingLsfg = true;
     try {
       const res = await deployLsfgVkV2();
@@ -481,12 +497,15 @@
         el.style.position = "fixed";
         el.style.opacity = "0";
         document.body.appendChild(el);
-        el.select();
-        document.execCommand("copy");
-        document.body.removeChild(el);
+        try {
+          el.select();
+          if (!document.execCommand("copy")) throw new Error("复制失败");
+        } finally {
+          el.remove();
+        }
       }
       copiedKey = key;
-      toast.ok(`已复制${label}：${value}`);
+      toast.ok(value.startsWith("https://") ? `已复制${label}` : `已复制${label}：${value}`);
       setTimeout(() => {
         if (copiedKey === key) copiedKey = null;
       }, 2200);
@@ -516,7 +535,7 @@
   }
 
   async function handleInstallCatalogPlugin(plugin: CatalogPluginItem) {
-    if (installingPluginId || busyBatchUpdate) return;
+    if (installingPluginId || busyBatchUpdate || mako.busy) return;
     const dl = resolveDownloadForPlugin(plugin);
     if (!dl || !plugin.sha256) {
       toast.warn("该插件尚未同步到远程镜像源，可使用右上角「导入本地 .zip」离线安装");
@@ -544,7 +563,7 @@
   }
 
   async function handleBatchUpdateAll() {
-    if (busyBatchUpdate || Boolean(installingPluginId)) return;
+    if (busyBatchUpdate || Boolean(installingPluginId) || mako.busy) return;
     const ids = updatablePlugins.map((p) => p.id);
     if (ids.length === 0) {
       toast.info("当前已装插件均为最新版本");
@@ -862,7 +881,7 @@
   }
 
   async function handleTogglePlugin(plugin: InstalledDeckyPlugin) {
-    if (togglingPluginDir) return;
+    if (togglingPluginDir || mako.busy) return;
     togglingPluginDir = plugin.dir_name;
     const nextEnable = !plugin.enabled;
     try {
@@ -889,7 +908,7 @@
   }
 
   async function confirmUninstallPlugin() {
-    if (!uninstallTarget || uninstalling) return;
+    if (!uninstallTarget || uninstalling || mako.busy) return;
     const target = uninstallTarget;
     uninstalling = true;
     try {
@@ -933,6 +952,8 @@
     }
     return map;
   });
+
+  let graphicsSearch = $derived(/mako|补帧|插帧|帧生成|小黄鸭|lsfg|画质/i.test(storeSearch.trim()));
 
   let filteredStorePlugins = $derived.by(() => {
     const list = catalog?.plugins ?? [];
@@ -1079,7 +1100,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="space-y-4 min-w-0">
-  <!-- Header & 3-Tab Switcher -->
+  <!-- Header and section navigation -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="min-w-0 flex flex-wrap items-center gap-2.5">
       <h1 class="ld-page-title">游戏模式与插件</h1>
@@ -1118,8 +1139,7 @@
       {/if}
     </div>
 
-    <!-- Crisp ld-seg 3-Tab Switcher -->
-    <div class="ld-seg inline-flex flex-wrap items-center gap-1 shrink-0" role="tablist" aria-label="游戏模式功能切换">
+    <div class="ld-seg inline-flex flex-wrap items-center gap-1 max-w-full" role="tablist" aria-label="游戏模式功能切换">
       <button
         type="button"
         role="tab"
@@ -1143,10 +1163,26 @@
           : 'text-ink-muted hover:text-ink'}"
       >
         <Layers class="h-3.5 w-3.5 {subTab === 'installed' ? 'text-accent' : ''}" />
-        <span>已装管理、汉化与小黄鸭</span>
+        <span>已装管理与汉化</span>
         <span class="rounded-full bg-panel-alt px-1.5 py-0.2 font-mono text-xs text-ink-muted tabular-nums">
           {installedPlugins.length}
         </span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === "graphics"}
+        onclick={() => switchSubTab("graphics")}
+        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors {subTab === 'graphics'
+          ? 'ld-seg-active text-ink'
+          : 'text-ink-muted hover:text-ink'}"
+      >
+        <Gamepad2 class="h-3.5 w-3.5 {subTab === 'graphics' ? 'text-accent' : ''}" />
+        <span>游戏性能与画质</span>
+        {#if mako.status?.update}
+          <span class="rounded bg-accent-soft px-1.5 text-accent">有更新</span>
+        {/if}
       </button>
 
       <button
@@ -1168,6 +1204,14 @@
       </button>
     </div>
   </div>
+
+  {#if mako.busy && mako.busy !== "inspect" && subTab !== "graphics"}
+    <p role="status" class="flex items-center gap-2 px-1 text-xs text-accent">
+      <RefreshCw class="h-3.5 w-3.5 animate-spin" />
+      正在处理 MAKO，完成后可操作其他插件。
+      <button type="button" class="cursor-pointer underline" onclick={() => switchSubTab("graphics")}>查看进度</button>
+    </p>
+  {/if}
 
   <!-- ==================== SUB-TAB 1: 热门插件商店 ==================== -->
   {#if subTab === "store"}
@@ -1381,7 +1425,7 @@
             <input
               type="text"
               bind:value={storeSearch}
-              placeholder="搜索插件名或外号（小黄鸭、风灵月影、WiFi）…"
+              placeholder="搜索插件名或外号（MAKO、小黄鸭、WiFi）…"
               aria-label="搜索插件"
               class="w-full rounded-xl border border-border bg-panel-alt pl-9 pr-8 py-1.5 text-xs text-ink outline-none focus:border-accent"
             />
@@ -1399,12 +1443,20 @@
         </div>
       </div>
 
+      {#if graphicsSearch}
+        <button type="button" class="ld-glass-card flex w-full flex-wrap items-center justify-between gap-2 p-3 text-xs cursor-pointer"
+          onclick={() => switchSubTab("graphics")}>
+          <span class="inline-flex items-center gap-2 text-ink"><Gamepad2 class="h-4 w-4 text-accent" />MAKO 与小黄鸭补帧助手</span>
+          <span class="text-accent">前往游戏性能与画质 →</span>
+        </button>
+      {/if}
+
       <!-- Plugin Cards Grid -->
       {#if loadingCatalog && !catalog}
         <div class="ld-glass-card p-10 text-center text-xs text-ink-muted">
           正在从 GitCode / GitHub 双源拉取精选 Decky 插件目录...
         </div>
-      {:else if filteredStorePlugins.length === 0}
+      {:else if filteredStorePlugins.length === 0 && !graphicsSearch}
         <div class="ld-glass-card p-10 text-center space-y-2">
           <div class="text-xs text-ink-muted">
             {storeSearch.trim()
@@ -1565,7 +1617,7 @@
       {/if}
     </div>
 
-  <!-- ==================== SUB-TAB 2: 已装管理、汉化与小黄鸭 ==================== -->
+  <!-- 已装管理与汉化 -->
   {:else if subTab === "installed"}
     <div class="space-y-4 min-w-0">
       <!-- Decky Loader Control Strip -->
@@ -2013,6 +2065,11 @@
                     </button>
                   {/if}
 
+                  {#if /^(mako|decky lsfg-vk)$/i.test(plugin.dir_name) || plugin.name === "MAKO - Frame Generation"}
+                    <button type="button" class="ld-btn-ghost rounded-lg px-2.5 py-1.5 text-xs text-accent cursor-pointer"
+                      onclick={() => switchSubTab("graphics")}>游戏性能与画质</button>
+                  {/if}
+
                   <div class="flex items-center gap-2 pl-1">
                     <span class="text-xs text-ink-muted">
                       {busyToggle ? "切换中..." : plugin.enabled ? "启用" : "停用"}
@@ -2022,7 +2079,7 @@
                       role="switch"
                       aria-checked={plugin.enabled}
                       aria-label="无损启用或停用插件 {plugin.name}"
-                      disabled={Boolean(togglingPluginDir)}
+                      disabled={Boolean(togglingPluginDir || mako.busy)}
                       onclick={() => handleTogglePlugin(plugin)}
                       class="ld-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 cursor-pointer disabled:opacity-50"
                     >
@@ -2036,6 +2093,7 @@
 
                   <button
                     type="button"
+                    disabled={!!mako.busy}
                     aria-label="卸载插件 {plugin.name}"
                     onclick={() => openUninstallModal(plugin)}
                     class="ld-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-danger hover:border-danger/45 cursor-pointer"
@@ -2049,6 +2107,24 @@
           </div>
         {/if}
       </section>
+
+    </div>
+
+  {:else if subTab === "graphics"}
+    <div class="space-y-4 min-w-0">
+      <div class="flex items-start gap-2 px-1 text-xs leading-relaxed text-ink-muted">
+        <AlertTriangle class="h-4 w-4 shrink-0 text-warn" />
+        <span>同一款游戏只开一种补帧。切换工具前，先关闭原来的补帧和启动项，再重启游戏。</span>
+      </div>
+      <MakoPanel
+        ready={!!deckyEnv?.decky_installed && !!deckyEnv?.service_active}
+        checking={loadingDecky}
+        safe={!!recoveryReport?.safe_mode_active}
+        otherBusy={deckyBusy || deployingLsfg || busyPasswordless}
+        recover={() => switchSubTab("recovery_fix")}
+        installed={() => switchSubTab("installed")}
+        copy={copyCommandSnippet}
+      />
 
       <!-- Dedicated 小黄鸭补帧助手 (LSFG-VK v2.0) Card -->
       <section class="ld-glass-card p-4 space-y-3.5 min-w-0">
@@ -2087,7 +2163,7 @@
             {#if !deckyEnv?.framegen.decky_lsfg_vk_installed}
               <button
                 type="button"
-                disabled={Boolean(installingPluginId)}
+                disabled={Boolean(installingPluginId || mako.busy)}
                 onclick={() =>
                   lsfgCatalogItem
                     ? handleInstallCatalogPlugin(lsfgCatalogItem)
@@ -2105,7 +2181,7 @@
             {:else if lsfgCatalogItem?.update_available}
               <button
                 type="button"
-                disabled={Boolean(installingPluginId)}
+                disabled={Boolean(installingPluginId || mako.busy)}
                 onclick={() => lsfgCatalogItem && handleInstallCatalogPlugin(lsfgCatalogItem)}
                 class="ld-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-accent cursor-pointer disabled:opacity-55"
               >
@@ -2116,7 +2192,7 @@
 
             <button
               type="button"
-              disabled={deployingLsfg}
+              disabled={deployingLsfg || !!mako.busy || !deckyEnv?.framegen.decky_lsfg_vk_installed}
               onclick={handleDeployLsfgVkV2}
               class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-55"
             >
@@ -2292,7 +2368,7 @@
       </section>
     </div>
 
-  <!-- ==================== SUB-TAB 3: 更新恢复与登录急救 ==================== -->
+  <!-- 更新恢复与登录急救 -->
   {:else}
     <div class="space-y-5 min-w-0">
       <!-- TOP CARD: SteamOS / Steam 更新后 Decky 一键体检与恢复 -->
@@ -3299,7 +3375,7 @@
           <div class="min-w-0">
             <h3 class="text-sm font-semibold text-ink">导入本地 Decky 插件 (.zip)</h3>
             <p class="mt-1 text-xs text-ink-muted leading-relaxed">
-              支持安装任何未在商店镜像的第三方开源插件（如 <strong class="text-ink">MAKO</strong> 或社区测试版插件）。导入前会自动在用户态完成 Zip-Slip 路径防逃逸审查与 <code class="font-mono">plugin.json</code> 校验。
+              可导入本地插件包。安装 MAKO 请优先使用「游戏性能与画质」，同时部署配套渲染器。导入前会自动在用户态完成 Zip-Slip 路径防逃逸审查与 <code class="font-mono">plugin.json</code> 校验。
             </p>
           </div>
         </div>
@@ -3330,7 +3406,7 @@
           <span class="text-xs text-ink-subtle">快捷示例：</span>
           {#each [
             "~/Downloads/SimpleDeckyTDP.zip",
-            "~/Downloads/MAKO.zip",
+            "~/Downloads/CommunityPlugin.zip",
           ] as sample}
             <button
               type="button"
@@ -3366,7 +3442,7 @@
         </button>
         <button
           type="button"
-          disabled={importingZip || !localZipPath.trim()}
+          disabled={importingZip || !!mako.busy || !localZipPath.trim()}
           onclick={handleImportLocalZip}
           class="ld-btn-pri inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
         >
@@ -3412,6 +3488,9 @@
             </h3>
             <p class="mt-1 text-xs text-ink-muted leading-relaxed">
               将移除 <code class="font-mono text-ink">{uninstallTarget.dir_name}</code>（{formatBytes(uninstallTarget.size_bytes)}）并自动重启 Decky Loader 使改动立即生效。
+              {#if uninstallTarget.dir_name.toLowerCase() === "mako" || uninstallTarget.name === "MAKO - Frame Generation"}
+                <span class="block text-warn">这里只移除面板。若要一并卸载渲染器，请先关闭各游戏的 MAKO 启动项，再到「游戏性能与画质」卸载。</span>
+              {/if}
             </p>
           </div>
         </div>
