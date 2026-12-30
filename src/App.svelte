@@ -11,6 +11,7 @@
     Globe,
     HardDrive,
     LayoutDashboard,
+    MonitorPlay,
     Moon,
     Puzzle,
     RefreshCw,
@@ -49,10 +50,11 @@
   import SettingsView from "./lib/views/SettingsView.svelte";
   import SoftwareView from "./lib/views/SoftwareView.svelte";
   import StorageView from "./lib/views/StorageView.svelte";
+  import StreamingView from "./lib/views/StreamingView.svelte";
 
   let activeTab = $state<NavTab>("overview");
   let mainScrollEl = $state<HTMLElement | null>(null);
-  let appVersion = $state("0.9.35");
+  let appVersion = $state("0.9.36");
 
   $effect(() => {
     // Always reset main viewport scroll to top when switching top-level tabs
@@ -114,6 +116,7 @@
       items: [
         { id: "games", label: "游戏专区" },
         { id: "gamemode", label: "游戏模式与插件" },
+        { id: "streaming", label: "串流中心" },
         { id: "software", label: "软件专区" },
         { id: "mods", label: "模组管理" },
       ],
@@ -336,6 +339,8 @@
                     <HardDrive class="h-[17px] w-[17px]" />
                   {:else if item.id === "gamemode"}
                     <Gamepad2 class="h-[17px] w-[17px]" />
+                  {:else if item.id === "streaming"}
+                    <MonitorPlay class="h-[17px] w-[17px]" />
                   {:else if item.id === "games"}
                     <Sparkles class="h-[17px] w-[17px]" />
                   {:else if item.id === "software"}
@@ -488,6 +493,8 @@
         <StorageView />
       {:else if activeTab === "gamemode"}
         <GameModeView />
+      {:else if activeTab === "streaming"}
+        <StreamingView gameMode={env.session_mode === "gamescope"} />
       {:else if activeTab === "games"}
         <GamesView />
       {:else if activeTab === "software"}

@@ -92,6 +92,31 @@
 
 使用本机 Steam 正版 Lossless Scaling。按页面指引安装面板，核对 `lsfg-vk` 测试分支和 `lsfg-vk.dll`，再部署或修复 v2.0 底层。小黄鸭沿用插件商店的 GitCode 和 GitHub 双源，可在本页手动更新面板。
 
+### 串流中心 · Windows PC
+
+**玩电脑上的 Steam 游戏**
+
+两边登录同一 Steam 账号，电脑开着 Steam，游戏只需装在电脑上。Steam Deck 游戏模式下按 **STEAM → 库**，选择游戏，点 **流式传输**。如果显示「安装」或「开始游戏」，点旁边的 **▼**，选择你的 Windows 电脑，再点「流式传输」。不用另装软件或先打开 LinDeck。
+
+在 LinDeck 的 **游戏与生态 → 串流中心** 点 **打开 Steam 游戏库** 也能进入。选电脑和启动游戏都在 Steam 里完成。没看到电脑时，确认两端在线、连到同一路由器，在两边的 **Steam → 设置 → 远程畅玩** 检查开关。首次运行可先在电脑上打开一次游戏。详见 [Steam 远程畅玩](https://help.steampowered.com/zh-cn/faqs/view/0689-74B8-92AC-10F2)。
+
+<details>
+<summary>可选 · 串流 Windows 桌面或其他应用</summary>
+
+需要看到整个 Windows 桌面或使用其他启动器时，再进入 **串流中心 → 串流 Windows 桌面**。这条路线需要在两端另装软件。首次配置请在掌机桌面模式操作，两台设备连接同一局域网。
+
+1. **准备电脑。** 在 Windows 上安装并运行 [Sunshine](https://github.com/SunshineStream/Sunshine/releases/latest) 或 [Apollo](https://github.com/ClassicOldSong/Apollo/releases/latest) 中的一款。前者适合使用现有显示器，后者可创建虚拟显示器。在电脑上通过托盘打开管理页（默认 `https://localhost:47990`），在 **Applications** 确认有桌面或要玩的游戏。
+2. **添加电脑。** 在掌机点 **安装 Moonlight**，已有 Flatpak 稳定版会直接识别。点 **添加电脑 → 查找局域网电脑**，选择后保存。没有搜到时，在电脑上运行 `ipconfig`，手动填入局域网 IPv4 地址。当前使用默认端口，无需开放公网端口。
+3. **配对。** 点 **开始配对**，把 Moonlight 窗口显示的四位数字输入电脑管理页的 **PIN**。回到 LinDeck 点 **读取应用**。已经配对过可直接读取。LinDeck 只在本机保存电脑资料、应用列表和画质，不保存配对 PIN、证书或电脑密码。
+4. **开始串流。** 选择电脑返回的应用，例如 Desktop 或 Steam Big Picture，点 **开始串流**。默认 1280×800、60 FPS、15 Mbps。OLED 机型可选 90 FPS，电脑显示器为 16:9 时可选 1280×720。画面卡顿时先降低码率，建议电脑接网线，掌机使用 5 GHz 或 6 GHz Wi-Fi。
+5. **游戏模式直启。** 选择应用，点 **加入 Steam**，核对账号。Steam 正在运行时请先保存游戏进度，确认后 LinDeck 会退出 Steam、备份快捷方式文件、写入后再启动 Steam。回到 **游戏库 → 非 Steam 游戏** 就能直接启动，无需打开 LinDeck。断开串流默认保留电脑上的游戏。
+
+每台电脑可保存不同画质，每个应用可各自加入游戏库。更换电脑地址后需要重新读取应用。更换地址、画质或 Moonlight 安装位置后，点已有入口旁的 **同步新设置**。不再使用时先逐个移除游戏库入口，再移除电脑记录。移除记录会保留 Moonlight 的配对，配对授权可在电脑端管理。
+
+首次安装从 [Flathub](https://flathub.org/apps/com.moonlight_stream.Moonlight) 获取 Moonlight 稳定版，安装到当前用户。已有安装按原位置和软件源检查更新、更新或重新安装。系统同时装有两个版本时优先用当前用户的稳定版。发现功能依赖 Avahi，手动填写地址无需 Avahi。无法连接时检查两端是否在同一局域网、路由器是否开启设备隔离，以及 Windows 防火墙是否允许串流服务使用专用网络。详见 [Moonlight 配置指南](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide)。
+
+</details>
+
 ### 掌机触屏键盘
 
 在桌面模式打开「软件专区 → 输入法与键盘 → 掌机触屏键盘」。点 **打开键盘** 即可使用 26 键全键盘，再点想输入文字的地方。输入全拼 `nihao` 或简拼 `nh` 都能选「你好」，混拼 `nihaosj` 可选「你好世界」。无需手机或联网，也无需替换系统输入法。
@@ -117,9 +142,9 @@
 
 ### 《原神》探索路线与经典原生移植
 
-- **原神跑图助手** 是独立的 Decky 插件。LinDeck v0.9.35 内置跑图助手 0.18.1。需要安装或升级时，请到「游戏专区 → 原神」操作，按提示重启 Decky。在「地区」选一次国家，下次点「继续跑图」。八国全收集已加入挪德卡莱与霜月、至冬，璃月沿途新增 238 处木匣与石堆。空之神殿从「地区 → 更多功能 → 蒙德」进入。有旧进度时可点「接着全收集」。详见[全收集与旧档续跑](decky-genshin/README.md)。
+- **原神跑图助手** 是独立的 Decky 插件。LinDeck v0.9.36 内置跑图助手 0.18.1。需要安装或升级时，请到「游戏专区 → 原神」操作，按提示重启 Decky。在「地区」选一次国家，下次点「继续跑图」。八国全收集已加入挪德卡莱与霜月、至冬，璃月沿途新增 238 处木匣与石堆。空之神殿从「地区 → 更多功能 → 蒙德」进入。有旧进度时可点「接着全收集」。详见[全收集与旧档续跑](decky-genshin/README.md)。
 - **任务指引** 可从「跟跑」或待回访的目标点开「查相关任务」。查完按 B 返回，做完前置可按原断点返程。侧栏还可展开机关操作步骤。「任务」页支持本机识别游戏左侧的简中目标，也可手动选任务和翻步。手动模式不读取画面。内置 2,715 条任务记录，支持离线查阅和按需联网更新。详见[任务库说明](decky-genshin/QUESTS.md)。
-- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.35 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
+- **原神视频跟跑助手** 是另一个可单独安装的 Decky 插件，LinDeck v0.9.36 内置 0.1.1。在「游戏专区 → 原神」安装后，可在游戏内按地区、分 P 和点位播放 B 站「你的影月月」的攻略。支持官方扫码登录、清晰度选择、倍速和断点续播。如果扫码窗口打不开，可选「用 Steam 网页登录」。需要联网，播放权限由 B 站决定。详见[视频跟跑与登录说明](decky-genshin-video/README.md)。
 - **经典原生移植**支持 Ship of Harkinian 和 DevilutionX。导入时先校验和暂存，遇到其他 ROM 或文件冲突会停止。原地转换前会把原件保存在素材目录的 `backups/import-*` 下。目标文件系统需支持硬链接，建议使用 SteamOS 默认的 ext4 分区。Steam 快捷方式仅管理完整路径和标签都匹配的条目。
 
 ### 官方自研伴侣插件 · `LinDeck 助手`（游戏模式 QAM）
@@ -158,7 +183,7 @@
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.35/LinDeck-0.9.35-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://gitcode.com/alltogether/lindeck/releases/download/v0.9.36/LinDeck-0.9.36-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```
@@ -167,7 +192,7 @@ chmod +x LinDeck.AppImage
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.35/LinDeck-0.9.35-x86_64.AppImage"
+curl -fL -o LinDeck.AppImage "https://github.com/Hukerr/lindeck/releases/download/v0.9.36/LinDeck-0.9.36-x86_64.AppImage"
 chmod +x LinDeck.AppImage
 ./LinDeck.AppImage
 ```

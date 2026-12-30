@@ -257,6 +257,80 @@ pub enum BinaryVdfValue {
 /// Ordered binary VDF AST returned by `parse_binary_vdf` and consumed by shortcut mutators.
 pub type ShortcutsDoc = Vec<(String, BinaryVdfValue)>;
 
+// A Steam restart and the subsequent VDF write must not overlap another editor.
+pub(super) static SHORTCUT_EDIT: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+// The ordinary Steam shortcut listing deduplicates by AppID for display.
+// Mutations must see all raw entries: a removal by ID would affect *every*
+// duplicate, and an update by ID would overwrite whichever record came first.
+pub(super) struct ShortcutFile {
+    pub(super) path: PathBuf,
+    original: Option<Vec<u8>>,
+    pub(super) doc: ShortcutsDoc,
+    pub(super) entries: Vec<SteamShortcutEntry>,
+}
+
+impl ShortcutFile {
+    fn read(path: &Path) -> CoreResult<Option<Vec<u8>>> {
+        for part in path.ancestors().take(4) {
+            ensure_not_symlink(part)?;
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(super) fn load(account: &SteamAccountInfo) -> CoreResult<Self> {
+        let path = PathBuf::from(&account.shortcuts_vdf_path);
+        let original = Self::read(&path)?;
+        let doc = parse_binary_vdf(original.as_deref().unwrap_or_default())?;
+        if !doc.is_empty()
+            && doc
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("shortcuts"))
+                .count()
+                != 1
+        {
+            return Err(CoreError::InvalidInput(
+                "无法确认唯一的 Steam 快捷方式列表，已停止操作".into(),
+            ));
+        }
+        let mut entries = Vec::new();
+        for (key, value) in &doc {
+            if !key.eq_ignore_ascii_case("shortcuts") {
+                continue;
+            }
+            let BinaryVdfValue::Map(slots) = value else {
+                return Err(CoreError::InvalidInput(
+                    "Steam 快捷方式格式异常，未修改文件".into(),
+                ));
+            };
+            for (index, (_, slot)) in slots.iter().enumerate() {
+                if let BinaryVdfValue::Map(fields) = slot {
+                    entries.push(extract_shortcut_entry(index, fields));
+                }
+            }
+        }
+        Ok(Self {
+            path,
+            original,
+            doc,
+            entries,
+        })
+    }
+
+    pub(super) fn save(&self) -> CoreResult<()> {
+        if Self::read(&self.path)? != self.original {
+            return Err(CoreError::InvalidInput(
+                "Steam 快捷方式已变化，请刷新后重试".into(),
+            ));
+        }
+        atomic_write_with_backup(&self.path, &serialize_binary_vdf(&self.doc))
+    }
+}
+
 fn read_cstr(data: &[u8], cursor: &mut usize) -> CoreResult<String> {
     let start = *cursor;
     while *cursor < data.len() {

@@ -444,7 +444,7 @@ export async function getBootstrap(): Promise<RuntimeBootstrap> {
     },
     settings: { ...mockSettings },
     tray_available: true,
-    app_version: "0.9.35",
+    app_version: "0.9.36",
   };
 }
 
@@ -1239,21 +1239,21 @@ export async function createAppDesktopShortcut(
 export async function checkForUpdates(force = false): Promise<UpdateCheckReport | null> {
   if (isTauriRuntime()) return invoke("check_for_updates", { force });
   await new Promise((r) => setTimeout(r, 220));
-  const latest = "0.9.35";
+  const latest = "0.9.36";
   const pref = mockSettings.update_source_pref;
   const pickGitCode = pref === "gitcode" || pref === "auto";
   const suppressed =
     mockSkippedVer === latest || (mockSnoozeUntil > 0 && Date.now() < mockSnoozeUntil);
 
   const releaseNotes = [
-    `### LinDeck v${latest} 新增「游戏性能与画质」专区`,
-    "- 到「游戏模式与插件 → 游戏性能与画质」按需安装 MAKO 和小黄鸭。",
-    "- MAKO 支持面板与渲染器一键安装、每日检查更新、修复和回退。可在游戏模式按游戏启用。",
-    "- 小黄鸭面板更新、正版环境检查与 LSFG-VK v2.0 部署移到新专区。同一款游戏请只启用一种补帧工具。",
+    `### LinDeck v${latest} 新增「串流中心」`,
+    "- 从「游戏与生态 → 串流中心」打开 Steam 游戏库。用同一账号在掌机上串流电脑里的 Steam 游戏，无需另装软件。",
+    "- 串流 Windows 桌面时，可安装 Moonlight，配对运行 Sunshine 或 Apollo 的电脑，读取应用并保存画质。",
+    "- 可在掌机桌面模式把串流应用加入 Steam，以后从游戏模式直接启动。",
   ].join("\n");
 
   return {
-    current_version: "0.9.35",
+    current_version: "0.9.36",
     latest_version: latest,
     has_update: false,
     suppressed_by_user: suppressed,

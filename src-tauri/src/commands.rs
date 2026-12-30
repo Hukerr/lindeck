@@ -1980,6 +1980,26 @@ pub async fn manage_mako(
 }
 
 #[tauri::command]
+pub async fn open_remote_play_page(page: crate::core::streaming::SteamPage) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || page.open())
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn manage_pc_streaming(
+    state: State<'_, AppState>,
+    request: crate::core::streaming::Request,
+) -> Result<crate::core::streaming::Status, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || crate::core::streaming::run(&db, request))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
 pub async fn deploy_lsfg_vk_v2(
     state: State<'_, AppState>,
 ) -> Result<LsfgDeployResult, String> {

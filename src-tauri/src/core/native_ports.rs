@@ -44,14 +44,15 @@ use crate::core::save_archive::{
 };
 #[cfg(target_os = "linux")]
 use crate::core::steam_vdf::reap_child_process;
+#[cfg(test)]
+use crate::core::steam_vdf::{parse_binary_vdf, serialize_binary_vdf, BinaryVdfValue};
 use crate::core::steam_vdf::{
-    atomic_write_with_backup, compute_shortcut_appid, compute_shortcut_rungameid,
-    discover_steam_accounts, extract_shortcut_entry, find_primary_steam_root, has_steam_grid_portrait,
-    is_steam_running, parse_binary_vdf, relaunch_steam_silent, remove_compat_tool_mapping_file,
-    remove_shortcut_in_doc, serialize_binary_vdf, shutdown_steam_gracefully,
-    steam_grid_dir_for_shortcuts, upsert_shortcut_in_doc, write_steam_grid_artwork_file,
-    BinaryVdfValue, ShortcutsDoc, SteamAccountInfo, SteamGridSlot, SteamShortcutEntry,
-    UpsertShortcutParams,
+    compute_shortcut_appid, compute_shortcut_rungameid, discover_steam_accounts,
+    find_primary_steam_root, has_steam_grid_portrait, is_steam_running,
+    relaunch_steam_silent, remove_compat_tool_mapping_file, remove_shortcut_in_doc,
+    shutdown_steam_gracefully, steam_grid_dir_for_shortcuts, upsert_shortcut_in_doc,
+    write_steam_grid_artwork_file, ShortcutFile as PortShortcuts, SteamAccountInfo,
+    SteamGridSlot, SteamShortcutEntry, UpsertShortcutParams,
 };
 #[cfg(target_os = "linux")]
 use crate::core::updater::parse_http_redirect_header;
@@ -1098,77 +1099,6 @@ fn select_account<'a>(
             .iter()
             .find(|a| a.most_recent)
             .or_else(|| accounts.first()),
-    }
-}
-
-// The ordinary Steam shortcut listing deduplicates by AppID for display.
-// Mutations must see all raw entries: a removal by ID would affect *every*
-// duplicate, and an update by ID would overwrite whichever record came first.
-struct PortShortcuts {
-    path: PathBuf,
-    original: Option<Vec<u8>>,
-    doc: ShortcutsDoc,
-    entries: Vec<SteamShortcutEntry>,
-}
-
-impl PortShortcuts {
-    fn read(path: &Path) -> CoreResult<Option<Vec<u8>>> {
-        for part in path.ancestors().take(4) {
-            ensure_not_symlink(part)?;
-        }
-        match std::fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    fn load(account: &SteamAccountInfo) -> CoreResult<Self> {
-        let path = PathBuf::from(&account.shortcuts_vdf_path);
-        let original = Self::read(&path)?;
-        let doc = parse_binary_vdf(original.as_deref().unwrap_or_default())?;
-        if !doc.is_empty()
-            && doc
-                .iter()
-                .filter(|(k, _)| k.eq_ignore_ascii_case("shortcuts"))
-                .count()
-                != 1
-        {
-            return Err(CoreError::InvalidInput(
-                "无法确认唯一的 Steam 快捷方式列表，已停止操作".into(),
-            ));
-        }
-        let mut entries = Vec::new();
-        for (key, value) in &doc {
-            if !key.eq_ignore_ascii_case("shortcuts") {
-                continue;
-            }
-            let BinaryVdfValue::Map(slots) = value else {
-                return Err(CoreError::InvalidInput(
-                    "Steam 快捷方式格式异常，未修改文件".into(),
-                ));
-            };
-            for (index, (_, slot)) in slots.iter().enumerate() {
-                if let BinaryVdfValue::Map(fields) = slot {
-                    entries.push(extract_shortcut_entry(index, fields));
-                }
-            }
-        }
-        Ok(Self {
-            path,
-            original,
-            doc,
-            entries,
-        })
-    }
-
-    fn save(&self) -> CoreResult<()> {
-        if Self::read(&self.path)? != self.original {
-            return Err(CoreError::InvalidInput(
-                "Steam 快捷方式已变化，请刷新后重试".into(),
-            ));
-        }
-        atomic_write_with_backup(&self.path, &serialize_binary_vdf(&self.doc))
     }
 }
 
@@ -2424,8 +2354,7 @@ fn edit_port_shortcuts<T>(
     action: ShortcutAction,
     edit: impl FnOnce(&mut PortShortcuts, Option<SteamShortcutEntry>) -> CoreResult<T>,
 ) -> CoreResult<(T, bool)> {
-    static STEAM_LOCK: Mutex<()> = Mutex::new(());
-    let _guard = STEAM_LOCK.lock();
+    let _guard = crate::core::steam_vdf::SHORTCUT_EDIT.lock();
     let steam_root = roots
         .steam_root
         .as_deref()
