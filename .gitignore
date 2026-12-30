@@ -2,6 +2,7 @@
 node_modules/
 dist/
 dist-native-ports/
+dist-mako/
 .svelte-kit/
 src-tauri/target/
 src-tauri/gen/

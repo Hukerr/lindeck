@@ -1,0 +1,31 @@
+name: Sync MAKO Decky stable release
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 21 * * *'  # 05:17 China Standard Time
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-mako-decky
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'Hukerr/lindeck' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release selection and publication rules
+        run: python3 -m unittest scripts/test_sync_mako.py -v
+      - name: Verify the original ZIP and publish the two mirrors
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: python3 scripts/sync_mako.py --publish
